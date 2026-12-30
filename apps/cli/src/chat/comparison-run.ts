@@ -322,6 +322,7 @@ export class ComparisonRun {
     const progress = this.#pool.inspect(this.#last);
     const coverage = visible ? this.#delivery.verify(this.#reader, this.#last) : undefined;
     return {
+      checkUsage: this.check?.usage(),
       check:
         visible &&
         this.#finished &&

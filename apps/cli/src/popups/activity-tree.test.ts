@@ -971,3 +971,22 @@ it('leaves surviving descendants readable after removal or a live identifier col
   expect(r.words()).toContain('L3 Recorded leaf');
   expect(r.words()).not.toContain('Recorded child');
 });
+it.each([undefined, 'repeat'] as const)(
+  'keeps a closing Escape repeat out of the restored card · %s',
+  async (eventType) => {
+    const { rig: r, open } = arrange();
+    try {
+      open();
+      await painted(r);
+      r.press('', { escape: true });
+      expect(r.host.getSnapshot().open).toBe(false);
+      r.clock.advance(550);
+      expect(
+        r.host.consumeActivityRepeat?.({ escape: true, ...(eventType ? { eventType } : {}) }),
+      ).toBe(true);
+      expect(r.host.consumeActivityRepeat?.({ escape: true, eventType: 'press' })).toBe(false);
+    } finally {
+      r.host.dispose();
+    }
+  },
+);

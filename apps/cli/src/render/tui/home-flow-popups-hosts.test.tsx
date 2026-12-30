@@ -935,6 +935,10 @@ describe.each(VARIANTS)('Activity with a pinned card at 80×24 in $renderer', (v
         m.key(KEYS.escape);
         await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
         await m.settle();
+        await new Promise((resolve) => setTimeout(resolve, 550));
+        m.key(KEYS.escape);
+        await new Promise((resolve) => setTimeout(resolve, 90));
+        await m.settle();
         expect(m.store.getSnapshot()[card]).toBeDefined();
         expect(answer).not.toHaveBeenCalled();
         expect(m.text()).not.toMatch(/unavailable|enlarge the terminal/iu);

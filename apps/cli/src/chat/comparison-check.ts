@@ -48,6 +48,7 @@ export class ComparisonCheck {
   #pending: CheckPreview | undefined;
   #control: AbortController | undefined;
   #result: Result | undefined;
+  #charge: { cost?: number; unconfirmed: boolean } | undefined;
   #claim: CheckPreview | undefined;
   #closed = false;
   #done: Promise<void> = Promise.resolve();
@@ -62,6 +63,10 @@ export class ComparisonCheck {
   }
   get busy() {
     return !!this.#control;
+  }
+  /** No packet, member, verdict or permission survives withdrawal. */
+  usage() {
+    return { busy: this.busy, ...this.#charge };
   }
   inspect(): CheckState | undefined {
     if (this.#closed) return;
@@ -158,6 +163,13 @@ export class ComparisonCheck {
     return true;
   }
   #settled(result: Result) {
+    this.#charge =
+      result.state === 'refused'
+        ? undefined
+        : {
+            unconfirmed: result.state === 'unconfirmed',
+            ...(result.cost === undefined ? {} : { cost: result.cost }),
+          };
     if (this.#closed) return;
     if (result.state === 'refused') this.#claim = undefined;
     this.#result = result;

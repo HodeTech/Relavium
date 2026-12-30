@@ -347,7 +347,7 @@ export interface PopupHostSnapshot {
 export interface PopupHost {
   /** Deliver a handoff failure after the opening popup has closed. */
   readonly handoffFailed: (text: string) => void;
-  /** Swallow repeats of the closing Up or Attach Enter before the restored composer or queue can read them. */
+  /** Swallow repeats of the closing Up, Escape or Enter before the restored composer or queue can read them. */
   readonly consumeActivityRepeat?: (key: PopupKey) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => PopupHostSnapshot;
@@ -556,7 +556,7 @@ const ENTRY_OVERFLOW_NOTICE = 'Text is too long. The previous entry was kept.';
 
 export function createPopupHost(options: PopupHostOptions): PopupHost {
   const now = options.now ?? (() => performance.now());
-  let returnKey: 'upArrow' | 'return' = 'upArrow';
+  let returnKey: 'upArrow' | 'return' | 'escape' = 'upArrow';
   let returnedAt: number | undefined;
   function consumeActivityRepeat(key: PopupKey): boolean {
     if (returnedAt === undefined) return false;
@@ -1540,8 +1540,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         dispatchKey(record, action, stamp, typedBefore);
         // Close can return directly to an answerable card. Some keyboards
         // mark the first repeat as a press, even in enhanced input mode.
-        if (activity && key.return && !stack.length) {
-          returnKey = 'return';
+        if (activity && (key.return || key.escape) && !stack.length) {
+          returnKey = key.escape ? 'escape' : 'return';
           returnedAt = now();
         }
       }

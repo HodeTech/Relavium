@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mountHostedChat, mountStandaloneChat } from '../render/tui/surface-matrix/chat-host.js';
+import { KEYS } from '../render/tui/surface-matrix/home-host.js';
+import { createDelegationsActivityPort } from '../home/hosted-activity.js';
+import { WorkerProjection } from '../delegation/worker-activity.js';
 import type { RootCheckPort } from './comparison-check.js';
 import { BudgetGovernor, ReviewWindow, ReviewDelivery } from '@relavium/core';
 import { prepareOutputCapPlan } from '@relavium/llm';
@@ -590,6 +594,46 @@ it.each(['stop', 'expiry', 'timeout', 'withdraw', 'close'])(
     await vi.advanceTimersByTimeAsync(200);
     run.check?.confirm(preview(run));
     await vi.advanceTimersByTimeAsync(1);
+    const r = reportRig();
+    const show = () => {
+      r.show();
+      r.clock.advance(2500);
+    };
+    const parent = r.host.openForUser({
+      id: 'activity',
+      title: 'Activity',
+      origin: 'chat',
+      steps: [{ name: 'Group', content: { kind: 'list', rows: [{ id: 'open', label: 'Open' }] } }],
+    });
+    if (!parent.opened) throw Error();
+    show();
+    openComparison(
+      parent.context,
+      'chat',
+      {
+        current: run,
+        maxReaders: 6,
+        review: vi.fn(),
+        confirm: vi.fn(),
+        decide: vi.fn(),
+        subscribe: (listener) => run.subscribe(listener),
+        dismiss: () => false,
+        discard: vi.fn(),
+      },
+      () => true,
+    );
+    show();
+    if (reason === 'withdraw' || reason === 'expiry') {
+      const frame = () => r.host.getSnapshot().frame;
+      for (let i = 0; i < 20; i++) {
+        const live = frame();
+        if (live && highlightedRow(live)?.id === 'cancelCheck') break;
+        r.press('', { downArrow: true });
+      }
+      show();
+      r.press('', { return: true });
+      expect(r.words()).toContain('Stop the extra model check');
+    }
     if (reason === 'stop') run.check?.stop();
     if (reason === 'close') run.close();
     if (reason === 'withdraw') {
@@ -601,10 +645,16 @@ it.each(['stop', 'expiry', 'timeout', 'withdraw', 'close'])(
     expect(execute).toHaveBeenCalledOnce();
     expect(rig.window.active).toBe(1);
     expect(run.check?.busy).toBe(true);
+    expect(r.words()).not.toMatch(/Dismiss|Discard results/u);
+    if (reason !== 'timeout') expect(r.words()).toContain('Stopping model check');
     release();
     await run.check?.done;
     expect(rig.window.active).toBe(0);
     expect(run.check?.busy).toBe(false);
+    expect(r.words()).toMatch(/Dismiss|Discard results/u);
+    expect(r.words()).toContain('Model check unconfirmed');
+    expect(run.inspect().checkUsage).toMatchObject({ busy: false, cost: 10 });
+    r.host.dispose();
     expect(typeof run.check?.preview()).toBe('string');
     run.close();
   },
@@ -811,4 +861,135 @@ it.each(
     }
   },
   20000,
+);
+it.each(
+  (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+    [1, 100, 199].map((at) => ({ surface, at })),
+  ),
+)(
+  'withdraws finding $at with its detail mounted before the last reader returns · $surface',
+  async ({ surface, at }) => {
+    vi.useRealTimers();
+    let available = true;
+    const rig = setup({ delay: 1, current: () => available });
+    const root = new BudgetGovernor({
+      budget: { max_cost_microcents: seat * 240, on_exceed: 'fail' },
+      emit: () => Promise.resolve(),
+    });
+    const barrier = () => {
+      let release = () => {};
+      const ready = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { ready, release };
+    };
+    const held = barrier(),
+      finding = barrier();
+    const body = Array.from(
+      { length: 200 },
+      (_, i) => 's m' + i + ' v1 ms 1 ' + (i === at ? '2' : '1'),
+    ).join('\n');
+    const run = ComparisonRun.start(
+      {
+        ...rig.host,
+        dispatch: async (input) => {
+          if (input.row.member === 'm0') await held.ready;
+          if (input.row.member === 'm' + at) await finding.ready;
+          return rig.host.dispatch(input);
+        },
+        attemptMs: 1200,
+        quote: { ...rig.host.quote, attempts: 200 },
+        reserve: root.reserveReview.bind(root),
+      },
+      body,
+    );
+    if (!run) throw Error('Missing comparison');
+    const operator = {
+      ...new WorkerProjection().operator,
+      comparison: {
+        current: run,
+        maxReaders: 20 as const,
+        review: vi.fn(),
+        confirm: vi.fn(),
+        decide: vi.fn(),
+        subscribe: (fn: () => void) => run.subscribe(fn),
+        dismiss: () => false,
+        discard: vi.fn(),
+      },
+    };
+    const activity = createDelegationsActivityPort({
+      operator,
+      list: () => [],
+      result: operator.result,
+      stop: () => false,
+    });
+    const options = { reports: { surface, activity } };
+    const variant = {
+      renderer: surface === 'home-chat' ? ('alt' as const) : ('inline' as const),
+      color: false,
+      size: { cols: 80, rows: 24 },
+    };
+    const m =
+      surface === 'home-chat'
+        ? await mountHostedChat(variant, options)
+        : mountStandaloneChat(variant, options);
+    const wait = (verify: () => void) => vi.waitFor(verify, { timeout: 8000, interval: 30 });
+    const selected = () => {
+      const frame = m.popups.getSnapshot().frame;
+      return frame && highlightedRow(frame)?.id;
+    };
+    const press = async (key: string) => {
+      m.skip(2200);
+      m.key(key);
+      await m.settle();
+    };
+    try {
+      await m.settle();
+      await wait(() => expect(run.inspect().supported).toBe(at - 1));
+      await press(KEYS.down);
+      await wait(() => expect(selected()).toBe('comparison'));
+      await wait(() => expect(m.text()).toContain('Independent readings'));
+      await press(KEYS.enter);
+      await wait(() => expect(selected()).toBe('overview'));
+      await wait(() => expect(m.text()).toContain(String(at - 1) + '/200 supported'));
+      await m.settle();
+      expect(run.inspect().supported).toBe(at - 1);
+      await press(KEYS.down);
+      await wait(() => expect(selected()).toBe('starts'));
+      finding.release();
+      await wait(() => expect(m.text()).toContain('199/200 supported'));
+      await m.settle();
+      expect(run.inspect().supported).toBe(199);
+      expect(run.inspect().active).toBe(1);
+      expect(selected()).toBe('starts');
+      await press(KEYS.up);
+      await wait(() => expect(selected()).toBe('row/m' + at));
+      await press(KEYS.enter);
+      await wait(() => expect(m.text()).toContain('Observed 2'));
+      expect(rig.requests).toHaveLength(199);
+      available = false;
+      run.close();
+      await wait(() => expect(m.text()).toContain('no longer available'));
+      expect(m.text()).not.toContain('Observed 2');
+      expect(JSON.stringify(m.popups.getSnapshot())).not.toContain('row/m');
+      held.release();
+      await run.done;
+      expect(run.inspect()).toMatchObject({
+        active: 0,
+        complete: false,
+        supported: 0,
+        reason: 'withdrawn',
+        finished: true,
+      });
+      expect(rig.requests).toHaveLength(199);
+      expect(m.submitted).toEqual([]);
+    } finally {
+      held.release();
+      finding.release();
+      run.close();
+      await run.done;
+      m.unmount();
+    }
+  },
+  30000,
 );

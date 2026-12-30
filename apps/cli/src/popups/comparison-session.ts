@@ -158,7 +158,23 @@ function checkLines(view: CheckPreview) {
 }
 function checkAction(status: Status): PopupListRow | undefined {
   const check = status.check;
-  if (!check) return;
+  if (!check) {
+    const usage = status.checkUsage;
+    if (!usage) return;
+    if (usage.busy)
+      return {
+        id: 'checkInfo',
+        label: 'Stopping model check',
+        detail: 'Waiting for usage and release.',
+      };
+    if (usage.unconfirmed !== undefined)
+      return {
+        id: 'checkInfo',
+        label: usage.unconfirmed ? 'Model check unconfirmed' : 'Model check ended',
+        detail: usage.cost === undefined ? 'See /cost' : formatUsdExact(usage.cost),
+      };
+    return;
+  }
   const price =
     'cost' in check && check.cost !== undefined ? formatUsdExact(check.cost) : 'See /cost';
   switch (check.state) {
@@ -258,7 +274,7 @@ function progress(status: Status): PopupContent {
     (issue(job.state) || differences.has(job.id) ? rows : rest).push(position(job));
   }
   rows.push(...rest);
-  if (status.finished && status.check?.state !== 'waiting' && status.check?.state !== 'settling')
+  if (status.finished && !status.checkUsage?.busy)
     rows.push({
       id: 'dismiss',
       label: expired ? 'Dismiss' : 'Discard results',
@@ -274,6 +290,7 @@ function progress(status: Status): PopupContent {
   return list(
     (status.reason ?? label) +
       ' · ' +
+      'Readers ' +
       formatUsdExact(status.spent) +
       (status.uncertain ? ' recorded · usage unknown' : ' recorded'),
     rows,
@@ -289,7 +306,7 @@ function overview(status: Status) {
       ' active · ' +
       String(status.attempts) +
       ' attempts',
-    'Recorded ' +
+    'Readers recorded ' +
       formatUsdExact(status.spent) +
       (status.uncertain ? ' · usage unknown. Check /cost.' : ''),
     ...(status.observations
@@ -462,6 +479,10 @@ export function openComparison(
       if (!announced && status.differences.length && (step === live || step === inspect)) {
         announced = true;
         child.notify('Checked difference available.');
+      }
+      if (cleared && (step === stop || step === cancelCheck)) {
+        child.goToStep(live);
+        child.notify('The readings are no longer available.');
       }
       if (child.stepIndex() === check && !status.check) {
         clean();
