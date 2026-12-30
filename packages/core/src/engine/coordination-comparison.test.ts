@@ -402,8 +402,13 @@ it.each(['valid', 'wrong operator', 'bare number', 'absent operator'])(
     expect(await handle.depart()).toMatchObject({ kind: 'closed' });
     expect(requests).toHaveLength(2);
     const exposures = requests.map((q) => {
-      const body = JSON.stringify(q.messages);
-      return [guide, observed].filter((source) => body.includes(source));
+      const visible = (request: unknown) =>
+        [guide, observed].filter((source) => JSON.stringify(request).includes(source));
+      const own = visible(q.messages);
+      expect(visible(q)).toEqual(own);
+      const other = own.includes(guide) ? observed : guide;
+      expect(visible({ ...q, system: other })).toHaveLength(2);
+      return own;
     });
     expect(exposures).toContainEqual([guide]);
     expect(exposures).toContainEqual([observed]);
