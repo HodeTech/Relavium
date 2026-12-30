@@ -1,5 +1,6 @@
 import { ReleaseReviewSchema, type ReleaseObservation } from '@relavium/shared';
 import type { ToolHost, ReleaseLease } from '@relavium/core';
+import { reviewGrant } from './review-grant.js';
 import { ReviewReads } from './review-reads.js';
 import { captureSuppliedReview, type ReviewSourceOwner } from './review-source.js';
 
@@ -17,17 +18,7 @@ export function releaseInput(
   // One approval covers the whole inventory. Remember a denial even
   // inside ReviewReads, where the next owner lookup may already succeed.
   // A failed physical read alone still permits the reviewed replacement.
-  let withdrawn = false;
-  function authorized(check: () => boolean) {
-    if (withdrawn) return false;
-    try {
-      if (check()) return !withdrawn;
-    } catch {
-      // Unavailable authority ends this approval.
-    }
-    withdrawn = true;
-    return false;
-  }
+  const authorized = reviewGrant();
   const captured = captureSuppliedReview(
     {
       get project() {

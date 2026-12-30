@@ -14,6 +14,7 @@ import {
   type ComparisonRow,
 } from './comparison.js';
 import type { GovernorWiring } from './session-host.js';
+import { reviewGrant } from './review-grant.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 
 type Ticket = NonNullable<
@@ -46,13 +47,17 @@ export async function runReviewPeer(trial: PeerTrial) {
   const parent = host.parentUsage;
   const budget = parent?.governor;
   const notice = role.kind === 'addressed' ? role.notice : undefined;
-  if (!budget || !parent?.bindChild || !trial.current()) return;
+  if (!budget || !parent?.bindChild) return;
+  const authorized = reviewGrant();
   const bound = () =>
-    !signal.aborted &&
-    trial.current() &&
-    parent === host.parentUsage &&
-    budget === parent.governor &&
-    exchange.connected(actor, project, parent.sessionId, model, role.kind === 'blind');
+    authorized(
+      () =>
+        !signal.aborted &&
+        trial.current() &&
+        parent === host.parentUsage &&
+        budget === parent.governor &&
+        exchange.connected(actor, project, parent.sessionId, model, role.kind === 'blind'),
+    );
   if (!bound()) return;
   const fact = notice ? exchange.preview(actor, notice) : undefined;
   if (

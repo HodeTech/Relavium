@@ -104,7 +104,15 @@ async function rig(
     reverseReads: false,
     denyOnFifth: 0,
     denyInside: 0,
+    denyGrant: '',
+    checkGrant: '',
     throwOnDenial: false,
+  };
+  const allowed = (name: string) => {
+    if (policy.checkGrant !== name) return true;
+    policy.checkGrant = '';
+    if (name === 'exception') throw Error('Release owner unavailable');
+    return false;
   };
   const requests: LlmRequest[] = [];
   const receipts: string[] = [];
@@ -170,7 +178,7 @@ async function rig(
   const providers = {
     ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
     ...offlineResolution((id) => (id === provider ? adapter : undefined)),
-    captureConnection: () => () => policy.connection,
+    captureConnection: () => () => policy.connection && allowed('connection'),
     keyFor: () => 'test-key',
   };
   const common = {
@@ -248,6 +256,7 @@ async function rig(
                   fail = false;
                   return Promise.reject(Error('Temporary read failure'));
                 }
+                if (path === 's0-c0-m4.json') policy.checkGrant = policy.denyGrant;
                 if (policy.denyInside && path === 's0-c0-m4.json')
                   policy.denyOnFifth = policy.denyInside;
                 return fs.readFile(path, options, signal);
@@ -260,20 +269,23 @@ async function rig(
       },
     },
     delegation: {
-      releasePolicy: () => ({
-        provider,
-        model,
-        tree,
-        sessionId: root.sessionId,
-        rootCap: policy.cap,
-        workers: 4,
-        workerCost: 0,
-        workerTokens: policy.workerTokens,
-        effort: undefined,
-        capture: () => () => true,
-      }),
+      releasePolicy: () =>
+        allowed('policy')
+          ? {
+              provider,
+              model,
+              tree,
+              sessionId: root.sessionId,
+              rootCap: policy.cap,
+              workers: 4,
+              workerCost: 0,
+              workerTokens: policy.workerTokens,
+              effort: undefined,
+              capture: () => () => allowed('binding'),
+            }
+          : undefined,
     },
-    enabled: () => policy.enabled,
+    enabled: () => policy.enabled && allowed('enabled') && allowed('exception'),
     publish: () => {},
   };
   const { plan, pages } = originals(sections, different);
@@ -1275,6 +1287,10 @@ it.each(['exit', 'withdraw', 'expire', 'reader', 'pending', 'replacement'])(
 it.each(
   (['home', 'chat'] as const).flatMap((origin) =>
     [
+      'discard during replacement',
+      'stop after completion',
+      'stop after gap',
+      'stop during replacement',
       'long sections',
       'summary',
       'cost',
@@ -1289,10 +1305,13 @@ it.each(
 )(
   'keeps the displayed release action stable during live refreshes · $origin $id',
   async ({ origin, id }) => {
+    const discard = id === 'discard during replacement';
+    const delayed = discard || id.startsWith('stop ');
+    const target = discard ? 'discard' : delayed ? 'stop' : id;
     const long = ['a', 'b'].map((suffix) => 'section_' + 'x'.repeat(87) + suffix);
     const { context, input, tree } = await rig(
       2,
-      false,
+      delayed && id !== 'stop after completion',
       undefined,
       false,
       id === 'long sections' ? long : undefined,
@@ -1327,6 +1346,10 @@ it.each(
     const offset = () => r.host.getSnapshot().frame?.steps[2]?.offset;
     try {
       await vi.waitFor(() => expect(tree.active).toBe(2));
+      if (discard) {
+        resume();
+        await active.done;
+      }
       if (id === 'long sections')
         for (const section of long) expect(active.branch(section, 'paused')).toBe(true);
       let refresh = () => {};
@@ -1373,11 +1396,11 @@ it.each(
       }
       for (let i = 0; i < 24; i++) {
         const frame = r.host.getSnapshot().frame;
-        if (frame && highlightedRow(frame)?.id === id) break;
+        if (frame && highlightedRow(frame)?.id === target) break;
         r.press('', { downArrow: true });
       }
       const frame = r.host.getSnapshot().frame;
-      expect(frame && highlightedRow(frame)?.id).toBe(id);
+      expect(frame && highlightedRow(frame)?.id).toBe(target);
       show();
       r.press('', { return: true });
       if (id === 'starts' || id === 'spending' || id === 'pause/s0') {
@@ -1408,7 +1431,7 @@ it.each(
         refresh();
         expect(r.words()).toContain('s0-c0-m0@v1');
         expect(r.words()).not.toContain('Active reader');
-      } else if (id.startsWith('stop')) {
+      } else if (discard || id.startsWith('stop')) {
         r.press('', { return: true });
         // The renderer acknowledges each new frame once.
         r.show();
@@ -1417,6 +1440,27 @@ it.each(
           r.clock.advance(100);
           refresh();
           if (shown !== r.host.getSnapshot()) r.show();
+        }
+        if (delayed) {
+          resume();
+          await active.done;
+          if (discard || id === 'stop during replacement') {
+            const offer = active.repair();
+            if (!offer || !active.approve(offer, offer.required)) throw Error('Missing repair');
+            expect(active.inspect().busy).toBe(true);
+          }
+          refresh();
+          r.press('y', { ctrl: true });
+          await active.done;
+          expect(host.current).toBe(active);
+          const gap = id === 'stop after gap';
+          expect(active.inspect()).toMatchObject({
+            reason: undefined,
+            complete: !gap,
+            canRepair: gap,
+            verified: gap ? 18 : 20,
+          });
+          return;
         }
         r.press('y', { ctrl: true });
         if (id === 'stop') expect(active.inspect().reason).toBe('stopped');
@@ -1580,3 +1624,47 @@ it.each([1, 2, 3])(
     expect(run.inspect()).toMatchObject({ reason: 'withdrawn', verified: 0, canRepair: false });
   },
 );
+
+it.each(['enabled', 'policy', 'binding', 'connection', 'exception'])(
+  'retires the approval on a transient %s denial inside the final tool read',
+  async (grant) => {
+    const { preview, policy, input, requests, tree } = await rig(1);
+    policy.denyGrant = grant;
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error();
+    cleanups.push(() => run.close());
+    await run.done;
+    expect(input.counts().logical).toBe(4);
+    expect(policy.checkGrant).toBe('');
+    expect(requests).toHaveLength(1);
+    expect(run.inspect()).toMatchObject({ reason: 'withdrawn', verified: 0, canRepair: false });
+    expect(tree.active).toBe(0);
+  },
+);
+
+it('handles an operator stop between fast batches before refilling every ready seat', async () => {
+  const { preview, policy, requests, tree } = await rig(2);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error();
+  cleanups.push(() => run.close());
+  let settledAtStop = 0;
+  let sendsAtStop = 0;
+  const pressed = new Promise<void>((resolve) => {
+    policy.onSend = () => {
+      policy.onSend = () => {};
+      setImmediate(() => {
+        settledAtStop = run.inspect().verified;
+        sendsAtStop = requests.length;
+        run.stopRemaining(1);
+        resolve();
+      });
+    };
+  });
+  await Promise.all([pressed, run.done]);
+  expect(settledAtStop).toBeLessThan(20);
+  expect(sendsAtStop).toBeGreaterThan(0);
+  expect(sendsAtStop).toBeLessThan(40);
+  expect(requests).toHaveLength(sendsAtStop);
+  expect(tree.active).toBe(0);
+  expect(run.inspect()).toMatchObject({ complete: false, reason: 'stopped' });
+});

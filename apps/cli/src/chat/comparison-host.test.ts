@@ -596,10 +596,12 @@ it.each([32, 512])('quotes only the effective root output ceiling of %i tokens',
   expect(run.check.inspect()).toMatchObject({ state: 'agrees' });
 });
 
-it.each(['current', 'revoked', 'foreign'] as const)(
+it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable'] as const)(
   'delivers only the reviewed peer original on the physical route · %s',
   async (mode) => {
     let allowed = true;
+    const delivered = mode === 'current' || mode === 'denied' || mode === 'unavailable';
+    const missing = new Set<number>();
     const { root, requests, peerHost, store, tree } = await fixture(
       undefined,
       undefined,
@@ -672,7 +674,7 @@ it.each(['current', 'revoked', 'foreign'] as const)(
     try {
       expect(exchange.publish(producer, { ...base, report: 1, content: 1 })?.admitted).toBe(2);
       const results = [];
-      for (const i of mode === 'current' ? [3, 1, 2, 4] : [1]) {
+      for (const i of delivered ? [3, 1, 2, 4] : [1]) {
         const actor = actors[i],
           ticket = funds.starts[i - 1];
         if (!actor || !ticket || !tree.admit()) throw Error('Missing seat.');
@@ -691,7 +693,11 @@ it.each(['current', 'revoked', 'foreign'] as const)(
             host: peerHost,
             price: priceModel(model),
             model,
-            current: () => true,
+            current: () => {
+              if (!missing.has(i)) return true;
+              if (mode === 'unavailable') throw Error();
+              return false;
+            },
             signal: new AbortController().signal,
             ticket,
             perAttempt,
@@ -702,16 +708,16 @@ it.each(['current', 'revoked', 'foreign'] as const)(
               throw Error('Unexpected delivery uncertainty.');
             },
           });
-          if (mode === 'current') expect(outcome?.verified).toBe(true);
+          if (delivered) expect(outcome?.verified).toBe(true);
           results.push(outcome);
         } finally {
           ticket.release();
           tree.release();
         }
       }
-      expect(exchange.inspect(operator)?.exposures).toBe(mode === 'current' ? 2 : 0);
-      expect(results.filter((r) => r?.sent)).toHaveLength(mode === 'current' ? 4 : 0);
-      expect(requests).toHaveLength(mode === 'current' ? 4 : 0);
+      expect(exchange.inspect(operator)?.exposures).toBe(delivered ? 2 : 0);
+      expect(results.filter((r) => r?.sent)).toHaveLength(delivered ? 4 : 0);
+      expect(requests).toHaveLength(delivered ? 4 : 0);
       expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
         results.reduce((sum, r) => sum + (r?.cost ?? 0), 0),
       );
@@ -720,7 +726,19 @@ it.each(['current', 'revoked', 'foreign'] as const)(
         expect(text).toContain('member0');
         expect(text).not.toMatch(/local-evidence|second|peer-|blind|p0|targeted|earlier vote/u);
       }
-      expect(new Set(messages).size).toBe(mode === 'current' ? 1 : 0);
+      expect(new Set(messages).size).toBe(delivered ? 1 : 0);
+      if (mode === 'denied' || mode === 'unavailable') {
+        expect(results.map((r) => r?.current())).toEqual([true, true, true, true]);
+        missing.add(1);
+        expect(results.map((r) => r?.current())).toEqual([true, false, true, true]);
+        missing.clear();
+        expect(results.map((r) => r?.current())).toEqual([true, false, true, true]);
+        for (const i of [2, 3, 4]) missing.add(i);
+        expect(results.map((r) => r?.current())).toEqual([false, false, false, false]);
+        missing.clear();
+        expect(results.map((r) => r?.current())).toEqual([false, false, false, false]);
+        expect(exchange.inspect(operator)?.exposures).toBe(2);
+      }
       if (mode === 'current') {
         retired = 'p1';
         expect(results.map((r) => r?.current())).toEqual([true, false, true, true]);

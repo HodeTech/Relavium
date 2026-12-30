@@ -3,6 +3,8 @@ import {
   type ReleaseStorage,
   type ActiveReleaseStorage,
 } from './release-recovery.js';
+import { setImmediate } from 'node:timers/promises';
+import { reviewGrant } from './review-grant.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -135,8 +137,11 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     return (chain + Math.ceil((assignments - chain) / residents)) * turnMs + closeMs;
   };
   if (!fits(positions) || !Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return;
-  const active = () => {
-    try {
+  // The tool host and retained provider check the same approval,
+  // including checks between dispatch and the next visible refresh.
+  const authorized = reviewGrant();
+  const active = () =>
+    authorized(() => {
       const policy = delegation.releasePolicy();
       return (
         context.enabled(provider, model, positions) &&
@@ -151,10 +156,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         isDeepStrictEqual(route, verifiedOfficialTextRoute(host.providers, provider, model)) &&
         isDeepStrictEqual(price, priceModel(model, parent.resolvePrice))
       );
-    } catch {
-      return false;
-    }
-  };
+    });
   const agent: AgentDefinition = {
     id: 'release-reader',
     provider,
@@ -240,7 +242,10 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       let snapshot: DelegationSessionFactoryOptions;
       let publish: ReleaseContext['publish'];
       try {
-        snapshot = { ...host, providers: retainConnection(host.providers, provider, connection) };
+        snapshot = {
+          ...host,
+          providers: retainConnection(host.providers, provider, () => authorized(connection)),
+        };
         if (Math.min(1024, snapshot.chat.maxTokens ?? 1024, price.maxOutputTokens) !== output)
           return;
         publish = context.publish;
@@ -439,6 +444,19 @@ export class ReleaseRun {
     this.#changed();
     return true;
   }
+  #finished(state: ReturnType<ReleaseBook['inspect']>) {
+    return state.complete || (!state.ready && !state.running && !state.held && !this.#paused.size);
+  }
+  /** A confirmation can outlive a whole batch or span a fresh repair.
+   * This decision only applies to outstanding work in the displayed generation. */
+  stopRemaining(generation: number, section?: string) {
+    if (!this.#busy || this.#stopped) return false;
+    const state = this.#book.inspect(this.#now());
+    if (state.reason || state.generation !== generation || this.#finished(state)) return false;
+    if (section !== undefined) return this.branch(section, 'stopped');
+    this.stop();
+    return true;
+  }
   stop(reason: 'stopped' | 'uncertain' | 'withdrawn' | 'expired' = 'stopped') {
     // Stop accepting observations before signalling readers. Native
     // cleanup can finish long after a chat's visible exit deadline.
@@ -509,8 +527,7 @@ export class ReleaseRun {
         }
         // A hold fences new work. It cannot keep unused conditional
         // reservations alive once every required result is verified.
-        if (state.complete || (!state.ready && !state.running && !state.held && !this.#paused.size))
-          break;
+        if (this.#finished(state)) break;
         if (!this.#port.fitsTime(state.running + state.ceiling - state.attempts)) {
           this.stop('stopped');
           break;
@@ -544,6 +561,10 @@ export class ReleaseRun {
           tree.release();
         }
         await this.#wait();
+        // A fast adapter can settle an entire batch through microtasks.
+        // Let input, progress and expiry run before the next admission.
+        // All grants and holds are checked again at the top of the loop.
+        if (!this.#stopped) await setImmediate();
       }
     } catch {
       this.stop('uncertain');

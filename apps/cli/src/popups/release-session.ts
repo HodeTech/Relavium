@@ -231,9 +231,8 @@ export function openRelease(
     return lines;
   }
   let action:
-    | 'stop'
-    | { readonly stop: string }
-    | 'discard'
+    | { readonly stop: string | undefined; readonly generation: number }
+    | { readonly discard: number }
     | ReleaseRepair
     | ReleasePartial
     | undefined;
@@ -278,15 +277,15 @@ export function openRelease(
             ? offer?.storage && step === summary
               ? 'Allow local storage of the reviewed originals and results?'
               : 'Start the reviewed readers?'
-            : action === 'stop'
-              ? 'Stop all remaining readers?'
-              : action === 'discard'
-                ? 'Discard the live evidence?'
-                : action && 'stop' in action
-                  ? 'Stop section ' + action.stop + '?'
-                  : action && 'pending' in action
-                    ? 'Authorize up to ' + action.required + ' total starts?'
-                    : 'Accept the listed omissions?';
+            : action && 'discard' in action
+              ? 'Discard the live evidence?'
+              : action && 'stop' in action
+                ? action.stop === undefined
+                  ? 'Stop all remaining readers?'
+                  : 'Stop section ' + action.stop + '?'
+                : action && 'pending' in action
+                  ? 'Authorize up to ' + action.required + ' total starts?'
+                  : 'Accept the listed omissions?';
         child.discardNotices();
         child.setContent(step, report([text]), [], false);
         if (!child.armReviewedChord()) child.close('No action taken.');
@@ -324,7 +323,7 @@ export function openRelease(
       }
       if (id.startsWith('stop/')) {
         const section = id.slice(5);
-        action = { stop: section };
+        action = { stop: section, generation: state.generation };
         return show(child, decision, [
           'Stop ' + section + ' and cancel its remaining readers?',
           'Sent calls can still incur charges. Unfinished comparisons can prevent other sections from using spare checks. Other sections keep their own checks.',
@@ -381,7 +380,10 @@ export function openRelease(
         ]);
       }
       if (id === 'stop' || id === 'discard') {
-        action = id;
+        action =
+          id === 'stop'
+            ? { stop: undefined, generation: state.generation }
+            : { discard: state.revision };
         return show(child, decision, [
           id === 'stop'
             ? 'Stop every outstanding reader? Sent requests can still incur charges.'
@@ -427,19 +429,23 @@ export function openRelease(
       action = undefined;
       if (child.stepIndex() !== decision || !run || owner.current !== run || !choice)
         return child.close();
-      if (choice === 'discard') {
+      if ('discard' in choice) {
+        const status = run.inspect();
+        if (status.busy || status.revision !== choice.discard)
+          return child.close('The review changed. No action taken.');
         void owner.dismiss(run);
         return child.close();
       }
-      if (choice === 'stop') run.stop();
-      else if ('stop' in choice) run.branch(choice.stop, 'stopped');
-      else if (
-        !allowed ||
-        !('pending' in choice ? run.approve(choice, choice.required) : run.acceptPartial(choice))
-      )
-        child.notify('The terms changed. No action taken.');
+      const applied =
+        'stop' in choice
+          ? run.stopRemaining(choice.generation, choice.stop)
+          : allowed &&
+            ('pending' in choice
+              ? run.approve(choice, choice.required)
+              : run.acceptPartial(choice));
       child.setContent(live, dashboard(run.inspect()));
       child.goToStep(live);
+      if (!applied) child.notify('The terms changed. No action taken.');
     },
     stepChanged: (child, from, to) => {
       if (from === launch && to !== live) return child.close('No readers started.');
