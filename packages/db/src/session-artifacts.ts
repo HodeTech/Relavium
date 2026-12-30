@@ -4,6 +4,7 @@ import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import type { Db, TxDb } from './client.js';
 import { childBoundary } from './child-continuation.js';
 import { sessionChildContinuations, sessionChildUsage } from './schema.js';
+import { withoutBusyWait } from './connection-settings.js';
 import { withBusyRetry } from './retry.js';
 import { sessionArtifacts as rows, sessionArtifactSets as sets } from './schema.js';
 import { confirmSessionChild, type SessionChildOwner } from './session-child-usage.js';
@@ -311,25 +312,29 @@ export function createSessionArtifactStore(db: Db, now: () => number) {
     collect() {
       const time = now();
       if (!Number.isSafeInteger(time)) throw new SessionArtifactError();
-      return write(
-        (tx) =>
-          tx
-            .delete(sets)
-            .where(
-              inArray(
-                sets.operation,
-                tx
-                  .select({ operation: sets.operation })
-                  .from(sets)
-                  .where(and(lte(sets.expiresAt, time), inArray(sets.reader, [1, 2])))
-                  .orderBy(sets.expiresAt, sets.operation)
-                  .limit(4),
-              ),
-            )
-            .run().changes,
-      );
+      return withBusyRetry(() => deleteExpired(db, time));
     },
   };
+}
+function deleteExpired(db: Db, time: number) {
+  return db.transaction(
+    (tx) =>
+      tx
+        .delete(sets)
+        .where(
+          inArray(
+            sets.operation,
+            tx
+              .select({ operation: sets.operation })
+              .from(sets)
+              .where(and(lte(sets.expiresAt, time), inArray(sets.reader, [1, 2])))
+              .orderBy(sets.expiresAt, sets.operation)
+              .limit(4),
+          ),
+        )
+        .run().changes,
+    { behavior: 'immediate' },
+  );
 }
 
 const expiryOwners = new WeakMap<Db, (deadline: number) => void>();
@@ -342,7 +347,6 @@ export function noteSessionArtifactExpiry(db: Db, deadline: number) {
  * yielding between batches. An expired record is already ineligible at
  * read time even when another reader delays physical reclamation. */
 export function maintainSessionArtifacts(db: Db, now: () => number) {
-  const store = createSessionArtifactStore(db, now);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let next = Infinity;
   function schedule(deadline: number) {
@@ -363,12 +367,23 @@ export function maintainSessionArtifacts(db: Db, now: () => number) {
         .limit(1)
         .get()?.time;
     try {
-      let time = earliest();
-      if (time !== undefined && time <= now()) {
-        store.collect();
-        time = earliest();
-      }
-      schedule(Math.min(time ?? Infinity, now() + 60000));
+      const start = now();
+      if (!Number.isSafeInteger(start)) throw new SessionArtifactError();
+      // No timeout or backoff in the foreground event loop. Restore
+      // the caller's connection settings before consulting its clock.
+      const nextExpiry = withoutBusyWait(
+        db,
+        () => {
+          throw new SessionArtifactError();
+        },
+        () => {
+          const time = earliest();
+          if (time === undefined || time > start) return time;
+          deleteExpired(db, start);
+          return earliest();
+        },
+      );
+      schedule(Math.min(nextExpiry ?? Infinity, start + 60000));
     } catch {
       // A busy or interrupted open can retry while this connection lives.
       schedule(now() + 1000);

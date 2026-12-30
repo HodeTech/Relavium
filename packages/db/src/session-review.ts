@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { REVIEW_LIMITS as cap } from '@relavium/shared';
 import type { Db, TxDb } from './client.js';
+import { databaseRevision } from './history-archive-store.js';
 import { withBusyRetry } from './retry.js';
 import { confirmSessionChild, type SessionChildOwner } from './session-child-usage.js';
 import { SessionArtifactError, noteSessionArtifactExpiry } from './session-artifacts.js';
@@ -390,6 +391,15 @@ export function createSessionReviewStore(db: Db, now: () => number) {
   }
   return Object.freeze({
     create,
+    /** The lifetime of one verified, connection-local display projection.
+     * Any write, including usage updates on another handle, requires a
+     * fresh read. Never rely on a transaction's pinned snapshot. */
+    watch() {
+      if (db.$client.inTransaction) denied();
+      const stamp = databaseRevision(db);
+      return () =>
+        !db.$client.inTransaction && databaseRevision(db).every((n, i) => n === stamp[i]);
+    },
     inspect: (key: ReviewKey) => db.transaction((tx) => snapshot(tx, key)),
     usage: (sessionId: string, operation: string) =>
       db.transaction((tx) => {

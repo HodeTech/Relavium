@@ -1,10 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createSessionUsageStore } from './session-usage-store.js';
-import { createSessionArtifactStore, SessionArtifactError } from './session-artifacts.js';
+import {
+  maintainSessionArtifacts,
+  createSessionArtifactStore,
+  SessionArtifactError,
+} from './session-artifacts.js';
 
 let path: string;
 let root: string;
@@ -177,4 +181,34 @@ it('rejects the first excess Unicode byte, accounting for the complete reserved 
   const last = chunk.slice(33 * 1024);
   expect(() => writer.capture(32, 1, owner, last + 'x')).toThrow(SessionArtifactError);
   expect(writer.capture(32, 1, owner, last)).toBe('captured');
+});
+
+it('defers expiry without waiting for an unrelated writer and restores the connection timeout', () => {
+  const writer = store().create('s', scope, 1, 500);
+  const other = createClient(path);
+  time = 501;
+  history.sqlite.pragma('busy_timeout = 3');
+  const settings = vi.spyOn(history.sqlite, 'pragma');
+  const count = () =>
+    history.sqlite.prepare('SELECT COUNT(*) AS total FROM session_artifact_sets').get();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let close: (() => void) | undefined;
+  try {
+    other.sqlite.exec('BEGIN IMMEDIATE');
+    close = maintainSessionArtifacts(history.db, () => time);
+    expect(count()).toEqual({ total: 1 });
+    expect(settings).toHaveBeenCalledWith('busy_timeout = 0');
+    expect(history.sqlite.pragma('busy_timeout', { simple: true })).toBe(3);
+    expect(() => store().inspect(writer.key)).toThrow();
+    other.sqlite.exec('ROLLBACK');
+    time += 1000;
+    vi.advanceTimersByTime(1000);
+    expect(count()).toEqual({ total: 0 });
+    expect(history.sqlite.pragma('busy_timeout', { simple: true })).toBe(3);
+  } finally {
+    close?.();
+    vi.useRealTimers();
+    settings.mockRestore();
+    other.sqlite.close();
+  }
 });
