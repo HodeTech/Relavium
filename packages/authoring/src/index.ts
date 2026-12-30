@@ -35,3 +35,12 @@ export {
   MarkedTextProfileError,
   type MarkedTextProfileFacts,
 } from './marked-text-profile.js';
+export * from './workflow-cases.js';
+export { procedureDraft, suppliedExamples } from './procedure-draft.js';
+export { reviewProcedure } from './procedure-review.js';
+export {
+  previewWorkflow,
+  previewComposition,
+  type EffectiveWorkflow,
+} from './effective-workflow.js';
+export { compareProcedures, type ProcedureObservation } from './procedure-comparison.js';
