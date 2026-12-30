@@ -225,8 +225,14 @@ node, graph over 200 nodes, deleted row, truncated read or unrecognized
 event. A definition can supply a step row without a recorded start.
 Compare recorded attempts only. For started steps compare the engine's
 [execution types](../../../packages/core/src/dag.ts) with the authored
-definitions. Unstarted rows can use the authored name. Failure to read
-either history leaves the comparison unavailable.
+definitions. Unstarted rows can use the authored name. Match each
+completion, failure and intermediate retry to its latest start on the
+same node and attempt. Reconcile the number of starts and the durable
+status of every row before summarizing attempts. A budget continuation
+can repeat the same ordinal. The writer closes all matching rows at
+once. A gate or interruption can leave a step running without a terminal
+event. Conflicting evidence or failure to read either history leaves
+the comparison unavailable.
 
 Compare recorded steps separately from the current YAML. Identify shared,
 added, removed and unresolved steps. Compare the recorded rule, agent,

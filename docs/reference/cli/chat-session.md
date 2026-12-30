@@ -1836,12 +1836,17 @@ known failures, recommendations, conflicting evidence, consumers,
 proposed revisions and the required checks. Read the full proposal
 before recording agreement. Leaving the page records no decision.
 Repeated evidence from one source counts once. A more severe report
-updates the recorded severity. Pending publication remains pending
-until the original owner confirms the effect. The [editing
+updates the recorded severity. Each proposed edit needs a supporting
+finding for that exact change. A conflict alone cannot supply one.
+Pending publication remains pending until the original owner confirms
+the effect. The [editing
 host](../shared-core/tool-registry.md) compares the actual approved
-file or command at dispatch. A temporary input change during
-verification invalidates the claim even when the bytes are restored.
-A new candidate needs a fresh review.
+file or command at dispatch. The editor must be able to count every
+relevant input change, including each temporary edit and restoration.
+Only the approved publication can advance that count by one while the
+receipt is pending. Any extra change during publication or verification
+invalidates the claim even if the bytes are restored. A new candidate
+needs a fresh review.
 
 Recording agreement grants no edit, command or publication rights.
 Each tool uses its existing permission and environment checks. Read
