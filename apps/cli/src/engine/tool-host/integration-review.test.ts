@@ -317,6 +317,11 @@ it.each([
   'restored during receipt',
   'restored before inspection',
   'session grant',
+  'managed release guard',
+  'changed receipt',
+  'other slot',
+  'other session',
+  'other turn',
   'duplicate',
   'invalid',
   'later edit',
@@ -494,6 +499,54 @@ it.each([
       expect(observer.check(slot, f.command)).toBeUndefined();
       const check = observer.check({ turn, slot: 1 }, f.command);
       if (!check) throw Error('Missing check');
+      if (mode.startsWith('other ')) {
+        const call = (id: string, pattern: string) => ({
+          type: 'tool_call' as const,
+          id,
+          name: 'run_command',
+          args: { command: process.execPath, args: f.argv(pattern) },
+        });
+        const other =
+          mode === 'other slot'
+            ? effects
+            : createEffectJournalPort(
+                journal,
+                {
+                  ...correlation,
+                  ...(mode === 'other session' ? { sessionId: randomUUID() } : { turn: turn + 1 }),
+                },
+                { providerAttempt: 1, toolCallId: 'other' },
+              );
+        let rejected = false;
+        await registry.dispatch(call('unrelated', 'nonexistent'), {
+          ...base,
+          effectSlot: 1,
+          effects: {
+            ...effects,
+            prepare: async (...args: Parameters<typeof effects.prepare>) => {
+              const prepared = await effects.prepare(...args);
+              await registry
+                .dispatch(call('planned', 'default|matrix'), {
+                  ...base,
+                  effects: other,
+                  effectSlot: mode === 'other slot' ? 2 : 1,
+                  beforeLocalDispatch: check.beforeLocalDispatch,
+                })
+                .then(
+                  () => {},
+                  () => {
+                    rejected = true;
+                  },
+                );
+              return prepared;
+            },
+          },
+        });
+        expect(rejected).toBe(true);
+        expect(check.settle('uncertain')).toBe(true);
+        expect(host.open()?.state.check).not.toBe('verified');
+        return;
+      }
       const run = registry.dispatch(
         {
           type: 'tool_call',
@@ -510,7 +563,15 @@ it.each([
             ? { config: { parameters: { env: { TEST_CONTEXT: 'changed' } } } }
             : {}),
           effectSlot: 1,
-          beforeLocalDispatch: check.beforeLocalDispatch,
+          beforeLocalDispatch: (id, target, claim) => {
+            check.beforeLocalDispatch(id, target, claim);
+            if (mode === 'managed release guard') {
+              // The registry checks the same preparation again just
+              // before an approved release of a confined command.
+              expect(() => check.beforeLocalDispatch(id, target, { ...claim })).toThrow();
+              check.beforeLocalDispatch(id, target, claim);
+            }
+          },
         },
       );
       if (mode === 'different selection' || mode === 'environment') {
@@ -539,6 +600,19 @@ it.each([
           writeFileSync(f.path('untracked'), 'existing work');
           stamp++;
         };
+        if (mode === 'changed receipt') {
+          const row = journal.recordsFor(correlation).find((row) => row.identity.slot === 1);
+          if (!row?.recordId) throw Error('Missing check receipt');
+          expect(
+            client.sqlite
+              .prepare('UPDATE run_effects SET id = ? WHERE id = ?')
+              .run(randomUUID(), row.recordId).changes,
+          ).toBe(1);
+          expect(check.settle({ exit: 0, complete: true, observed })).toBe(true);
+          expect(host.open()?.state.check).toBe('uncertain');
+          expect(host.open()?.state.evidence).toBeUndefined();
+          return;
+        }
         if (mode === 'restored') restore();
         if (mode === 'changed context') context = { ...context, isolation: 'changed' };
         expect(check.settle({ exit: 0, complete: true, observed })).toBe(true);

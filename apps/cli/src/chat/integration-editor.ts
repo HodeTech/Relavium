@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { effectScope, type PreparedSessionEffect } from '@relavium/shared';
 import type { EffectJournalStore } from '@relavium/db';
 import {
   IntegrationReview,
@@ -17,7 +18,12 @@ type Slot = { readonly turn: number; readonly slot: number };
 type Write = Pick<IntegrationPlan['changes'][number], 'file' | 'before' | 'after' | 'metadata'>;
 type Observation = Pick<IntegrationObservation, 'observed' | 'complete' | 'exit'>;
 type Receipt = {
-  beforeLocalDispatch: (tool: string, target: PolicyTarget, replacement?: string) => void;
+  beforeLocalDispatch: (
+    tool: string,
+    target: PolicyTarget,
+    claim: PreparedSessionEffect,
+    replacement?: string,
+  ) => void;
 };
 const digest = (input: string) => createHash('sha256').update(input).digest('hex');
 /** Only a directly identified local program can participate in the pilot. */
@@ -89,26 +95,39 @@ export function observeIntegration(
       slot < 0
     )
       return;
-    const state = () => {
-      const rows = journal
-        .recordsFor({ kind: 'session', sessionId, turn })
-        .filter((row) => row.identity.slot === slot);
+    const address = { kind: 'session', sessionId, turn } as const;
+    let started: PreparedSessionEffect | undefined;
+    const state = (claim = started) => {
+      const rows = journal.recordsFor(address).filter((row) => row.identity.slot === slot);
       if (!rows.length) return 'absent';
       const [row] = rows;
-      return rows.length === 1 && row?.identity.toolId === tool ? row.state : 'conflict';
+      if (rows.length !== 1 || row?.identity.toolId !== tool) return 'conflict';
+      if (
+        claim &&
+        (!claim.id ||
+          claim.id !== row.recordId ||
+          claim.identity.scope !== effectScope(address) ||
+          claim.identity.slot !== slot ||
+          claim.identity.toolId !== tool)
+      )
+        return 'conflict';
+      return row.state;
     };
     if (state() !== 'absent') return;
     const initial = read();
     if (!initial) return;
     const { scope, candidate } = initial;
     const operation = 'turn.' + turn + '.slot.' + slot;
-    let started = false;
     let finished = false;
-    const admit = (id: string, matches: boolean) => {
+    const admit = (id: string, claim: PreparedSessionEffect, matches: boolean) => {
       const live = read();
       const active = live && review.inspect(live.scope, live.candidate);
       if (
         finished ||
+        // Managed commands recheck the very same registry preparation
+        // immediately before release. A new preparation cannot inherit it.
+        (started && (tool !== 'run_command' || started !== claim)) ||
+        !claim ||
         !matches ||
         !active?.current ||
         active.stopped ||
@@ -118,10 +137,10 @@ export function observeIntegration(
         !current() ||
         live.scope !== scope ||
         live.candidate !== candidate ||
-        state() !== 'prepared'
+        state(claim) !== 'prepared'
       )
         throw Error('Review the current operation.');
-      started = true;
+      started = claim;
     };
     const outcome = () => {
       if (finished) return;
@@ -147,9 +166,10 @@ export function observeIntegration(
       changed();
       if (!ticket) return;
       return {
-        beforeLocalDispatch(id, actual, replacement) {
+        beforeLocalDispatch(id, actual, claim, replacement) {
           entry.admit(
             id,
+            claim,
             !!actual.path &&
               binding.fileFor(actual.path) === ticket.file &&
               replacement !== undefined &&
@@ -211,8 +231,8 @@ export function observeIntegration(
         });
       };
       return {
-        beforeLocalDispatch(id, actual) {
-          entry.admit(id, matches(actual.argv));
+        beforeLocalDispatch(id, actual, claim) {
+          entry.admit(id, claim, matches(actual.argv));
           dispatched = actual.argv;
         },
         settle(result) {
