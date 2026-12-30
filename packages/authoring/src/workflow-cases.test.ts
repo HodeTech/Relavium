@@ -136,14 +136,17 @@ it('accepts reordered declarations but preserves the join positions', () => {
     ...body,
     inputs: [...(body.inputs ?? [])].reverse(),
     edges: [...body.edges].reverse(),
+    nodes: [...body.nodes].reverse(),
   };
   const source = emit({ ...definition, workflow: reordered });
   const join = reviewProcedure(source, text).plan.vertices.get('combine');
+  // Dependencies follow authored node order. Join positions follow parallel_of.
+  expect(join?.dependencies).toEqual(['cr', 'cl', 'br', 'bl', 'ar', 'al']);
   expect(join?.config).toMatchObject({
     kind: 'fan_in',
     branchNodeIds: ['al', 'ar', 'bl', 'br', 'cl', 'cr'],
   });
-  const nodes = body.nodes.map((node) =>
+  const nodes = reordered.nodes.map((node) =>
     node.type === 'parallel' ? { ...node, parallel_of: [...node.parallel_of].reverse() } : node,
   );
   expect(() =>
