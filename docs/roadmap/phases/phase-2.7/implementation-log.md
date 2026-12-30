@@ -388,3 +388,55 @@ make both the latency denominator and the generation sitting explicit.
 The [plan](implementation-plan.md#generated-work-and-sibling-requirements-within-eh)
 precedes implementation. Activation remains gated by the dedicated
 review and the full producer qualification.
+
+### Private delivery and recovery
+
+- `d375ad29f` adds isolated launch, one-shot usage, custody migrations
+  0071–0072, result projection and ordered status waits. Three
+  cumulative readers checked custody, launch and continuation. Tie
+  an owner to its exact invocation, preserve retirement evidence and
+  protect Plan reads. Pin prices and approvals at use. Require review
+  of the actual model, limits, inputs and effective definition.
+- `237699e5d` records [the interrupted-attempt decision](../../../decisions/0285-resume-a-started-private-attempt-before-provider-entry.md).
+  Two decision reviews distinguished the start from provider entry,
+  replay from a proven unsent attempt and authority from a terminal
+  event. `eb8048aa0` adds the release evidence and migration 0073.
+- Three fresh readers checked the engine, evidence and both CLI
+  paths. `ec79a75b9` preserves approval and clock evidence across
+  interruption. Reserve dispatch capacity before yielding. Keep a
+  possibly sent sibling out of replay. Recheck the terminal outbox
+  under the lease before continuing or cancelling. Preserve a durable
+  failure with a missing admission append. Show interrupted, partial
+  and uncertain results with actual charge and effort evidence.
+
+All three implementation revisions passed lint and type checks
+(20 tasks), build (7) and tests (14) on the [same local host](qualification-results.md).
+The CLI passed 39,487, 39,490 and 39,498 tests respectively, with 92
+skipped each time. Core passed 7,128, 7,131 and 7,134, with one skipped.
+After a test type correction on the second revision, the core suite
+and build passed again. The last two revisions each passed the
+[expanded predecessor matrix](qualification-results.md#eh--private-delivery-compatibility)
+and migration checks. These revisions do not enable the caller.
+
+- `e9d34c451` protects the final eligible dispatch and confirms the
+  active recipient before committing a gate. Preserve a private answer
+  for one explicit exchange. The first workspace run had one timeout
+  at 15.069 seconds in the 257-round transcript case. Its isolated
+  repeat took 8.753 seconds. The final run took 8.068 seconds for that
+  case with the original limit. The 34-file change including references
+  had Git binary diff SHA-256
+  `03a25ae4df988015ae99b9e07026eeb4ac07e510d462048d8d46463fb557aba3`.
+  Isolation, links, standards, migration parity and all 20 lint and
+  type tasks passed. Builds passed 7 tasks and tests passed 14 tasks.
+  CLI passed 39,504 with 92 skipped. Core passed 7,137 with one skipped.
+- Three cumulative readers and two further independent reviewers
+  examined lifetime, spending, reentry and delivery. Rechecks covered
+  terminal-only recovery with a missing workspace, exact effort, fallback
+  loss, late usage, disclosure and chip invalidation. Two direct terminal
+  cases reproduced the missed retirement before passing with the
+  correction. The dedicated generation sitting and its delta recheck
+  cleared the [attended candidate](qualification-results.md#eh--attended-text-pilot).
+  Reviewers checked source. The author ran the tests and executable
+  checks. See the [minimum build](../mvp-6/implementation-log.md#attended-private-text-pilot).
+  This evidence does not enable groups. Coordinated waits and the
+  independent reviews of E–H as a whole remain required.

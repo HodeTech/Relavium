@@ -528,7 +528,7 @@ deliberate selections.
 
 ### `relavium create`
 
-The interactive Home and chat also offer [`/create` and `/author`](chat-session.md#create-and-describe-an-artifact), including reviewed starters and model-generated drafts. The shell wizard uses the same field normalization and typed artifact builder. See [artifact custody and qualified admission](artifact-custody.md) for private preview and protected-run recovery boundaries.
+The interactive Home and chat also offer [`/create` and `/author`](chat-session.md#create-and-describe-an-artifact), including reviewed starters and model-generated drafts. The shell wizard uses the same field normalization and typed artifact builder. See [artifact custody and qualified admission](artifact-custody.md) for private preview and protected-run recovery boundaries. In an interactive chat, [Run temporarily](artifact-custody.md#attended-private-execution) and **Attach result** each require a separate review.
 
 Interactive scaffolder (`@clack/prompts`) that asks **kind** (an **agent** → `.agent.yaml`, or a **minimal single-agent workflow** → `.relavium.yaml`, i.e. an `input → agent → output` scaffold wrapping one inline agent), then **name → provider → model → system prompt → tools** (comma-separated, optional). The id is the slugified name; the file lands at `.relavium/agents/<id>.agent.yaml` or `.relavium/workflows/<id>.relavium.yaml`.
 
@@ -830,6 +830,33 @@ delivery guard. Use the original compatible chat to review an outstanding
 decision or interruption. A new start can incur a second charge. A
 pending terminal result needs recovery before a released run can be
 cancelled. The released CLI packages do not provide this recovery.
+
+#### Private workflow recovery
+
+Use the same compatible build and home. Try the original chat first
+to inspect output, restore the workspace or answer a pending question.
+If that is impossible, open an interactive terminal and find the
+original session ID with [chat list](#relavium-chat-list).
+
+```text
+relavium gate --close-private <sessionId>
+relavium gate <runId> --close-private <sessionId>
+```
+
+The first command lists only that owner's private delivery IDs and
+states. It includes reserved starts. The second opens a review for
+one matching delivery. Read the ID and proposed action before accepting.
+The default keeps the work. No credentials, provider requests or gate
+answers are needed. No other decision flags, JSON or unattended use.
+
+An interrupted workflow needs one confirmation to cancel. Wait for
+settlement, then repeat the second command and review removal separately.
+Removal gives up delivery in the original chat and releases temporary
+files. Recorded history and charges remain. A reserved start can be
+withdrawn before entry. An interrupted removal can finish. A live lease,
+unsettled usage or pending terminal can prevent cleanup. Inspect the
+[recovery rules](artifact-custody.md#attended-private-execution) before
+taking further action.
 
 ### `relavium budget resume`
 

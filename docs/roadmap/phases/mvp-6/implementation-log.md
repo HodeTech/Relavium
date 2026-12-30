@@ -573,3 +573,33 @@ The merge does not qualify the remaining private/generated launch profiles or ge
 activation. The accepted [authoring and private-run follow-up](authoring-from-chat-follow-up.md) and
 the ADR-0196 staged qualification remain open; the earlier sections of this record own the
 qualification evidence and the items still owed.
+
+## Attended private text pilot
+
+The [coordination work](../phase-2.7/implementation-log.md#eh--generated-text-work-and-sibling-waits)
+on 2026-12-30 covers the private producer only. The [operator contract](../../../reference/cli/artifact-custody.md#attended-private-execution)
+and [rollback procedure](../../../reference/cli/commands.md#compatibility-and-rollback)
+apply before starting. Keep this entry separate from the status of
+the released CLI and other [follow-up profiles](authoring-from-chat-follow-up.md#step-0c-acceptance--remaining-profiles-and-all-fresh-producers).
+
+The protected v2 attempt and delivery reader needs at least `eb8048aa0`
+for the [writer witness](../../../reference/shared-core/database-schema.md#temporary-workflow-custody)
+and `ec79a75b9` for the revised suspension, capacity and lease checks.
+The first qualifying local text pilot uses the reviewed source at
+`e9d34c451` plus the [43-file manifest](../phase-2.7/qualification-results.md#eh--attended-text-pilot).
+On macOS arm64 with Node 22.23.1 the retained build has runtime
+manifest SHA-256
+`2f6bf60582235579128691c558f181177a092cd39823a68e41eb5398cadd896c`.
+Require the entire matching build. The entry file or package version
+alone cannot identify its reader. This qualifies the supervised
+one-shot agent and private text workflow paths for local integration.
+It does not qualify general library launch, editing private receipts,
+managed publication, a release package or other platforms.
+
+The [predecessor evidence](../phase-2.7/qualification-results.md#eh--private-delivery-compatibility)
+covers v2, a later profile, earlier public releases and pre-0073 writers
+on isolated histories. Use the same compatible build for outstanding
+work and preserve both the home and its original workspace. An earlier
+executable requires its own home or a pre-upgrade backup. Service-side
+effects survive a restore. Reconcile any unsettled charges first.
+No upgrade of a legacy or media run to v2 occurs.

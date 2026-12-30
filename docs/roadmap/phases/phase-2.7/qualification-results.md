@@ -580,3 +580,101 @@ The ordinary worker profile has no restart authority. The isolated
 two-read fixture does not qualify a group, a real provider or a public
 continuation command. Human keyboard and screen-reader evidence,
 qualification under load and the cumulative review remain open.
+
+### E–H · Private delivery compatibility
+
+The [existing predecessor matrix](implementation-log.md#previous-readers-and-upgrade-checks)
+also ran after `eb8048aa0` and `ec79a75b9`. All six original cases
+and seven private control cases passed on both builds. Repeat with
+[the probe](../../../../tools/db-sync/verify-held-predecessor.mjs)
+using target 2. Keep each disposable installation and the native
+binding with its build. Confirm the ordinary control workflow runs.
+Reject a changed marker even when a snapshot looks readable.
+
+| Earlier reader and writer | Entered attempt | Released attempt | Release before the first start |
+|---|---|---|---|
+| `d375ad29f` through migration 0072 | Protected | Protected | Protected by the 0073 private writer witness |
+| `b58297aca` | Protected | Protected | Covered by the v2-aware writer above |
+| Installed 0.2.0 with matching source DB and engine | Protected | Protected | Covered by the v2-aware writer above |
+
+The pre-0073 archive manifest SHA-256 was
+`835b924b9bcf16895a1b3ed97551e3a5a099247216931d36c55dc77d0e25f8b8`.
+Verify the runtime files against it before reuse. Both the already open
+and newly opened earlier connections refused to settle the run after
+lease expiry. The stale outbox and public startup and gate paths left
+the held event prefix and owner intact. The pre-0073 writer could
+understand the last case and still could not commit its generic terminal.
+The previous 0.2.0 executable refused the [later profile](implementation-log.md#previous-readers-and-upgrade-checks)
+without a provider call. No downgrade writes to a live home were attempted.
+
+### E–H · Attended text pilot
+
+The local candidate overlays `e9d34c451` with source manifest SHA-256
+`5be1a469bd446046cd24920236cbcbb45ee5cfe0372290c9e4379f22b7a40af4`.
+The manifest hashes the sorted relative paths of the 43 changed
+implementation, test and reader probe files since `ec79a75b9` using
+`shasum -a 256`, then hashes those output lines. The [retained build](../mvp-6/implementation-log.md#attended-private-text-pilot)
+includes compiled workspace packages, CLI chunks, migrations, native
+adapter, SQLite binding, package identities and lockfile. Entry SHA-256
+`a2408dcc81e87c3272f8c89fffa46a390735b47b41dd70cacaa78ccddffe3e70`.
+Its build uses the same macOS arm64 host, pnpm and Node as the earlier
+matrix. Keep that archive and its runtime checksums together.
+
+- All 13 predecessor and package probes above passed against that build.
+  The [forward gate check](../../../../tools/db-sync/verify-forward-gate.mjs)
+  opens an ordinary approval using the actual executable, then seeds a
+  matching future barrier and version in an isolated history. A clean
+  control approved. Reader `b58297aca` refused version 3 and the candidate
+  refused version 4 with the contract diagnosis. No decision or change
+  to the recorded prefix. This checks the reader, without assuming
+  a future writer implementation.
+- The 80×24 no-color Turkish review passed in both real chat drivers,
+  in project and non-project directories. Scripted models received the
+  multiline input in two overlapping branches. Both answers reached the
+  report. Check all three headings and a unique bullet on output pages
+  only. Catalog state stayed unchanged. Reopening both hosts restored a
+  kept one-shot answer and a pending approval on its original run.
+- Another parent turn finished while an agent waited, with no private
+  data in its request. Each added one call to the ledger. Two cancelled
+  reads outlived the shutdown bound and settled once after the test
+  released the provider. Lost fallback access preserved the exact gate.
+  On restoration two primary attempts and one backup produced one answer.
+  Manual operator trials, screen-reader checks, installed candidate
+  qualification and real destination execution remain separate.
+
+#### Draft generation measurements
+
+[Protocol](implementation-plan.md#generation-analysis-plan), macOS arm64,
+local Ollama `devstral:24b` (`9bd74193e939`), seed 27, temperature 0,
+8,192 context, 4,096 generation tokens. Use the real authoring guide,
+request envelope, validator and single correction with a simulated
+official deployment. Counts show first-pass and final valid candidates
+out of 12 for each kind. Times are nearest-rank p95 seconds among
+accepted drafts. Include correction time and exclude operator reading.
+Failure time is the longest refusal across both kinds.
+
+| Trial | Agents | Agent p95 | Graphs | Graph p95 | All first / final of 24 | Overall p95 | Slowest failure | Requests | Input / output tokens |
+|---|---|---:|---|---:|---|---:|---:|---:|---|
+| Initial | 11 / 11 | 8.699 | 8 / 9 | 24.968 | 19 / 20 | 19.545 | 36.541 | 29 | unavailable / 4,538 |
+| Graph examples | 11 / 11 | 6.967 | 11 / 12 | 33.697 | 22 / 23 | 22.858 | 6.007 | 26 | 25,136 / 3,981 |
+| Revised examples | 11 / 11 | 9.984 | 11 / 11 | 21.501 | 22 / 22 | 21.135 | 42.535 | 26 | 25,382 / 3,991 |
+| Identifier correction | 11 / 11 | 3.270 | 11 / 12 | 37.730 | 22 / 23 | 17.969 | 5.467 | 26 | 25,441 / 3,992 |
+| Identifier guidance | 12 / 12 | 6.434 | 11 / 11 | 17.505 | 23 / 23 | 14.240 | 32.581 | 25 | 25,352 / 3,829 |
+
+The final trial met both pilot thresholds. Agents used 9,545 input
+and 545 output tokens across 12 calls. Graphs used 15,807 and 3,284
+across 13 calls. There were no paid destination calls or provider
+charges. Local compute cost was not priced. These five trials reuse
+the same requests during iteration. They are not independent samples.
+Two diagnostic prompts between trials three and four are excluded.
+
+Both final approval graphs used an approval gate. The two generic
+parallel graphs and Turkish PR graph had two branches, a two-way join
+and direct references. The English PR graph failed validation twice.
+The first English graph used `text` for the requested `description`
+input. A valid candidate still requires inspection for semantic fit.
+The separate eight negative controls repeated invalid syntax, ID,
+reference, unknown or effectful tool, secret input, unknown model
+and an excessive grant. All eight stopped after two requests with
+zero candidates and zero starts. None of these measurements qualify
+unattended execution, general models or provider latency.

@@ -1675,8 +1675,13 @@ validation. Previewing does not need a project destination. It cannot publish or
 execute. An interactive chat can explicitly **Keep privately** and reopen its
 own retained definitions; Plan may inspect and retain a draft in memory but
 cannot keep it on disk. The existing project workflow authoring action remains
-separate. Private launch, result attachment and managed library publication/launch
-are not activated by this increment. See [artifact custody and qualified admission](artifact-custody.md) for the retained draft and protected-run contracts.
+separate. For an eligible reviewed private draft, **Run temporarily** opens
+a new review of the exact invocation. Check or stop live work in
+`/activity`. Return to `/author` → **Private work** in the original chat
+for delivery, continuation or cleanup. Inspect the result locally or
+explicitly review a single attachment for a fresh instruction. See
+[attended private execution](artifact-custody.md#attended-private-execution)
+for qualified builds, billing, retention and reader limits.
 
 Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful
