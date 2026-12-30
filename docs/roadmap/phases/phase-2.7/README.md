@@ -1,6 +1,6 @@
 # Phase 2.7 implementation workspace
 
-> Under review on `development` · 2026-12-30 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
+> Under review on `development` · 2026-12-31 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
 Start with the [six implementation steps](implementation-plan.md#delivery-sequence). The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
 owns scope and acceptance. [Current work](../../current.md) owns scheduling.
@@ -28,7 +28,8 @@ routing, automatic recovery or release is approved here.
 - Repeat the [dock feedback measurement](qualification-results.md#o--passive-activity-sampling)
   on actual terminals. After a 111 ms launch p95, the next two sets
   of 60 controlled jobs reached 34 ms and 33 ms. Check cold Activity
-  access, stop feedback and resource settlement separately.
+  access separately. Repeat the [stop feedback and cleanup trial](qualification-results.md#o--visible-stop-and-active-readers)
+  with actual terminals and provider cancellation.
 - Keep the group, directed delivery and code integration controls in
   their reviewed profiles. Promotion needs complete end-to-end trials
   across capture, guidance, grant changes, pressure, withdrawal,

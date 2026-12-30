@@ -1442,3 +1442,40 @@ The full repeat then passed 28 tasks, including a fresh CLI run.
 Across the seven suites 55,207 tests passed and 122 were skipped.
 Seven builds and migration sync passed. Turbo reused 26 of 28
 tasks and six builds. Check required CI against the updated head.
+
+## 2026-12-31 · O · Order of identifiers and stop feedback
+
+Two independent rounds with fresh reviewers confirmed the outcome
+fixture correction on `35c1636eb`. One reviewer counted 54 single
+and 44 parameterized run cases. Another repeated the failing 87-case
+sample and all 76 corrected tests. The [CI run](https://github.com/HodeTech/Relavium/actions/runs/52854367880)
+passed all three required checks and the full local
+`pnpm gate --profile fast --with-ci-owned --keep-going` passed
+on that revision. The local run included the uncached CI environment,
+coverage, package checks and every isolated control group.
+
+The separate [SonarCloud report](https://sonarcloud.io/dashboard?id=HodeTech_Relavium&pullRequest=118)
+on that head flagged six implicit sorts under `typescript:S2871`.
+Preserve the existing ordinal order of origin IDs, graph dependencies
+and read receipts with [the shared comparison](../../../../packages/shared/src/canonical.ts).
+IDs can include digits, hyphens and underscores. A locale-sensitive
+sort could change their order. Test the exact order in supporting
+and dissenting evidence. Reversing input and edge declarations must
+preserve the comparison. Reversing the parallel positions must
+still fail review. Check every expected read occurrence in the
+ordinary release suite, including repair.
+
+The [stop feedback trial](qualification-results.md#o--visible-stop-and-active-readers)
+now separates screen acknowledgement from release of busy readers.
+The permanent regression covers six host and size combinations.
+
+The focused checks passed five premise cases, 39 authoring cases,
+six release inventories and six stop controls. A later workspace
+repeat was interrupted to limit local load. Turbo serialized the
+packages but Vitest started up to 17 workers alongside CLI lint.
+Two cases failed during the repeat. The native resume JSON close
+and Home withdrawal at finding 1 both passed in a focused run with
+one worker and the original deadlines. The interrupted test and
+static checks supply no full pass for the new revision. Use one
+worker and one focused command at a time during development.
+Keep integrated checks for the final revision.
