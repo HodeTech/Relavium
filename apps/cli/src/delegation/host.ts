@@ -2014,6 +2014,63 @@ export class DelegationHost {
     }
     return undefined;
   }
+  /** A comparison borrows this exact root tree and the inherited route.
+   * It has no discovery, model selection or temporary assignment grant. */
+  comparisonPolicy() {
+    const options = this.#options;
+    if (
+      this.#closed ||
+      this.#depth ||
+      this.#maxDepth < 1 ||
+      this.#options.inheritedTask ||
+      options.mode() !== 'ask' ||
+      !options.parentTools.includes('delegate_task') ||
+      options.parentAgent.fallback_chain?.length ||
+      options.parentDeployment ||
+      options.parentCurrent?.() === false ||
+      options.signal?.aborted
+    )
+      return;
+    options.assertAdmitting();
+    const route = options.route();
+    const effort = options.parentReasoningEffort?.() ?? options.parentAgent.reasoning_effort;
+    if (options.choices?.inheritedEffort(effort)?.reason) return;
+    return {
+      ...route,
+      effort,
+      capture: () => {
+        const choices = options.choices;
+        if (!choices) return;
+        const pin = choices.inheritedLimit('worker');
+        const binding = choices.admit(
+          { key: 'inherit', ...(effort ? { effort } : {}) },
+          'worker',
+          false,
+          {},
+        );
+        if (
+          'reason' in binding ||
+          binding.scope !== 'inherited' ||
+          binding.deployment ||
+          binding.model !== route.model ||
+          binding.provider !== route.provider ||
+          binding.effort !== effort
+        )
+          return;
+        return () => {
+          choices.observeMode();
+          return choices.inheritedLimit('worker') === pin && binding.valid();
+        };
+      },
+      sessionId: options.ownerSessionId,
+      workers: options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE,
+      workerCost: options.childMaxCostMicrocents ?? 0,
+      workerTokens: options.childMaxTotalTokens ?? 0,
+      rootCap: options.parentCostWarn ? 0 : (options.parentMaxCostMicrocents ?? 0),
+      tree: this.#tree,
+    };
+  }
+
   #reserveWorker() {
     const maxActive = this.#options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE;
     if (maxActive > 0 && this.#tree.active >= maxActive)

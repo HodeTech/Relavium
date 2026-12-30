@@ -362,6 +362,8 @@ export interface BuildChatSessionOptions {
    */
   readonly variables?: Record<string, string>;
   readonly invocationInputs?: Readonly<Record<string, string>>;
+  /** A reviewed reader shares pressure with other local chats. */
+  readonly onReviewPressure?: () => void;
   /** One-shot callers disable only unused after-turn work; active authored summary permission survives. */
   readonly afterTurnCompaction?: boolean;
   /** Surface acknowledgement of an unknown-window disclosure before the first admitted call. */
@@ -727,6 +729,7 @@ type SessionRuntimeOptions = Pick<
   | 'chat'
   | 'oneShot'
   | 'delegationParent'
+  | 'onReviewPressure'
   | 'maxTokensEstimate'
   | 'deadlineTimer'
   | 'now'
@@ -1905,8 +1908,28 @@ function buildSessionRuntime(
     () => opts.accountCurrent?.() ?? true,
     (note) => onListenerError?.(note),
   );
+  const observations = observeTurn();
+  const pressure = opts.onReviewPressure;
   const deps: SessionDeps = {
-    ...observeTurn(),
+    // Preserve the adapter method identity and native receipt ownership.
+    // No provider text, credential or capped retry hint leaves the turn.
+    ...(pressure
+      ? {
+          onTurnFailure: (event) => {
+            if (
+              event.kind === 'provider' &&
+              // A post-handoff overload may have been normalized to
+              // an unknown outcome. Never use ambiguity as a reset.
+              (event.reason === 'rate_limit' ||
+                event.reason === 'overloaded' ||
+                event.reason === 'unknown' ||
+                event.reason === 'unresolved')
+            )
+              pressure();
+            observations.onTurnFailure?.(event);
+          },
+        }
+      : observations),
     liveEvidence,
     ...(toolChoice ? { describeCommand: toolChoice.describeCommand } : {}),
     onToolsOffered: (offered) => {
@@ -4180,6 +4203,9 @@ export interface SessionConservativeCommitment {
 }
 
 export interface GovernorWiring {
+  /** Only the originating host may reserve a complete foreground review. */
+  readonly reserveReview?: BudgetGovernor['reserveReview'];
+  readonly exposureMicrocents?: number;
   readonly preEgress: NonNullable<SessionDeps['preEgress']>;
   readonly updateCost: NonNullable<SessionDeps['updateCost']>;
   /** The governor's realized total, external nested-run spend included. */
@@ -4306,6 +4332,10 @@ export function buildGovernorWiring(
   });
   return {
     preEgress: (info) => governor.checkPreEgress(info),
+    reserveReview: (quote) => governor.reserveReview(quote),
+    get exposureMicrocents() {
+      return governor.exposureMicrocents;
+    },
     updateCost: (cumulative) => governor.updateCost(cumulative),
     get realizedCostMicrocents() {
       return governor.realizedCostMicrocents;

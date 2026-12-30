@@ -1,0 +1,162 @@
+import { prepareOutputCapPlan } from '@relavium/llm';
+import { expect, it } from 'vitest';
+import { BudgetGovernor, BudgetExceededError } from './budget-governor.js';
+import { ReviewFunds } from './review-funds.js';
+
+const route = { provider: 'anthropic', model: 'claude-sonnet-4-6' } as const;
+const quote = { ...route, attempts: 6, perAttempt: 100, close: 0 };
+
+function request(output = 100) {
+  const identity = {
+    ...route,
+    maxTokens: output,
+    providerOptions: undefined,
+    endpoint: 'official' as const,
+  };
+  return {
+    ...identity,
+    route: 'text' as const,
+    inputTokensEstimate: 0,
+    maxTokensEstimate: undefined,
+    outputCapPlan: prepareOutputCapPlan(identity),
+  };
+}
+function governor(cap: number, mode: 'fail' | 'pause_for_approval' | 'warn' = 'fail') {
+  return new BudgetGovernor({
+    budget: { max_cost_microcents: cap, on_exceed: mode },
+    emit: () => Promise.resolve(),
+  });
+}
+async function price() {
+  const reader = governor(1_000_000_000);
+  const sample = await reader.checkPreEgress(request());
+  const value = sample?.reservedMicrocents;
+  sample?.release();
+  if (!value) throw new Error('missing priced request');
+  return value;
+}
+
+it('protects the last direct launch even at an affordable total', () => {
+  const funds = new ReviewFunds(quote);
+  expect(funds.open(1000, 300)?.starts).toHaveLength(6);
+  expect(funds.fits(1000, 399)).toBe(true);
+  expect(funds.fits(1000, 400)).toBe(false);
+  expect(new ReviewFunds({ ...quote, close: 101 }).open(1000, 300)).toBeUndefined();
+  expect(new ReviewFunds({ ...quote, close: 100 }).open(1000, 300)).toBeDefined();
+});
+
+it.each(['fail', 'pause_for_approval'] as const)(
+  'exchanges each planned call exactly once under %s',
+  async (mode) => {
+    const unit = await price();
+    const root = governor(unit * 10, mode);
+    const review = root.reserveReview({ ...quote, perAttempt: unit, close: unit });
+    if (!review?.close) throw new Error('missing reservation');
+    expect(root.reserveReview(quote)).toBeUndefined();
+    expect(review.remaining()).toBe(unit * 7);
+    expect(root.exposureMicrocents).toBe(0);
+    const active = await Promise.all(review.starts.slice(0, 2).map((s) => s.preEgress(request())));
+    expect(review.remaining()).toBe(unit * 5);
+    expect(root.exposureMicrocents).toBe(unit * 2);
+    await expect(review.starts[0]?.preEgress(request())).rejects.toThrow(BudgetExceededError);
+    active[0]?.settle(unit);
+    active[1]?.release();
+    expect(root.exposureMicrocents).toBe(unit);
+    for (const seat of review.starts.slice(2)) (await seat.preEgress(request()))?.settle(unit);
+    expect(review.remaining()).toBe(unit);
+    const closing = await review.close.preEgress(request());
+    expect(review.remaining()).toBe(0);
+    review.release();
+    closing?.settleAtReservedEstimate();
+    expect(root.exposureMicrocents).toBe(unit * 6);
+    expect(root.conservativeCostMicrocents).toBe(unit);
+  },
+);
+
+it('blocks a foreground call when its reservation would take the last launch', async () => {
+  const unit = await price();
+  const root = governor(unit * 10);
+  const funds = { ...quote, perAttempt: unit };
+  root.updateCost(3 * unit);
+  const plan = root.reserveReview(funds);
+  if (!plan) throw new Error('no review');
+  expect(root.evaluatePreEgress(request()).kind).toBe('fail');
+  await expect(root.checkPreEgress(request())).rejects.toMatchObject({
+    reason: 'allowance_exhausted',
+  });
+  const first = await plan.starts[0]?.preEgress(request());
+  await expect(root.checkPreEgress(request())).rejects.toThrow(BudgetExceededError);
+  first?.release();
+  const foreground = await root.checkPreEgress(request());
+  expect(foreground?.reservedMicrocents).toBe(unit);
+  plan.release();
+  expect(root.reserveReview(funds)).toBeUndefined();
+  foreground?.release();
+  expect(root.reserveReview(funds)).toBeDefined();
+});
+
+it.each(['release', 'replace', 'hold', 'seat'] as const)(
+  'rechecks a deferred admission on %s',
+  async (action) => {
+    const unit = await price();
+    const root = governor(10 * unit);
+    const plan = root.reserveReview({ ...quote, perAttempt: unit });
+    if (!plan) throw new Error('no review');
+    root.registerLegacyMediaJob('older');
+    const blocked = plan.starts[0]?.preEgress(request());
+    if (action === 'seat') plan.starts[0]?.release();
+    else if (action === 'hold') plan.hold(true);
+    else plan.release();
+    root.clearLegacyMediaJob('older');
+    if (action === 'replace')
+      expect(root.reserveReview({ ...quote, perAttempt: unit })).toBeDefined();
+    await expect(blocked).rejects.toThrow(BudgetExceededError);
+    expect(root.exposureMicrocents).toBe(0);
+  },
+);
+
+it('rejects a widened estimate, wrong route or early close', async () => {
+  const unit = await price();
+  const root = governor(10 * unit);
+  const plan = root.reserveReview({ ...quote, perAttempt: unit, close: unit });
+  if (!plan?.close) throw new Error('no review');
+  await expect(plan.close.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  await expect(plan.starts[0]?.preEgress(request(200))).rejects.toThrow(BudgetExceededError);
+  const other = root.reserveReview(quote);
+  expect(other).toBeUndefined();
+  plan.release();
+  const changed = root.reserveReview({ ...quote, model: 'another', perAttempt: unit });
+  await expect(changed?.starts[0]?.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  expect(root.exposureMicrocents).toBe(0);
+});
+
+it('includes conservative exposure and refuses nonbinding or invalid limits', () => {
+  expect(governor(1000, 'warn').reserveReview(quote)).toBeUndefined();
+  const root = governor(1000);
+  for (const attempts of [0, 1.2, 202, Infinity])
+    expect(root.reserveReview({ ...quote, attempts })).toBeUndefined();
+  root.restoreConservativeCost(399);
+  const existing = root.reserveAcceptedCost(route.model, 1);
+  expect(root.reserveReview(quote)).toBeUndefined();
+  existing?.release();
+  expect(root.reserveReview(quote)).toBeDefined();
+});
+it.each([true, false])(
+  'keeps the full reader upper bound through settlement (known %s)',
+  async (known) => {
+    const unit = await price();
+    const root = governor(unit * 100);
+    root.updateCost(30 * unit);
+    const plan = root.reserveReview({ ...quote, perAttempt: unit * 10 });
+    if (!plan) throw new Error('no review');
+    const first = await plan.starts[0]?.preEgress(request());
+    expect(first?.reservedMicrocents).toBe(unit * 10);
+    await expect(root.checkPreEgress(request(1800))).rejects.toThrow(BudgetExceededError);
+    if (known) first?.settle(10 * unit);
+    else first?.settleAtReservedEstimate();
+    expect(root.exposureMicrocents).toBe(unit * 40);
+    for (const seat of plan.starts.slice(1)) (await seat.preEgress(request()))?.settle(10 * unit);
+    expect(root.exposureMicrocents).toBe(unit * 90);
+    plan.release();
+  },
+);

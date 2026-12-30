@@ -1,4 +1,9 @@
 import {
+  comparisonConfig,
+  exerciseComparison,
+  scriptedReadings,
+} from '../chat/comparison.test-support.js';
+import {
   prDelivery,
   prRequest,
   confirmAndReadPr,
@@ -2606,6 +2611,88 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       await running;
     }
   });
+  it.each([
+    [6, false],
+    [6, true],
+    [20, false],
+    [20, true],
+  ] as const)(
+    'runs an attended comparison with a silent Home parent (%i rows, repair %s)',
+    async (rows, repair) => {
+      cwd = realpathSync.native(cwd);
+      testHomeDir = realpathSync.native(testHomeDir);
+      const model = DEFAULT_CHAT_MODEL;
+      const storeDeps = { uuid: randomUUID, now: Date.now };
+      const providerId = createProviderStore(client.db, storeDeps).upsert({
+        name: 'anthropic',
+        displayName: 'Anthropic',
+        baseUrl: KNOWN_PROVIDERS.anthropic.baseUrl,
+      }).id;
+      createModelCatalogStore(client.db, storeDeps).upsert({
+        providerId,
+        modelId: model,
+        displayName: 'Claude',
+        capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
+        mediaSurface: 'chat',
+      });
+      const configPath = join(testHomeDir, 'config.toml');
+      writeFileSync(
+        configPath,
+        '[preferences]\ndefault_provider = "anthropic"\ndefault_model = "' +
+          model +
+          '"\n' +
+          comparisonConfig,
+        { mode: 0o600 },
+      );
+      const readings = scriptedReadings();
+      const { stream } = readings;
+      const provider: LlmProvider = { ...scriptedProvider([]), stream };
+      const providers: ProviderResolver = {
+        ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
+        ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
+        keyFor: () => 'test-key',
+      };
+      let home: RootAppProps | undefined;
+      const { deps, signalHandlers } = makeDeps(
+        (p) => {
+          home = p;
+        },
+        {
+          providers,
+          global: { ...global, configPath },
+          invocation: invocationFixture().invocation,
+          comparisonPilot: rows,
+          now: Date.now,
+          uuid: randomUUID,
+        },
+      );
+      const running = driveHome(deps);
+      try {
+        await vi.waitFor(() => expect(home).toBeDefined(), { timeout: WAIT_MS });
+        const p = home;
+        if (!p) throw new Error('missing Home');
+        type(p, 'Hello');
+        p.controller.handleKey('', ENTER);
+        await vi.waitFor(
+          () => {
+            expect(p.controller.getSnapshot().session?.store.getSnapshot().state.turnCount).toBe(1);
+            expect(p.controller.getSnapshot().submitBusy).toBe(false);
+          },
+          { timeout: WAIT_MS },
+        );
+        const session = p.controller.getSnapshot().session;
+        await exerciseComparison('home-chat', session?.reports?.activity, readings, rows, repair);
+        expect(JSON.stringify(session?.store.getSnapshot().state.transcript)).not.toContain(
+          'member3',
+        );
+      } finally {
+        signalHandlers[0]?.(15);
+        await running;
+      }
+    },
+    30000,
+  );
+
   it('restores a kept private answer and a parked workflow in the real Home chat', async () => {
     cwd = realpathSync.native(cwd);
     testHomeDir = realpathSync.native(testHomeDir);

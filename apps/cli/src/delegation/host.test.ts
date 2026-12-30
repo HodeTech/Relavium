@@ -5195,3 +5195,77 @@ it.each(['sent', 'unknown', 'late'] as const)(
     }
   },
 );
+
+it('uses the same root capacity and grant for attended readings and regular workers', async () => {
+  const denied = rig();
+  const { host, children } = rig({
+    onQuestion: () => {},
+    hang: true,
+    maxActive: 1,
+    maxCostMicrocents: 5000,
+    childCostLimit: 500,
+  });
+  try {
+    expect(denied.host.comparisonPolicy()).toBeUndefined();
+    const policy = host.comparisonPolicy();
+    if (!policy) throw new Error('no comparison policy');
+    expect(policy).toMatchObject({
+      sessionId: 'owner-session',
+      workers: 1,
+      rootCap: 5000,
+      workerCost: 500,
+    });
+    expect(policy.tree.admit()).toBe(true);
+    expect((await host.delegateTask({ name: 'reader', task: 'Check' })).status).toBe('refused');
+    expect(children).toHaveLength(0);
+    policy.tree.release();
+    expect((await host.delegateTask({ name: 'reader', task: 'Check' })).status).toBe('accepted');
+    expect(policy.tree.admit()).toBe(false);
+  } finally {
+    await host.close();
+    await denied.host.close();
+  }
+  expect(host.comparisonPolicy()).toBeUndefined();
+});
+
+it('keeps the original inherited comparison grant through a mode change and back', async () => {
+  const { WorkerChoices } = await import('./worker-choices.js');
+  let mode: 'ask' | 'plan' = 'ask';
+  const choices = new WorkerChoices({
+    catalog: {
+      load: () => ({
+        refreshedAt: undefined,
+        entries: [
+          {
+            modelId: 'claude-test',
+            provider: 'anthropic',
+            displayName: 'Claude',
+            available: true,
+            priceKnown: false,
+            pricingSource: 'none',
+            deprecated: false,
+          },
+        ],
+      }),
+      captureConnection: () => () => true,
+    },
+    parent: { provider: 'anthropic', model: 'claude-test' },
+    review: () => Promise.resolve(false),
+    capped: () => false,
+    mode: () => mode,
+    current: () => true,
+    parentCurrent: () => true,
+  });
+  const { host } = rig({ choices, onQuestion: () => {} });
+  try {
+    const original = host.comparisonPolicy()?.capture();
+    expect(original?.()).toBe(true);
+    mode = 'plan';
+    choices.observeMode();
+    mode = 'ask';
+    expect(original?.()).toBe(false);
+    expect(host.comparisonPolicy()?.capture()?.()).toBe(true);
+  } finally {
+    await host.close();
+  }
+});

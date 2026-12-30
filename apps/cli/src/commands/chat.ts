@@ -72,6 +72,7 @@ import {
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
 import { PrivateExitReport } from '../authoring/private-delivery.js';
+import { ComparisonHost } from '../chat/comparison-host.js';
 import type { PrivateWorkOptions } from '../authoring/private-work.js';
 import { resumeHint, visibleResumeTarget } from '../chat/resume-hint.js';
 import { sessionWriterClaims } from '../history/session-writer.js';
@@ -807,6 +808,8 @@ export interface ChatResolvedKeys {
 }
 
 export interface ChatCommandDeps {
+  /** Explicit host capability for the attended comparison trial. Never read from the project. */
+  readonly comparisonPilot?: 6 | 20;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -855,6 +858,8 @@ export interface ChatResumeCommandArgs extends InstructionFlags {
 }
 
 export interface ChatResumeCommandDeps {
+  /** Explicit host capability for the attended comparison trial. Never read from the project. */
+  readonly comparisonPilot?: 6 | 20;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -893,6 +898,8 @@ export interface ChatResumeCommandDeps {
 
 /** The subset the shared {@link runReplLoop} needs — satisfied by both {@link ChatCommandDeps} and {@link ChatResumeCommandDeps}. */
 interface ChatReplDeps {
+  /** Explicit host capability for the attended comparison trial. Never read from the project. */
+  readonly comparisonPilot?: 6 | 20;
   readonly privateExits?: PrivateExitReport;
   readonly hostedBusy?: () => boolean;
   readonly retainStore?: () => void;
@@ -5692,6 +5699,18 @@ export function createChatLineHandler(
     };
   }
 
+  const foreground = privateOptions();
+  const comparison =
+    foreground && delegationHost
+      ? new ComparisonHost({
+          host: foreground.host,
+          delegation: delegationHost,
+          maximum: deps.comparisonPilot ?? 6,
+          notify: emitInfo,
+          enabled: () =>
+            !!deps.comparisonPilot && foreground.canRun() && foreground.canDispatch?.() === true,
+        })
+      : undefined;
   const authoring =
     interactive && deps.notesFlow !== undefined
       ? createAuthoringPort(
@@ -5725,7 +5744,7 @@ export function createChatLineHandler(
                   },
           },
           deps.notesFlow,
-          privateOptions(),
+          foreground,
         )
       : undefined;
 
@@ -5842,13 +5861,15 @@ export function createChatLineHandler(
       delegationHost === undefined
         ? undefined
         : {
-            operator: reports
-              ? Object.freeze({
-                  ...delegationHost.operator,
-                  attachment: reports,
-                  ...(workerChoices ? { choices: workerChoices.actions } : {}),
-                })
-              : delegationHost.operator,
+            operator:
+              reports || comparison
+                ? Object.freeze({
+                    ...delegationHost.operator,
+                    ...(comparison ? { comparison } : {}),
+                    ...(reports ? { attachment: reports } : {}),
+                    ...(workerChoices ? { choices: workerChoices.actions } : {}),
+                  })
+                : delegationHost.operator,
             list: () => delegationHost.list(),
             result: (id: string) => delegationHost.result(id),
             transcript: (id: string) => delegationHost.transcript(id),
@@ -5906,6 +5927,21 @@ export function createChatLineHandler(
         ],
         async () => {
           const outcomes = await Promise.allSettled([
+            (async () => {
+              await comparison?.close();
+              const active = comparison?.current;
+              if (active)
+                deps.privateExits?.observe(
+                  [
+                    {
+                      kind: 'abandoned',
+                      runId: active.operation,
+                      line: 'Comparison shutdown unconfirmed. Check /cost before starting again.',
+                    },
+                  ],
+                  undefined,
+                );
+            })(),
             (async () => authoring?.work?.close())(),
             (async () => delegationHost?.close())(),
           ]);

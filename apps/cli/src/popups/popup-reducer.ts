@@ -91,6 +91,8 @@ export interface PopupStep {
   /** A bounded text entry uses the text line and discards its draft on Esc. */
   readonly textEntry?: true | undefined;
   readonly exactPaste?: true | undefined;
+  /** Only for a local, masked table. Never retain its text in a frame. */
+  readonly privateTable?: true;
   /** A visible label for an input serving as a field. */
   readonly entryLabel?: string | undefined;
   /** A text-entry display projection. The edit value remains available to validation. */

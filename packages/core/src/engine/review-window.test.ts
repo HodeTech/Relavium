@@ -9,10 +9,13 @@ it.each([1, 2, 4] as const)(
     const other = new ReviewWindow(limit);
     const active = Array.from({ length: limit }, () => pool.acquire(send));
     expect(pool.acquire(send).state).toBe('busy');
+    for (const result of active)
+      if (result.state === 'ready') expect(pool.current(result.permit)).toBe(true);
     pool.throttle(0, 90000);
     pool.throttle(1000, 60000);
     for (const result of active) {
       if (result.state !== 'ready') throw new Error('Expected a live request');
+      expect(pool.current(result.permit)).toBe(false);
       expect(pool.release({ ...result.permit }, 'success')).toBe(false);
       expect(pool.release(result.permit, 'cancelled')).toBe(true);
       expect(pool.release(result.permit, 'success')).toBe(false);

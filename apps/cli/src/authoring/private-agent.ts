@@ -1,13 +1,14 @@
 import { assertPrivateEffort } from '../authoring/private-effort.js';
-import { isDeepStrictEqual, toUSVString } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
 import { detectAndParse } from '@relavium/authoring';
-import { admitInvocationInputs, type AgentDefinition } from '@relavium/core';
+import { admitInvocationInputs } from '@relavium/core';
 import { priceModel } from '@relavium/llm';
-import { admitSessionData, isUsageCoverageComplete } from '@relavium/shared';
+import { admitSessionData } from '@relavium/shared';
+import type { DelegationSessionFactoryOptions } from '../delegation/session.js';
 import {
-  createDelegationSessionFactory,
-  type DelegationSessionFactoryOptions,
-} from '../delegation/session.js';
+  runReviewedTextSession,
+  type ReviewedTextResult as PrivateAgentResult,
+} from '../delegation/reviewed-text-session.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
 import { CliError } from '../process/errors.js';
 import { namesCredential } from '../render/output-masking.js';
@@ -47,15 +48,7 @@ export interface PrivateAgentReview {
   readonly effort: string;
 }
 
-export interface PrivateAgentResult {
-  readonly operationId: string;
-  readonly notSent: boolean;
-  readonly status: 'completed' | 'cancelled' | 'failed';
-  readonly text: string;
-  readonly clipped: boolean;
-  readonly costMicrocents: number;
-  readonly usageComplete: boolean;
-}
+export type { ReviewedTextResult as PrivateAgentResult } from '../delegation/reviewed-text-session.js';
 
 function refuse(reason: string): never {
   throw new CliError('invalid_invocation', reason);
@@ -260,129 +253,16 @@ export class PrivateAgentHost {
     if (!current()) return refuse('Restore the reviewed workspace, price and route.');
     this.#running = true;
     try {
-      return await execute(host, agent, review, price, current, signal);
+      return await runReviewedTextSession(
+        host,
+        agent,
+        { ...review, workerId: 'private-agent-' + review.operationId },
+        price,
+        current,
+        signal,
+      );
     } finally {
       this.#running = false;
     }
   }
-}
-async function execute(
-  host: DelegationSessionFactoryOptions,
-  agent: AgentDefinition,
-  review: PrivateAgentReview,
-  price: ReturnType<typeof priceModel>,
-  current: () => boolean,
-  signal: AbortSignal,
-): Promise<PrivateAgentResult> {
-  let failed = false;
-  let completed = false;
-  let uncertain = false;
-  let usageComplete = false;
-  let costMicrocents = 0;
-  let clipped = false;
-  let bytes = 0;
-  let body = '';
-  const build = createDelegationSessionFactory({
-    ...host,
-    reviewedPricing: new Map([[agent.model, price]]),
-    invocationInputs: review.inputs,
-    projectConfigDir: undefined,
-    chat: { ...host.chat, extraRoots: [], fsScope: 'sandboxed', autoCompact: false },
-  });
-  const child = await build(
-    { ...agent, max_tokens: review.outputTokens },
-    {
-      maxCostMicrocents: review.ceilingMicrocents,
-      onListenerError: () => {
-        failed = true;
-      },
-    },
-  );
-  const stop = () => child.session.cancel();
-  const off = child.handle.subscribe((event) => {
-    if (event.type === 'agent:token' && !clipped) {
-      // A partial credential can cross a chunk or display boundary.
-      // Inspect the entire source or withhold it when it cannot fit.
-      bytes += Buffer.byteLength(event.token);
-      clipped = bytes > 192000;
-      body = clipped ? '' : body + event.token;
-    }
-    if (event.type === 'agent:tool_call') failed = true;
-    if (event.type === 'session:turn_completed') {
-      completed = event.stopReason === 'stop' && !event.error;
-      uncertain ||= event.deliveryUncertain === true;
-    }
-    if (
-      event.type === 'cost:updated' ||
-      event.type === 'cost:usage_disposition' ||
-      event.type === 'cost:usage_pending'
-    ) {
-      usageComplete = !!event.usageCoverage && isUsageCoverageComplete(event.usageCoverage);
-      if (event.type === 'cost:updated') {
-        costMicrocents = event.cumulativeCostMicrocents;
-        uncertain ||= event.priced === false;
-      }
-    }
-  });
-  try {
-    if (
-      !current() ||
-      !child.liveEvidence ||
-      child.wiredTools.length ||
-      !child.governor ||
-      !child.bindWorkerUsage('private-agent-' + review.operationId, () => 1)
-    )
-      return refuse(
-        'The private agent could not establish its original allowance and empty grant.',
-      );
-    child.liveEvidence.bindPrivateAgent(current, agent.reasoning_effort);
-    signal.addEventListener('abort', stop, { once: true });
-    signal.throwIfAborted();
-    child.session.start();
-    child.session.setTurnPolicy({
-      hostLabel: 'private agent',
-      canAnswer: false,
-      advertise: () => false,
-    });
-    try {
-      await child.session.sendMessage(review.task);
-    } catch {
-      failed = true;
-    }
-  } finally {
-    signal.removeEventListener('abort', stop);
-    stop();
-    try {
-      await child.whenHostSafeToClose();
-    } finally {
-      off();
-      try {
-        await child.closeMcp?.();
-      } finally {
-        await child.closeOutputStore?.();
-      }
-    }
-  }
-  const notSent =
-    !child.liveEvidence?.privateReserved &&
-    !completed &&
-    !uncertain &&
-    !body &&
-    costMicrocents === 0 &&
-    child.liveEvidence?.attempts.length === 0;
-  const safe = redactSourceExcerpt(body, 48000);
-  const text = toUSVString(safe.slice(0, 48000));
-  return {
-    operationId: review.operationId,
-    notSent,
-    status: signal.aborted
-      ? 'cancelled'
-      : completed && !failed && text.trim()
-        ? 'completed'
-        : 'failed',
-    text,
-    clipped: clipped || safe !== body || text !== safe,
-    costMicrocents,
-    usageComplete: notSent || (usageComplete && !uncertain),
-  };
 }

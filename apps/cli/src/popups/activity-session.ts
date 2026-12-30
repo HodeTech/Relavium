@@ -15,6 +15,7 @@ import { formatDateTime, formatElapsed, formatWorkerCost } from '../render/notat
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
+import { comparisonRow, openComparison } from './comparison-session.js';
 import { wrapPopupText } from './popup-text.js';
 import type { PopupSpec } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
@@ -886,6 +887,7 @@ export function openHostedActivityPopup(
   });
 
   const operator = port.delegations?.operator;
+  const comparison = operator?.comparison;
   const wait = operator?.wait;
   // Freeze the assignments shown when the action was rendered. Rows
   // from older sessions or nested owners are never direct dependencies.
@@ -970,6 +972,10 @@ export function openHostedActivityPopup(
             : 'The model can start one with delegate_task or invoke_agent.',
         ),
       );
+    if (comparison) {
+      if (comparison.current) rows.unshift(comparisonRow(comparison));
+      else rows.push(comparisonRow(comparison));
+    }
     if (port.delegations?.operator?.choices)
       rows.push({
         id: 'worker-permissions',
@@ -1380,6 +1386,8 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id === 'comparison' && comparison)
+          return openComparison(context, request.origin, comparison, () => !request.turnInFlight());
         if (row.id.startsWith('start-wait-') || row.id.startsWith('leave-wait-')) {
           const active = wait?.current();
           const changed = active
@@ -1422,6 +1430,7 @@ export function openHostedActivityPopup(
     for (const unsubscribe of [
       privateWork?.subscribe(redraw),
       wait?.subscribe(redraw),
+      comparison?.subscribe(redraw),
       port.delegations?.operator?.subscribe(redraw),
       port.inline?.subscribe?.(redraw) ?? port.inline?.observe?.(redraw),
       port.subscribe?.(() => refresh(result.context)),

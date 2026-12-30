@@ -1,0 +1,382 @@
+import { createAnthropicAdapter } from '@relavium/llm/adapters';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  createClient,
+  createSessionStore,
+  createSessionUsageStore,
+  runMigrations,
+} from '@relavium/db';
+import { makeLlmError, priceModel, type LlmProvider, type LlmRequest } from '@relavium/llm';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createSessionPersister } from './persister.js';
+import { buildChatSession } from './session-host.js';
+import { offlineResolution, scriptedProvider, textTurn } from './test-support.js';
+import { resolveConfig } from '../config/resolve.js';
+import { createProviderResolver } from '../engine/providers.js';
+import { noInstructions } from '../instructions/options.js';
+import { DelegationTree } from '../delegation/host.js';
+import { ComparisonHost } from './comparison-host.js';
+import { ComparisonRun } from './comparison-run.js';
+
+const cleanups: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of cleanups.splice(0).reverse()) await close();
+  vi.restoreAllMocks();
+});
+const table = Array.from(
+  { length: 6 },
+  (_, i) => 's' + String(Math.floor(i / 2)) + ' member' + String(i) + ' v2 ms 7 ' + String(i + 4),
+).join('\n');
+async function fixture(
+  failure?: 'pressure' | 'missing',
+  cleanup?: Promise<void>,
+  native?: LlmProvider,
+) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'comparison-chat-')));
+  cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const client = createClient(join(cwd, 'history.db'));
+  cleanups.push(() => {
+    client.sqlite.close();
+  });
+  runMigrations(client.db);
+  const store = createSessionStore(client.db);
+  const requests: LlmRequest[] = [];
+  const provider = 'anthropic';
+  const model = 'claude-haiku-4-5';
+  const policy = { enabled: true, connection: true, cap: 100_000_000, time: 0 };
+  let missing = true;
+  const adapter: LlmProvider = {
+    ...scriptedProvider([]),
+    stream: async function* (request) {
+      await Promise.resolve();
+      requests.push(request);
+      const item = /member([0-9])/u.exec(JSON.stringify(request.messages))?.[1];
+      if (item === undefined) throw new Error('missing comparison row');
+      if (failure === 'pressure') {
+        yield {
+          type: 'error',
+          error: makeLlmError({
+            provider,
+            kind: 'rate_limit',
+            status: 429,
+            message: 'wait',
+            retryAfterMs: 1,
+          }),
+        };
+        return;
+      }
+      if (failure === 'missing' && item === '0') {
+        yield {
+          type: 'stop',
+          stopReason: 'stop',
+          usage: { kind: 'missing', reason: 'not_reported' },
+        };
+        return;
+      }
+      const gap = item === '3' && missing;
+      if (gap) missing = false;
+      yield* textTurn(
+        'member' +
+          item +
+          ' v2 ms ' +
+          (gap ? 'missing' : String(Number(item) + 4) + (item === '3' ? ' equal' : ' different')),
+      );
+    },
+  };
+  const providers = {
+    ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
+    ...offlineResolution((id) => (id === provider ? (native ?? adapter) : undefined)),
+    captureConnection: () => () => policy.connection,
+    keyFor: () => 'test-key',
+  };
+  const pricing = new Map([[model, priceModel(model)]]);
+  const common = {
+    cwd,
+    homeDir: cwd,
+    now: () => Date.now() + policy.time,
+    uuid: randomUUID,
+    projectConfigDir: undefined,
+    chat: {
+      ...resolveConfig({}).chat,
+      defaultProvider: provider,
+      defaultModel: model,
+      maxCostMicrocents: policy.cap,
+      onExceed: 'fail' as const,
+    },
+    providers,
+  };
+  const root = await buildChatSession({
+    ...common,
+    agentRef: undefined,
+    operatorHomeDir: cwd,
+    requestContext: 'none',
+    instructions: noInstructions,
+    resolvePrice: pricing,
+  });
+  if (!root.delegatedUsage) throw new Error('missing root owner');
+  const persister = createSessionPersister({
+    usageStore: createSessionUsageStore(client.db),
+    governor: root.governor,
+    mode: 'fresh',
+    attachUsageWriter: root.attachUsageWriter,
+    store,
+    handle: root.handle,
+    attachEffectTurnAllocator: root.attachEffectTurnAllocator,
+    attachDurabilityProbe: root.attachDurabilityProbe,
+    sessionId: root.sessionId,
+    agent: root.agent,
+    context: root.context,
+    now: Date.now,
+    uuid: randomUUID,
+  });
+  const tree = new DelegationTree(2);
+  const host = new ComparisonHost({
+    host: {
+      ...common,
+      parentUsage: root.delegatedUsage,
+      buildSession: async (options) => {
+        const session = await buildChatSession(options);
+        return {
+          ...session,
+          whenHostSafeToClose: async () => {
+            await session.whenHostSafeToClose();
+            await cleanup;
+          },
+        };
+      },
+    },
+    enabled: () => policy.enabled,
+    maximum: 6,
+    delegation: {
+      comparisonPolicy: () => ({
+        capture: () => () => true,
+        provider,
+        model,
+        tree,
+        rootCap: policy.cap,
+        workers: 2,
+        workerCost: 0,
+        workerTokens: 0,
+        effort: undefined,
+        sessionId: root.sessionId,
+      }),
+    },
+  });
+  cleanups.push(async () => {
+    await host.close();
+    root.session.cancel();
+    await root.whenHostSafeToClose();
+    await root.closeOutputStore?.();
+    await root.closeMcp?.();
+    persister.close();
+  });
+  persister.start();
+  root.session.start();
+  return { root, host, policy, requests, store, tree, client };
+}
+
+it.each([true, false])(
+  'accounts every independent reading on one root, repair %s',
+  async (repair) => {
+    const { root, host, requests, store, tree, client } = await fixture();
+    const view = host.review(table, 'member3');
+    if (typeof view === 'string') throw new Error(view);
+    expect(host.confirm({ ...view })).toBeUndefined();
+    const choice = host.confirm(view);
+    if (!choice || choice instanceof ComparisonRun) throw new Error('missing replacement choice');
+    expect(host.confirm(view)).toBeUndefined();
+    expect(host.decide({ ...choice }, true)).toBeUndefined();
+    expect(requests).toHaveLength(0);
+    const run = host.decide(choice, repair);
+    if (!run) throw new Error('no reader');
+    expect(host.decide(choice, true)).toBeUndefined();
+    await run.done;
+    const status = run.inspect();
+    const count = repair ? 7 : 6;
+    expect(status).toMatchObject({
+      attempts: count,
+      supported: repair ? 6 : 5,
+      complete: repair,
+      remaining: 0,
+      uncertain: false,
+      differences: ['member0', 'member1', 'member2', 'member4', 'member5'],
+    });
+    expect(tree.active).toBe(0);
+    expect(requests).toHaveLength(count);
+    for (const request of requests) {
+      expect(request.tools ?? []).toEqual([]);
+      expect(JSON.stringify(request.messages).match(/member[0-9]/gu)).toHaveLength(1);
+      expect(JSON.stringify(request.system)).not.toMatch(/member[0-9]/u);
+    }
+    expect(status.spent).toBeGreaterThan(0);
+    expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(status.spent);
+    expect(client.sqlite.prepare('SELECT count(*) AS n FROM agent_sessions').get()).toEqual({
+      n: 1,
+    });
+    expect(client.sqlite.prepare('SELECT count(*) AS n FROM session_messages').get()).toEqual({
+      n: 0,
+    });
+    expect(host.dismiss('other')).toBe(false);
+    expect(host.dismiss(run.operation)).toBe(true);
+  },
+);
+
+it.each(['connection', 'cap', 'time', 'enabled'] as const)(
+  'rejects stale %s with no child',
+  async (change) => {
+    const { host, policy, requests, tree } = await fixture();
+    const view = host.review(table, 'member3');
+    if (typeof view === 'string') throw new Error(view);
+    const ticket = host.confirm(view);
+    if (!ticket || ticket instanceof ComparisonRun) throw new Error('missing review');
+    if (change === 'time') policy.time = 300000;
+    else if (change === 'cap') policy.cap--;
+    else policy[change] = false;
+    expect(host.decide(ticket, true)).toBeUndefined();
+    expect(requests).toHaveLength(0);
+    expect(tree.active).toBe(0);
+  },
+);
+
+function start(host: ComparisonHost, rows = table) {
+  const view = host.review(rows);
+  if (typeof view === 'string') throw new Error(view);
+  const run = host.confirm(view);
+  if (!(run instanceof ComparisonRun)) throw new Error('no comparison');
+  return run;
+}
+it('fences further work on unknown usage while host release remains outstanding', async () => {
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { host, requests, tree } = await fixture('missing', pending);
+  const run = start(host);
+  try {
+    await vi.waitFor(() =>
+      expect(run.inspect()).toMatchObject({ uncertain: true, finished: false }),
+    );
+    expect(tree.active).toBeGreaterThan(0);
+  } finally {
+    release();
+  }
+  await run.done;
+  expect(requests.length).toBeLessThanOrEqual(2);
+  expect(tree.active).toBe(0);
+});
+it('bounds chat shutdown while retaining the reader until actual release', async () => {
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { host, requests, tree } = await fixture(undefined, pending);
+  const run = start(host, 's member0 v2 ms 7 4');
+  try {
+    await vi.waitFor(() => expect(requests.length).toBe(1));
+    vi.useFakeTimers();
+    const closing = host.close();
+    await vi.advanceTimersByTimeAsync(3000);
+    await closing;
+    expect(run.inspect().finished).toBe(false);
+    expect(tree.active).toBe(1);
+    expect(host.current).toBe(run);
+  } finally {
+    vi.useRealTimers();
+    release();
+  }
+  await run.done;
+  expect(tree.active).toBe(0);
+});
+
+it('preserves native adapter tracking through a complete physical stream', async () => {
+  const chunks = [
+    {
+      type: 'message_start',
+      message: {
+        id: 'msg-review',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-haiku-4-5',
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: {
+          input_tokens: 12,
+          output_tokens: 0,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+        },
+      },
+    },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    {
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'text_delta', text: 'member0 v2 ms 4 different' },
+    },
+    { type: 'content_block_stop', index: 0 },
+    {
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn', stop_sequence: null },
+      usage: { output_tokens: 8 },
+    },
+    { type: 'message_stop' },
+  ];
+  const wire = chunks
+    .map((chunk) => 'event: ' + chunk.type + '\ndata: ' + JSON.stringify(chunk) + '\n\n')
+    .join('');
+  const send = vi.fn(() =>
+    Promise.resolve(new Response(wire, { headers: { 'content-type': 'text/event-stream' } })),
+  );
+  const { host } = await fixture(undefined, undefined, createAnthropicAdapter({ fetch: send }));
+  const run = start(host, 's member0 v2 ms 7 4');
+  await run.done;
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(run.inspect()).toMatchObject({
+    attempts: 1,
+    complete: true,
+    supported: 1,
+    uncertain: false,
+  });
+});
+
+it('holds other chats on normalized provider pressure despite a short retry hint', async () => {
+  const a = await fixture('pressure');
+  const b = await fixture();
+  const first = start(a.host, 's member0 v2 ms 7 4');
+  await first.done;
+  expect(a.requests).toHaveLength(1);
+  const second = start(b.host);
+  await vi.waitFor(() => expect(second.inspect().reason).toBe('provider review'));
+  expect(b.requests).toHaveLength(0);
+  second.stop();
+});
+it.each([429, 529])('holds the other chat after a native HTTP %i response', async (status) => {
+  const send = vi.fn(() =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          type: 'error',
+          error: {
+            type: status === 429 ? 'rate_limit_error' : 'overloaded_error',
+            message: 'wait',
+          },
+        }),
+        { status, headers: { 'Content-Type': 'application/json', 'retry-after': '0' } },
+      ),
+    ),
+  );
+  const a = await fixture(undefined, undefined, createAnthropicAdapter({ fetch: send }));
+  const b = await fixture();
+  a.policy.time = b.policy.time = status === 429 ? 310000 : 620000;
+  const first = start(a.host, 's member0 v2 ms 7 4');
+  await first.done;
+  expect(send).toHaveBeenCalledTimes(1);
+  const second = start(b.host);
+  await vi.waitFor(() => expect(second.inspect().reason).toBe('provider review'));
+  expect(b.requests).toHaveLength(0);
+  second.stop();
+});

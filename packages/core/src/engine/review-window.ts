@@ -16,7 +16,7 @@ type Pressure =
   | { readonly kind: 'reset'; readonly at: number; probe?: object };
 
 export class ReviewWindow {
-  readonly #active = new Set<object>();
+  readonly #active = new Map<object, Pressure>();
   #pressure: Pressure = { kind: 'clear' };
   #clock = 0;
   constructor(readonly limit: 1 | 2 | 4) {
@@ -54,7 +54,7 @@ export class ReviewWindow {
     };
   }
 
-  acquire(send: ReviewSend) {
+  inspect(send: ReviewSend) {
     if (
       !this.#advance(send.now) ||
       !Number.isSafeInteger(send.deadline) ||
@@ -68,11 +68,24 @@ export class ReviewWindow {
       return { state: 'cooldown', at: pressure.at } as const;
     if (this.#active.size >= this.limit || (pressure.kind === 'reset' && pressure.probe))
       return { state: 'busy' } as const;
+    return { state: 'ready' } as const;
+  }
+
+  acquire(send: ReviewSend) {
+    const state = this.inspect(send);
+    if (state.state !== 'ready') return state;
+    const pressure = this.#pressure;
     const permit = Object.freeze({});
-    this.#active.add(permit);
+    this.#active.set(permit, pressure);
     const probe = pressure.kind === 'reset';
     if (probe) pressure.probe = permit;
     return { state: 'ready', permit, probe } as const;
+  }
+
+  /** A permit can wait for its session to open. A new throttle invalidates
+   * that unsent request even after another reader finishes a probe. */
+  current(permit: object) {
+    return this.#active.get(permit) === this.#pressure;
   }
 
   /** An older completion, even a success, cannot clear newer pressure. */

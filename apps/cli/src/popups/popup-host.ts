@@ -1282,7 +1282,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     const prior = privateDrafts.get(record) ?? '';
     const value =
       action.kind === 'append' ? prior + action.text : Array.from(prior).slice(0, -1).join('');
-    if (value.length > TEXT_ENTRY_LIMIT) {
+    if (value.length > (spec.privateTable ? 65536 : TEXT_ENTRY_LIMIT)) {
       privateDrafts.delete(record);
       const step = record.frame.stepIndex;
       record.frame = withEntry(
@@ -1301,7 +1301,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (currentStep(record.frame).state.content !== spec.content)
       record.frame = withContent(record.frame, record.frame.stepIndex, spec.content);
     record.frame = withEntry(record.frame, record.frame.stepIndex, {
-      value: '*'.repeat(Array.from(value).length),
+      value: spec.privateTable
+        ? value
+          ? String(value.length) + ' characters'
+          : ''
+        : '*'.repeat(Array.from(value).length),
     });
     publish();
     return true;

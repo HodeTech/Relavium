@@ -1,0 +1,478 @@
+import type {
+  ComparisonHost,
+  ComparisonPreview,
+  ComparisonReplacement,
+} from '../chat/comparison-host.js';
+import { ComparisonRun } from '../chat/comparison-run.js';
+import { compareSupplied, type ComparisonRow } from '../chat/comparison.js';
+import { formatTimestamp, formatUsdExact } from '../render/notation.js';
+import type { PopupContent, PopupListRow } from './frame-model.js';
+import type { PopupContext } from './popup-host.js';
+import type { PopupSpec, PopupStep } from './popup-reducer.js';
+import { wrapPopupText } from './popup-text.js';
+
+type Local = Extract<ReturnType<typeof compareSupplied>, { ok: true }>;
+type Status = ReturnType<ComparisonRun['inspect']>;
+type Owner = Pick<
+  ComparisonHost,
+  'review' | 'confirm' | 'decide' | 'current' | 'dismiss' | 'discard' | 'subscribe' | 'maxReaders'
+>;
+const report = (lines: readonly string[]): PopupContent => ({
+  kind: 'report',
+  page: true,
+  lines: lines.flatMap((line) => wrapPopupText(line)),
+});
+const list = (lead: string, rows: PopupListRow[]): PopupContent => ({ kind: 'list', lead, rows });
+const counts = (status: Status) =>
+  String(status.supported) + '/' + String(status.required) + ' supported';
+const conclusion = (row: ComparisonRow) => (row.value === row.baseline ? 'equal' : 'different');
+function rowLines(row: ComparisonRow) {
+  return [
+    row.section + ' / ' + row.member + ' · ' + row.version + ' · ' + row.unit,
+    'Expected ' +
+      String(row.baseline) +
+      ' · Observed ' +
+      String(row.value) +
+      ' · ' +
+      conclusion(row),
+  ];
+}
+const localResult = (local: Local, max: number) => [
+  'Local comparison · ' +
+    String(local.rows.length) +
+    ' supplied · ' +
+    String(local.differences.length) +
+    ' different',
+  'Only these supplied versions were checked. Nothing sent.',
+  ...local.rows.flatMap(rowLines),
+  !local.rows.length
+    ? 'Empty collection. No readers required.'
+    : !max
+      ? 'Independent readers are off for this chat.'
+      : local.rows.length > max
+        ? 'Independent readings are limited to ' + String(max) + ' rows.'
+        : 'Review independent readings or close to keep this local.',
+];
+
+function reviewLines(plan: ComparisonPreview, repair: boolean) {
+  const count = plan.rows.length;
+  return [
+    repair
+      ? 'Approve one extra reader for ' + String(plan.replacement) + '?'
+      : 'Request independent readings?',
+    plan.provider + ' · ' + plan.model + ' · official connection · effort ' + plan.effort,
+    String(count) +
+      ' fresh readers · one row and one call each · up to ' +
+      String(plan.residents) +
+      ' at once',
+    'Initial ceiling ' +
+      formatUsdExact(plan.initial) +
+      ' · ' +
+      formatUsdExact(plan.perAttempt) +
+      ' per call',
+    ...(plan.replacement
+      ? [
+          'Only if ' +
+            plan.replacement +
+            ' explicitly reports a missing observation with known usage, read it once more.',
+          'One extra call · ' +
+            formatUsdExact(plan.perAttempt) +
+            ' · combined ceiling ' +
+            formatUsdExact(plan.initial + plan.perAttempt),
+          repair
+            ? 'Cancelling takes you back to the choices. Select initial readings only to skip this extra call.'
+            : 'You will review the extra call separately before starting.',
+        ]
+      : ['No replacements. Missing or conflicting readings stay visible.']),
+    'Readers compare the supplied integers. Each sees only its own row. No tools, follow-ups or sharing with chat.',
+    'Results stay here. Costs stay in /cost. Close the chat or reach the deadline to discard live results.',
+    'Up to ' +
+      String(plan.attemptMs) +
+      ' ms each · 5 minutes total from start. The clock runs during a pause.',
+    'Approve by ' + formatTimestamp(plan.expires) + '.',
+    ...plan.rows.flatMap(rowLines),
+  ];
+}
+
+function choices(local: Local): PopupContent {
+  return list('Independent readings · choose a plan to review', [
+    {
+      id: 'initial',
+      label: 'Initial readings only',
+      detail: 'No extra calls if an observation is missing.',
+    },
+    ...local.rows.map((row) => ({
+      id: 'replace/' + row.member,
+      label: 'Allow a second reading for ' + row.member,
+      detail: 'Only for an explicit omission · separate approval',
+    })),
+    { id: 'close', label: 'Keep local only' },
+  ]);
+}
+export function comparisonRow(owner: Owner): PopupListRow {
+  const status = owner.current?.inspect();
+  return status
+    ? {
+        id: 'comparison',
+        label: 'Independent readings · ' + counts(status),
+        detail:
+          status.reason ??
+          (status.finished ? 'View results before expiry' : 'Inspect, pause or stop'),
+        enterVerb: 'inspect',
+      }
+    : {
+        id: 'comparison',
+        label: 'Compare supplied values',
+        detail: 'Check expected and observed integers locally',
+        enterVerb: 'open',
+      };
+}
+function progress(status: Status): PopupContent {
+  const expired = !status.positions.length;
+  const label = status.complete
+    ? 'Verified'
+    : status.finished
+      ? 'Partial'
+      : status.stopped
+        ? 'Stopping'
+        : 'In progress';
+  const rows: PopupListRow[] = [
+    {
+      id: 'overview',
+      label: label + ' · ' + counts(status),
+      detail: status.reason ?? 'View limits and cost · ' + String(status.active) + ' active',
+    },
+  ];
+  if (!status.finished && !status.stopped) {
+    rows.push(
+      {
+        id: 'starts',
+        deliberateEnter: true,
+        label: status.paused ? 'Resume new readers' : 'Pause new readers',
+        detail: 'Started readers may still send.',
+      },
+      {
+        id: 'spending',
+        deliberateEnter: true,
+        label: status.held ? 'Resume spending' : 'Pause spending',
+        detail: 'Block unsent calls. Sent calls may still settle.',
+      },
+      { id: 'stop', label: 'Stop comparison', detail: 'Review cancellation before stopping.' },
+    );
+  }
+  const issue = (name: string) => status.disputes.includes(name) || status.gaps.includes(name);
+  for (const job of [...status.positions].sort(
+    (a, b) => Number(issue(b.id)) - Number(issue(a.id)),
+  )) {
+    rows.push({ id: 'row/' + job.id, label: job.id, detail: job.state, enterVerb: 'inspect' });
+  }
+  if (status.finished)
+    rows.push({
+      id: 'dismiss',
+      label: expired ? 'Dismiss' : 'Discard results',
+      detail: 'Costs remain in /cost.',
+    });
+  rows.push({
+    id: 'close',
+    label: 'Close',
+    detail: status.finished
+      ? 'Live results expire automatically.'
+      : 'Work continues while this view is closed.',
+  });
+  return list(
+    (status.reason ?? label) +
+      ' · ' +
+      formatUsdExact(status.spent) +
+      (status.uncertain ? ' recorded · usage unknown' : ' recorded'),
+    rows,
+  );
+}
+function overview(status: Status) {
+  return report([
+    counts(status) +
+      ' · ' +
+      String(status.active) +
+      ' active · ' +
+      String(status.attempts) +
+      ' attempts',
+    'Recorded ' +
+      formatUsdExact(status.spent) +
+      (status.uncertain ? ' · usage unknown. Check /cost.' : ''),
+    'Unclaimed allowance ' + formatUsdExact(status.remaining),
+    'Expires ' + formatTimestamp(status.deadline) + ' including pauses.',
+    ...(status.reason ? ['Status · ' + status.reason] : []),
+    'Differences · ' + (status.differences.join(', ') || 'none verified'),
+    'Disputes · ' + (status.disputes.join(', ') || 'none'),
+    'Missing · ' + (status.gaps.join(', ') || 'none'),
+    'No result is sent to chat. Closing the chat discards the live comparison.',
+  ]);
+}
+function detail(run: ComparisonRun, member: string, status: Status) {
+  const value = run.inspectRow(member);
+  if (!value) return report(['This reading is no longer available.']);
+  const reading = value.report?.observations?.[0];
+  return report([
+    'Local comparison',
+    ...rowLines(value.row),
+    'Independent reading',
+    reading
+      ? reading.member +
+        ' · ' +
+        reading.version +
+        ' · ' +
+        String(reading.value) +
+        ' ' +
+        reading.unit +
+        ' · ' +
+        String(value.report?.verdict)
+      : 'No verified observation.',
+    ...status.history
+      .filter((h) => h.lease.position === member)
+      .map(
+        (h) =>
+          (h.lease.repair ? 'Replacement' : 'Initial') +
+          ' · ' +
+          h.state +
+          ' · ' +
+          (h.known ? formatUsdExact(h.cost) : 'usage unknown'),
+      ),
+  ]);
+}
+const entry = 0,
+  localView = 1,
+  plans = 2,
+  initial = 3,
+  extra = 4,
+  live = 5,
+  inspect = 6,
+  stop = 7,
+  dismiss = 8;
+function decision(name: string, back: number, verb: string): PopupStep {
+  return {
+    name,
+    back,
+    content: report([]),
+    holds: 'chord',
+    chordOnDemand: true,
+    chord: { verb, deny: 'cancel', disarmOnResize: true },
+    enter: 'confirm',
+  };
+}
+
+export function openComparison(
+  parent: PopupContext,
+  origin: PopupSpec['origin'],
+  owner: Owner,
+  idle: () => boolean,
+) {
+  let run = owner.current;
+  let unsubscribe: (() => void) | undefined;
+  let text = '';
+  let local: Local | undefined;
+  let plan: ComparisonPreview | undefined;
+  let ticket: ComparisonReplacement | undefined;
+  let selected: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clean = () => {
+    clearTimeout(timer);
+    plan = undefined;
+    ticket = undefined;
+    owner.discard();
+  };
+  const spec: PopupSpec = {
+    id: 'activity-comparison',
+    title: 'Compare supplied values',
+    origin,
+    initialStep: run ? live : entry,
+    steps: [
+      {
+        name: 'Supply rows',
+        content: report([
+          'Paste a table or type one row. Input is hidden until checked locally.',
+          'section member version unit expected observed',
+          'Example · api latency v1 ms 40 43',
+          'Use lowercase names and whole numbers. One row per line, up to 200. Use [] for no rows.',
+          'Review the local comparison before sharing any rows.',
+        ]),
+        textEntry: true,
+        holds: 'secret',
+        privateTable: true,
+        entryLabel: 'Rows',
+        filter: true,
+        deliberateEnter: true,
+        enter: 'compare',
+      },
+      { name: 'Local result', content: report([]), enter: 'options' },
+      { name: 'Readings', content: report([]), enter: 'review' },
+      decision('Review group', plans, 'approve'),
+      decision('Extra call', plans, 'start'),
+      {
+        name: 'Readings',
+        content: run ? progress(run.inspect()) : report([]),
+        exitVerb: 'close',
+        enter: 'select',
+      },
+      { name: 'Evidence', content: report([]), back: live },
+      decision('Stop', live, 'stop'),
+      decision('Discard', live, 'discard'),
+    ],
+  };
+  const show = (child: PopupContext, index: number, content: PopupContent) => {
+    child.setContent(index, content, undefined, spec.steps[index]?.enter);
+    child.goToStep(index);
+  };
+  const observe = (child: PopupContext, active: ComparisonRun) => {
+    const update = () => {
+      if (child.signal.aborted) return;
+      const status = active.inspect();
+      child.setContent(live, progress(status));
+      if (child.stepIndex() === inspect)
+        child.setContent(inspect, selected ? detail(active, selected, status) : overview(status));
+    };
+    unsubscribe = active.subscribe(update);
+    update();
+  };
+  const started = (child: PopupContext, active?: ComparisonRun) => {
+    clean();
+    if (!active) return child.close('The review expired or changed. Nothing started.');
+    run = active;
+    text = '';
+    local = undefined;
+    for (const index of [localView, plans, initial, extra]) child.setContent(index, report([]));
+    child.goToStep(live);
+    observe(child, active);
+  };
+  const openPlan = (child: PopupContext, replacement?: string) => {
+    clean();
+    if (!idle() || child.activityIdle?.() === false)
+      return child.notify('Wait for the current turn to finish.');
+    const view = owner.review(text, replacement);
+    if (typeof view === 'string') return child.notify(view);
+    plan = view;
+    show(child, initial, report(reviewLines(view, false)));
+    timer = setTimeout(() => child.close('Review expired. Nothing sent.'), 300000);
+    timer.unref?.();
+  };
+  const result = parent.openChild(spec, {
+    enter: (child, row, input) => {
+      const step = child.stepIndex();
+      if (step === entry) {
+        const answer = compareSupplied(input ?? '');
+        if (!answer.ok) {
+          child.setContent(
+            entry,
+            report([answer.reason, 'Paste the complete table again. Nothing sent.']),
+          );
+          return;
+        }
+        text = input ?? '';
+        local = answer;
+        const max = owner.maxReaders;
+        child.setContent(
+          localView,
+          report(localResult(answer, max)),
+          undefined,
+          answer.rows.length && answer.rows.length <= max ? 'options' : 'close',
+        );
+        child.goToStep(localView);
+        return;
+      }
+      if (step === localView && local) {
+        if (!local.rows.length || local.rows.length > owner.maxReaders) return child.close();
+        return show(child, plans, choices(local));
+      }
+      if (step === plans && local) {
+        if (row?.id === 'initial') return openPlan(child);
+        if (row?.id.startsWith('replace/')) return openPlan(child, row.id.slice(8));
+        return child.close();
+      }
+      if (step === live && run && owner.current === run) {
+        const status = run.inspect();
+        const id = row?.id;
+        if (id === 'starts' || id === 'spending') {
+          if (!run.hold(id, id === 'starts' ? !status.paused : !status.held))
+            child.notify('The comparison has ended.');
+          return;
+        }
+        if (id === 'stop')
+          return show(
+            child,
+            stop,
+            report([
+              'Stop all outstanding readers?',
+              'Cancel active calls and release unused funds. Sent requests can still incur charges. Verified results remain until expiry.',
+            ]),
+          );
+        if (id === 'dismiss' && status.finished)
+          return show(
+            child,
+            dismiss,
+            report([
+              'Discard this comparison and all its live results?',
+              'You cannot reopen these readings. Charges stay in /cost.',
+            ]),
+          );
+        if (id === 'overview' || id?.startsWith('row/')) {
+          selected = id === 'overview' ? undefined : id.slice(4);
+          return show(child, inspect, selected ? detail(run, selected, status) : overview(status));
+        }
+        return child.close();
+      }
+      if (step === initial || step === extra || step === stop || step === dismiss) {
+        if (!child.reportRead())
+          return child.notify('Read the complete decision before confirming.');
+        const prompt =
+          step === dismiss
+            ? 'Discard live results?'
+            : step === stop
+              ? 'Stop all remaining readers?'
+              : step === extra && plan
+                ? 'Start with one optional replacement for ' + String(plan.replacement) + '?'
+                : plan?.replacement
+                  ? 'Approve initial calls and review the extra call?'
+                  : 'Start the reviewed readers?';
+        child.discardNotices();
+        child.setContent(step, report([prompt]), [], false);
+        if (!child.armReviewedChord()) child.close('No action taken.');
+      }
+    },
+    chord: (child) => {
+      const step = child.stepIndex();
+      if (!child.reportRead()) return child.close('Review changed. No action taken.');
+      if (run && owner.current === run) {
+        if (step === stop) {
+          run.stop();
+          child.goToStep(live);
+        } else if (step === dismiss) {
+          unsubscribe?.();
+          const removed = owner.dismiss(run.operation);
+          child.close(removed ? 'Comparison discarded.' : 'The comparison changed.');
+        }
+        return;
+      }
+      if (!plan || !idle() || child.activityIdle?.() === false)
+        return child.close('The chat changed. Nothing started.');
+      if (step === initial) {
+        const choice = owner.confirm(plan);
+        if (!choice || choice instanceof ComparisonRun) return started(child, choice);
+        ticket = choice;
+        return show(child, extra, report(reviewLines(plan, true)));
+      }
+      if (step === extra && ticket) started(child, owner.decide(ticket, true));
+    },
+    stepChanged: (_child, from, to) => {
+      if (from === live) return _child.close();
+      if (from === initial || from === extra) clean();
+      if (to === entry) {
+        local = undefined;
+        text = '';
+      }
+    },
+    chordDenied: (child) => child.notify('Cancelled. No action taken.'),
+    closed: () => {
+      clean();
+      unsubscribe?.();
+    },
+  });
+  if (result.opened && run) observe(result.context, run);
+}

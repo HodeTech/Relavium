@@ -1,0 +1,158 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { compareSupplied } from '../chat/comparison.js';
+import type { ComparisonPreview, ComparisonReplacement } from '../chat/comparison-host.js';
+import { WorkerProjection } from '../delegation/worker-activity.js';
+import { createDelegationsActivityPort } from '../home/hosted-activity.js';
+import { reportLinesFit } from './frame-model.js';
+import { highlightedRow } from './popup-reducer.js';
+import { reportRig, type ReportRig } from './report.test-support.js';
+
+const table = Array.from(
+  { length: 6 },
+  (_, i) => 'server member' + String(i) + ' v1 ms 7 ' + String(4 + i),
+).join('\n');
+const popups: ReportRig[] = [];
+afterEach(() => {
+  for (const r of popups.splice(0)) r.host.dispose();
+});
+function paint(r: ReportRig) {
+  r.show();
+  r.clock.advance(1600);
+}
+function enter(r: ReportRig) {
+  paint(r);
+  r.press('', { return: true });
+  paint(r);
+}
+function read(r: ReportRig) {
+  const content = r.content();
+  if (content.kind !== 'report') throw new Error('not a report');
+  expect(reportLinesFit(content.lines, 66)).toBe(true);
+  for (let i = 0; i < content.lines.length; i++) {
+    paint(r);
+    r.press('', { downArrow: true });
+  }
+  paint(r);
+}
+function arrange(surface: 'home-chat' | 'standalone-chat') {
+  const projection = new WorkerProjection();
+  const review = vi.fn((text: string, replacement?: string) => {
+    const local = compareSupplied(text);
+    if (!local.ok) throw new Error('invalid');
+    return {
+      rows: local.rows,
+      model: 'example-text',
+      provider: 'example',
+      effort: 'low',
+      residents: 2,
+      perAttempt: 100000,
+      initial: 600000,
+      replacement,
+      attemptMs: 30000,
+      expires: Date.now() + 300000,
+    };
+  });
+  const confirm = vi.fn((preview: ComparisonPreview) =>
+    preview.replacement ? { preview, member: preview.replacement } : undefined,
+  );
+  const decide = vi.fn<(ticket: ComparisonReplacement, allow: boolean) => undefined>(
+    () => undefined,
+  );
+  const discard = vi.fn();
+  const comparison = {
+    current: undefined,
+    maxReaders: 6 as const,
+    subscribe: () => () => {},
+    review,
+    confirm,
+    decide,
+    discard,
+    dismiss: () => false,
+  };
+  const activity = createDelegationsActivityPort({
+    operator: { ...projection.operator, comparison },
+    list: () => [],
+    result: projection.operator.result,
+    stop: () => false,
+  });
+  const r = reportRig();
+  popups.push(r);
+  r.host.bindPageRows(() => 9);
+  r.open({ surface, activity }, { kind: 'activity' });
+  paint(r);
+  r.press('', { end: true });
+  r.press('', { upArrow: true });
+  const frame = r.host.getSnapshot().frame;
+  expect(frame && highlightedRow(frame)?.id).toBe('comparison');
+  enter(r);
+  expect(r.words()).toContain('Paste a table');
+  return { r, review, confirm, decide, discard };
+}
+function request(surface: 'home-chat' | 'standalone-chat') {
+  const f = arrange(surface);
+  const { r } = f;
+  r.host.paste(table);
+  expect(JSON.stringify(r.host.getSnapshot())).not.toContain('member0');
+  enter(r);
+  expect(r.words()).toContain('5 different');
+  expect(r.words()).toContain('member5');
+  expect(f.review).not.toHaveBeenCalled();
+  enter(r);
+  r.press('', { downArrow: true });
+  enter(r);
+  expect(f.review).toHaveBeenCalledWith(table, 'member0');
+  expect(r.words()).toContain('combined ceiling');
+  return f;
+}
+it.each(['home-chat', 'standalone-chat'] as const)(
+  'isolates supplied rows and requires two fresh decisions on %s',
+  (surface) => {
+    const { r, confirm, decide } = request(surface);
+    enter(r);
+    expect(confirm).not.toHaveBeenCalled();
+    read(r);
+    enter(r);
+    r.press('y', { ctrl: true });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(decide).not.toHaveBeenCalled();
+    expect(r.words()).toContain('Approve one extra');
+    read(r);
+    enter(r);
+    r.press('y', { ctrl: true });
+    expect(decide).toHaveBeenCalledWith(expect.objectContaining({ member: 'member0' }), true);
+  },
+);
+it.each(['paste', 'resized', 'turn', 'hidden', 'denied'] as const)(
+  'never starts on %s',
+  (action) => {
+    const { r, confirm, decide } = request('home-chat');
+    read(r);
+    enter(r);
+    if (action === 'paste') r.host.paste('\u0019');
+    if (action === 'resized') r.host.resized(40, 12);
+    if (action === 'turn') r.setTurn(true);
+    if (action === 'hidden') r.hide();
+    if (action === 'denied') r.press('n', { ctrl: true });
+    r.press('y', { ctrl: true });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+  },
+);
+it('accepts a large private table intact and rejects an invalid or oversized paste', () => {
+  const { r, review } = arrange('standalone-chat');
+  for (const value of ['x'.repeat(65537), table + '\n\u0019']) {
+    r.host.paste(value);
+    paint(r);
+    enter(r);
+    expect(r.step()).toBe(0);
+  }
+  const large = Array.from(
+    { length: 200 },
+    (_, i) => 'server row' + String(i) + ' version1 ms 100 102',
+  ).join('\n');
+  r.host.paste(large);
+  enter(r);
+  expect(r.words()).toContain('200 different');
+  expect(r.words()).toContain('row199');
+  expect(review).not.toHaveBeenCalled();
+});

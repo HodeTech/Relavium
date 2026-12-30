@@ -1,4 +1,9 @@
 import {
+  comparisonConfig,
+  exerciseComparison,
+  scriptedReadings,
+} from '../chat/comparison.test-support.js';
+import {
   prDelivery,
   prRequest,
   confirmAndReadPr,
@@ -115,6 +120,7 @@ async function chat(
   observeEvents = false,
   stream?: LlmProvider['stream'],
   sessionId?: string,
+  comparisonPilot?: 6 | 20,
 ): Promise<void> {
   const requests: LlmRequest[] = [];
   const { io } = captureIo();
@@ -137,9 +143,16 @@ async function chat(
   };
   const deps: ChatCommandDeps = {
     ...inertTerminal,
+    ...(comparisonPilot ? { comparisonPilot } : {}),
     ...(stream ? { invocation: invocationFixture().invocation } : {}),
     io: { ...io, stdoutIsTty: interactive, stdinIsTty: interactive },
-    global: { cwd, json, color: false, configPath: undefined, verbosity: 'normal' },
+    global: {
+      cwd,
+      json,
+      color: false,
+      configPath: comparisonPilot ? join(home, 'config.toml') : undefined,
+      verbosity: 'normal',
+    },
     providers: {
       ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
       ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
@@ -698,6 +711,36 @@ it('uses the actual chat Escape callback to stop a batch and disclose skipped wo
     true,
   );
 });
+
+it.each([
+  [6, false],
+  [6, true],
+  [20, false],
+  [20, true],
+] as const)(
+  'runs an attended comparison with a silent standalone parent (%i rows, repair %s)',
+  async (rows, repair) => {
+    prepareOfficialRoute();
+    writeFileSync(join(home, 'config.toml'), '[preferences]\n' + comparisonConfig, { mode: 0o600 });
+    const readings = scriptedReadings();
+    const { stream } = readings;
+    await chat(
+      async (ctx) => {
+        await exerciseComparison('standalone-chat', ctx.reports?.activity, readings, rows, repair);
+        expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).not.toContain('member3');
+      },
+      true,
+      false,
+      [],
+      [],
+      true,
+      stream,
+      undefined,
+      rows,
+    );
+  },
+  30000,
+);
 
 function prepareOfficialRoute() {
   mkdirSync(join(home, '.relavium'), { mode: 0o700, recursive: true });

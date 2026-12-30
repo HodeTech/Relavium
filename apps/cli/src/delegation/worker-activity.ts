@@ -124,6 +124,10 @@ export interface WorkerAttempt {
   revision?: number;
 }
 export interface WorkerActivity {
+  readonly comparison?: Pick<
+    import('../chat/comparison-host.js').ComparisonHost,
+    'review' | 'confirm' | 'decide' | 'current' | 'dismiss' | 'discard' | 'subscribe' | 'maxReaders'
+  >;
   readonly wait?: import('./sibling-wait.js').WaitControls;
   readonly time?: (id: string) => WorkerTime | undefined;
   readonly choices?: import('./worker-choices.js').ChoiceActions;
