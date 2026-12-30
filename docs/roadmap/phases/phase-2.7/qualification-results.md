@@ -1486,3 +1486,25 @@ and [exchange tests](../../../../packages/core/src/engine/review-exchange.test.t
 The key checks use the actual popup reducer, host and a controlled
 clock. The spending tests use an isolated chat governor and scripted
 streams. None of these controls requires an account.
+
+### I–K · Grant, forecast and live history controls
+
+A separate read-only comparison of the [mixed-route allocator](../../../../packages/core/src/engine/review-pool.ts)
+at `eb6dca0de` used 16,384 eight-position pools, all question masks,
+one to four seats, four branch layouts and two changing routes,
+including neither available. All 178,273 decisions agreed with the
+independent selection. The probe included 65,536 questions. The
+regression suite retains 16 deterministic tests.
+
+| Check | Before correction | After correction |
+|---|---|---|
+| [Shared grants](../../../../packages/core/src/engine/review-exchange.test.ts) | Five paths restored at least one use of a lost reply, question or check grant | A single denial retires all affected uses. Other checks, original facts and independent readers survive. A new delivery can support a new use |
+| [Divisible assignments](../../../../packages/core/src/engine/review-grouping.test.ts) | Both original and revised claims ran below the required remaining cost | Preserve 4,000 microcents and 4,000 ms initially. Require 2,000 of each after the sample and accepted change. Reserve 20 ms for close. A rejected claim consumes no start. A live claim removes exactly its own reservation from the pending set |
+| [Historical evidence](../../../../packages/core/src/engine/review-recovery.test.ts) | Seven of eight direct controls failed. Ten exact rows could qualify as a complete release | Require the known layout, equal source pair, unique bindings and correlated capture. Preserve eight independent positions when one comparison and its recheck lose support |
+| [Local history and live spending](../../../../apps/cli/src/chat/release-run.test.ts) | All eight new or strengthened checks failed. An adapter for the first chat was accepted in the second. The live view omitted 7,000 microcents across the last two calls before reader teardown. A 5.2 s spending hold lost two active readers | Refuse history across chats even on an existing page. Agree with the chat ledger during six teardown barriers and after settlement. Resume from a single sent request to 40 calls and 20 verified positions without replacing either reader |
+
+The wait test preserves the operation deadline. It suspends the
+five-second active work clock only during a deliberate hold at the
+dispatch boundary. Active streams and route pressure continue to
+consume time. The progress view counts acknowledged charges until
+the settlement joins. It never releases a reservation on that basis.

@@ -743,3 +743,28 @@ local retention choices independently disabled by default.
   The CLI passed 39,848 with 92 skipped, including all 102
   release host tests. Seven final builds and the migration
   check passed.
+
+### 2026-12-30 · I–K cumulative recheck
+
+- Two fresh reviewers examined `0c19a9650..eb6dca0de`. The
+  [controls](qualification-results.md#ik--grant-forecast-and-live-history-controls)
+  include the independent planner comparison. Six further findings
+  required correction, two high and four medium. Package coverage
+  at the preceding correction passed 14,954 tests with 13 skipped,
+  94.31% lines and 91.31% branches.
+- The new checks reproduced five exchange failures, two grouping
+  failures and seven historical reader failures. Eight CLI cases
+  failed against the old implementation including the active hold.
+  The focused repeat passed 69 engine tests and 109 CLI tests.
+  The full diff against `eb6dca0de` had SHA-256
+  `a22782c4dce819772995ec262ff5239ea6472c28aad9615d57b737644b51eb04`.
+  The repeat on that exact diff passed all 21 lint, type and format
+  tasks, links, test isolation, standards, engine dependencies and
+  CLI bundle closure.
+- `7dacbc0b3` corrects shared grants, pending capacity and
+  reconstruction. `adc94e95c` corrects chat ownership, live billing
+  and held readers.
+  All 14 test and build tasks passed in 13m22.985s with six cache hits.
+  The six packages passed 14,969 tests with 13 skipped. The CLI
+  passed 39,850 with 92 skipped, including all 104 release host
+  tests. All seven final builds and migration synchronization passed.
