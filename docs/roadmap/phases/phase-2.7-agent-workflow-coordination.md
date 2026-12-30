@@ -755,17 +755,17 @@ A changed domain invalidates the absence even when no old item changed.
   two-start promise. End the turn with an unclaimed choice and prove it
   cannot be used. Repeat with an eligible chat permission and revoke it
   between assignments. No second send can rely on the first decision.
-- [ ] Turkish and English controls cover negation, quoted requests, previews,
+- [x] Turkish and English controls cover negation, quoted requests, previews,
   fresh versus same reviewer, exact counts, maximum counts and bare scope
   requests. An explicit preview starts zero children.
-- [ ] Test 15, 16, 17 and 100 ordinary calls in a response and a later
+- [x] Test 15, 16, 17 and 100 ordinary calls in a response and a later
   refusal after earlier success. No call from a rejected response dispatches.
   Earlier successful work remains available.
 - [ ] Exercise the [worker limit cases](#worker-limit-cases) and lower
   and higher overrides. Compare the resolved, displayed and enforced
   values. An impossible group fails before creating a child.
   A changed scope requires a new admission and leaves the original visible.
-- [ ] Compare a sequential diagnosis, mixed review and stable workflow with
+- [x] Compare a sequential diagnosis, mixed review and stable workflow with
   identical constraints. Explain different section choices locally. A
   single explicit reviewer cannot turn into a team. Count planning calls.
   Remove the independent check for the join and verify the proposer
@@ -834,7 +834,7 @@ A changed domain invalidates the absence even when no old item changed.
 
 **Acceptance**
 
-- [ ] Run the same read and a prohibited action as root, catalog child,
+- [x] Run the same read and a prohibited action as root, catalog child,
   generated child, last-depth worker and workflow node. Compare the actual
   outgoing offer, dispatch log, result and verification. An unavailable
   delegate never becomes a model instruction to call it.
@@ -842,7 +842,7 @@ A changed domain invalidates the absence even when no old item changed.
   and missing return cannot establish success. A deliberate second page can.
   Repeated empty reads terminate at an explicit bound. A productive
   uncapped search can continue beyond the same number of rounds.
-- [ ] Ask whether 10 passes a strict limit of 10. Locate the effective
+- [x] Ask whether 10 passes a strict limit of 10. Locate the effective
   rule and run the [limit comparisons](#limit-comparisons), including
   the incomplete span. Change only the documentation to an inclusive
   limit. Report both sources and the disagreement at 10 without guessing
@@ -855,11 +855,11 @@ A changed domain invalidates the absence even when no old item changed.
   instruction can, subject to all other checks. Include one eligible
   dedicated inspection and the single-general-route recovery control.
   A simple deterministic check issues no unnecessary planning or review call.
-- [ ] In the [sizing exercise](#p27-f), a supplied-input comparison can
+- [x] In the [sizing exercise](#p27-f), a supplied-input comparison can
   use 200 single requests. It cannot qualify 1,000 required worker reads.
   Compare correctness, tokens, cost and latency as well as sends.
   A changed scope, grant or source before send blocks the prepared view.
-- [ ] Count physical reads, revalidations and logical checks separately
+- [x] Count physical reads, revalidations and logical checks separately
   at 20, 100 and 200 positions. A naive full rescan on every completion
   does 5 × (1 + … + 200) = 100,500 checks. For disjoint fixed inputs require
   work proportional to changed observations and their dependants plus the
@@ -952,7 +952,7 @@ decisions. Start at the [child factory](../../../apps/cli/src/delegation/session
   stays fixed, a sibling can progress, the turn releases and the review
   becomes reachable. Edit the source before reload. Reject the old approval
   and invalidate only affected findings. Repeat with explicit withdrawal.
-- [ ] Interleave two sibling updates and a stale root update. Show independent
+- [x] Interleave two sibling updates and a stale root update. Show independent
   records, reject the wrong owner, preserve unresolved facts through
   compaction and leave no unapproved project file or reusable grant.
 - [ ] For root and eligible workers compare no optional skill, an independently

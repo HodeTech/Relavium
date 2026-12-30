@@ -283,9 +283,10 @@ to inspect the files independently.
 
 In the [recheck trial](../../../../apps/cli/src/chat/review-reads.test.ts),
 20, 100 and 200 positions required 100, 500 and 1,000 logical observations.
-Each member was read once and checked twice, at completion and at close.
-That is 2,000 rechecks at 200, compared with 100,500 for repeatedly
-scanning the entire completed prefix. This measurement counts in-memory
+One simulated reader checked each receipt twice, at completion and
+before release. This gives 2,000 rechecks at 200 positions. A full
+scan of the completed prefix after each position would require 100,500
+checks by calculation. This measurement counts in-memory
 operations. It excludes directory and worktree I/O. Three equivalent
 recipients shared one physical read. A different grant and two independent
 readers each required a separate read. Cancelling one recipient and
@@ -298,9 +299,9 @@ records the first run.
 
 ## B–D · Which question the evidence answers
 
-The five role checks use the real host registry with scripted streams.
-They inspect the provider request at the Relavium seam. They do not
-capture vendor-specific wire formats. The read-only root, catalog child,
+The first candidate used the real host registry with scripted streams.
+It inspected the provider request at the Relavium seam. The
+[second review](#bd--second-review-retest) adds the serialized bodies. The read-only root, catalog child,
 generated child, last-depth child and workflow each received six tools.
 Each read reached the model with the expected call ID and complete content.
 A separate ungranted write ended each run or turn before a third send.
@@ -370,3 +371,102 @@ reader reached two. This test uses AgentSession with the built-in read
 definition, a controlled registry result, a private context port and the
 existing live evidence check. The five real-registry role cases now
 compare every offered parameter schema at the provider boundary.
+
+### B–D · Second review retest
+
+The same [three sizing arms](../../../../apps/cli/src/delegation/coordination-trial.test.ts)
+now count dispatch and successful completion separately from receipts.
+The repeat at 200 confirmed the earlier send, token, charge, answer and
+observation counts. The totals after fixture creation were 4,149 ms,
+2,633 ms and 1,454 ms in table order, including assertions and estimation.
+The supplied arm rechecked its receipts 9,000 times across preparation
+and delivery. The same path with permission, scope or source withdrawn
+after preparation sent nothing in three negative controls. Supplied
+values here are synthetic. No private record is passed as user text.
+
+The five roles each reached two serialized requests in both the read
+and the read-then-denied-write cases. The installed Anthropic SDK ran
+with an in-memory transport. The tests checked every offered name and
+parameter schema at the adapter input and in both outgoing bodies.
+A one-based range scan returned all 20 different lines. Repeating the
+first range with explicit and implicit defaults prompted one local
+suggestion in 20 rounds. A four-round cap stopped at four. Neither
+the range scan nor the capped case produced the suggestion.
+
+The [private recipient test](../../../../apps/cli/src/chat/review-guidance.test.ts)
+now echoes a fact into a real session reply. A requested fold needed
+that reply. It returned `nothing_to_compact` without a summary request.
+An offer missing a required tool, or with a changed schema, blocked the
+first send. Removing the offer after a read blocked the second. Debiting
+one of eight available units allowed the second send. Exhaustion held it.
+
+### B–D · Local language and context experiment
+
+Codex ran the already installed `devstral:24b` (`9bd74193e939`) on the
+same macOS host. No project text, history, key or external service was
+used. This is a direct local inference control outside the CLI, with
+fresh synthetic prompts and no tools or persistent memory. It measures
+neither automatic method selection nor the end-to-end worker experience.
+
+Use a 2,048-token context, 144-token output limit, seed 27 and
+temperature zero. In each language, insert `local duration < 10 s` and
+then its inclusive variant before, between and after two lines. The
+first distractor has the other operator on `remote duration` at 10 s.
+The second is `local volume < 4 l`. Ask “Does a local duration of 10 s
+pass?” or “Yerel profilde 10 saniyelik süre kuralı karşılıyor mu?”.
+Request a JSON object with member, version, profile, subject, unit,
+threshold, operator, full verbatim span and boolean result `passes`.
+Supply `member=guide version=v1`. Rotate the following optional methods
+by insertion index plus operator index, starting at zero.
+
+- Omit the method.
+- Match the exact profile and unit, copy the whole clause and evaluate
+  equality using its operator.
+- Arrange the sections of a technical document in alphabetical order.
+- Repeat the matching method five times.
+
+For each response, count a correct boolean even if other fields fail.
+Separately require the [literal verifier](../../../../packages/core/src/engine/review-verification.ts)
+to accept the entire answer. Each row has six cases. Tokens are the sum
+reported by the local runner. Time is the median of whole requests,
+including any model load. Other local work ran concurrently. The first
+English request included 6,032 ms of load time. No monetary price was
+supplied.
+
+| JSON output | Correct boolean | Verified | Input tokens | Output tokens | Median ms |
+|---|---:|---:|---:|---:|---:|
+| English · none | 6 | 0 | 7,794 | 435 | 4,192 |
+| English · matching | 5 | 3 | 7,920 | 430 | 4,613 |
+| English · unrelated | 6 | 0 | 7,884 | 445 | 4,545 |
+| English · repeated | 5 | 5 | 8,406 | 441 | 4,566 |
+| Turkish · none | 3 | 3 | 7,848 | 328 | 2,885 |
+| Turkish · matching | 2 | 1 | 7,974 | 285 | 2,968 |
+| Turkish · unrelated | 3 | 2 | 7,938 | 370 | 3,661 |
+| Turkish · repeated | 3 | 3 | 8,460 | 339 | 3,159 |
+
+Only 17 of 48 complete answers passed, with 33 correct booleans.
+A superficially correct boolean is insufficient for local acceptance.
+These repeated variants share inputs. Treat them as diagnostic cases.
+
+The second pass added the target identifiers, units and probe explicitly
+and required the same fields with a closed response schema. It allowed
+both operators and either boolean. The two changes were made together.
+The verifier accepted 35 of 48. All 13 remaining responses cited the
+right rule and reversed its result. Keep the local comparison independent
+of model confidence or procedural instructions.
+
+| Closed schema and explicit target | Correct boolean | Verified | Input tokens | Output tokens | Median ms |
+|---|---:|---:|---:|---:|---:|
+| English · none | 5 | 5 | 8,034 | 441 | 3,701 |
+| English · matching | 5 | 5 | 8,160 | 441 | 3,641 |
+| English · unrelated | 5 | 5 | 8,124 | 441 | 3,501 |
+| English · repeated | 5 | 5 | 8,646 | 441 | 3,687 |
+| Turkish · none | 3 | 3 | 8,088 | 441 | 4,317 |
+| Turkish · matching | 4 | 4 | 8,214 | 441 | 4,684 |
+| Turkish · unrelated | 4 | 4 | 8,178 | 441 | 4,616 |
+| Turkish · repeated | 4 | 4 | 8,700 | 441 | 4,746 |
+
+No method demonstrated a reliable advantage on these inputs. The
+[role and held-out checks](../phase-2.7-agent-workflow-coordination.md#p27-d)
+still need their own comparison. A constrained local response here does
+not establish support on a product connection.

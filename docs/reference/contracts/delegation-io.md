@@ -529,7 +529,9 @@ Omit that decision for independent checks. Each consumer has a separate
 receipt that expires on withdrawal. Count distinct observations and
 reserve receipt storage separately. Repeating one authorized assignment
 can require another receipt for every member of that assignment. A
-successful tool call alone cannot verify a conclusion.
+successful tool call alone cannot verify a conclusion. Reserve each
+required member's bytes for every attempt. A shared read can reduce
+consumption only after admission.
 
 [Comparison verification](../../../packages/core/src/engine/review-verification.ts)
 checks the expected producer, member, version, unit and value on each
@@ -552,7 +554,11 @@ and one explicitly reviewed read-only method. A recommendation can only
 identify an active candidate. It cannot load files, grant a tool or start
 a session. Preserve source order, reserve room for tools and the reply,
 and hold mandatory work on any missing approval, incomplete source or
-insufficient space. The pilot has no ordinary child activation path.
+insufficient space. Check the actual offer on every send. Preserve the
+captured starting allowance while checking the live remainder. Keep
+derived answers under the same recipient restrictions. Omit a fold
+that needs a private answer. The record survives in its live owner.
+The pilot has no ordinary child activation path.
 
 ## Saving a specialist
 

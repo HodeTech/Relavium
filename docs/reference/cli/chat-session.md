@@ -1249,6 +1249,12 @@ The draft and waiting messages live in memory. An armed second interrupt and abr
 
 ## The continue checkpoint — MVP-4 ([ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md))
 
+In an interactive turn without a hard tool-round limit, three identical
+local reads with the same result can prompt one suggestion to narrow the
+range or directory. A new range or changed result resets the count.
+The suggestion stays on the local notice channel. It cannot end a turn
+or change its correction budget.
+
 With a configured continue interval, the standalone chat and the Home’s chat **pause before the next tool round and ask**. A configured hard tool-round cap takes priority. The limits, their defaults and bounds, and the engine's contract are canonical in [config-spec.md](../contracts/config-spec.md#chat-limits) and [agent-session-spec.md](../contracts/agent-session-spec.md#within-turn-limits-and-the-checkpoint); this section is the surface. Nothing happens while the card is open: no provider call, lease or admission is held, so an unanswered checkpoint is a stopped spend, and there is no timeout. The turn's elapsed time and the footer duration exclude the wait, which the card's rule shows as its clock ([the frame](#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)); a card's own legend says what `Esc` does in a box.
 
 The card is docked where the approval card sits, wearing the [sheet frame](#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27) (an amber heavy rule labelled `Checkpoint`), one fact line (`This turn has used 32 tool rounds in 3m12s. Continue for 32 more?`) and the keys:

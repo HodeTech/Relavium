@@ -186,3 +186,21 @@ The focused Turbo selection passed one shared, 110 core and 192 CLI tests.
 Test isolation passed. The first lint pass caught a loss of type information
 when copying exclusions. The validation now keeps the typed input intact.
 The corrected lint and typecheck run passed 20 tasks. Build passed seven.
+
+## 2026-12-30 · B–D · Second review
+
+New reviewers examined admission and settings, evidence, guidance and
+the measurements at `20892485d..ee7ec148e`. The evidence review ended
+early after two reproduced issues. An additional reviewer examined the
+measurement claims. The admission pass ran 259 existing tests. Fourteen
+new controls failed before correction.
+
+Pin task choice, original scope and reader. A forecast supplies costs
+and duration only. Recheck current eligibility at publication. Count the
+actual bytes including repeated inputs and repair. Protect answers
+derived from private facts and compare the physical offer before use.
+The live allowance can decrease within a capture. The [retest](qualification-results.md#bd--second-review-retest)
+covers these controls, repeated reads and serialized offers. The focused
+selection passed 1 shared, 112 core and 209 CLI tests. All six sizing
+and withdrawal tests passed with the larger fixture. Test isolation passed.
+The corrected lint and type checks passed 20 tasks. Build passed seven.
