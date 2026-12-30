@@ -32,7 +32,11 @@ const original = {
   system_prompt: 'PRIVATE_RULE',
   tools: ['read_file'],
 };
-async function seed(id: string, agent = original, redispatch = false, retry = false) {
+async function seed(
+  id: string,
+  agent = original,
+  mode: 'ordinary' | 'retry' | 'budget' | 'skipped' | 'cancel' | 'retry-budget' = 'ordinary',
+) {
   const definition = {
     schema_version: '1.0',
     workflow: {
@@ -44,68 +48,81 @@ async function seed(id: string, agent = original, redispatch = false, retry = fa
     },
   };
   WorkflowSnapshotSchema.parse(definition);
+  const start = { type: 'node:started', nodeId: 'read', nodeType: 'agent' } as const;
+  const pause = [
+    {
+      type: 'budget:paused',
+      nodeId: 'read',
+      gateId: 'cost',
+      spentMicrocents: 10,
+      limitMicrocents: 10,
+    },
+    {
+      type: 'human_gate:paused',
+      nodeId: 'read',
+      gateId: 'cost',
+      gateType: 'approval',
+      message: 'Resume?',
+      timeoutMs: 1000,
+      timeoutAction: 'reject',
+    },
+    {
+      type: 'human_gate:resumed',
+      nodeId: 'read',
+      gateId: 'cost',
+      decision: 'approved',
+      decidedBy: 'user',
+    },
+  ] as const;
+  const retry = {
+    type: 'node:retrying',
+    nodeId: 'read',
+    attemptNumber: 1,
+    error: { code: 'provider_unavailable', message: 'temporary', retryable: true },
+    delayMs: 10,
+  } as const;
+  const beginRetry = [retry, { ...start, attemptNumber: 2 }] as const;
+  const abort = [
+    retry,
+    {
+      type: 'node:failed',
+      nodeId: 'read',
+      attemptNumber: 1,
+      error: { code: 'provider_unavailable', message: 'cancelled', retryable: false },
+    },
+    { type: 'run:cancelled' },
+  ] as const;
   await seedSnapshotRun(client.db, {
     slug: 'compare',
     runId: id,
     definitionJson: JSON.stringify(definition),
     events: [
-      ...(redispatch
-        ? ([
-            { type: 'node:started', nodeId: 'read', nodeType: 'agent', attemptNumber: 1 },
-            {
-              type: 'budget:paused',
-              nodeId: 'read',
-              gateId: 'cost',
-              spentMicrocents: 10,
-              limitMicrocents: 10,
-            },
-            {
-              type: 'human_gate:paused',
-              nodeId: 'read',
-              gateId: 'cost',
-              gateType: 'approval',
-              message: 'Resume?',
-              timeoutMs: 1000,
-              timeoutAction: 'reject',
-            },
-            {
-              type: 'human_gate:resumed',
-              nodeId: 'read',
-              gateId: 'cost',
-              decision: 'approved',
-              decidedBy: 'user',
-            },
-          ] as const)
+      ...(mode === 'skipped'
+        ? [{ type: 'node:skipped' as const, nodeId: 'read', reason: 'branch_not_taken' as const }]
         : []),
-      { type: 'node:started', nodeId: 'read', nodeType: 'agent' },
-      ...(retry
-        ? ([
+      start,
+      ...(mode === 'cancel'
+        ? abort
+        : [
+            ...(mode === 'retry' || mode === 'retry-budget' ? beginRetry : []),
+            ...(mode === 'budget' || mode === 'retry-budget' ? [...pause, start] : []),
             {
-              type: 'node:retrying',
+              type: 'node:completed' as const,
+              ...(mode === 'retry' ? { attemptNumber: 2 } : {}),
               nodeId: 'read',
-              attemptNumber: 1,
-              error: { code: 'provider_unavailable', message: 'temporary', retryable: true },
-              delayMs: 10,
+              output: 'PRIVATE_ANSWER',
+              tokensUsed: { input: 12, output: 10 },
+              durationMs: 17,
+              toolActivity: [],
             },
-            { type: 'node:started', nodeId: 'read', nodeType: 'agent', attemptNumber: 2 },
-          ] as const)
-        : []),
-      {
-        type: 'node:completed',
-        ...(retry ? { attemptNumber: 2 } : {}),
-        nodeId: 'read',
-        output: 'PRIVATE_ANSWER',
-        tokensUsed: { input: 12, output: 10 },
-        durationMs: 17,
-        toolActivity: [],
-      },
-      {
-        type: 'run:completed',
-        outputs: { answer: 'PRIVATE_ANSWER' },
-        totalTokensUsed: { input: 12, output: 10 },
-        totalCostMicrocents: 0,
-        durationMs: 22,
-      },
+            {
+              type: 'run:completed' as const,
+              outputs: { answer: 'PRIVATE_ANSWER' },
+              totalTokensUsed: { input: 12, output: 10 },
+              totalCostMicrocents: 0,
+              durationMs: 22,
+            },
+          ]),
     ],
   });
   client.sqlite.prepare('UPDATE runs SET project_root=? WHERE id=?').run(cwd, id);
@@ -185,7 +202,7 @@ it('reports the total including truncated activity and limits the claim to the l
 });
 it('pairs each start after budget approval even when the attempt number repeats', async () => {
   await seed(first);
-  await seed(second, original, true);
+  await seed(second, original, 'budget');
   expect(compareHistory({ home, cwd }, first, second)).toContain('Same recorded');
   client.sqlite
     .prepare(
@@ -213,10 +230,45 @@ it('retains unstarted definitions but refuses a terminal borrowed from a differe
 
 it('keeps a retry distinct from a contradictory failed-attempt status', async () => {
   await seed(first);
-  await seed(second, original, false, true);
+  await seed(second, original, 'retry');
   expect(compareHistory({ home, cwd }, first, second)).toContain('completed, 2 starts');
   client.sqlite
     .prepare("UPDATE step_executions SET status='running' WHERE run_id=? AND attempt_number=1")
     .run(second);
   expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
+
+it('refuses a skipped node with a durable dispatch even if its terminal matches', async () => {
+  await seed(first);
+  await seed(second, original, 'skipped');
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
+it.each(['reverse', 'gap'])(
+  'refuses out-of-order retry history with matching ordinals in storage - %s',
+  async (mode) => {
+    await seed(first);
+    await seed(second, original, 'retry');
+    expect(compareHistory({ home, cwd }, first, second)).toContain('completed, 2 starts');
+    const n = mode === 'reverse' ? 1 : 3;
+    const firstAttempt = mode === 'reverse' ? 2 : 1;
+    client.sqlite
+      .prepare(
+        'UPDATE step_executions SET attempt_number=CASE WHEN attempt_number=2 THEN ? ELSE ? END WHERE run_id=?',
+      )
+      .run(n, firstAttempt, second);
+    client.sqlite
+      .prepare(
+        "UPDATE run_events SET payload_json=json_set(payload_json,'$.attemptNumber',CASE WHEN json_extract(payload_json,'$.attemptNumber')=2 THEN ? ELSE ? END) WHERE run_id=? AND event_type LIKE 'node:%'",
+      )
+      .run(n, firstAttempt, second);
+    expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+  },
+);
+
+it('keeps cancellation during retry backoff and a restarted budget ordinal distinct', async () => {
+  await seed(first, original, 'cancel');
+  await seed(second, original, 'retry-budget');
+  const comparison = compareHistory({ home, cwd }, first, second);
+  expect(comparison).toContain('First selection - failed, 1 start');
+  expect(comparison).toContain('Second selection - completed, 3 starts');
 });

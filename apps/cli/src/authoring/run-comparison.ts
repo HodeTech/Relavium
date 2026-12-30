@@ -11,7 +11,7 @@ import {
   type Db,
 } from '@relavium/db';
 import { engineNodeType } from '@relavium/core';
-import { WorkflowSnapshotSchema } from '@relavium/shared';
+import { WorkflowSnapshotSchema, type RunEvent } from '@relavium/shared';
 import { globalConfigDir, projectPathIsAllowed } from '../config/paths.js';
 import { fsPolicyCanonicalPath } from '../engine/tool-host/fs-policy.js';
 import { readRunDetail } from '../history/run-detail-source.js';
@@ -23,6 +23,89 @@ import type { DraftHostOptions } from './draft.js';
 const identifier = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 const unavailable =
   'Choose two different finished runs of the same workflow in this project. A private, incomplete or unavailable history cannot establish a comparison.';
+
+type RecordedSteps = ReturnType<ReturnType<typeof createRunHistoryReader>['listStepSummaries']>;
+
+// Track dispatch order across pages separately from the writer's row
+// updates. A restart can reuse an ordinal. The writer closes every row
+// already present under that ordinal, including an earlier retry.
+function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps) {
+  type Life = {
+    ordinal: number;
+    state: 'running' | 'retrying' | 'skipped' | 'completed' | 'failed';
+  };
+  const last = new Map<string, Life>();
+  const counts = new Map<string, { running: number; completed: number; failed: number }>();
+  const key = (node: string, ordinal: number) => JSON.stringify([node, ordinal]);
+  let starts = 0;
+  function observe(event: RunEvent) {
+    if (
+      event.type !== 'node:started' &&
+      event.type !== 'node:completed' &&
+      event.type !== 'node:failed' &&
+      event.type !== 'node:retrying' &&
+      event.type !== 'node:skipped'
+    )
+      return true;
+    const id = event.nodeId;
+    const prior = last.get(id);
+    if (!types.has(id)) return false;
+    if (event.type === 'node:skipped') {
+      if (prior) return false;
+      last.set(id, { state: 'skipped', ordinal: 0 });
+      return true;
+    }
+    const ordinal = event.attemptNumber ?? 1;
+    const address = key(id, ordinal);
+    const rows = counts.get(address) ?? { running: 0, completed: 0, failed: 0 };
+    if (event.type === 'node:started') {
+      if (++starts > steps.length || types.get(id) !== event.nodeType) return false;
+      // A budget continuation or a fresh life after interruption starts
+      // at one. A higher ordinal must follow exactly the preceding retry.
+      if (prior && prior.state !== 'running' && prior.state !== 'retrying') return false;
+      if (ordinal !== 1 && (prior?.state !== 'retrying' || ordinal !== prior.ordinal + 1))
+        return false;
+      rows.running++;
+      counts.set(address, rows);
+      last.set(id, { ordinal, state: 'running' });
+      return true;
+    }
+    if (!prior || prior.ordinal !== ordinal) return false;
+    // Cancellation in backoff can finish the failed attempt without
+    // dispatching another one.
+    if (prior.state !== 'running' && !(prior.state === 'retrying' && event.type === 'node:failed'))
+      return false;
+    if (event.type === 'node:retrying' && !event.error.retryable) return false;
+    const total = rows.running + rows.failed + rows.completed;
+    rows.running = 0;
+    rows.completed = event.type === 'node:completed' ? total : 0;
+    rows.failed = total - rows.completed;
+    prior.state =
+      event.type === 'node:retrying'
+        ? 'retrying'
+        : event.type === 'node:completed'
+          ? 'completed'
+          : 'failed';
+    return true;
+  }
+  function matches() {
+    if (starts !== steps.length) return false;
+    return steps.every((step) => {
+      const rows = counts.get(key(step.nodeId, step.attemptNumber));
+      if (!rows || types.get(step.nodeId) !== step.nodeType) return false;
+      if (step.status !== 'running' && step.status !== 'completed' && step.status !== 'failed')
+        return false;
+      return --rows[step.status] >= 0;
+    });
+  }
+  function status(row: NodeRow): NodeRow['status'] {
+    const state = last.get(row.nodeId)?.state;
+    if (state === 'retrying') return 'failed';
+    if (state === 'running') return row.nodeType === 'human_in_the_loop' ? row.status : 'stopped';
+    return state ?? row.status;
+  }
+  return { observe, matches, status };
+}
 
 function selected(db: Db, projectRoot: string, runId: string) {
   const source = loadComparisonDefinition(db, runId, projectRoot);
@@ -55,24 +138,7 @@ function selected(db: Db, projectRoot: string, runId: string) {
   // model can collapse retries or supply a type from the snapshot.
   const types = new Map(workflow.nodes.map((node) => [node.id, engineNodeType(node)]));
   const steps = reader.listStepSummaries(runId);
-  // A budget approval can redispatch under the same attempt
-  // number. Require one durable row per start before collapsing.
-  const attempts = new Map<
-    string,
-    { remaining: number; status: 'running' | 'completed' | 'failed' }
-  >();
-  const key = (id: string, attempt: number) => JSON.stringify([id, attempt]);
-  for (const step of steps) {
-    const attempt = key(step.nodeId, step.attemptNumber);
-    if (types.get(step.nodeId) !== step.nodeType) return;
-    const expected = attempts.get(attempt);
-    if (expected) expected.remaining++;
-    else attempts.set(attempt, { remaining: 1, status: 'running' });
-  }
-  // Keep the current node dispatch across pages. A budget continuation
-  // can redispatch with the same ordinal. Only the latest start may
-  // supply a terminal, and a genuinely unstarted definition needs none.
-  const active = new Map<string, number>();
+  const history = attemptHistory(types, steps);
   let consistent = true;
   const loaded = readRunDetail({
     reader: {
@@ -80,31 +146,7 @@ function selected(db: Db, projectRoot: string, runId: string) {
       listStepSummaries: () => steps,
       loadRunEventsAfter: (id, after, limit) => {
         const page = reader.loadRunEventsAfter(id, after, limit);
-        for (const event of page.events) {
-          if (event.type === 'node:started') {
-            const ordinal = event.attemptNumber ?? 1;
-            const expected = attempts.get(key(event.nodeId, ordinal));
-            if (
-              !expected ||
-              expected.remaining === 0 ||
-              expected.status !== 'running' ||
-              types.get(event.nodeId) !== event.nodeType
-            )
-              consistent = false;
-            else expected.remaining--;
-            active.set(event.nodeId, ordinal);
-          } else if (
-            event.type === 'node:completed' ||
-            event.type === 'node:failed' ||
-            event.type === 'node:retrying'
-          ) {
-            const ordinal = event.attemptNumber ?? 1;
-            const expected = attempts.get(key(event.nodeId, ordinal));
-            if (!expected || active.get(event.nodeId) !== ordinal) consistent = false;
-            else expected.status = event.type === 'node:completed' ? 'completed' : 'failed';
-            active.delete(event.nodeId);
-          }
-        }
+        if (consistent) consistent = page.events.every(history.observe);
         return page;
       },
     },
@@ -113,13 +155,7 @@ function selected(db: Db, projectRoot: string, runId: string) {
     snapshotJson: source,
     terminalHeld: false,
   });
-  if (loaded.kind !== 'ready' || !consistent) return;
-  // The writer closes every durable row for a node and ordinal in the
-  // same transaction. An interrupted dispatch or gate may stay running.
-  for (const step of steps) {
-    const expected = attempts.get(key(step.nodeId, step.attemptNumber));
-    if (!expected || expected.remaining || expected.status !== step.status) return;
-  }
+  if (loaded.kind !== 'ready' || !consistent || !history.matches()) return;
   const { detail } = loaded;
   if (
     detail.directory !== 'here' ||
@@ -138,7 +174,9 @@ function selected(db: Db, projectRoot: string, runId: string) {
     detail.workflowSlug !== workflow.id
   )
     return;
-  const rows = new Map(detail.model.rows.map((row) => [row.nodeId, row]));
+  const rows = new Map(
+    detail.model.rows.map((row) => [row.nodeId, { ...row, status: history.status(row) }]),
+  );
   const nodes = new Map(workflow.nodes.map((node) => [node.id, node]));
   if (
     nodes.size !== workflow.nodes.length ||
