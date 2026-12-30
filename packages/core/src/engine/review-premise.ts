@@ -1,7 +1,7 @@
 /** ADR-0289. Independent origins are supplied by the host's inventory
  * verifier. Re-reading a copy, including under a different assignment,
  * never creates a second origin. */
-import { REVIEW_LIMITS, type ReviewPublication } from '@relavium/shared';
+import { compareCodeUnits, REVIEW_LIMITS, type ReviewPublication } from '@relavium/shared';
 import { z } from 'zod';
 import { readingSchema } from './review-coverage.js';
 
@@ -39,8 +39,8 @@ export function checkReviewPremise(claim: ReviewPublication, originals: readonly
   independent = primary && support.size > 1;
   return {
     state: dissent.size ? 'disputed' : gap || !independent ? 'inconclusive' : 'verified',
-    support: [...support].sort(),
-    dissent: [...dissent].sort(),
+    support: [...support].sort(compareCodeUnits),
+    dissent: [...dissent].sort(compareCodeUnits),
   } as const;
 }
 

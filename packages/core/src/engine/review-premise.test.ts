@@ -26,6 +26,18 @@ it.each([false, true])(
     );
   },
 );
+it('orders distinct origin IDs by code unit on both sides of a dispute', () => {
+  const readings = ['x_1', 'x2', 'x-1', 'x10'].flatMap((origin) => [
+    { ...alternative, origin },
+    { ...alternative, origin: 'other-' + origin, value: 6 },
+  ]);
+  expect(checkReviewPremise(claim, [report, ...readings])).toEqual({
+    state: 'disputed',
+    support: ['mirror', 'x-1', 'x10', 'x2', 'x_1'],
+    dissent: ['other-x-1', 'other-x10', 'other-x2', 'other-x_1'],
+  });
+});
+
 it('reopens an accepted rule after an exception change and rejects ignoring the project limit', () => {
   const owner = {},
     reader = {};
