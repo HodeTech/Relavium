@@ -933,3 +933,83 @@ includes host objects and grant references. These samples exclude
 temporary serialization buffers, active contexts, provider streams,
 histories and native allocations. Measure those in the packaged runs
 before choosing a memory limit.
+
+### E–H · First independent review checks
+
+Use the corrected local group receipts and [composition exercise](../../../../apps/cli/src/run-core/composition-run.test.ts).
+Both durable budget choices were exercised from a snapshot taken
+after `budget:authorization` recorded the pause and before either
+display event. Reopening required the same owner, gate and amount.
+Approval sent once.
+Rejection sent nothing. A changed file during a child question
+left both owners parked. Exact review after restoration rejoined
+the original question. A released hold before dispatch and a released
+hold after preparation each produced one invocation on the restored
+database and one start for that node. A sibling failure and a
+nonterminal sibling without a safe basis both refused before joining
+an outstanding child. Charging an uncapped origin its full
+estimate for an uncertain outcome left no capacity for the next sibling on a one-request cap.
+
+An initial deadline experiment shifted the clock by 61 seconds.
+That also elapsed the lease. The isolated deadline test advances
+six seconds on a five-second root deadline while ownership remains
+live. It observed the root timeout and zero requests. Keep ownership
+loss and the root deadline separate. The manual replay clock now
+starts after the original dispatch. Resetting it to the original
+epoch correctly failed the clock check.
+
+For the performance control, use the SQLite fixture in the
+composition exercise with one serial call and a warning budget. Add valid distinct siblings to reach the stated
+size. Wrap `reviewed.current` to count full checks between beginning
+the root and final departure. Reset the counters immediately after
+`prepareCompositionRun`. Require one actual scripted text request
+and a `run:completed` terminal event. Measure
+elapsed milliseconds with the local high-resolution clock. Schedule
+a one-millisecond timer and include the gap up to departure. Each
+cell is the median of three fresh workspaces. This control excludes
+initial discovery, parsing and time spent by a real provider.
+
+| Catalog files | Original checks | Corrected checks | Original checking time | Corrected checking time | Corrected elapsed | Longest timer gap, corrected |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 36 | 16 | 11 | 5 | 31 | 6 |
+| 50 | 36 | 16 | 96 | 13 | 37 | 7 |
+| 500 | 36 | 16 | 851 | 97 | 124 | 27 |
+
+With 500 files, reducing duplicate walks alone left a median
+451 ms gap under concurrent local workloads. The final version
+checks each file on every walk, checks its shared directory chain
+before and after the walk and lets input progress between durable
+steps. Individual opens retain their directory checks. The final
+three gaps were 27, 28 and 25 ms. CI tests use changed identities
+and an observed event-loop turn. These samples do not establish
+packaged keyboard latency or a percentile.
+
+The dispute exercise now binds two source identities reporting 12
+and 17 in the same unit. The criterion requires an eligible third
+source and a distinct fresh reviewer. An empty receipt contributed
+nothing. Withdrawing the original report, either original source
+or the decisive evidence invalidated the exact offer. Both reuse
+rules retained the dispute on an inconclusive check. The independently
+verified case preserved the eligible 99 results and closed position
+100. This remains an isolated evidence test.
+
+On a delayed start, pausing spending preserved both first attempts
+until release. Stop and expiry sent nothing. Withdrawing during
+teardown hid the observations immediately. Final notification still
+showed zero active workers and both late charges. The closing
+reservation could use the remaining tenth when the next direct
+worker could not start. At one unit over the cap the close refused.
+A released credential refusal did not consume a delivery. Uncertain
+usage retained its distinct state.
+
+After the inventory tie correction, rerun the [service and pressure
+controls](#ef--service-and-spending-controls). Fifteen service rows
+reproduced exactly. For the reversed chain, the single-branch
+`arrival` control now selects a ready successor at its original
+inventory position. Previously it appended the successor behind
+later inventory entries. Its p95 last branch start changed from
+97 to 110 ticks, oldest wait from 110 to 120, last delivery from
+150 to 130, late count from 6 to 2 and idle ticks from 300 to 220.
+Rotation across branches remains unchanged. All eight pressure
+cases reproduced their send counts, settlement and virtual times.
+The additional memory sample reproduced the two serialized sizes.

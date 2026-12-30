@@ -515,3 +515,39 @@ and migration checks. These revisions do not enable the caller.
   the whole step from `584fe3d72`. Keep controlled results,
   actual model qualification, operator studies and platform evidence
   separate.
+
+## 2026-12-30 · E–H · First integrated review
+
+Three independent reviewers examined `584fe3d72..4297aff9b`. They
+requested corrections before proceeding. The [retests](qualification-results.md#eh--first-independent-review-checks)
+include the catalog performance control. Detailed findings and the
+reviewers' probe notes remain local under the review convention.
+
+- Recover a gate without its display event and keep the original
+  question when authority changes. Retain unsent text dispatches
+  on the original deadline. Refuse continuation after an unsafe
+  interruption. Check each ancestor at actual use, retain the
+  conservative debit once, isolate per-file route plans, show
+  effective limits and preserve the failure classification.
+- Expire operator messages in the queue, preserve the sender,
+  display the catalog identity, local connections and effective
+  limits and wake readers on reassignment.
+- Preserve admission expiry, deterministic claim order, delayed
+  settlement notifications and unsent work during a hold. Account
+  for the optional root use as a close. Enforce the recorded-token
+  boundary at continuation. Bind source disagreement and resolution
+  to live observations.
+- The first shared run exposed a test limited to private v2
+  non-invocation evidence. Repeat its full refusal matrix for both
+  v2 and composition v3. The next combined test was interrupted
+  at 13 of 14 tasks to include the measured catalog correction.
+  The Git binary diff against `4297aff9b` had SHA-256
+  `06b917f3d3178b67b3162975f636f616ad907157ab7f29f07fa64963be52ad08`.
+- `ccca699e5` covers the worker host, `565463dc4` covers the
+  composition changes and `a3694d0e3` covers the reviewed group.
+  Test isolation, seven link checks, standards, format, packaging,
+  engine dependencies, 20 lint and type tasks, seven builds and
+  14 test tasks passed. The CLI passed 39,703 tests with 92 skipped.
+  The packages passed 14,861 with 13 skipped. The combined test
+  command took 12m56.945s with at most six workers per package.
+  The second review covers the full step from `584fe3d72`.
