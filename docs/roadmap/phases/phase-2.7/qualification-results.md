@@ -1995,3 +1995,48 @@ The new probes initially failed in one core and ten CLI cases. The
 corrections passed all 30 core and 320 CLI tests across the focused
 files, including a repeat of the eleven popup tests after aligning
 the expected separator with the plain display.
+
+### L–N · Second cumulative controls
+
+Three new reviewers compared `e83d8c7ee..8177c7418`. Repeat the
+[previous controls](#ln--review-across-all-changes) and the following
+probes. All six confirmed issues reproduced before correction.
+
+- L · Subscribe to the actual popup, then withdraw only the additional
+  check. Two synchronous snapshots retained the old agreement before
+  the correct final view. Keep the guard in force while clearing
+  cached steps. No subscriber saw a retired verdict or exact preview
+  on repeat. This observation concerns snapshots. It does not establish
+  a physical repaint. In [both hosts](../../../../apps/cli/src/render/tui/home-flow-popups-hosts.test.tsx)
+  and both renderers, close Activity above a checkpoint with Ctrl+C,
+  wait 550 ms and send its explicit repeat. Four accidental stops
+  became four retained decisions. A new press still stopped the work.
+  Expire a release at first refresh. The closed popup now attaches
+  neither a subscription nor a polling interval.
+- M · In the [keyboard journeys](../../../../apps/cli/src/authoring/procedure-flow.test.ts)
+  change only the independence rule for A. Choose baseline on both
+  sides, then read through the last page. The protected viewer had
+  converted product separators to Unicode code points in both journeys
+  and in history. Change the generated wording while preserving the
+  protective projection for source text. The two directions report
+  an unchanged graph and a change of objective. A is historical and
+  unverifiable. The ordered steps are `al`, `ar`, `combine`, `check`
+  and `answer`. No unrelated step appears.
+- M · Change a completed step's durable status alone to failed or
+  running. Replace the completion with a skip in a separate history.
+  Refuse all three. A valid retry reaches completion with two starts.
+  A running row for its already failed attempt blocks comparison.
+  The budget continuation with the same ordinal still works.
+- N · After the expected write, change and restore another input,
+  both before the first inspection and after observing the expected
+  candidate during publication. Both used to allow verification.
+  Count each change. Only the approved publication can advance the
+  counter while awaiting the receipt. A genuine single publication
+  remains eligible. The isolated pilot depends on an owner that can
+  account for these changes. Ordinary system notifications alone
+  cannot establish that guarantee.
+- N · Keep exact session permission for the same executable and
+  arguments in Ask. The reviewer withdrew the suggestion to remove
+  it after checking the [current distinction](../../../reference/cli/command-permissions.md)
+  between session consent and retired project grants. The actual
+  command and file owner control exercises both paths.

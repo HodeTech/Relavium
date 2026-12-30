@@ -1005,3 +1005,32 @@ records the five reproductions and repeat checks.
   checks passed. The fourteen test and prerequisite tasks passed in
   13m9.954s. Packages passed 15,073 with 13 skipped. CLI passed
   40,071 with 93 skipped. Seven builds and migration sync passed.
+
+## 2026-12-30 · L–N · Second cumulative review
+
+Three fresh reviewers compared `e83d8c7ee..8177c7418`. See the
+[second cumulative controls](qualification-results.md#ln--second-cumulative-controls)
+for the six reproduced findings. The packages run on `8177c7418`
+passed 15,073 tests with 13 skips. Line and branch coverage were
+95.365% and 91.897% in core, 96.832% and 92.646% in LLM and
+97.378% and 93.080% in MCP.
+
+- M · `43bc14ab4`, `c4bee7bcd` and `edb280313` preserve readable
+  explanations and reject inconsistent history. Both directions of
+  the changed independence obligation passed in the CLI and the
+  independent reviewer confirmed all eleven executed steps.
+- N · `095b0fed6` counts intervening changes while the owner settles
+  the write. Preserve exact session permission where applicable.
+- L · `f6e4d17ec` protects synchronous subscribers and pinned
+  checkpoints and avoids attaching to a closed release view.
+- The first diff had SHA-256
+  `c4338429b764bae8bcf94871cf1b64175ed980342a13e0ff4cf3eceaac7fc0c7`.
+  Isolation, links, 21 static tasks, engine and CLI checks passed.
+  Packages passed 15,073 with 13 skipped. CLI passed 40,077 with
+  93 skipped. Two Home expectations still used the old separator.
+  Change those assertions to verify the actual display rows.
+  The final diff had SHA-256
+  `920514fa8256b55852f7e8226aa5dc4bf00bda5d09d39c8b04e8a6e940ca2589`.
+  The type matches were two comments. All 21 static checks, 382 CLI
+  tests in the eight affected suites, seven builds and migration
+  sync passed on repeat.
