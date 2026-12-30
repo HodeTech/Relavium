@@ -2,6 +2,7 @@ import { parseWorkflow } from '@relavium/core';
 import { admitSessionData } from '@relavium/shared';
 import type { FramedChordFlow } from '../home/framed-flow.js';
 import { formatUsdExact } from '../render/notation.js';
+import { PRIVATE_WORKFLOW_SCOPE } from './private-delivery.js';
 import { namesCredential } from '../render/output-masking.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { flowText } from '../render/tui/flow-text.js';
@@ -166,6 +167,7 @@ async function confirmLaunch(
   const scope = [
     'Temporary ' + choice.kind,
     ...limits,
+    ...(agent?[]:PRIVATE_WORKFLOW_SCOPE),
     'Workspace',
     workspace.path,
     ...routes,
@@ -268,7 +270,7 @@ export async function startPrivateFlow(
     work.launch(choice);
     await flow.done({
       message: 'Temporary ' + choice.kind + ' submitted.',
-      lines: ['You can continue in chat.', 'Open /author → Private work for status or stop.'],
+      lines: [...(agent?['You can continue in chat.']:PRIVATE_WORKFLOW_SCOPE), 'Stop in /activity. Read results in /author.'],
     });
     return true;
   } finally {

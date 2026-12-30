@@ -26,6 +26,8 @@ const DISPLAY = z
     clipped: z.boolean(),
     costMicrocents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     usageComplete: z.boolean(),
+    // Older local records lack a check against the original invocation.
+    transferable: z.literal(true).optional(),
     text: z
       .string()
       .max(48000)
@@ -68,6 +70,15 @@ const snapshots = checkedDefinitionSnapshots({
   },
 });
 
+export function excludesInputValues(text: string, inputs: unknown): boolean {
+  if (typeof inputs === 'object' && inputs !== null)
+    return Object.values(inputs).every((value: unknown) => excludesInputValues(text, value));
+  const value = String(inputs).trim();
+  if (!value) return true;
+  const quoted = JSON.stringify(value).slice(1, -1);
+  return !text.includes(value) && !text.includes(quoted);
+}
+
 /** Keep only display data. No task, definition, input, transcript or
  * authority travels with the result. A stored cost is a point-in-time observation. */
 export function privateDisplay(
@@ -88,6 +99,7 @@ export function privateDisplay(
     clipped: result.clipped,
     costMicrocents: result.costMicrocents,
     usageComplete: result.usageComplete,
+    ...(excludesInputValues(result.text, review.inputs) ? { transferable: true } : {}),
   });
   if (!display.success) unavailable();
   return Object.freeze({

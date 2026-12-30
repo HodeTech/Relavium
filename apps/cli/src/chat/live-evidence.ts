@@ -314,25 +314,32 @@ export class LiveEvidence implements SessionOriginBinding {
       version: 1,
       purpose: 'attachment',
       instruction,
-      frames: reports.map(({ id, revision, excerpt, clipped, intent, workflow, submission }) => ({
-        source: workflow ? 'workflow-report' : 'worker-result',
-        assignment: this.#identity(submission ?? id, revision),
-        revision,
-        excerpt,
-        clipped,
-        // Both selectors contain only fixed host instructions. The exact
-        // target is held outside the messages until a single reviewed send.
-        scope:
-          intent === 'independent' || intent === 'continue'
-            ? this.#scope
-            : this.grants.issue([
-                {
-                  id: submission ?? id,
-                  revision,
-                  source: workflow ? 'workflow-report' : 'worker-result',
-                },
-              ]),
-      })),
+      frames: reports.map(
+        ({ id, revision, excerpt, clipped, intent, workflow, privateResult, submission }) => ({
+          source:
+            workflow || privateResult?.kind === 'workflow' ? 'workflow-report' : 'worker-result',
+          assignment: this.#identity(submission ?? id, revision),
+          revision,
+          excerpt,
+          clipped,
+          // Both selectors contain only fixed host instructions. The exact
+          // target is held outside the messages until a single reviewed send.
+          scope:
+            intent === 'independent' || intent === 'continue'
+              ? this.#scope
+              : this.grants.issue([
+                  {
+                    id: submission ?? id,
+                    revision,
+                    source: privateResult
+                      ? 'private-result'
+                      : workflow
+                        ? 'workflow-report'
+                        : 'worker-result',
+                  },
+                ]),
+        }),
+      ),
     });
   }
 

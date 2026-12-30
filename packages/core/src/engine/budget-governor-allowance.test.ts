@@ -508,3 +508,23 @@ for (const mode of ['fail', 'pause_for_approval', 'warn'] as const) {
     expect(gov.conservativeCostMicrocents).toBe(0);
   });
 }
+
+it.each([100, 110])(
+  'honours a separate approval ceiling of %i with a sibling reservation',
+  async (cap) => {
+    const gov = governor({
+      budget: { max_cost_microcents: 85, on_exceed: 'pause_for_approval' },
+      approvalCeilingMicrocents: cap,
+    });
+    const sibling = await gov.checkPreEgress(info(0, 60));
+    const token = owner(gov, 50);
+    const request = admit(gov, info(0, 50), token);
+    if (cap === 100)
+      await expect(request).rejects.toMatchObject({
+        code: 'budget_exceeded',
+        reason: 'allowance_exhausted',
+      });
+    else (await request).settle(50);
+    sibling?.settle(60);
+  },
+);

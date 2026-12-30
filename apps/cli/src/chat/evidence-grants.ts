@@ -9,6 +9,7 @@ export interface Contribution {
     | 'worker-result'
     | 'worker-question'
     | 'worker-tool'
+    | 'private-result'
     | 'workflow-report'
     | 'model-discovery';
 }
@@ -110,7 +111,7 @@ export class EvidenceGrants {
     if (!parts) return false;
     if ((purpose === 'continue' || purpose === 'handoff') && !parts.length) return false;
     return parts.every((entry) => {
-      if (entry.source === 'workflow-report')
+      if (entry.source === 'workflow-report' || entry.source === 'private-result')
         return (
           (purpose === 'turn' || purpose === 'summary') &&
           this.#active.get(entry.id)?.(check) === true

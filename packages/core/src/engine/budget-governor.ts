@@ -364,6 +364,7 @@ export interface CommitmentOrigin {
 export class BudgetGovernor {
   readonly #budget: Budget;
   readonly #usdCap: number;
+  readonly #approvalCeiling: number | undefined;
   readonly #defaultMaxTokensEstimate: number;
   readonly #emit: (event: GovernorEventDraft) => Promise<void>;
   readonly #overlay: PricingOverlay | undefined;
@@ -480,6 +481,7 @@ export class BudgetGovernor {
 
   constructor(params: {
     readonly budget: Budget;
+    readonly approvalCeilingMicrocents?: number;
     readonly defaultMaxTokensEstimate?: number;
     readonly emit: (event: GovernorEventDraft) => Promise<void>;
     /** The user-pricing overlay (2.5.G S10) — makes the PRE-EGRESS estimate price a user-priced model that the
@@ -509,6 +511,7 @@ export class BudgetGovernor {
   }) {
     this.#budget = params.budget;
     this.#usdCap = params.budget.max_cost_microcents ?? 0;
+    this.#approvalCeiling = params.approvalCeilingMicrocents;
     this.#defaultMaxTokensEstimate = params.defaultMaxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
     this.#emit = params.emit;
     this.#overlay = params.resolvePrice;
@@ -816,6 +819,28 @@ export class BudgetGovernor {
       this.#descendantConservative +
       this.#reservedCostMicrocents +
       estimate;
+    // An approval overrides the ordinary workflow policy only. A parallel
+    // sibling may have reserved additional funds since the confirmation.
+    if (
+      token !== undefined &&
+      this.#approvalCeiling !== undefined &&
+      (!Number.isSafeInteger(this.#approvalCeiling) ||
+        !Number.isSafeInteger(projected) ||
+        projected > this.#approvalCeiling)
+    ) {
+      return {
+        result: {
+          kind: 'fail',
+          error: new BudgetExceededError(
+            this.#cumulativeCostMicrocents,
+            this.#approvalCeiling,
+            projected,
+            'The approved request no longer fits the current chat limit.',
+            'allowance_exhausted',
+          ),
+        },
+      };
+    }
     if (this.#usdCap <= 0 || projected <= this.#usdCap) {
       return { result: { kind: 'allow' }, estimateMicrocents: estimate, ...gap };
     }

@@ -26,6 +26,7 @@ export interface PrivateAgentContext {
   readonly route: () => { readonly provider: string; readonly model: string } | undefined;
   readonly assertAdmitting: () => void;
   readonly canRun: () => boolean;
+  readonly canDispatch?: () => boolean;
 }
 
 export interface PrivateAgentReview {
@@ -81,6 +82,7 @@ function qualify(ctx: PrivateAgentContext) {
   const route = ctx.route();
   if (
     !ctx.canRun() ||
+    ctx.canDispatch?.() === false ||
     !receipt ||
     !route ||
     !host.parentUsage?.bindChild ||
@@ -232,6 +234,7 @@ export class PrivateAgentHost {
         return (
           !signal.aborted &&
           ctx.canRun() &&
+          ctx.canDispatch?.() !== false &&
           host.parentUsage === owner &&
           route?.provider === agent.provider &&
           route.model === agent.model &&
@@ -276,7 +279,7 @@ async function execute(
     reviewedPricing: new Map([[agent.model, price]]),
     invocationInputs: review.inputs,
     projectConfigDir: undefined,
-    chat: { ...host.chat, autoCompact: false },
+    chat: { ...host.chat, extraRoots: [], fsScope: 'sandboxed', autoCompact: false },
   });
   const child = await build(
     { ...agent, max_tokens: review.outputTokens },

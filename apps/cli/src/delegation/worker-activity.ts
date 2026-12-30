@@ -66,6 +66,10 @@ export interface WorkerStopPreview {
 export type WorkerIntent = 'continue' | 'independent' | 'handoff';
 export interface WorkerAttachmentPreview {
   readonly workflow?: string;
+  readonly privateResult?: {
+    readonly kind: 'agent' | 'workflow';
+    readonly current: () => boolean;
+  };
   readonly intent?: WorkerIntent;
   readonly id: string;
   readonly revision: number;

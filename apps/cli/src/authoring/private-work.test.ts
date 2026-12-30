@@ -1,3 +1,7 @@
+import { RunHost, type HostedLaunch, type HostedLegEnd } from '../home/run-host.js';
+import { reportRig, settleWork } from '../popups/report.test-support.js';
+import { createDelegationsActivityPort } from '../home/hosted-activity.js';
+import { requiredPrivateBudget } from '../run-core/private-resume.js';
 import { privateDelivery, privateOutcome, PrivateExitReport } from './private-delivery.js';
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
 import { terminalOutboxPath } from '../history/open.js';
@@ -88,7 +92,7 @@ function fixture(
     ...scripted,
     ...offlineResolution(scripted.resolveProvider),
   };
-  const policy = { enabled: true, maximum: Number.MAX_SAFE_INTEGER };
+  const policy = { enabled: true, dispatch: true, busy: false, maximum: Number.MAX_SAFE_INTEGER };
   const canRun = () => policy.enabled;
   const assertAdmitting = () => undefined;
   const draft = {
@@ -146,6 +150,8 @@ function fixture(
       currentDraft: () => draft,
       route: () => ({ model: 'claude-sonnet-4-6', provider: 'anthropic' }),
       canRun,
+      canDispatch: () => policy.dispatch,
+      hostedBusy: () => policy.busy,
       assertAdmitting,
       announce: (m) => notices.push(m),
     });
@@ -196,6 +202,13 @@ it('starts once under the originating chat, restores an exact gate and retires a
   expect(next.inspect(row).lastSequenceNumber).toBe(lastSequenceNumber);
   expect(requests).toHaveLength(0);
   policy.maximum = 50_000_000;
+  policy.dispatch = false;
+  next.resume(row, lastSequenceNumber, answer);
+  await settled(next);
+  expect(next.inspect(row).lastSequenceNumber).toBe(lastSequenceNumber);
+  expect(next.inspect(row).parked?.gates[0]?.gateId).toBe(gate.gateId);
+  expect(requests).toHaveLength(0);
+  policy.dispatch = true;
   next.resume(row, lastSequenceNumber, answer);
   await settled(next);
   expect(requests).toHaveLength(1);
@@ -337,7 +350,7 @@ function popup(origin: 'chat' | 'home') {
 it.each(['chat', 'home'] as const)(
   'keeps the complete %s private launch, decision and delivery reachable at 80 by 24 without color',
   async (origin) => {
-    const { open, cwd, home, draft, requests } = fixture();
+    const { open, cwd, home, draft, requests, policy } = fixture();
     const work = open();
     const { select, text, yes, wait, done, channel, frames } = popup(origin);
     const port = {
@@ -357,6 +370,9 @@ it.each(['chat', 'home'] as const)(
     await read('scope');
     expect(frames.join(' ')).toContain('claude-sonnet-4-6');
     expect(frames.join(' ')).toContain('effort');
+    expect(frames.join(' ')).toContain('Private text v2');
+    expect(frames.join(' ')).toContain('Legacy runs unchanged');
+    expect(frames.join(' ')).toContain('Or abandon');
     await read('inputs');
     expect((await wait('select')).options.some((o) => o.value === 'confirm')).toBe(false);
     await read('yaml');
@@ -371,6 +387,17 @@ it.each(['chat', 'home'] as const)(
     expect(requests).toHaveLength(0);
     const [row] = work.pending();
     if (!row) throw new Error('No private receipt');
+    policy.enabled = false;
+    const inspect = runAuthoringFlow(port, origin, true, 'private-work');
+    expect((await wait('select')).options.some((o) => o.value === 'loose')).toBe(false);
+    await select('workflows');
+    await select(row.runId);
+    expect((await wait('select')).options.some((o) => o.value === 'abandon')).toBe(false);
+    await select('gate-0');
+    expect((await wait('select')).options.map((o) => o.value)).toEqual(['inspect', 'back']);
+    await select('back');
+    await inspect;
+    policy.enabled = true;
     const gate = runAuthoringFlow(port, origin, true, 'private-work');
     await select('workflows');
     await select(row.runId);
@@ -431,6 +458,94 @@ it('keeps truncated text visible as partial delivery on reopen with actual accou
   expect(summary.lines.join(' ')).toContain('length');
 });
 
+it('does not allocate or launch when another reviewed workflow has acquired the slot', () => {
+  const { open, policy } = fixture();
+  const work = open();
+  const review = work.reviewWorkflow([['text', 'First']], 50000000);
+  policy.busy = true;
+  expect(work.canStart).toBe(false);
+  expect(work.canResume).toBe(false);
+  expect(() => work.launch(review)).toThrow(/active workflow/u);
+  expect(work.pending()).toEqual([]);
+  policy.busy = false;
+  policy.dispatch = false;
+  expect(work.canResume).toBe(true);
+  expect(work.canStart).toBe(false);
+  policy.dispatch = true;
+  expect(() => work.launch(review)).toThrow(/exact invocation/u);
+});
+
+it('stops the exact private operation through Activity while the parent is busy', async () => {
+  const { open, cwd, home } = fixture();
+  const work = open();
+  const start = vi
+    .spyOn(RunHost.prototype, 'startPrivate')
+    .mockImplementation(() => new Promise<HostedLaunch>(() => undefined));
+  try {
+    work.launch(work.reviewWorkflow([['text', 'Title']], 50000000));
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+    const rig = reportRig({ turn: true });
+    const author = {
+      ...createAuthoringPort({ cwd, home, ownerSessionId: 'owner' }, popup('chat').channel.flow),
+      work,
+    };
+    const paint = async () => {
+      rig.show();
+      await settleWork();
+      rig.clock.advance(600);
+    };
+    rig.open({ activity: createDelegationsActivityPort(undefined), author }, { kind: 'activity' });
+    await paint();
+    expect(rig.words()).toContain('Private workflow');
+    rig.press('', { return: true });
+    await paint();
+    expect(rig.words()).toContain('Stop this private workflow');
+    rig.press('', { return: true });
+    await paint();
+    expect(work.active?.stopping).toBe(false);
+    rig.press('s');
+    await paint();
+    rig.press('', { downArrow: true });
+    await paint();
+    rig.press('', { return: true });
+    await paint();
+    await settled(work);
+    expect(rig.words()).not.toContain('Private workflow');
+    rig.press('', { escape: true });
+  } finally {
+    start.mockRestore();
+  }
+});
+
+it.each(['acquiring', 'executing'])(
+  'initiates bounded shutdown while %s is waiting on a leg',
+  async (phase) => {
+    const { open } = fixture();
+    const work = open();
+    const start = vi.spyOn(RunHost.prototype, 'startPrivate').mockImplementation(({ runId }) =>
+      phase === 'acquiring'
+        ? new Promise<HostedLaunch>(() => undefined)
+        : Promise.resolve({
+            kind: 'started',
+            runId,
+            leg: 'start',
+            ended: new Promise<HostedLegEnd>(() => undefined),
+          }),
+    );
+    const close = vi.spyOn(RunHost.prototype, 'close');
+    try {
+      work.launch(work.reviewWorkflow([['text', 'Title']], 50000000));
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+      await work.close();
+      expect(close).toHaveBeenCalled();
+      expect(work.active).toBeUndefined();
+    } finally {
+      start.mockRestore();
+      close.mockRestore();
+    }
+  },
+);
+
 it('does not let an expired rejection authorize a temporary launch', () => {
   const { open } = fixture(
     GATED.replace(
@@ -482,6 +597,8 @@ it('preserves the strongest exit fact and surfaces retained cleanup without raw 
   report.observe([strong], 8);
   report.observe([{ kind: 'safety', runId: 'next', line: 'Check status.' }], 5);
   expect(report.facts()).toEqual([strong]);
+  report.observe([{ kind: 'abandoned', runId: 'second', line: 'Check status.' }], undefined);
+  expect(report.abandoned).toBe(true);
   const message = privateOutcome({
     runId: 'run',
     leg: 'start',
@@ -647,3 +764,10 @@ it.each(['question', 'released', 'started', 'refused'] as const)(
     ).toHaveLength(1);
   },
 );
+
+it('counts settled and outstanding exposure once each before approving a private allowance', () => {
+  const history = { cumulativeCostMicrocents: 20, conservativeCostMicrocents: 40 };
+  expect(requiredPrivateBudget(85, history, 50)).toBe(110);
+  expect(requiredPrivateBudget(85, history, 0)).toBe(85);
+  expect(() => requiredPrivateBudget(85, history, Number.MAX_SAFE_INTEGER)).toThrow();
+});

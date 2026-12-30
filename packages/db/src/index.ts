@@ -108,6 +108,7 @@ export {
 export {
   RunAdmissionContractError,
   type RunCatalogAdmission,
+  privateInvocationDigest,
   type PrivateRunOwner,
   type RunPrivateAuthorityBinding,
   type RunAuthorityPathIdentity,

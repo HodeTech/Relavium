@@ -49,5 +49,5 @@ export const PRIVATE_WORKFLOW_GUIDE = {
     ],
   },
   response:
-    'Return one compact YAML document like the workflow example. Use English ASCII ids and the requested language for prompts. Put any report format in the final agent prompt. Use single quotes for all prompts.',
+    'Return one compact YAML document like the workflow example. Use workflow id text-review unless a different id was requested. All ids use only lowercase English letters, digits and single hyphens. Use the requested language for prompts. Put any report format in the final agent prompt. Use single quotes for all prompts.',
 };

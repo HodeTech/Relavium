@@ -548,6 +548,9 @@ export async function resumeRun(
     workflow,
     inputs,
     ...(hold === undefined ? {} : { dispatchHoldSequenceNumber: hold.sequenceNumber }),
+    ...(privateText?.approvalCeiling === undefined
+      ? {}
+      : { approvalCeilingMicrocents: privateText.approvalCeiling }),
     ...(released ? { releasedDispatchSequenceNumber: parked.checkpoint.lastSequenceNumber } : {}),
     // A media continue names neither: the engine then re-attaches the parked jobs and refuses a run that also waits on a gate.
     ...(answer === undefined ? {} : { gateId: answer.gateId, decision: answer.request.decision }),

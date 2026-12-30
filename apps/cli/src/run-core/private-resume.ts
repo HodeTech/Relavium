@@ -72,6 +72,31 @@ export function verifyPrivateOwner(
     throw new CliError('invalid_invocation', 'The private delivery changed. Review it again.');
 }
 
+// Admission accounts for the existing estimate commitments and realized
+// spend together. The governor adds live reservations at every send.
+export function requiredPrivateBudget(
+  ceiling: number,
+  history: Pick<CheckpointState, 'cumulativeCostMicrocents' | 'conservativeCostMicrocents'>,
+  amount: number,
+) {
+  const spent = history.cumulativeCostMicrocents + history.conservativeCostMicrocents;
+  const required = Math.max(ceiling, spent + amount);
+  if (
+    ![
+      ceiling,
+      history.cumulativeCostMicrocents,
+      history.conservativeCostMicrocents,
+      amount,
+      required,
+    ].every((value) => Number.isSafeInteger(value) && value >= 0)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'Check the original spending record before continuing.',
+    );
+  return required;
+}
+
 export function restorePrivateReview(
   ctx: { deps: ResumeRunDeps; host: ResumeRunHost; runId: string },
   parked: {
@@ -127,12 +152,23 @@ export function restorePrivateReview(
     request.kind === 'budget' && request.decision.decision === 'approved'
       ? (request.decision.approvedAmountMicrocents ?? 0)
       : 0;
-  const minimumAuthority = Math.max(
+  const minimumAuthority = requiredPrivateBudget(
     workflow.workflow.budget?.max_cost_microcents ?? 0,
-    Math.max(checkpoint.cumulativeCostMicrocents, checkpoint.conservativeCostMicrocents) + amount,
+    checkpoint,
+    amount,
   );
+  const approvalCeiling =
+    request.kind === 'budget' && request.decision.decision === 'approved'
+      ? store.options.currentMaximum?.()
+      : undefined;
+  if (
+    approvalCeiling !== undefined &&
+    (!Number.isSafeInteger(approvalCeiling) || minimumAuthority > approvalCeiling)
+  )
+    return refuse();
   const selected = {
     source,
+    ...(approvalCeiling === undefined ? {} : { approvalCeiling }),
     store,
     runId,
     ...(store.options.currentMaximum ? { minimumAuthority } : {}),

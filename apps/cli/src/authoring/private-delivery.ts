@@ -12,6 +12,9 @@ import { formatUsdExact } from '../render/notation.js';
  * The hosted lifetime remains the sole publisher of the actual exit code. */
 export class PrivateExitReport {
   #rank = 0;
+  get abandoned() {
+    return this.#abandoned !== undefined;
+  }
   #safety: HostedExitFact | undefined;
   #abandoned: HostedExitFact | undefined;
   observe(facts: readonly HostedExitFact[], safety: WorkflowSafetyExit | undefined) {
@@ -28,6 +31,13 @@ export class PrivateExitReport {
   }
 }
 
+export const PRIVATE_WORKFLOW_SCOPE = [
+  'Private text v2 - official models only.',
+  'No tools or media. Legacy runs unchanged.',
+  'Held? Restore original folder and routes.',
+  'Or abandon, then review a new run.',
+] as const;
+
 const refusals: Record<HostedRefusal, string> = {
   busy: 'Another workflow is active.',
   closing: 'The session is closing.',
@@ -42,11 +52,13 @@ export function privateRefusal(result: Exclude<HostedLaunch, { kind: 'started' }
     ? 'Workflow already settled. Refresh /author.'
     : 'Workflow did not start. ' + refusals[result.reason] + ' Review /author.';
 }
-export function privateOutcome(end: HostedLegEnd): string {
+export function privateOutcome(end: HostedLegEnd, held = false): string {
   const { terminal } = end;
   return [
-    terminal.headline,
-    terminal.remedy?.replaceAll('/workflows', '/author'),
+    held ? 'Private workflow paused before dispatch.' : terminal.headline,
+    held
+      ? 'Review the blocked request or abandon it in /author.'
+      : terminal.remedy?.replaceAll('/workflows', '/author'),
     end.fault
       ? 'The workflow host reported a fault. Check its recorded state before retrying.'
       : undefined,
@@ -62,7 +74,9 @@ export function privateOutcome(end: HostedLegEnd): string {
 export function privateDelivery(
   reader: Pick<RunHistoryReader, 'visitRunEventsForReplay'>,
   runId: string,
+  expectedOutput?: string,
 ) {
+  let verified = false;
   let warning: string | undefined;
   const lines: string[] = [];
   let omitted = 0;
@@ -72,6 +86,8 @@ export function privateDelivery(
     else omitted++;
   };
   reader.visitRunEventsForReplay(runId, (event) => {
+    if (expectedOutput && event.type === 'run:completed')
+      verified = JSON.stringify(event.outputs) === expectedOutput;
     if (event.type === 'node:started' && event.nodeType === 'agent') agents.add(event.nodeId);
     if (event.type === 'cost:attempt_settled') {
       add(
@@ -109,5 +125,5 @@ export function privateDelivery(
     }
   });
   if (omitted) lines.push(String(omitted) + ' more records in run history.');
-  return { warning, lines };
+  return { warning, lines, verified };
 }

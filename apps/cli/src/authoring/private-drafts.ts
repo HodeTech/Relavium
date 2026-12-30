@@ -115,7 +115,7 @@ function candidateGuidance(kind: AuthoredKind, error: unknown): string {
       return 'The agent definition failed local model or schema validation. Use the selected text model and omit unrequested optional fields.';
     return cause.code === 'invalid_yaml'
       ? 'The workflow YAML syntax was invalid. Return a single valid YAML document.'
-      : 'The workflow definition or graph was invalid. Use declared inline agents, nodes and edges and ordinary data inputs.';
+      : 'The workflow definition or graph was invalid. Use declared inline agents, nodes and edges and ordinary data inputs. Use only lowercase ASCII letters, digits and single hyphens in workflow, agent and node IDs. Copy the example IDs and references exactly where possible. Keep the requested input names and language for prompts.';
   }
   return `The ${kind} definition failed local validation. Use the requested schema and explicit empty tool grants.`;
 }
@@ -136,7 +136,10 @@ function agentCandidateGuidance(cause: AgentParseError): string {
   const fields = knownAgentFields(cause);
   return fields.length === 0
     ? 'The agent definition used unsupported fields or an incorrect top-level structure. Use the example mapping.'
-    : `The agent definition failed validation for: ${fields.join(', ')}. Use the example mapping and correct these fields.`;
+    : `The agent definition failed validation for: ${fields.join(', ')}. ` +
+        (fields.includes('id')
+          ? 'Use an id like short-summary with lowercase ASCII letters, digits and single hyphens. Keep the requested language for system_prompt.'
+          : 'Use the example mapping and correct these fields.');
 }
 
 // Workflow fields may embed user-defined IDs. Select only fixed messages.
@@ -417,6 +420,8 @@ export async function generatePrivateDraft(
           : {}),
         ...(kind === 'agent'
           ? {
+              identifier:
+                'Use a short English id such as text-writer. Only lowercase ASCII letters, digits and single hyphens. Use the requested language for system_prompt.',
               schemaExample: {
                 id: 'short-summary',
                 provider: route.provider,

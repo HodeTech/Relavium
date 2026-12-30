@@ -2,7 +2,7 @@ import { activityReference } from '../chat/session-title.js';
 import { attachmentReview, exactAttachment } from './attachment-review.js';
 import type { WorkerAttachmentPreview } from '../delegation/worker-activity.js';
 import { workerPermissions } from './worker-permissions.js';
-import { ActivityTree, refreshControl } from './activity-tree.js';
+import { ActivityTree, refreshControl, stopControl } from './activity-tree.js';
 import { inspectWorker } from './worker-inspector.js';
 import { workerCountsText } from '../delegation/worker-counts.js';
 import type { DelegationSnapshot } from '@relavium/shared';
@@ -821,13 +821,29 @@ export function openHostedActivityPopup(
 ): PopupOpenResult {
   let state = port.activitySnapshot?.() ?? port.snapshot();
   const tree = new ActivityTree(port);
+  const privateWork = request.port.author?.work;
+  let operation = privateWork?.active;
+  const privateCount = (kind: 'agent' | 'workflow') => (operation?.kind === kind ? 1 : 0);
+  const privateRows = (kind: 'agent' | 'workflow'): PopupListRow[] => {
+    if (!operation || operation.kind !== kind) return [];
+    return [
+      {
+        id: 'private-' + operation.id,
+        label: 'Private ' + kind + (operation.stopping ? ' · stopping' : ' · running'),
+        detail: 'Results and decisions in /author',
+        enterVerb: 'inspect',
+        controls: operation.stopping ? [refreshControl] : [refreshControl, stopControl],
+      },
+    ];
+  };
   let inlineRuns = port.inline?.list() ?? [];
   const countInline = () => inlineRuns.filter((run) => !port.history?.inline.has(run.id)).length;
   const countSaved = () => (state.active || state.last || state.launching ? 1 : 0);
-  const workflowCount = () => countInline() + countSaved();
+  const workflowCount = () => countInline() + countSaved() + privateCount('workflow');
   let decision = port.decision?.();
   const jobs = () => port.offline?.() ?? [];
   const chooseTab = (): ActivityTab => {
+    if (operation) return operation.kind === 'agent' ? AGENTS_TAB : WORKFLOWS_TAB;
     if (jobs().length && !tree.counts.current && !workflowCount()) return JOBS_TAB;
     if (!workflowCount())
       return !tree.counts.current && !tree.earlier.length && inlineRuns.length
@@ -870,7 +886,7 @@ export function openHostedActivityPopup(
   });
 
   const agentRows = (): PopupListRow[] => {
-    const rows: PopupListRow[] = [];
+    const rows: PopupListRow[] = privateRows('agent');
     if (tree.current.length) rows.push(sectionRow('agents-current', tree.pageLabel || 'Current'));
     if (tree.previous)
       rows.push({ id: 'previous-workers', label: 'Previous workers', enterVerb: 'previous' });
@@ -963,7 +979,7 @@ export function openHostedActivityPopup(
   };
 
   const workflowRows = (): PopupListRow[] => {
-    const rows = savedWorkflowRows();
+    const rows = [...privateRows('workflow'), ...savedWorkflowRows()];
     const inline = [...inlineRuns].sort((left, right) => right.startedAt - left.startedAt);
     const omitted = port.inline?.omitted?.() ?? 0;
     const inlineCurrent = inline.filter((run) => port.history?.inline.has(run.id) !== true);
@@ -1019,6 +1035,7 @@ export function openHostedActivityPopup(
   };
 
   const agentsLead = (): string => {
+    if (operation?.kind === 'agent') return 'Private agent · inspect or stop';
     if (!tree.counts.current && !tree.earlier.length)
       return request.turnInFlight()
         ? 'This turn is running in the foreground; no delegated workers.'
@@ -1036,6 +1053,7 @@ export function openHostedActivityPopup(
   };
 
   const workflowsLead = (): string => {
+    if (operation?.kind === 'workflow') return 'Private workflow · inspect or stop';
     const current = countInline();
     const earlier = inlineRuns.length - current;
     const workflowStatus = () => {
@@ -1071,7 +1089,7 @@ export function openHostedActivityPopup(
       kind: 'list',
       tabs: {
         labels: [
-          `Agents ${String(tree.counts.current)}`,
+          `Agents ${String(tree.counts.current + privateCount('agent'))}`,
           `Workflows ${String(workflowCount())}`,
           ...(jobs().length ? ['Offline ' + String(jobs().length)] : []),
         ],
@@ -1102,6 +1120,7 @@ export function openHostedActivityPopup(
       selected === undefined ? undefined : selectedWorkerId(selected),
     );
     inlineRuns = port.inline?.list() ?? [];
+    operation = privateWork?.active;
     render(context, tab === AGENTS_TAB ? focus : undefined);
   };
 
@@ -1125,7 +1144,68 @@ export function openHostedActivityPopup(
     });
   };
 
+  const inspectPrivate = (context: PopupContext, id: string) => {
+    const selected = operation;
+    if (
+      !privateWork ||
+      !selected ||
+      id !== 'private-' + selected.id ||
+      privateWork.active?.id !== selected.id
+    )
+      return refresh(context);
+    context.openChild(
+      {
+        id: 'private-status',
+        title: 'Private ' + selected.kind,
+        origin: request.origin,
+        steps: [
+          {
+            name: 'Status',
+            content: {
+              kind: 'list',
+              lead: (selected.stopping ? 'Stopping' : 'Running') + ' · ' + selected.id,
+              rows: [
+                {
+                  id: 'back',
+                  label: 'Go back without changes',
+                  detail: 'Inspect results and charges in /author.',
+                  enterVerb: 'back',
+                },
+                ...(!selected.stopping
+                  ? [
+                      {
+                        id: 'stop',
+                        label: 'Stop this private ' + selected.kind,
+                        detail: 'Usage is retained. The parent chat continues.',
+                        enterVerb: 'stop',
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            enter: 'back',
+          },
+        ],
+      },
+      {
+        enter: (child, row) => {
+          if (row?.id === 'stop') {
+            const active = privateWork.active;
+            if (!active || active.id !== selected.id || active.stopping)
+              return child.close('This operation has changed.');
+            privateWork.stop(selected.id);
+            child.close('Private work stop requested.');
+          } else child.close();
+          refresh(context);
+        },
+      },
+    );
+  };
   const stopRow = (context: PopupContext, rowId: string): boolean => {
+    if (rowId.startsWith('private-')) {
+      inspectPrivate(context, rowId);
+      return true;
+    }
     const workerId = selectedWorkerId(rowId);
     if (workerId !== undefined) {
       inspect(context, workerId, true);
@@ -1240,6 +1320,7 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id.startsWith('private-')) return inspectPrivate(context, row.id);
         if (row.id.startsWith('job-')) return showJob(context, row);
         if (row.id === 'worker-permissions' && port.delegations?.operator?.choices)
           return workerPermissions(request, context, port.delegations.operator.choices);
@@ -1269,6 +1350,7 @@ export function openHostedActivityPopup(
   if (result.opened) {
     const redraw = () => refresh(result.context, false);
     for (const unsubscribe of [
+      privateWork?.subscribe(redraw),
       port.delegations?.operator?.subscribe(redraw),
       port.inline?.subscribe?.(redraw) ?? port.inline?.observe?.(redraw),
       port.subscribe?.(() => refresh(result.context)),

@@ -171,6 +171,7 @@ export interface PrivateTextRunPreparation {
   readonly runId: string;
   readonly source: PrivateTemporaryRunSource;
   readonly minimumAuthority?: number;
+  readonly approvalCeiling?: number;
   readonly store: PrivateRunSourceStore;
 }
 
@@ -179,6 +180,8 @@ function assertFreshPrivateLaunch(input: PrivateTextRunPreparation): void {
   options.assertAdmitting();
   if (
     !options.canPrepare() ||
+    (input.approvalCeiling !== undefined &&
+      input.approvalCeiling > (options.currentMaximum?.() ?? Number.MAX_SAFE_INTEGER)) ||
     (input.minimumAuthority !== undefined &&
       (!Number.isSafeInteger(input.minimumAuthority) ||
         input.minimumAuthority <= 0 ||
@@ -582,7 +585,8 @@ export function privateAdmissionChecks(
 ): Required<Pick<BuildEngineOptions, 'checkPrivateContinuation' | 'checkDispatchAdmission'>> {
   const current = (runId: string) => {
     try {
-      if (!db || privateText.runId !== runId) return false;
+      if (!db || privateText.runId !== runId || privateText.store.options.canDispatch?.() === false)
+        return false;
       assertFreshPrivateLaunch(privateText);
       const source = refreshPrivateText(privateText);
       createPrivateRunCustody(db).assertEntered(

@@ -1,4 +1,5 @@
-import { privateDelivery } from './private-delivery.js';
+import { reviewAgentAnswer, reviewWorkflowAnswer } from './private-attachment.js';
+import { privateDelivery, PRIVATE_WORKFLOW_SCOPE } from './private-delivery.js';
 import { createRunHistoryReader, loadRunSnapshot, type PrivateRunReceipt } from '@relavium/db';
 import { isUsageCoverageComplete, type GateDecision } from '@relavium/shared';
 import { budgetApprovalDecision, budgetPromptDetails, budgetPromptLabel } from '../gate/budget.js';
@@ -8,7 +9,7 @@ import type { FramedChordFlow } from '../home/framed-flow.js';
 import { cardGatesOf, isBudgetGate, type RunCardGate } from '../home/run-gates.js';
 import { formatUsdExact } from '../render/notation.js';
 import { formatRunOutputs } from '../render/run-outputs.js';
-import { sanitizeUntrusted } from '../render/sanitize.js';
+import { redactSourceExcerpt, sanitizeUntrusted } from '../render/sanitize.js';
 import { flowText } from '../render/tui/flow-text.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { inspectPages } from './private-preview.js';
@@ -32,6 +33,54 @@ async function decision(
     .at(2)
     .chord({ message, details, allow, deny: 'Go back', escape: 'back', signal });
   return !signal.aborted && answer === 'allow';
+}
+
+async function attachResult(
+  work: PrivateWork,
+  flow: FramedChordFlow,
+  signal: AbortSignal,
+  preview: ReturnType<typeof reviewAgentAnswer>,
+) {
+  if ('reason' in preview) {
+    await flow.fail(2, 'Cannot attach result.', preview.reason);
+    return false;
+  }
+  const exact = [
+    'Recipient: ' + preview.destination,
+    'Mode: ' + (preview.mode === 'plan' ? 'Plan' : 'Ask') + ' for this turn.',
+    'Sent with a new typed instruction.',
+    'Stored in local chat history. Replies may quote it.',
+    'Exact untrusted attachment follows.',
+    preview.excerpt,
+  ].join('\n');
+  if (redactSourceExcerpt(exact) !== exact) {
+    await flow.fail(2, 'Cannot attach result.', 'Check for masked content.');
+    return false;
+  }
+  if (!(await inspectPages(flow, signal, 'Review attachment', exact, true))) return false;
+  if (
+    !(await decision(
+      flow,
+      signal,
+      'Attach to your next instruction?',
+      [
+        label(preview.destination),
+        preview.clipped
+          ? 'Only the reviewed excerpt will be sent.'
+          : 'Only the reviewed result will be sent.',
+        'You can remove it before sending.',
+      ],
+      'Attach result',
+    ))
+  )
+    return false;
+  const result = work.selection?.attach(preview);
+  if (!result?.ok) {
+    await flow.fail(2, 'Cannot attach result.', result?.reason ?? 'Reopen the original chat.');
+    return false;
+  }
+  await flow.done({ message: 'Result attached.', lines: ['Write a new instruction to send it.'] });
+  return true;
 }
 
 async function showResult(
@@ -58,13 +107,22 @@ async function showResult(
       details,
       options: [
         { value: 'show', label: 'Read answer' },
-        ...(live ? [{ value: 'keep', label: 'Keep answer privately' }] : []),
-        { value: 'discard', label: 'Discard answer' },
+        ...(work.selection &&
+        value.status === 'completed' &&
+        value.usageComplete &&
+        !value.clipped &&
+        value.transferable
+          ? [{ value: 'attach', label: 'Attach result' }]
+          : []),
+        ...(live && work.canChange ? [{ value: 'keep', label: 'Keep answer privately' }] : []),
+        ...(work.canChange ? [{ value: 'discard', label: 'Discard answer' }] : []),
         back,
       ],
       escape: 'back',
     });
-    if (choice === 'show') {
+    if (choice === 'attach') {
+      if (await attachResult(work, flow, signal, reviewAgentAnswer(work, row, live))) return;
+    } else if (choice === 'show') {
       const current = live
         ? work.result
         : work.kept.results().find((r) => r.display.operationId === value.operationId);
@@ -113,7 +171,11 @@ async function answerGate(
     ? [budgetPromptLabel(gate.allowance), ...budgetPromptDetails(gate.allowance)].join('\n')
     : gate.message;
   const title = budget ? 'Workflow budget' : 'Human decision';
-  const accepts: readonly string[] = gate.accepts;
+  const accepts: readonly string[] = work.canStart
+    ? gate.accepts
+    : budget && work.canResume && gate.accepts.includes('rejected')
+      ? ['rejected']
+      : [];
   const identity = [
     label(gate.nodeId),
     label(gate.gateId),
@@ -134,7 +196,10 @@ async function answerGate(
   while (!signal.aborted) {
     const selection = await flow.at(2).select({
       message: title,
-      details: [...identity, instructions],
+      details: [
+        ...identity,
+        accepts.length ? instructions : 'Read only. Inspect the original question.',
+      ],
       options: [
         { value: 'inspect', label: budget ? 'Inspect allowance' : 'Inspect untrusted question' },
         ...(accepts.includes('approved') ? [{ value: 'approve', label: 'Review approval' }] : []),
@@ -147,7 +212,7 @@ async function answerGate(
       escape: 'back',
     });
     if (selection === 'inspect') {
-      read = await inspectPages(flow, signal, title, prompt, true);
+      read = await inspectPages(flow, signal, title, prompt, accepts.length > 0);
       continue;
     }
     if (selection === 'back' || typeof selection !== 'string') return;
@@ -273,9 +338,16 @@ async function showWorkflow(
                       ? 'History remains after closing delivery.'
                       : 'Refresh to check the original run.';
   while (!signal.aborted) {
+    const writable = work.canChange && !work.active;
     const selected = await flow.at(2).select({
       message: label('Workflow - ' + (detail?.status ?? row.state)),
-      details: [label(runId), ...totals, label(delivery?.warning ?? note)],
+      details: [
+        label(runId),
+        ...totals,
+        label(note),
+        ...(hold ? PRIVATE_WORKFLOW_SCOPE : []),
+        ...(delivery?.warning ? [label(delivery.warning)] : []),
+      ],
       options: [
         ...(detail
           ? [
@@ -284,11 +356,17 @@ async function showWorkflow(
             ]
           : []),
         ...(terminal ? [{ value: 'output', label: 'Read result' }] : []),
+        ...(work.selection &&
+        detail?.status === 'completed' &&
+        detail.outputJson &&
+        !delivery?.warning
+          ? [{ value: 'attach', label: 'Attach result' }]
+          : []),
         ...gates.map((gate, i) => ({
           value: 'gate-' + String(i),
           label: label((isBudgetGate(gate) ? 'Budget - ' : 'Question - ') + gate.nodeId),
         })),
-        ...(cancellable
+        ...(writable && cancellable
           ? [
               {
                 value: 'abandon',
@@ -296,14 +374,12 @@ async function showWorkflow(
               },
             ]
           : []),
-        ...(released ? [{ value: 'continue', label: 'Resume interrupted dispatch' }] : []),
-        ...(hold
-          ? [
-              { value: 'continue', label: 'Review continuation' },
-              { value: 'abandon', label: 'Abandon blocked run' },
-            ]
+        ...(work.canStart && released
+          ? [{ value: 'continue', label: 'Resume interrupted dispatch' }]
           : []),
-        ...(terminal || row.state !== 'entered'
+        ...(work.canStart && hold ? [{ value: 'continue', label: 'Review continuation' }] : []),
+        ...(writable && hold ? [{ value: 'abandon', label: 'Abandon blocked run' }] : []),
+        ...(writable && (terminal || row.state !== 'entered')
           ? [
               {
                 value: 'release',
@@ -320,7 +396,12 @@ async function showWorkflow(
       escape: 'back',
     });
     if (typeof selected !== 'string' || selected === 'back') return;
-    if (selected === 'inspect') {
+    if (selected === 'attach' && detail) {
+      if (
+        await attachResult(work, flow, signal, reviewWorkflowAnswer(work, row, detail.outputJson))
+      )
+        return;
+    } else if (selected === 'inspect') {
       const snapshot = loadRunSnapshot(work.db, runId);
       if (snapshot)
         await inspectPages(
@@ -328,6 +409,7 @@ async function showWorkflow(
           signal,
           'Frozen workflow',
           [
+            ...PRIVATE_WORKFLOW_SCOPE,
             runId,
             snapshot.projectRoot ?? 'Unknown workspace',
             snapshot.workflowDefinitionSnapshot,
@@ -343,6 +425,7 @@ async function showWorkflow(
           steps
             .map((s) => s.nodeId + ' - ' + String(s.attemptNumber) + ' - ' + s.status)
             .join('\n') || 'No steps recorded.',
+          ...(delivery?.warning ? [delivery.warning] : []),
           ...(delivery?.lines ?? []),
         ].join('\n'),
       );
@@ -424,6 +507,8 @@ export async function privateActivity(
   signal: AbortSignal,
 ) {
   while (!signal.aborted) {
+    await work.refreshHistory();
+    if (signal.aborted) return;
     const active = work.active;
     const result = work.result;
     const progress =
@@ -437,13 +522,19 @@ export async function privateActivity(
             label(active.stopping ? 'Stopping…' : (progress?.headline ?? 'Private agent running…')),
             label(progress?.note ?? 'You can keep chatting.'),
           ]
-        : ['This chat only. Answers stay out of the transcript.'],
+        : [
+            work.canChange
+              ? 'This chat only. Sharing needs review.'
+              : 'Read only. You can inspect private work.',
+          ],
       options: [
         ...(active && !active.stopping ? [{ value: 'stop', label: 'Stop ' + active.kind }] : []),
         ...(result ? [{ value: 'answer', label: 'Read live agent answer' }] : []),
         { value: 'workflows', label: 'Workflows and decisions' },
         { value: 'kept', label: 'Kept agent answers' },
-        { value: 'loose', label: 'Unstarted private definitions' },
+        ...(work.canChange && !active
+          ? [{ value: 'loose', label: 'Unstarted private definitions' }]
+          : []),
         { value: 'refresh', label: 'Refresh status' },
         back,
       ],

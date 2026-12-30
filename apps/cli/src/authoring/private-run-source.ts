@@ -149,6 +149,7 @@ export interface PrivateRunSourceOptions {
   readonly currentDraft: () => PrivateDraftReceipt | undefined;
   /** Current host policy and lifetime, not a model-controlled setting. */
   readonly canPrepare: () => boolean;
+  readonly canDispatch?: () => boolean;
   readonly currentMaximum?: () => number | undefined;
   readonly assertAdmitting: () => void;
   readonly providers: () => ProviderResolver;
@@ -651,7 +652,7 @@ export class PrivateRunSourceStore {
     } catch (error) {
       if (error instanceof CliError) throw error;
       refuse(
-        'The current definition or model routes do not qualify for the tool-free text profile.',
+        'The current definition or model routes do not qualify for the tool-free text profile. Check text support in the model catalog and select an official route.',
       );
     }
   }

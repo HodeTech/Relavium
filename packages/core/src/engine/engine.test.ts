@@ -1195,6 +1195,38 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
     ).toBeGreaterThan(1);
   });
 
+  it('allows the last concurrent siblings to finish at the exact dispatch ceiling', async () => {
+    const limit = ADMISSION_CEILINGS.nodeDispatchesPerRun;
+    const ids = Array.from({ length: limit - 4 }, (_, i) => 'n' + i);
+    const nodes = ids.map((id) => '    - { id: ' + id + ", type: transform, transform: 'g' }");
+    const edges = [...ids, 'fan'].map(
+      (id, i) => '    - { from: ' + (ids[i - 1] ?? 'start') + ', to: ' + id + ' }',
+    );
+    const definition = workflow(
+      AGENT.slice(0, AGENT.indexOf('    - { id: work,')) +
+        [
+          ...nodes,
+          '    - { id: fan, type: parallel, parallel_of: [left, right] }',
+          ...['left', 'right'].map(
+            (id) => '    - { id: ' + id + ", type: agent, agent_ref: ag, prompt_template: 'go' }",
+          ),
+          '  edges:',
+          ...edges,
+        ].join('\n'),
+    );
+    const events = await drain(
+      engineWith({
+        left: () => ({ kind: 'completed', output: 'left' }),
+        right: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return { kind: 'completed', output: 'right' };
+        },
+      }).start({ workflow: definition }),
+    );
+    expect(events.filter((e) => e.type === 'node:started')).toHaveLength(limit);
+    expect(events.at(-1)?.type).toBe('run:completed');
+  });
+
   it('reuses a proven unsent start at the dispatch ceiling and refuses the next fresh vertex', async () => {
     const limit = ADMISSION_CEILINGS.nodeDispatchesPerRun;
     const ids = Array.from({ length: limit - 3 }, (_, i) => 'n' + i);

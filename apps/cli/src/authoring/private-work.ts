@@ -14,6 +14,7 @@ import {
 import { resolveInputs } from '../commands/inputs.js';
 import {
   RunHost,
+  type HostedLegEnd,
   type HostedLaunch,
   type HostedResumeRequest,
   type RunHostOptions,
@@ -30,6 +31,7 @@ import {
   type PrivateAgentReview,
 } from './private-agent.js';
 import { PrivateRunSourceStore, type PrivateRunReview } from './private-run-source.js';
+import type { ReportSelection } from '../delegation/report-selection.js';
 import { privateDisplay, type KeptPrivateResult } from './private-results.js';
 import type { PrivateDraftStore } from './private-drafts-store.js';
 
@@ -38,6 +40,9 @@ export interface PrivateWorkOptions extends PrivateAgentContext {
   readonly kept: PrivateDraftStore;
   readonly announce: (message: string) => void;
   readonly exits?: PrivateExitReport;
+  readonly hostedBusy?: () => boolean;
+  readonly selection?: () => Pick<ReportSelection, 'privateResult' | 'attach'> | undefined;
+  readonly reconcile?: (warn?: (text: string) => void) => Promise<void>;
 }
 
 interface WorkflowReview {
@@ -126,6 +131,7 @@ export class PrivateWork {
       currentDraft: ctx.currentDraft,
       assertAdmitting: ctx.assertAdmitting,
       canPrepare: () => !this.#closed && ctx.canRun(),
+      ...(ctx.canDispatch ? { canDispatch: ctx.canDispatch } : {}),
       providers: () => host.providers,
       currentMaximum: () => host.parentUsage?.usdMaximum,
     });
@@ -139,9 +145,37 @@ export class PrivateWork {
     if (parent === undefined) return authored;
     return authored === undefined ? parent : Math.min(parent, authored);
   }
+  readonly #listeners = new Set<() => void>();
+  subscribe(notify: () => void) {
+    this.#listeners.add(notify);
+    return () => {
+      this.#listeners.delete(notify);
+    };
+  }
+  #changed() {
+    for (const notify of this.#listeners) {
+      try {
+        notify();
+      } catch (error) {
+        this.#ctx.host.workOwner?.failure(error);
+      }
+    }
+  }
   get active() {
     const op = this.#running;
     return op ? { id: op.id, kind: op.kind, stopping: op.controller.signal.aborted } : undefined;
+  }
+  get canChange() {
+    return !this.#closed && this.#ctx.canRun();
+  }
+  get canResume() {
+    return this.canChange && !this.#running && !this.#ctx.hostedBusy?.();
+  }
+  get canStart() {
+    return this.canResume && this.#ctx.canDispatch?.() !== false;
+  }
+  get selection() {
+    return this.#closed ? undefined : this.#ctx.selection?.();
   }
   get result() {
     return this.#last;
@@ -161,6 +195,10 @@ export class PrivateWork {
     this.#check();
     if (this.#running) refuse('Finish or stop the active temporary run first.');
   }
+  #available() {
+    this.#idle();
+    if (this.#ctx.hostedBusy?.()) refuse('Finish the active workflow first.');
+  }
   clearReview() {
     this.#selection = undefined;
     this.#launchSource = undefined;
@@ -172,7 +210,7 @@ export class PrivateWork {
     ceiling: number,
   ): TemporaryReview {
     this.#selection = undefined;
-    this.#idle();
+    this.#available();
     if (this.#last)
       refuse('Keep or discard the last live answer before starting another private agent.');
     return (this.#selection = Object.freeze({
@@ -185,7 +223,7 @@ export class PrivateWork {
     ceilingMicrocents: number,
   ): TemporaryReview {
     this.#selection = undefined;
-    this.#idle();
+    this.#available();
     const receipt = this.#ctx.currentDraft();
     if (
       !receipt ||
@@ -270,7 +308,9 @@ export class PrivateWork {
     const store = this.#launchSource;
     this.#launchSource = undefined;
     this.#selection = undefined;
-    this.#idle();
+    this.#available();
+    if (this.#ctx.canDispatch?.() === false)
+      return refuse('Restore the original workspace and connection before starting.');
     if (expected !== choice) return refuse('Review this exact invocation before starting.');
     if (choice.kind === 'agent') {
       const review = choice.review;
@@ -296,6 +336,18 @@ export class PrivateWork {
     );
   }
 
+  async refreshHistory() {
+    this.#ctx.assertAdmitting();
+    if (
+      !this.#running &&
+      !this.#closed &&
+      this.#ctx.canRun() &&
+      this.pending().some((item) => item.state === 'entered')
+    ) {
+      await this.#ctx.reconcile?.(this.#ctx.announce);
+      this.#ctx.assertAdmitting();
+    }
+  }
   pending() {
     return createPrivateRunCustody(this.db).pending(this.#owner);
   }
@@ -376,7 +428,7 @@ export class PrivateWork {
       | Omit<HostedResumeRequest, 'runId' | 'signal' | 'secrets'>
       | { kind: 'private-dispatch' },
   ) {
-    this.#idle();
+    this.#available();
     const receipt = this.#current(row);
     const { runId } = receipt;
     const review = { store: this.#store, receipt, lastSequenceNumber: sequence };
@@ -408,6 +460,7 @@ export class PrivateWork {
   stop(id: string) {
     if (!this.#running || this.#running.id !== id) return refuse('This operation has ended.');
     this.#running.controller.abort();
+    this.#changed();
   }
   async close() {
     this.#closed = true;
@@ -425,17 +478,38 @@ export class PrivateWork {
         homeDir: ctx.host.homeDir,
         providers: ctx.host.providers,
       });
-      const cancel = () => host.cancel();
-      try {
+      // Start the host's own shutdown deadline even during acquisition.
+      // A late leg can still write, so its owner retains the shared connection.
+      let stop!: () => void;
+      const stopping = new Promise<void>((resolve) => {
+        stop = resolve;
+      });
+      const describe = (end: HostedLegEnd) =>
+        privateOutcome(
+          end,
+          end.terminal.disposition === 'paused' &&
+            !!readHistoryCheckpoint(createRunHistoryReader(this.db), id)?.pendingDispatchHold,
+        );
+      const run = async () => {
+        signal.throwIfAborted();
         const result = await launch(host, signal);
         if (result.kind !== 'started') return privateRefusal(result);
         if (result.runId !== id) throw new Error('Unexpected private run.');
-        signal.addEventListener('abort', cancel, { once: true });
-        if (signal.aborted) cancel();
-        const end = await result.ended;
-        return privateOutcome(end);
+        return result.ended;
+      };
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        const outcome = await Promise.race([run(), stopping]);
+        if (outcome !== undefined) return typeof outcome === 'string' ? outcome : describe(outcome);
+        await host.close();
+        const end = host.snapshot().last;
+        return end
+          ? describe(end)
+          : host.abandoned
+            ? 'Workflow shutdown unconfirmed. Check status before restarting.'
+            : 'Private workflow stopped. Inspect /author.';
       } finally {
-        signal.removeEventListener('abort', cancel);
+        signal.removeEventListener('abort', stop);
         try {
           await host.close();
         } finally {
@@ -469,12 +543,16 @@ export class PrivateWork {
         if (!signal.aborted && !(error instanceof CliError)) work?.failure(error);
       } finally {
         if (kind === 'agent') this.#agent.clearReview();
-        if (this.#running?.id === id) this.#running = undefined;
+        if (this.#running?.id === id) {
+          this.#running = undefined;
+          this.#changed();
+        }
         if (!this.#closed && !work?.signal.aborted) this.#ctx.announce(notice);
       }
     };
     const begin = () => Promise.resolve().then(run);
     const done = work ? work.enter(begin) : begin();
     this.#running = { id, controller, kind, done };
+    this.#changed();
   }
 }

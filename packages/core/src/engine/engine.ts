@@ -403,6 +403,8 @@ export interface ResumeFromCheckpointInput {
   readonly dispatchHoldSequenceNumber?: number;
   /** Exact checkpoint after release, before an unentered private dispatch. Never emit a second release. */
   readonly releasedDispatchSequenceNumber?: number;
+  /** Additional host limit that an approved allowance must still respect. */
+  readonly approvalCeilingMicrocents?: number;
 }
 
 function hasBlockedDispatch(checkpoint: CheckpointState): boolean {
@@ -1189,6 +1191,7 @@ class RunExecution {
     catalogAdmissionVersion?: CatalogAdmissionVersion;
     composition?: CompositionBinding;
     checkPrivateContinuation?: WorkflowEngineDeps['checkPrivateContinuation'];
+    approvalCeilingMicrocents?: number;
     checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
     eventConsumption: EventConsumption;
     host: ExecutionHost;
@@ -1333,6 +1336,9 @@ class RunExecution {
         // An uncapped child still owns its receipts and can ask for
         // an allowance against a pause policy further up the tree.
         budget: params.plan.budget ?? { on_exceed: 'fail' },
+        ...(params.approvalCeilingMicrocents === undefined
+          ? {}
+          : { approvalCeilingMicrocents: params.approvalCeilingMicrocents }),
         defaultMaxTokensEstimate: this.#maxTokensEstimate,
         emit: async (draft) => {
           const acknowledgement = await this.#emitDurable({ ...draft, runId: this.runId });
@@ -3216,7 +3222,10 @@ class RunExecution {
         (node) => node.startedSequenceNumber !== undefined,
       ) &&
       this.#nodeDispatches >= ADMISSION_CEILINGS.nodeDispatchesPerRun &&
-      !this.#settled
+      !this.#settled &&
+      // A sibling may still be settling the final legal attempt. An
+      // outstanding human answer also needs no further dispatch.
+      this.#plan.order.some((id) => this.#claimable(id) !== undefined)
     ) {
       this.#failure = {
         error: {
@@ -3448,6 +3457,13 @@ class RunExecution {
     this.#schedule();
   }
 
+  #claimable(id: string): PlanVertex | undefined {
+    const vertex = this.#plan.vertices.get(id);
+    if (!vertex || this.#states.get(id)?.status !== 'pending') return;
+    if (this.#allDepsSettled(vertex) && this.#hasLiveEdge(vertex)) return vertex;
+    return;
+  }
+
   /** Synchronously claim every dispatchable vertex (up to the cap), marking it `running`. */
   #claimReady(alreadyRunning: number, headroom = Number.POSITIVE_INFINITY): PlanVertex[] {
     // **An omitted `max_parallel` is 8, not Infinity (ADR-0086 §3).** `Infinity` is the one value at which a
@@ -3468,14 +3484,9 @@ class RunExecution {
         this.#childWaits.has(vertexId) ||
         this.#continuationDispatchBases.get(vertexId)?.startedSequenceNumber !== undefined;
       if (fresh >= headroom && !rejoining) continue;
-      const vertex = this.#plan.vertices.get(vertexId);
+      const vertex = this.#claimable(vertexId);
       const state = this.#states.get(vertexId);
-      if (vertex === undefined || state?.status !== 'pending') {
-        continue;
-      }
-      if (!this.#allDepsSettled(vertex) || !this.#hasLiveEdge(vertex)) {
-        continue;
-      }
+      if (!vertex || !state) continue;
       if (!this.#admitPendingDispatch(vertex)) break;
       state.status = 'running';
       this.#unstartedClaims.add(vertexId);
@@ -8031,6 +8042,9 @@ export class WorkflowEngine {
               ? {}
               : { catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.textData }),
           checkPrivateContinuation: this.#checkPrivateContinuation,
+          ...(privateDecision && input.approvalCeilingMicrocents !== undefined
+            ? { approvalCeilingMicrocents: input.approvalCeilingMicrocents }
+            : {}),
           ...((!composed && !privateDecision && held === undefined) ||
           this.#checkDispatchAdmission === undefined
             ? {}

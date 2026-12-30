@@ -1213,12 +1213,12 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
         hint: `${state.pages} page${state.pages === 1 ? '' : 's'}`,
       },
       ...(temporary
-        ? port.work?.active || (state.draft.kind === 'agent' && port.work?.result)
+        ? !port.work?.canStart || (state.draft.kind === 'agent' && port.work?.result)
           ? [
               {
                 value: 'private-work',
                 label: 'Open private work',
-                hint: 'Finish the previous operation first',
+                hint: 'Check active work and the connection',
               },
             ]
           : [

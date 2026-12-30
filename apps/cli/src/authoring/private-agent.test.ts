@@ -23,7 +23,7 @@ import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { noInstructions } from '../instructions/options.js';
 import { PrivateDraftStore } from './private-drafts-store.js';
-import { privateDisplay } from './private-results.js';
+import { excludesInputValues, privateDisplay } from './private-results.js';
 import { PrivateAgentHost } from './private-agent.js';
 import { preparePrivateDraft } from './private-drafts.js';
 
@@ -118,7 +118,12 @@ async function fixture(chunks: StreamChunk[] = textTurn('PRIVATE ANSWER')) {
   };
 
   const host = new PrivateAgentHost({
-    host: { ...common, parentUsage: root.delegatedUsage, buildSession: buildChatSession },
+    host: {
+      ...common,
+      chat: { ...common.chat, extraRoots: ['../parent-only'] },
+      parentUsage: root.delegatedUsage,
+      buildSession: buildChatSession,
+    },
     currentDraft: () => current,
     route: () => ({ provider: 'anthropic', model: policy.model }),
     assertAdmitting: () => undefined,
@@ -155,6 +160,7 @@ it('sends the reviewed user data once, charges only the root and stores no priva
   const running = host.run(review, controller.signal);
   await expect(host.run(review, controller.signal)).rejects.toThrow();
   const result = await running;
+  expect(JSON.stringify(requests)).not.toContain('parent-only');
   expect(result).toMatchObject({
     status: 'completed',
     text: 'PRIVATE ANSWER',
@@ -379,6 +385,12 @@ it('retains a separate display only by choice, without inputs, prompts or author
   const review = host.review('Private task.', [['text', 'PRIVATE INPUT']], 50000000);
   const result = await host.run(review, new AbortController().signal);
   const row = privateDisplay(review, result);
+  expect(row.display.transferable).toBe(true);
+  const echo = privateDisplay(review, { ...result, text: 'Output PRIVATE INPUT' });
+  expect(echo.display.transferable).toBeUndefined();
+  expect(
+    excludesInputValues(JSON.stringify({ quoted: 'two\nlines' }), [{ nested: 'two\nlines' }]),
+  ).toBe(false);
   const owner = (ownerSessionId = review.ownerSessionId, canKeep = true) =>
     new PrivateDraftStore({
       home: cwd,

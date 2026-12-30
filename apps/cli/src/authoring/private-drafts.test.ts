@@ -101,6 +101,7 @@ describe('private draft preview', () => {
   });
 
   it.each([
+    ['invalid node id', 'workflow', AUTHORING_EXAMPLE.replaceAll('summarize,', 'invalid_özel,')],
     ['bad syntax', 'workflow', 'workflow: ['],
     [
       'missing reference',
@@ -112,34 +113,36 @@ describe('private draft preview', () => {
     ['unknown route', 'agent', agent.replace('claude-sonnet-4-6', 'unknown-model')],
     ['wider grant', 'agent', agent.replace('tools: []', 'tools: [read_file]')],
     ['unknown tool', 'agent', agent.replace('tools: []', 'tools: [unknown_tool]')],
-  ] as const)(
-    'never issues a candidate for %s after the correction',
-    async (_label, kind, text) => {
-      const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
-        kind: 'completed',
-        stopReason: 'stop',
-        text,
-        usage: { input: 100, output: 45 },
-        content: [],
-      });
-      const start = vi.fn();
-      await expect(
-        generatePrivateDraft(
-          kind,
-          'Review the supplied text',
-          {
-            ...options(),
-            generate,
-            route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
-          },
-          new AbortController().signal,
-        ).then(start),
-      ).rejects.toThrow(/two attempts/);
-      expect(generate).toHaveBeenCalledTimes(2);
-      expect(start).not.toHaveBeenCalled();
-      expect(existsSync(join(home, '.relavium'))).toBe(false);
-    },
-  );
+  ] as const)('never issues a candidate for %s after the correction', async (label, kind, text) => {
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
+      kind: 'completed',
+      stopReason: 'stop',
+      text,
+      usage: { input: 100, output: 45 },
+      content: [],
+    });
+    const start = vi.fn();
+    await expect(
+      generatePrivateDraft(
+        kind,
+        'Review the supplied text',
+        {
+          ...options(),
+          generate,
+          route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+        },
+        new AbortController().signal,
+      ).then(start),
+    ).rejects.toThrow(/two attempts/);
+    expect(generate).toHaveBeenCalledTimes(2);
+    if (label === 'invalid node id') {
+      const retry = generate.mock.calls[1]?.[0].user;
+      expect(retry).toContain('lowercase ASCII letters');
+      expect(retry).not.toContain('invalid_özel');
+    }
+    expect(start).not.toHaveBeenCalled();
+    expect(existsSync(join(home, '.relavium'))).toBe(false);
+  });
 
   it('screens recognized credentials in the definition itself before local validation', () => {
     const source = agent.replace(
@@ -269,6 +272,8 @@ describe('private draft preview', () => {
       provider: 'anthropic',
       model: 'claude-sonnet-4-6',
       allowedTools: [],
+      identifier:
+        'Use a short English id such as text-writer. Only lowercase ASCII letters, digits and single hyphens. Use the requested language for system_prompt.',
       schemaExample: {
         id: 'short-summary',
         provider: 'anthropic',
@@ -316,7 +321,7 @@ unexpected-rejected-key: DO_NOT_ECHO
     const retry = generate.mock.calls[1]?.[0].user ?? '{}';
     expect(JSON.parse(retry)).toMatchObject({
       correction:
-        'The agent definition failed validation for: id. Use the example mapping and correct these fields.',
+        'The agent definition failed validation for: id. Use an id like short-summary with lowercase ASCII letters, digits and single hyphens. Keep the requested language for system_prompt.',
     });
     expect(retry).not.toMatch(/unexpected-rejected-key|DO_NOT_ECHO/);
   });
