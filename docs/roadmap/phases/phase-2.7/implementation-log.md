@@ -1415,3 +1415,30 @@ The largest repair checked 201 children, 1,000 observations and
 140,700 synthetic microcents. The drivers used scripted providers.
 Keep [phase acceptance](README.md#what-remains-before-acceptance)
 and publication separate from the PR checks.
+
+## 2026-12-31 · O · Independent workload check
+
+[CI on `250644e40`](https://github.com/HodeTech/Relavium/actions/runs/52844997677)
+passed Windows ARM64 installation, all three CLI shards and all
+usage and secrets controls. The W8 job stopped in the acceptance
+tools before wire execution. The earlier checks missed another
+independent count in the [outcome test](../../../../tools/causal-controls/outcome.test.mjs).
+It expected 87 cases and observed 98. Reproduced locally with
+75 passes and one failure. Keep a literal 98 here so this sample
+can still detect a wrong declaration. Preserve both required
+reader witnesses, short workload and false witness checks.
+
+The corrected outcome suite passed all 76 tests. The complete
+`pnpm test:acceptance-tools` run passed 1,320 without skips and
+`pnpm check:wire-mutations` passed the 32-case matrix with isolated
+source and restoration checks. The tool diff from `250644e40`
+had SHA-256
+`8213ee038be685e595365a3e857692ecf9be692ff616c197a729e59d07c2adc0`.
+Two Home suites had local Vitest worker timeouts while loading
+modules. All 44 cases passed on a focused repeat. The product
+and the deadlines are unchanged.
+
+The full repeat then passed 28 tasks, including a fresh CLI run.
+Across the seven suites 55,207 tests passed and 122 were skipped.
+Seven builds and migration sync passed. Turbo reused 26 of 28
+tasks and six builds. Check required CI against the updated head.
