@@ -221,13 +221,23 @@ export class ReviewExchange {
   }
   #open() {
     if (this.#closed) return false;
-    const now = this.#owner.now();
-    if (!valid(now) || now < this.#now || now >= this.#end || !this.#owner.qualify(this.#plan)) {
-      this.close();
-      return false;
+    try {
+      const now = this.#owner.now();
+      if (
+        valid(now) &&
+        now >= this.#now &&
+        now < this.#end &&
+        this.#owner.qualify(this.#plan) &&
+        !this.#closed
+      ) {
+        this.#now = now;
+        return true;
+      }
+    } catch {
+      // The clock and qualification govern every edge.
     }
-    this.#now = now;
-    return true;
+    this.close();
+    return false;
   }
   #is(peer: ReviewPeer, actor: object) {
     return actor === this.#actors.get(peer) && this.#bound(peer);
@@ -289,12 +299,15 @@ export class ReviewExchange {
   }
   #supported(edge: Edge, report: ReviewPublication, kind: Kind) {
     if (edge.stream.current !== report || !this.#allowed(edge, kind)) return false;
-    const check = checkReviewPremise(report, this.#owner.originals(edge.channel, report));
-    if (check.state !== 'verified') {
-      this.#invalidate(edge);
-      return false;
+    try {
+      const check = checkReviewPremise(report, this.#owner.originals(edge.channel, report));
+      if (check.state === 'verified')
+        return this.#allowed(edge, kind) && edge.stream.current === report;
+    } catch {
+      // Missing originals concern only this reader. Finish the other deliveries.
     }
-    return this.#allowed(edge, kind) && edge.stream.current === report;
+    if (edge.stream.current === report) this.#invalidate(edge);
+    return false;
   }
   #advanceLane(l: Lane) {
     while (l.retired.delete(l.received + 1)) l.received++;

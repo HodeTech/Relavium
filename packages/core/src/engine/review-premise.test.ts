@@ -29,8 +29,11 @@ it.each([false, true])(
 it('reopens an accepted rule after an exception change and rejects ignoring the project limit', () => {
   const owner = {},
     reader = {};
-  const source = { live: true };
-  const contract = new ReviewRule(owner, new Map([['resolver', reader]]), () => source.live);
+  const source = { live: true, fail: false };
+  const contract = new ReviewRule(owner, new Map([['resolver', reader]]), () => {
+    if (source.fail) throw Error();
+    return source.live;
+  });
   const proposal = {
     revision: 1,
     owner: 'operator',
@@ -61,6 +64,11 @@ it('reopens an accepted rule after an exception change and rejects ignoring the 
   actual.set('explicit-zero', 4);
   expect(contract.verify(owner, 'resolver', 2, actual)).toBe(true);
   expect(contract.inspect(owner)?.complete).toBe(true);
+  source.fail = true;
+  expect(contract.inspect(owner)).toBeUndefined();
+  expect(contract.accept(owner, { ...proposal, revision: 3 })).toBe(false);
+  source.fail = false;
+  expect(contract.inspect(owner)).toBeUndefined();
   expect(contract.accept(owner, { ...proposal, revision: 3, exception: 'new-exception' })).toBe(
     true,
   );

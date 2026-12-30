@@ -56,15 +56,21 @@ function setup(size = 1, width = 2) {
     }
   }
   const revoked = new Set<string>();
-  const policy = { time: 1, proof: true, reply: true, clarify: true, withheld: '' };
+  const policy = { failure: '', time: 1, proof: true, reply: true, clarify: true, withheld: '' };
   const owner: ExchangeOwner = {
     profile: size === 1 && width === 2 ? 'pilot' : 'control',
     operator,
     receipts: 2000,
     questions: 200,
     bytes: 524288,
-    now: () => policy.time,
-    qualify: (p) => p.operation === plan.operation && p.project === 'project' && p.chat === 'chat',
+    now: () => {
+      if (policy.failure === 'clock') throw Error();
+      return policy.time;
+    },
+    qualify: (p) => {
+      if (policy.failure === 'qualification') throw Error();
+      return p.operation === plan.operation && p.project === 'project' && p.chat === 'chat';
+    },
     identity: (p) => positions.get(p.position),
     check: (p, id) => id.startsWith(p.position + '-') && id !== policy.withheld,
     allow: (e, k) =>
@@ -72,6 +78,7 @@ function setup(size = 1, width = 2) {
       (k !== 'reply' || policy.reply) &&
       (k !== 'clarify' || policy.clarify || e.reader !== '1'),
     originals: (e, r) => {
+      if (policy.failure === 'originals' && e.reader === '1') throw Error();
       const { member, version, unit, value } = r;
       const base = { member, version, unit, value, origin: e.source, conclusive: true };
       return policy.proof ? [base, { ...base, member: 'outside', origin: 'separate' }] : [base];
@@ -433,3 +440,31 @@ it.each(['retained', 'resolve', 'ask', 'reply', 'check'] as const)(
     expect(exchange.inspect(operator)?.stale).toEqual([]);
   },
 );
+it.each(['clock', 'qualification', 'originals'])(
+  'retires prior uses when the %s check throws',
+  (failure) => {
+    const { exchange, policy, actor, operator, take } = setup();
+    exchange.publish(actor(0), fact());
+    const notice = take(1);
+    expect(exchange.send(actor(1), notice)).toBeDefined();
+    expect(exchange.use(actor(1), notice, ['1-check'])).toBe(true);
+    policy.failure = failure;
+    expect(exchange.retained(actor(1), notice, '1-check')).toBe(false);
+    policy.failure = '';
+    expect(exchange.retained(actor(1), notice)).toBe(false);
+    expect(exchange.inspect(operator)).toMatchObject({
+      exposures: 1,
+      stale: ['1-check'],
+      closed: failure !== 'originals',
+      pending: failure === 'originals' ? 1 : 0,
+    });
+  },
+);
+it('delivers the same revision to an independent reader if one original lookup throws', () => {
+  const { exchange, policy, actor, take } = setup();
+  policy.failure = 'originals';
+  expect(exchange.publish(actor(0), fact())).toEqual({ admitted: 1, blocked: 1 });
+  policy.failure = '';
+  expect(exchange.pending(actor(1))).toEqual([]);
+  expect(exchange.send(actor(2), take(2))).toMatchObject({ member: 'm0' });
+});

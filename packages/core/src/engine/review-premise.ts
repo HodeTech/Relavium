@@ -77,6 +77,13 @@ export class ReviewRule {
     this.#consumers = new Map(consumers);
     this.#supported = supported;
   }
+  #verified(candidate: Rule) {
+    try {
+      return this.#supported(candidate);
+    } catch {
+      return false;
+    }
+  }
   accept(owner: object, input: unknown) {
     if (owner !== this.#owner) return false;
     const parsed = rule.safeParse(input);
@@ -97,7 +104,7 @@ export class ReviewRule {
     Object.freeze(r.sources);
     Object.freeze(r.consumers);
     Object.freeze(r);
-    if (!this.#supported(r) || r.revision !== this.#last + 1) return false;
+    if (!this.#verified(r) || r.revision !== this.#last + 1) return false;
     this.#accepted = r;
     this.#last = r.revision;
     this.#status.clear();
@@ -106,7 +113,7 @@ export class ReviewRule {
   #current() {
     const r = this.#accepted;
     if (!r) return;
-    if (this.#supported(r) && r === this.#accepted) return r;
+    if (this.#verified(r) && r === this.#accepted) return r;
     if (this.#accepted === r) {
       this.#accepted = undefined;
       this.#status.clear();
