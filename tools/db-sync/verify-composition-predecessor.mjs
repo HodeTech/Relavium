@@ -5,13 +5,19 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as current from '../../packages/db/dist/index.js';
 
 const file = process.argv[2];
 assert.ok(file, 'Supply the built predecessor DB module.');
-const prior = await import(pathToFileURL(resolve(file)).href);
+const entry = resolve(file);
+assert.ok(
+  entry.endsWith(sep + join('packages', 'db', 'dist', 'index.js')),
+  'Use the database entry point of a trusted predecessor build.',
+);
+// eslint-disable-next-line no-restricted-syntax -- Load the DB entry from the trusted predecessor under test, as in verify-held-predecessor.
+const prior = await import(pathToFileURL(entry).href);
 assert.equal(prior.compositionInvocationDigest, undefined, 'Choose a build before composition.');
 const folder = mkdtempSync(join(tmpdir(), 'relavium-admission-check-'));
 const path = join(folder, 'history.db');
