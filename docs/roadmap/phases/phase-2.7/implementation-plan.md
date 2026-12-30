@@ -116,3 +116,26 @@ Do not claim a speedup from uncontrolled local load. Require two new review
 rounds, a dedicated security review and documented gate results on the
 final implementation. Revert exposure of a new operation if it cannot
 preserve the current grant. Keep protected operator defaults in force.
+
+## E–H · First complete group
+
+Codex, 2026-12-30. [Dependencies](dependency-matrix.md) and
+[readiness](implementation-readiness.md) separate the isolated exercises
+from activation in Home and standalone chat. Keep one package for the
+[first integrated test](../phase-2.7-agent-workflow-coordination.md#first-integrated-test).
+Prepare its independent expected results before a worker starts.
+
+| Boundary and owner | Implementation order | Failing control and required evidence |
+|---|---|---|
+| [Shared events](../../../../packages/shared/src/run-event.ts), [session writer](../../../../apps/cli/src/chat/session-host.ts), [usage](../../../../packages/db/src/session-usage-receipt.ts) | Settle D52 once. Preserve one primary owner, independent sequence numbers and original invocation. Retain parentage before protected work. | Old reader, mismatched owner, nested charge, late receipt, reopen, reversible removal and restoration. One root charge despite forwarded receipts. No permission restored by history. |
+| [Core admission](../../../../packages/core/src/engine/review-admission.ts), new pool and receipt tests | Model claims and branch rotation first. Index outgoing edges and waiting positions. Count physical permits separately from residents, captures and pending returns. | Simulate duplicate wakes, blocked routes, expiry, questions, uncertain settlement and stop during teardown. Check service within one rotation. Exercise 6 on 2 and the isolated 20, 100 and 200 cases. |
+| [Delegation host](../../../../apps/cli/src/delegation/host.ts), [route transport](../../../../apps/cli/src/providers/route-transport.ts), root ledger | Forecast direct launch against the same owner. Reserve the last required send and close before optional work. Hold rate pressure across work sharing a verified route in this process. | One microcent before and at the launch threshold. Serial 200, replacement, safe retry and independent spent totals. Compare fixed windows to measured pressure. Show cross-process limitations. |
+| [Live evidence](../../../../apps/cli/src/chat/live-evidence.ts) and [verification](../../../../packages/core/src/engine/review-verification.ts) | Bind delivery to the reviewed reader and version. Keep transport receipts and local inspection separate from actual use. Verify members independently at close. | Lose one observation on section two. Repeat inspection and notification. Require five supported in six attempts or exactly six in seven. The root stays silent until the local decision. Hold expired or withdrawn uses. |
+| [Wave 7](../../current.md#wave-7--orchestration-and-the-gate) integration | Follow N remainder, row 14 and authored P, then row 13 with its dedicated generation review and O. Check the shipped ordinary child limits against each older requirement. | No group integration before the owners are present. Protect 1.0 readers, reject unsupported composition and keep dynamic invocation out. Reconcile sibling failure and waits with existing observers. |
+| [Home and standalone](../../../reference/cli/chat-session.md) | Use the same operation projection. Local progress, blockers, inspection, stop and explicit repair must remain reachable during a model wait. | Repeat both outcomes, report stale or unsupported evidence, check real authorization after compaction, confirm release and measure latency, costs and peak storage before widening. |
+
+Retain ordinary delegation during rollout. Stop new group admissions on a
+failed invariant. Drain and settle existing usage before removing a reader.
+Do not use a scripted trial to qualify a deployment. Apply the same review
+cycle to the cumulative package and the dedicated security checks to
+ownership, generation, return and storage changes.

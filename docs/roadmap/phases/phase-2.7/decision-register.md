@@ -36,3 +36,14 @@ reviewed ADR and canonical contract before use.
 | 4 · I–K | Recompute affected selections against full allocation. Keep directed sharing one hop and blind work independent. Target recoverable evidence without automatic replay. | Decide peer permissions and retention before transfer or storage. Preserve [send-once outcomes](../../../decisions/0211-send-once-and-recover-by-operation-outcome.md). |
 | 5 · L–N | One reviewed integration owner. Keep objective and tests distinct from [workflow YAML](../../../reference/contracts/workflow-yaml-spec.md). | Decide test custody before saving. Preserve separate preview, save and launch decisions and [producer profiles](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md). |
 | 6 · O | Retain the simpler method when evidence is inconclusive. | Qualify each route and host separately. Production release remains under [ADR-0121](../../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md). |
+
+### Step 3 · Decisions after review
+
+[ADR-0280](../../../decisions/0280-correlate-delegated-costs-and-nested-workflow-runs.md)
+settles D52 for N and P. Preserve reversible history and the root money
+owner. [ADR-0281](../../../decisions/0281-reserve-read-only-work-through-verification.md)
+binds service, physical attempts and the consumer. The independent
+review clarified the repair barrier, the effect of an explicit hold,
+the one-probe reset, the exact version of a receipt and the distinction
+between reading locally and consuming an answer in a model. Keep these
+exercises isolated until [integration](dependency-matrix.md) is eligible.

@@ -761,6 +761,19 @@ Historical contexts containing `variables` remain readable. See the
 
 **The session stream (`SessionHandle`, 1.W).** A session is **long-lived across turns**, so — unlike a run's exactly-one-terminal `RunHandle` — the `SessionHandle.events` async-iterable stays **open across turns**: `session:turn_completed` is a per-turn boundary, **not** a stream terminal. The stream closes **only** on `session:cancelled` (the session's sole terminal); `session:exported` is a side event (1.Z), never a terminal. The bus assigns the **per-session** `sequenceNumber` — a monotonic counter keyed on `sessionId`, independent of any run's `runId` counter on the same shared bus (ADR-0036 "one bus, two namespaces") — with the **same** gap-detection / resync rule as a run. `AgentSession` (1.V) emits *envelope-free* drafts through its injected `SessionEventSink`; 1.W's `createSessionEventSink` attaches the `sessionId` and the bus stamps the `sequenceNumber` + `timestamp` at the one authoritative translation point. The bus's validation gate accepts both families via the combined `RunOrSessionEventSchema` (`@relavium/shared`). `agent:file_patch_proposed` is **run-only** (it carries `runId`, emitted by the `AgentRunner` workflow adapter — not the shared turn core), so it is **not** part of a session stream; `createSessionEventSink` drops it defensively at the seam. By contrast, `agent:token` / `agent:reasoning` (EA6), `agent:approval_requested` (ADR-0057 EA3/EA5) are dual-envelope events the chat session path emits, so the sink **carries** them (they are not run-only). `budget:estimate_committed` (ADR-0074 §2) is dual-envelope and the sink carries it too, and the session governor emits it when a conservative commitment is retained. `cost:usage_pending` and `cost:usage_disposition` ([ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md)) are dual-envelope and belong to the exported `SessionStreamHandleEvent` union for both iteration and subscription. Their session host publishes only after the SQLite usage writer acknowledges the corresponding mutation. `cost:coverage_started` remains a run-only production event: a session establishes its coverage basis in SQLite rows. `cost:attempt_settled` ([ADR-0076](../../decisions/0076-durable-per-attempt-realized-cost-ledger.md)) is **run-only like `agent:file_patch_proposed`**. The session supplies the same turn-core money port, but its host acknowledges the direct `session_costs` writer and publishes `cost:updated` rather than a run-only ledger event ([ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md), [ADR-0077](../../decisions/0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md)). The [session publication contract](#event-envelope) above governs the amount/coverage tuple and ACK before the next egress (`#W15-4`).
 
+### Child and nested-run attribution
+
+[ADR-0280](../../decisions/0280-correlate-delegated-costs-and-nested-workflow-runs.md)
+reserves two optional identifiers. A delegated session `cost:updated`
+with an invocation may name the producing child session in `childRunId`.
+Pending and incomplete receipts use the same association by invocation.
+Only a nested run's `run:*` lifecycle events may name its immediate
+parent workflow run in `parentRunId`. Retain the child's primary run
+key and sequence. Never expand a session or a strict usage envelope
+with a parent run identifier. The fields cannot authorize replay.
+The owning store and the reader must both support the relationship
+before emission. A historical event without ancestry cannot establish it.
+
 ## Workflow governance and reserved events
 
 `@relavium/core` resource governance adds four run events — the first three from [ADR-0028](../../decisions/0028-workflow-resource-governance.md), the fourth from [ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md):

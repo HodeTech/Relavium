@@ -560,6 +560,20 @@ derived answers under the same recipient restrictions. Omit a fold
 that needs a private answer. The record survives in its live owner.
 The pilot has no ordinary child activation path.
 
+### Isolated group control
+
+[ADR-0281](../../decisions/0281-reserve-read-only-work-through-verification.md)
+governs the isolated exercise. An admitted position waits for all
+prerequisites. Each live attempt has one owner. A question holds its
+resident until release. Return capacity and request capacity are
+separate. Hold new paid work while still accepting earlier receipts.
+A stop retains physical occupancy through teardown.
+
+Local inspection, capture, transfer, model use and verified coverage
+are separate facts. A repair needs a fresh start for the approved
+position. A dependent position waiting on that repair cannot delay it.
+Keep other completed work. Reopening a result has no dispatch effect.
+
 ## Saving a specialist
 
 `save_agent({ id, destination: 'project' | 'library' })` saves one **completed ephemeral** specialist:
