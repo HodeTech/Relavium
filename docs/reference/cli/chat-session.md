@@ -1876,8 +1876,8 @@ keeps the same deadline. Closing the popup leaves work running.
 Open the same row to inspect individual readings or see the gaps.
 When another gap takes priority, returning from a detail keeps the
 selection on the inspected attempt while it remains available.
-A labelled repeat of the key that closed Activity still belongs to
-that view even if another key moved the selection. Release the key
+A labelled repeat of a held decision key still belongs to Activity
+even when another key moves the selection or closes the view. Release the key
 and press it again to act on the restored card. Terminals without
 key event labels have only a short repeat guard.
 

@@ -11,6 +11,10 @@
 
 Select the canonical project file
 `.relavium/workflows/<slug>.relavium.yaml` through the existing reader.
+Keep the writer and reader in the same nearest project within the
+work root. A Git root can contain multiple project catalogs. Verify
+the published file, project and workspace identity before offering
+the companion. Recheck the selected project on every use.
 Require a portable slug, excluding reserved device names. Bound a version
 1.0 workflow to 256 KiB and 45 nodes for rehearsal. Offer a separate
 sibling `<slug>.relavium.cases.json`. Resolve the sibling from the
@@ -233,8 +237,12 @@ Cancellation during backoff can finish that predecessor without another
 start. Reconcile the number of starts and every durable status with the
 events in order. A budget continuation can restart at one, even after
 a higher attempt number. The writer closes all matching rows at once.
-Use the latest observed state for the step, regardless of ordinal. A gate or interruption can leave a step running without a terminal
-event. Conflicting evidence or failure to read either history leaves
+Use the latest observed state for the step, regardless of ordinal.
+An authored gate needs its own start, pause and decision in that
+order. Match the gate ID when the decision records one. The original
+1.0 decision can omit it. A pending gate can remain stopped after
+cancellation. A completed run cannot leave the gate waiting.
+An interruption can leave a durable step without a terminal event. Conflicting evidence or failure to read either history leaves
 the comparison unavailable.
 
 Compare recorded steps separately from the current YAML. Identify shared,
