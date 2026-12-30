@@ -157,6 +157,15 @@ owns the evidence. The `subworkflow` node / `schema_version` 1.1 (2.6.P), dynami
 unconfirmed **effectful** generated execution remain open; the inline form is read-only by construction and
 its 2.6.O security sitting is still owed.
 
+On **2026-12-30**, [Phase 2.7](phases/phase-2.7/implementation-log.md#eh--authored-workflow-calls)
+brought forward the Wave 7 prerequisites on `development`. D52 covers
+child attribution. [ADR-0283](../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+covers authored calls in schema 1.1. [ADR-0284](../decisions/0284-review-generated-work-and-join-independent-children.md)
+covers the [attended text pilot and sibling observation](phases/phase-2.6-conversational-authoring.md#attended-text-and-sibling-observation--2026-12-30).
+See the [local checks](phases/phase-2.7/qualification-results.md#eh--attended-text-pilot)
+for the exact profile. Dynamic workflow invocation, release approval
+and wider qualification stay outside that result.
+
 <a id="what-is-active-now"></a>
 
 ## Now — the CLI MVP comes first

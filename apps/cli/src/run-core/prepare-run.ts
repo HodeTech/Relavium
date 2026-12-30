@@ -1,3 +1,4 @@
+import { assertPrivateEffort } from '../authoring/private-effort.js';
 import { CompositionPrompts, type CompositionInteraction } from './composition-prompts.js';
 import { reviewTreeClosure } from './composition-close.js';
 import { treeReview } from './composition-review.js';
@@ -619,6 +620,12 @@ export function privateAdmissionChecks(
           return 'authority_changed';
         const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
         const provider = candidate?.provider ?? agent.provider;
+        assertPrivateEffort(
+          provider,
+          model,
+          agent.reasoning_effort,
+          agentConfig.node.max_tokens ?? agent.max_tokens,
+        );
         const route = verifiedOfficialTextRoute(providers, provider, model);
         return route !== undefined &&
           privateText.source.binding.routes.some((approved) => isDeepStrictEqual(approved, route))

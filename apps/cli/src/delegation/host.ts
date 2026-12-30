@@ -1,3 +1,4 @@
+import { SiblingWaits, type WaitTarget, type WaitMember } from './sibling-wait.js';
 import {
   changedReview,
   reviewLifetime,
@@ -454,6 +455,7 @@ interface Worker {
   modelRead: boolean;
   /** An id survives a follow-up. Only the current question or result may still reach the parent. */
   deliveryReceipt?: WorkerDeliveryUpdate;
+  resultExpires?: number;
   returnDeadline?: { expires: number; timer: ReturnType<typeof setTimeout> };
   deliveryInFlight?: true;
   currentDelivery?: DelegatedOutcome | DelegatedQuestion;
@@ -630,6 +632,8 @@ export class DelegationHost {
   }
   #closed = false;
   #projection: WorkerProjection;
+  readonly #waits: SiblingWaits;
+  readonly #rootOperator?: WorkerActivity;
   #preserveReports = false;
   #parentId?: string;
   #usageParent: import('@relavium/db').SessionChildOwner | undefined;
@@ -638,7 +642,7 @@ export class DelegationHost {
 
   /** Only the root chat has this host handle. Child sessions receive the direct delegates. */
   get operator(): WorkerActivity {
-    return this.#projection.operator;
+    return this.#rootOperator ?? this.#projection.operator;
   }
 
   constructor(options: DelegationHostOptions) {
@@ -649,6 +653,16 @@ export class DelegationHost {
     this.#tree =
       options.tree ?? new DelegationTree(options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE);
     this.#projection = new WorkerProjection(this.#tree.reports);
+    this.#waits = new SiblingWaits(
+      () => this.#options.now(),
+      (target) => this.#captureWait(target),
+      (line) => this.#options.onProgress(line),
+    );
+    if (!this.#depth)
+      this.#rootOperator = Object.freeze({
+        ...this.#projection.operator,
+        wait: this.#waits.controls,
+      });
     options.signal?.addEventListener('abort', this.#onAbort, { once: true });
   }
 
@@ -985,8 +999,10 @@ export class DelegationHost {
   beginDelivery(source: DelegatedOutcome | DelegatedQuestion): void {
     if ('request' in source) return;
     const worker = this.#workers.get(source.worker.id);
-    if (worker?.currentDelivery === source) worker.deliveryInFlight = true;
-    else if (worker) this.#tree.reports.begin(source);
+    if (worker?.currentDelivery === source) {
+      worker.deliveryInFlight = true;
+      this.#waits.changed(worker.id);
+    } else if (worker) this.#tree.reports.begin(source);
   }
 
   delivery(id: string, revision: number) {
@@ -1023,6 +1039,7 @@ export class DelegationHost {
       details.response === 'interrupted' ||
       (details.frame === 'missing' && this.#parentId === undefined);
     worker.deliveryReceipt = update;
+    this.#waits.changed(worker.id);
     if (!this.#projection.recordDelivery(id, revision, deliveryLabel(update), warning)) return;
     if (next) observeDelivery(details, this.#parentId === undefined);
     try {
@@ -1072,6 +1089,7 @@ export class DelegationHost {
   async #close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#waits.close();
     this.#options.signal?.removeEventListener('abort', this.#onAbort);
     const runs: Promise<void>[] = [];
     const closeWorker = (worker: Worker) => {
@@ -1527,6 +1545,70 @@ export class DelegationHost {
     };
   }
 
+  /** A coordination read never stages an ordinary model tool result.
+   * The current assignment's return window cannot be renewed by a read. */
+  waitFor(targets: readonly WaitTarget[], ms: number, signal?: AbortSignal) {
+    return this.#waits.begin(targets, ms, signal);
+  }
+  #captureWait({ id, revision: expected }: WaitTarget): (check: object) => WaitMember {
+    const original = this.#workers.get(id);
+    if (!original) return () => ({ id, state: 'missing' });
+    const identity = new WeakRef(original);
+    const revision = original.revision;
+    const key = { id, revision: expected ?? revision };
+    return (check) => {
+      const worker = this.#workers.get(id);
+      if (
+        this.#closed ||
+        !worker ||
+        identity.deref() !== worker ||
+        revision !== key.revision ||
+        worker.revision !== revision
+      )
+        return { ...key, state: 'changed' };
+      if (worker.settledOnce && (worker.status === 'failed' || worker.status === 'stopped'))
+        return { ...key, state: worker.status };
+      if (!this.#visible(worker, inspectRoutes(check))) return { ...key, state: 'withdrawn' };
+      if (worker.question)
+        return { ...key, state: 'question', questionRevision: worker.questionRevision };
+      if (!worker.settledOnce) return { ...key, state: 'running' };
+      const now = this.#options.now();
+      if (
+        worker.resultExpires === undefined ||
+        now >= worker.resultExpires ||
+        now < (worker.endedAt ?? worker.startedAt)
+      )
+        return { ...key, state: 'expired' };
+      const receipt = worker.deliveryReceipt;
+      if (
+        !receipt ||
+        receipt.revision !== revision ||
+        receipt.state === 'unknown' ||
+        receipt.state === 'dropped' ||
+        receipt.state === 'stopped' ||
+        // Ephemeral parents explicitly record a temporary frame. At
+        // the root only a saved frame establishes an acknowledged send.
+        (receipt.state === 'sent' &&
+          (receipt.response !== 'finished' ||
+            (receipt.frame !== 'saved' &&
+              !(this.#parentId !== undefined && receipt.frame === 'missing'))))
+      )
+        return { ...key, state: 'uncertain' };
+      if (worker.deliveryInFlight) return { ...key, state: 'delivering' };
+      const item = this.#read(worker, true);
+      if (
+        !this.#usableReport(worker) ||
+        receipt.clipped ||
+        item.status !== 'ok' ||
+        item.truncated ||
+        !item.result?.trim() ||
+        item.worker.costComplete !== true
+      )
+        return { ...key, state: 'incomplete' };
+      return { ...key, state: 'ready', result: item.result };
+    };
+  }
+
   async status(
     ids: readonly string[] | undefined,
     waitMs: number | undefined,
@@ -1765,6 +1847,7 @@ export class DelegationHost {
     delete worker.endedAt;
     delete worker.error;
     worker.modelRead = false;
+    delete worker.resultExpires;
     this.#cancelDeadline(worker);
     delete worker.deliveryReceipt;
     delete worker.deliveryInFlight;
@@ -2378,6 +2461,7 @@ export class DelegationHost {
     try {
       if (followUp !== undefined) {
         worker.revision++;
+        this.#waits.changed(worker.id);
         worker.taskSummary = followUp;
       }
       this.#options.assertAdmitting();
@@ -2695,6 +2779,7 @@ export class DelegationHost {
       // REMAINING time after the answer instead of granting a fresh window.
       worker.waitingSince = this.#options.now();
       this.#pauseTimeout(worker);
+      this.#waits.changed(worker.id);
       this.#updateActivity(worker);
       try {
         const question = { worker: this.#snapshot(worker), request };
@@ -2724,6 +2809,7 @@ export class DelegationHost {
     const pending = worker.question;
     if (pending === undefined) return;
     worker.question = undefined;
+    this.#waits.changed(worker.id);
     if (worker.waitingSince !== undefined) {
       worker.waitingMs += Math.max(0, this.#options.now() - worker.waitingSince);
       delete worker.waitingSince;
@@ -3316,6 +3402,7 @@ export class DelegationHost {
         ? worker.timeoutStartedAt + worker.timeoutRemainingMs
         : Number.POSITIVE_INFINITY;
     const expires = Math.min((worker.endedAt ?? now) + 5 * 60_000, end);
+    worker.resultExpires = expires;
     if (expires <= now) {
       this.#expireReturn(worker);
       return;
@@ -3343,6 +3430,7 @@ export class DelegationHost {
     const release = () => {
       if (this.#workers.get(id) !== worker) return;
       this.#workers.delete(id);
+      this.#waits.changed(id);
       this.#projection.detach(id);
     };
     worker.tracked = true;
@@ -3365,6 +3453,7 @@ export class DelegationHost {
       release();
   }
   #revoke(worker: Worker) {
+    this.#waits.changed(worker.id);
     if (!worker.settledOnce) this.#stop(worker);
     else {
       this.#expireReturn(worker);

@@ -101,6 +101,10 @@ export class SessionChatLifetime {
     });
   }
 
+  /** An abandoned workflow can still have outstanding SQLite work until finite exit. */
+  retainStore() {
+    this.#store = undefined;
+  }
   adoptStore(store: { readonly close: () => void }): void {
     if (this.#store !== undefined) throw new CliError('cli_internal', '');
     this.#store = store;

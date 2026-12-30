@@ -1347,6 +1347,20 @@ values or grants wider than the parent's. Demonstrate sibling overlap and explic
 under the chosen error policy. **Required ADR.** On-the-fly generation and parallel orchestration,
 with the dedicated security review, tool-grant clamp, and ADR-0060 provenance boundary.
 
+#### Attended text and sibling observation · 2026-12-30
+
+[ADR-0284](../../decisions/0284-review-generated-work-and-join-independent-children.md)
+covers both paths. The [attended pilot](phase-2.7/qualification-results.md#eh--attended-text-pilot)
+uses one-shot agents and private text workflows with reviewed destinations,
+a bounded return and an independent recovery record. The
+[implementation log](phase-2.7/implementation-log.md#eh--generated-text-work-and-sibling-waits)
+records the generation review, authoring trials and earlier reader checks.
+The [worker wait](../../reference/cli/chat-session.md#wait-for-workers)
+leaves sibling questions with the existing immediate parent. It adds no
+workflow concurrency or implicit permission to synthesize partial results.
+The pilot covers this local attended profile. Broader generated execution
+and phase-wide qualification remain separate.
+
 #### First delegation increment — 2026-12-05
 
 The first vertical slice of 2.6.N (with 2.6.O's safe, read-only half) is implemented and on

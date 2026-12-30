@@ -124,6 +124,7 @@ export interface WorkerAttempt {
   revision?: number;
 }
 export interface WorkerActivity {
+  readonly wait?: import('./sibling-wait.js').WaitControls;
   readonly time?: (id: string) => WorkerTime | undefined;
   readonly choices?: import('./worker-choices.js').ChoiceActions;
   readonly launchEffort?: (id: string) => LaunchEffort | undefined;

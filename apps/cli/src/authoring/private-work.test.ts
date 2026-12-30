@@ -1,3 +1,9 @@
+import * as config from '../config/load.js';
+import { captureIo } from '../test-support.js';
+import { gateCommand } from '../commands/gate.js';
+import { reviewPrivateClosure } from '../run-core/private-close.js';
+import { scriptedProvider } from '../chat/test-support.js';
+import { createPrivateRunCustody } from '@relavium/db';
 import { RunHost, type HostedLaunch, type HostedLegEnd } from '../home/run-host.js';
 import { reportRig, settleWork } from '../popups/report.test-support.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
@@ -75,6 +81,20 @@ function fixture(
       displayName: 'Anthropic',
       baseUrl: KNOWN_PROVIDERS.anthropic.baseUrl,
     });
+    if (content.includes('fallback_chain') || content.includes('gpt-4.1')) {
+      const second = createProviderStore(init.db, deps).upsert({
+        name: 'openai',
+        displayName: 'OpenAI',
+        baseUrl: KNOWN_PROVIDERS.openai.baseUrl,
+      });
+      createModelCatalogStore(init.db, deps).upsert({
+        providerId: second.id,
+        modelId: 'gpt-4.1',
+        displayName: 'GPT 4.1',
+        capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
+        mediaSurface: 'chat',
+      });
+    }
     createModelCatalogStore(init.db, deps).upsert({
       providerId: id,
       modelId: 'claude-sonnet-4-6',
@@ -87,17 +107,32 @@ function fixture(
   }
   const requests: LlmRequest[] = [];
   const scripted = scriptedResolver(scripts, 'anthropic', (req) => requests.push(req));
+  const backup = scriptedProvider([textTurn('Backup response.')], 'openai', (req) =>
+    requests.push(req),
+  );
+  const live = createProviderResolver({
+    RELAVIUM_ANTHROPIC_API_KEY: 'test-key',
+    RELAVIUM_OPENAI_API_KEY: 'test-backup',
+  });
+  const availability = { allow: true };
   const providers = {
-    ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
+    ...live,
     ...scripted,
-    ...offlineResolution(scripted.resolveProvider),
+    ...offlineResolution((id, model, selected) =>
+      id === 'openai' ? backup : scripted.resolveProvider(id, model, selected),
+    ),
+    endpointKind: (provider: string) =>
+      provider === 'openai' && !availability.allow
+        ? ('custom' as const)
+        : (live.endpointKind?.(provider) ?? ('custom' as const)),
+    keyFor: () => 'test-key',
   };
   const policy = { enabled: true, dispatch: true, busy: false, maximum: Number.MAX_SAFE_INTEGER };
   const canRun = () => policy.enabled;
   const assertAdmitting = () => undefined;
   const draft = {
     id: randomUUID(),
-    ...preparePrivateDraft('workflow', content, {
+    ...preparePrivateDraft(content.startsWith('id:') ? 'agent' : 'workflow', content, {
       privateOrigin: 'pasted',
       home,
       providers,
@@ -126,6 +161,9 @@ function fixture(
           sessionId,
           get usdMaximum() {
             return policy.maximum;
+          },
+          bindChild: () => {
+            throw new Error('No child spend in review');
           },
           begin: () => {
             throw new Error('unexpected chat spend');
@@ -158,7 +196,7 @@ function fixture(
     cleanups.push(() => work.close());
     return work;
   }
-  return { open, cwd, requests, policy, notices, home, draft };
+  return { open, cwd, requests, policy, notices, home, draft, availability };
 }
 
 const settled = async (work: PrivateWork) =>
@@ -618,7 +656,7 @@ it('preserves the strongest exit fact and surfaces retained cleanup without raw 
   expect(message).not.toContain('sensitive details');
 });
 
-it.each(['question', 'released', 'started', 'refused'] as const)(
+it.each(['question', 'released', 'started', 'refused', 'missing-workspace'] as const)(
   'recovers the exact SQLite prefix after an interrupted %s',
   async (cut) => {
     const gated = GATED.replace(
@@ -628,7 +666,7 @@ it.each(['question', 'released', 'started', 'refused'] as const)(
       '  edges:',
       '  edges:\n    - { from: start, to: other }\n    - { from: other, to: result }',
     );
-    const { open, requests, cwd } = fixture(gated);
+    const { open, requests, cwd, home } = fixture(gated);
     const producer = open();
     producer.launch(producer.reviewWorkflow([['text', 'Title']], 50000000));
     await settled(producer);
@@ -740,7 +778,67 @@ it.each(['question', 'released', 'started', 'refused'] as const)(
       reviewedGate: other,
       decision: approvalDecision(),
     };
-    if (cut === 'started' || cut === 'refused') {
+    if (cut === 'missing-workspace') {
+      await restored.close();
+      rmSync(cwd, { recursive: true });
+      const client = createClient(join(home, '.relavium', 'history.db'));
+      try {
+        const load = config.loadResolvedConfig;
+        const mock = vi
+          .spyOn(config, 'loadResolvedConfig')
+          .mockImplementation((options) => load({ ...options, home }));
+        cleanups.push(() => {
+          mock.mockRestore();
+        });
+        const { io, out } = captureIo();
+        const reviewClosure = vi.fn(() => Promise.resolve(true));
+        const resolveKeys = vi.fn(() => {
+          throw new Error('Unexpected provider access');
+        });
+        const deps = {
+          global: {
+            cwd: home,
+            json: false,
+            color: false,
+            configPath: undefined,
+            verbosity: 'normal' as const,
+          },
+          io: { ...io, stdoutIsTty: true, stdinIsTty: true, env: { TERM: 'xterm' } },
+          openDb: () => ({ db: client.db, close: () => {} }),
+          resolveKeys,
+          reviewClosure,
+        };
+        const request = { runId, closePrivate: 'owner' };
+        expect(await gateCommand({ ...request, runId: '', closePrivate: 'other' }, deps)).toBe(0);
+        expect(out()).not.toContain(runId);
+        expect(await gateCommand({ ...request, runId: '' }, deps)).toBe(0);
+        expect(out()).toContain(runId);
+        expect(out()).not.toMatch(/Title|system_prompt/);
+        await expect(gateCommand({ ...request, closePrivate: 'other' }, deps)).rejects.toThrow();
+        await expect(gateCommand({ ...request, approve: true }, deps)).rejects.toThrow();
+        await expect(gateCommand({ ...request, closeTree: true }, deps)).rejects.toThrow();
+        await expect(
+          gateCommand(request, { ...deps, global: { ...deps.global, json: true } }),
+        ).rejects.toThrow();
+        expect(reviewClosure).not.toHaveBeenCalled();
+        const stale = reviewPrivateClosure(client.db, home, runId, 'owner', () => {});
+        reviewClosure.mockResolvedValueOnce(false);
+        await expect(gateCommand(request, deps)).rejects.toThrow(/retained/);
+        expect(await gateCommand(request, deps)).toBe(0);
+        await expect(stale.close(new AbortController().signal)).rejects.toThrow();
+        expect(createRunHistoryReader(client.db).loadRunDetail(runId)?.status).toBe('cancelled');
+        expect(createPrivateRunCustody(client.db).pending('owner')).toHaveLength(1);
+        expect(await gateCommand(request, deps)).toBe(0);
+        expect(createPrivateRunCustody(client.db).pending('owner')).toEqual([]);
+        expect(createRunHistoryReader(client.db).loadRunDetail(runId)?.status).toBe('cancelled');
+        expect(existsSync(cwd)).toBe(false);
+        expect(resolveKeys).not.toHaveBeenCalled();
+        expect(requests).toHaveLength(0);
+        expect(JSON.stringify(reviewClosure.mock.calls)).not.toMatch(/Title|system_prompt/);
+      } finally {
+        client.sqlite.close();
+      }
+    } else if (cut === 'started' || cut === 'refused') {
       expect(state.unsafe).toBe(true);
       restored.resume(receipt, seq, answer);
       await settled(restored);
@@ -770,4 +868,101 @@ it('counts settled and outstanding exposure once each before approving a private
   expect(requiredPrivateBudget(85, history, 50)).toBe(110);
   expect(requiredPrivateBudget(85, history, 0)).toBe(85);
   expect(() => requiredPrivateBudget(85, history, Number.MAX_SAFE_INTEGER)).toThrow();
+});
+
+const FALLBACK = GATED.replace(
+  '      tools: []',
+  '      tools: []\n      fallback_chain:\n        - { provider: openai, model: gpt-4.1, max_attempts: 1 }',
+);
+it('requires the fallback before accepting a restored gate and keeps the ordered primary attempts', async () => {
+  const { open, availability, requests, notices } = fixture(FALLBACK, [
+    [
+      {
+        type: 'error',
+        error: { kind: 'overloaded', retryable: true, provider: 'anthropic', message: 'busy' },
+      },
+    ],
+    [
+      {
+        type: 'error',
+        error: { kind: 'overloaded', retryable: true, provider: 'anthropic', message: 'busy' },
+      },
+    ],
+  ]);
+  const first = open();
+  const review = first.reviewWorkflow([['text', 'Title']], 50000000);
+  first.launch(review);
+  await settled(first);
+  const [row] = first.pending();
+  if (!row) throw new Error('missing private run');
+  await first.close();
+  const second = open();
+  const { parked, lastSequenceNumber } = second.inspect(row);
+  const gate = parked?.gates[0];
+  if (!gate || !lastSequenceNumber) throw new Error('missing gate');
+  const answer = {
+    kind: 'human' as const,
+    reviewedGate: gate,
+    gate: gate.gateId,
+    decision: approvalDecision(),
+  };
+  availability.allow = false;
+  second.resume(row, lastSequenceNumber, answer);
+  await settled(second);
+  expect(second.inspect(row).lastSequenceNumber).toBe(lastSequenceNumber);
+  expect(requests).toHaveLength(0);
+  availability.allow = true;
+  second.resume(row, lastSequenceNumber, answer);
+  await settled(second);
+  const observed = second.inspect(row);
+  expect(
+    requests.map((r) => r.model),
+    notices.join(' '),
+  ).toEqual(['claude-sonnet-4-6', 'claude-sonnet-4-6', 'gpt-4.1']);
+  expect(observed.detail?.status).toBe('completed');
+  expect(observed.detail?.outputJson).toContain('Backup response.');
+  const events = createRunHistoryReader(second.db).loadRunEventLogForReplay(row.runId);
+  expect(events.filter((e) => e.type === 'human_gate:resumed')).toHaveLength(1);
+});
+it('refuses an unavailable fallback effort during review before provisioning', () => {
+  const { open, requests } = fixture(
+    FALLBACK.replace('      tools: []', '      tools: []\n      reasoning_effort: high'),
+  );
+  const work = open();
+  expect(() => work.reviewWorkflow([['text', 'Title']], 50000000)).toThrow(/effort/);
+  expect(work.pending()).toHaveLength(0);
+  expect(requests).toHaveLength(0);
+});
+
+it('shows the plaintext limits for a schema-bearing one-shot agent before confirmation', async () => {
+  const { open, cwd, home, draft, requests } = fixture(`id: reviewer
+provider: anthropic
+model: claude-sonnet-4-6
+system_prompt: Give a short answer.
+tools: []
+input_schema: { type: object }
+output_schema: { type: object }
+`);
+  const work = open();
+  const { channel, select, text, wait, frames } = popup('chat');
+  const port = {
+    ...createAuthoringPort({ cwd, home, ownerSessionId: 'owner' }, channel.flow),
+    work,
+  };
+  port.setCurrent(draft.draft);
+  const launch = runAuthoringFlow(port, 'chat', true, 'resume');
+  await select('temporary');
+  await text('Review my message.');
+  await select('done');
+  await text('0.5');
+  await select('scope');
+  while ((await wait('select')).options.some((o) => o.value === 'next')) await select('next');
+  await select('finish');
+  expect(frames.join(' ')).toContain('Output is free text.');
+  expect(frames.join(' ')).toContain('schemas are not enforced.');
+  await select('cancel');
+  await wait('select');
+  channel.ui.input('', { ...none, escape: true });
+  await launch;
+  expect(requests).toHaveLength(0);
 });

@@ -1,3 +1,8 @@
+import { HOSTED_LEG_SETTLE_BOUND_MS } from '../home/run-host.js';
+import { PrivateWork } from './private-work.js';
+import { PrivateExitReport } from './private-delivery.js';
+import { invocationFixture } from '../process/invocation.test-support.js';
+import { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,7 +44,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function fixture(chunks: StreamChunk[] = textTurn('PRIVATE ANSWER')) {
+async function fixture(chunks: StreamChunk[] = textTurn('PRIVATE ANSWER'), definition = agent) {
   const policy = { allowed: true, revokeOnKey: false, onSend: () => {}, model: 'claude-haiku-4-5' };
   const pricing = new Map([[policy.model, priceModel(policy.model)]]);
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'private-agent-chat-')));
@@ -107,7 +112,7 @@ async function fixture(chunks: StreamChunk[] = textTurn('PRIVATE ANSWER')) {
   persister.start();
   root.session.start();
   const current = {
-    ...preparePrivateDraft('agent', agent, {
+    ...preparePrivateDraft('agent', definition, {
       privateOrigin: 'pasted',
       home: cwd,
       providers,
@@ -117,7 +122,7 @@ async function fixture(chunks: StreamChunk[] = textTurn('PRIVATE ANSWER')) {
     id: randomUUID(),
   };
 
-  const host = new PrivateAgentHost({
+  const options = {
     host: {
       ...common,
       chat: { ...common.chat, extraRoots: ['../parent-only'] },
@@ -128,8 +133,10 @@ async function fixture(chunks: StreamChunk[] = textTurn('PRIVATE ANSWER')) {
     route: () => ({ provider: 'anthropic', model: policy.model }),
     assertAdmitting: () => undefined,
     canRun: () => policy.allowed,
-  });
+  };
+  const host = new PrivateAgentHost(options);
   return {
+    options,
     host,
     requests,
     policy,
@@ -327,8 +334,9 @@ it('checks complete output before clipping at a display boundary', async () => {
   expect(result.costMicrocents).toBeGreaterThan(0);
 });
 
-it('waits for a late paid receipt before releasing the private result', async () => {
-  const { host, providers, reopen } = await fixture();
+async function pendingRead() {
+  const data = await fixture();
+  const { providers } = data;
   let resolveRead!: (value: IteratorResult<StreamChunk>) => void;
   const read = new Promise<IteratorResult<StreamChunk>>((resolve) => {
     resolveRead = resolve;
@@ -354,6 +362,67 @@ it('waits for a late paid receipt before releasing the private result', async ()
     providers,
     offlineResolution(() => provider),
   );
+  return { ...data, entered, resolveRead };
+}
+
+it.each(['owner', 'close'] as const)(
+  'retains late private charges beyond the shutdown bound on %s',
+  async (cause) => {
+    const { options, cwd, root, client, entered, resolveRead, reopen } = await pendingRead();
+    const { invocation } = invocationFixture();
+    const owner = new SessionWorkOwner(invocation, 'chat', {
+      cancel: () => {},
+      cleanup: () => Promise.resolve(),
+    });
+    const uncertain = vi.spyOn(owner, 'cleanupUncertain');
+    const exits = new PrivateExitReport();
+    const work = new PrivateWork({
+      ...options,
+      host: { ...options.host, workOwner: owner },
+      exits,
+      kept: new PrivateDraftStore({
+        home: cwd,
+        ownerSessionId: root.sessionId,
+        canKeep: () => true,
+        assertAdmitting: () => {},
+      }),
+      run: {
+        io: { env: {} },
+        global: { cwd, json: false, color: false, verbosity: 'normal', configPath: undefined },
+        db: client.db,
+        invocation,
+      },
+      announce: () => {},
+    });
+    work.launch(work.reviewAgent('Translate.', [], 50000000));
+    await entered;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      if (cause === 'owner') owner.stop();
+      const closing = cause === 'close' ? work.close() : undefined;
+      await vi.advanceTimersByTimeAsync(HOSTED_LEG_SETTLE_BOUND_MS - 1);
+      expect(exits.abandoned).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await closing;
+      expect(exits.abandoned).toBe(true);
+      expect(uncertain).toHaveBeenCalledOnce();
+      expect(work.active?.stopping).toBe(true);
+      expect(() => work.reviewAgent('Restart.', [], 50000000)).toThrow();
+      expect(work.result).toBeUndefined();
+      expect(reopen().coverage.unknownCalls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      resolveRead({ done: false, value: stop() });
+      await work.close();
+      await vi.waitFor(() => expect(reopen().rows).toMatchObject([{ callCount: 1 }]));
+    }
+    expect(work.result).toBeUndefined();
+    expect(reopen().coverage).toMatchObject({ unknownCalls: 0, pendingInvocations: 0 });
+  },
+);
+
+it('waits for a late paid receipt before releasing the private result', async () => {
+  const { host, entered, resolveRead, reopen } = await pendingRead();
   const review = host.review('Translate.', [], 50000000);
   const controller = new AbortController();
   let finished = false;
@@ -424,4 +493,29 @@ it('retains a separate display only by choice, without inputs, prompts or author
   expect(owner().results()).toEqual([row]);
   owner().discardResult(result.operationId, row.digest);
   expect(owner().results()).toEqual([]);
+});
+
+it('refuses capped reasoning and sends an eligible tier exactly as reviewed', async () => {
+  const definition = agent + 'reasoning_effort: high\n';
+  const narrow = await fixture(undefined, definition + 'max_tokens: 128\n');
+  expect(() => narrow.host.review('Explain.', [], 50000000)).toThrow(/effort/);
+  expect(narrow.requests).toHaveLength(0);
+  const normal = await fixture(undefined, definition + 'max_tokens: 4096\n');
+  const review = normal.host.review('Explain.', [], 50000000);
+  expect(review.effort).toBe('high');
+  await normal.host.run(review, new AbortController().signal);
+  expect(normal.requests[0]?.reasoningEffort).toBe('high');
+});
+
+it('returns plain text from a one-shot agent with schema metadata', async () => {
+  const { host, requests } = await fixture(
+    textTurn('Unstructured.'),
+    agent + 'input_schema: { type: object }\noutput_schema: { type: object }\n',
+  );
+  const result = await host.run(
+    host.review('Review.', [['source', 'Simple data']], 50000000),
+    new AbortController().signal,
+  );
+  expect(result).toMatchObject({ status: 'completed', text: 'Unstructured.' });
+  expect(requests[0]?.responseFormat).toBeUndefined();
 });

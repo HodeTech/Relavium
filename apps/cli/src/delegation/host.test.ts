@@ -3350,6 +3350,162 @@ describe('bounded delegation tool reads', () => {
     }
   });
 
+  it.each([true, false])(
+    'yields the same observation to both question relays (already pending %s)',
+    async (preexisting) => {
+      let now = 1000;
+      const { host, built, children, reads } = rig({
+        hang: true,
+        onQuestion: () => {},
+        now: () => now,
+        maxActive: 3,
+      });
+      try {
+        const targets = [];
+        for (const name of ['first', 'second', 'third']) {
+          const launch = await host.delegateTask({ name, task: 'review' });
+          if (launch.status !== 'accepted') throw new Error('no launch');
+          targets.push({ id: launch.worker.id });
+        }
+        const [first, second, third] = targets;
+        const ask1 = built[0]?.options.askUser;
+        const ask2 = built[1]?.options.askUser;
+        if (!ask1 || !ask2 || !first || !second || !third)
+          throw new Error('missing question relay');
+        const request: AskUserRequest = {
+          questions: [
+            {
+              header: 'Path',
+              question: 'Which way?',
+              multiSelect: false,
+              options: [
+                { label: 'Left', description: 'Try left.' },
+                { label: 'Right', description: 'Try right.' },
+              ],
+            },
+          ],
+        };
+
+        const ask = () => [ask1(request), ask2(request)];
+        const pending = preexisting ? ask() : undefined;
+        const wait = host.waitFor(targets, 10000);
+        if (!wait) throw new Error('no wait');
+        const part = wait.untilYield();
+        const answers = pending ?? ask();
+        expect(await part).toBe('question');
+        expect(wait.read().members.map((m) => m.state)).toEqual([
+          'question',
+          'question',
+          'running',
+        ]);
+        expect(host.operator.wait?.current()).toMatchObject({ questions: 2, deadline: 11000 });
+        children[2]?.release();
+        await host.status([third.id], 500);
+        now = 9000;
+        const answer = (id: string, questionRevision: number) =>
+          host.control({ action: 'answer', id, questionRevision, message: 'left' });
+        expect((await answer(second.id, 2)).status).toBe('refused');
+        expect((await answer(first.id, 1)).status).toBe('ok');
+        expect(await wait.untilYield()).toBe('question');
+        expect((await answer(second.id, 1)).status).toBe('ok');
+        await Promise.all(answers);
+        expect(host.operator.wait?.current()?.deadline).toBe(11000);
+        children[0]?.release();
+        await host.status([first.id], 500);
+        now = 11001;
+        expect(await wait.untilYield()).toBe('timeout');
+        expect(wait.read().members.map((m) => m.state)).toEqual(['ready', 'timeout', 'ready']);
+        expect(wait.read().complete).toBe(false);
+        expect(host.result(second.id)).toMatchObject({ worker: { status: 'running' } });
+        children[1]?.release();
+        await host.status([second.id], 500);
+        expect(wait.read().members[1]?.state).toBe('timeout');
+        expect(reads).not.toHaveBeenCalled();
+      } finally {
+        await host.close();
+      }
+    },
+  );
+  it('leaves a dependency observation without consuming, retrying or stopping its workers', async () => {
+    let now = 100;
+    const { host, reads, children, outcomes } = rig({ hang: true, maxActive: 4, now: () => now });
+    try {
+      const targets = [];
+      for (const name of ['first', 'second', 'third', 'fourth']) {
+        const launch = await host.delegateTask({ name, task: 'review' });
+        if (launch.status !== 'accepted') throw new Error('no launch');
+        targets.push({ id: launch.worker.id });
+      }
+      const [first, second, third, fourth] = targets;
+      if (!first || !second || !third || !fourth) throw new Error('missing workers');
+      expect(
+        host.waitFor(
+          Array.from({ length: 257 }, () => first),
+          100,
+        ),
+      ).toBeUndefined();
+      expect(host.waitFor([first], 30001)).toBeUndefined();
+      const abort = new AbortController();
+      const left = host.waitFor(targets, 2500, abort.signal);
+      const ending = left?.untilYield();
+      abort.abort();
+      expect(await ending).toBe('left');
+      expect(left?.read()).toEqual({ members: [], complete: false });
+      const watch = host.waitFor([third, { id: 'gone' }, first, second, third, fourth], 3000);
+      if (!watch || !left) throw new Error('unavailable');
+      expect(host.operator.wait?.leave(left.token)).toBe(false);
+      expect(host.waitFor(targets, 50)).toBeUndefined();
+      const joined = watch.untilYield();
+      children[0]?.release();
+      children[1]?.release('failed');
+      host.stop(fourth.id);
+      await host.status([first.id, second.id], 500);
+      expect(host.operator.wait?.current()?.pending).toBe(1);
+      children[2]?.release();
+      expect(await joined).toBe('settled');
+      expect(watch.read().members.map((m) => m.state)).toEqual([
+        'ready',
+        'missing',
+        'ready',
+        'failed',
+        'stopped',
+      ]);
+      expect(watch.read().complete).toBe(false);
+      const valid = host.waitFor([third, first], 3000);
+      expect(valid?.read().complete).toBe(true);
+      expect(reads).not.toHaveBeenCalled();
+      const delivered = outcomes.find((row) => row.worker.id === first.id);
+      if (!delivered) throw new Error('missing outcome');
+      host.recordDelivery(delivered, { state: 'sent', frame: 'saved', response: 'finished' });
+      expect(valid?.read().members[1]).toMatchObject({ state: 'ready', result: 'found 3 issues' });
+      now += 300001;
+      expect(valid?.read().members[1]?.state).toBe('expired');
+      expect(valid?.read().complete).toBe(false);
+      expect(host.resultWasRead(first.id)).toBe(false);
+    } finally {
+      await host.close();
+    }
+  });
+  it('rejects changed assignments during a wait and observes closure without touching a result', async () => {
+    const { host, children } = rig({ hang: true });
+    try {
+      const a = await host.delegateTask({ name: 'one', task: 'review' });
+      const b = await host.delegateTask({ name: 'two', task: 'review' });
+      if (a.status !== 'accepted' || b.status !== 'accepted') throw new Error('no launch');
+      const id = a.worker.id;
+      const wait = host.waitFor([{ id }, { id: b.worker.id }], 5000);
+      children[0]?.release();
+      await host.status([id], 500);
+      await host.control({ action: 'send', id, message: 'another' });
+      expect(wait?.read().members[0]?.state).toBe('changed');
+      const end = wait?.untilYield();
+      await host.close();
+      expect(await end).toBe('left');
+      expect(wait?.read().members).toEqual([]);
+    } finally {
+      await host.close();
+    }
+  });
   it('joins distinct selected assignments in request order and consumes only complete replies', async () => {
     const { host, port, reads, children } = rig({ hang: true, maxActive: 6 });
     try {
@@ -4952,3 +5108,90 @@ describe('operator worker reviews', () => {
     },
   );
 });
+
+it.each([
+  'paused',
+  'unknown',
+  'dropped',
+  'withdrawn',
+  'error',
+  'no frame',
+  'no response',
+  'no receipt',
+  'missing',
+] as const)('rechecks a %s delivery before a dependent read', async (state) => {
+  const { host, outcomes, children, reads } = rig({ hang: true });
+  try {
+    const worker = await host.delegateTask({ name: 'Checker', task: 'Inspect' });
+    if (worker.status !== 'accepted') throw new Error('missing worker');
+    const id = worker.worker.id;
+    const observer = host.waitFor([{ id }], 1000);
+    if (!observer) throw new Error('no observation');
+    children[0]?.release();
+    expect(await observer.untilYield()).toBe('settled');
+    const outcome = outcomes[0];
+    if (!outcome) throw new Error('missing report');
+    expect(observer.read().complete).toBe(true);
+    if (state === 'withdrawn') await host.close();
+    else if (state === 'error')
+      host.recordDelivery(outcome, { state: 'sent', frame: 'saved', response: 'unknown' });
+    else if (state === 'no receipt') host.recordDelivery(outcome, { state: 'sent' });
+    else if (state === 'no response')
+      host.recordDelivery(outcome, { state: 'sent', frame: 'saved' });
+    else if (state === 'no frame')
+      host.recordDelivery(outcome, { state: 'sent', response: 'finished' });
+    else if (state === 'missing')
+      host.recordDelivery(outcome, { state: 'sent', response: 'finished', frame: 'missing' });
+    else host.recordDelivery(outcome, { state });
+    expect(observer.read().complete).toBe(state === 'paused');
+    if (state !== 'paused') expect(JSON.stringify(observer.read())).not.toContain('found 3 issues');
+    expect(reads).not.toHaveBeenCalled();
+  } finally {
+    await host.close();
+  }
+});
+
+it.each(['sent', 'unknown', 'late'] as const)(
+  'retains siblings through a pending parent send (%s)',
+  async (receipt) => {
+    const { host, children, outcomes } = rig({ hang: true });
+    try {
+      const ids = [];
+      for (const name of ['A', 'B']) {
+        const run = await host.delegateTask({ name, task: 'Check the figures' });
+        if (run.status !== 'accepted') throw new Error(run.reason);
+        ids.push({ id: run.worker.id });
+      }
+      const watch = host.waitFor(ids, 5000);
+      if (!watch) throw new Error('missing observation');
+      children[0]?.release();
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      const first = outcomes[0];
+      if (!first) throw new Error('missing report');
+      if (receipt === 'late') {
+        children[1]?.release();
+        expect(await watch.untilYield()).toBe('settled');
+        expect(watch.read().complete).toBe(true);
+      }
+      host.beginDelivery(first);
+      if (receipt !== 'late') {
+        children[1]?.release();
+        await vi.waitFor(() => expect(outcomes).toHaveLength(2));
+        expect(host.operator.wait?.current()?.pending).toBe(1);
+      }
+      expect(watch.read().members.map((row) => row.state)).toEqual(['delivering', 'ready']);
+      expect(watch.read().complete).toBe(false);
+      host.recordDelivery(
+        first,
+        receipt === 'unknown'
+          ? { state: 'unknown' }
+          : { state: 'sent', frame: 'saved', response: 'finished' },
+      );
+      expect(await watch.untilYield()).toBe('settled');
+      expect(watch.read().complete).toBe(receipt !== 'unknown');
+      expect(watch.read().members[0]?.state).toBe(receipt === 'unknown' ? 'uncertain' : 'ready');
+    } finally {
+      await host.close();
+    }
+  },
+);

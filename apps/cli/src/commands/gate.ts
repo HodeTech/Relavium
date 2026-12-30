@@ -16,6 +16,7 @@ import { loadResolvedConfig } from '../config/load.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { projectRootOf } from '../history/project-root.js';
+import { reviewPrivateClosure, privateDeliveryList } from '../run-core/private-close.js';
 import { reviewTreeClosure } from '../run-core/composition-close.js';
 import { shellComposition } from './composition-review.js';
 import { openLocalDb } from '../db/open.js';
@@ -65,6 +66,7 @@ export interface ResumeGateArgs {
 
 export interface GateCommandArgs extends ResumeGateArgs, GateFlags {
   readonly closeTree?: boolean;
+  readonly closePrivate?: string;
 }
 export interface BudgetCommandArgs extends ResumeGateArgs, BudgetDecisionFlags {}
 
@@ -123,8 +125,9 @@ export interface GateCommandDeps {
 export async function gateCommand(args: GateCommandArgs, deps: GateCommandDeps): Promise<ExitCode> {
   // Validate the resolution flags FIRST (cheap, before touching the db): exactly one of --approve/--reject/
   // --input, mutually exclusive, --comment not with --input.
-  if (args.closeTree) {
+  if (args.closeTree || args.closePrivate !== undefined) {
     if (
+      (args.closePrivate !== undefined && (!args.closePrivate || args.closeTree)) ||
       args.approve ||
       args.reject ||
       args.input !== undefined ||
@@ -137,7 +140,9 @@ export async function gateCommand(args: GateCommandArgs, deps: GateCommandDeps):
     )
       throw new CliError(
         'invalid_invocation',
-        'Use gate <rootRunId> --close-tree by itself in an interactive terminal.',
+        args.closePrivate === undefined
+          ? 'Use gate <rootRunId> --close-tree by itself in an interactive terminal.'
+          : 'Use gate <runId> --close-private <sessionId> by itself in an interactive terminal.',
       );
     const lifetime = new WorkflowLifetime(deps.invocation, deps.io, deps.subscribeSignals);
     return lifetime.execute(async () => {
@@ -163,12 +168,17 @@ export async function gateCommand(args: GateCommandArgs, deps: GateCommandDeps):
             isStoppedFailure: (cause) => lifetime.isStoppedFailure(cause),
           },
         );
-        const plan = await reviewTreeClosure(
-          opened.db,
-          project,
-          args.runId,
-          terminalOutboxPath(homeDir),
-        );
+        if (args.closePrivate !== undefined && !args.runId) {
+          lifetime.checkpoint();
+          deps.io.writeOut(privateDeliveryList(opened.db, args.closePrivate) + '\n');
+          return EXIT_CODES.success;
+        }
+        const plan =
+          args.closePrivate !== undefined
+            ? reviewPrivateClosure(opened.db, homeDir, args.runId, args.closePrivate, () =>
+                lifetime.checkpoint(),
+              )
+            : await reviewTreeClosure(opened.db, project, args.runId, terminalOutboxPath(homeDir));
         lifetime.checkpoint();
         const review =
           deps.reviewClosure ??
@@ -180,7 +190,11 @@ export async function gateCommand(args: GateCommandArgs, deps: GateCommandDeps):
         if (!accepted || projectRootOf(deps.global.cwd) !== project)
           throw new CliError('invalid_invocation', 'Workflow retained. No decision recorded.');
         await plan.close(lifetime.signal);
-        deps.io.writeOut('Workflow tree closed. History and recorded charges retained.\n');
+        deps.io.writeOut(
+          'notice' in plan
+            ? plan.notice + '\n'
+            : 'Workflow tree closed. History and recorded charges retained.\n',
+        );
         return EXIT_CODES.success;
       } finally {
         resources.closeHistoryDb();

@@ -1710,6 +1710,21 @@ The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
 
+## Wait for workers
+
+Open `/activity` and choose **Agents** in Home or `relavium chat`.
+Choose **Wait for … direct workers** to follow the direct workers
+running on this page for up to 30 seconds. You can close the sheet
+and type while they run. A question still follows the usual answer
+path. The clock continues while you answer.
+
+To finish watching early, open **Agents** again and choose
+**Leave wait** at the top. Workers keep running. Leaving and reaching
+the time limit both preserve any draft. A notice at the end of a wait
+counts the results ready for inspection. Check the worker rows for
+gaps. Use a separate stop action to interrupt a worker. See the
+[delivery contract](../contracts/delegation-io.md#status-and-control).
+
 ## Review and use a worker result
 
 Open `/activity` and choose **Agents**. Inspect a worker to see its

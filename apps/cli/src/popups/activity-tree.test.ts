@@ -1,3 +1,4 @@
+import { SiblingWaits } from '../delegation/sibling-wait.js';
 import { describe, it, expect, vi } from 'vitest';
 import { LiveEvidence } from '../chat/live-evidence.js';
 import { createInlineWorkflowActivity } from '../chat/inline-activity.js';
@@ -53,7 +54,10 @@ async function painted(r: ReportRig) {
   r.clock.advance(2500);
 }
 
-function arrange() {
+function arrange(
+  wait?: SiblingWaits['controls'],
+  surface: 'standalone-chat' | 'home-chat' = 'standalone-chat',
+) {
   const projection = new WorkerProjection();
   const stop = vi.fn(() => true);
   const transcript = vi.fn(() => [{ role: 'assistant' as const, text: 'Read only' }]);
@@ -66,7 +70,7 @@ function arrange() {
   const fallbackStop = vi.fn(() => true);
   const list = vi.fn(() => []);
   const port = createDelegationsActivityPort({
-    operator: projection.operator,
+    operator: wait ? { ...projection.operator, wait } : projection.operator,
     list,
     result: projection.operator.result,
     stop: fallbackStop,
@@ -74,12 +78,60 @@ function arrange() {
   const rig = reportRig({ turn: true });
   const copy = vi.fn((text: string) => ({ kind: 'written' as const, characters: text.length }));
   function open() {
-    rig.open({ activity: port, clipboard: copy }, { kind: 'activity' });
+    rig.open({ surface, activity: port, clipboard: copy }, { kind: 'activity' });
   }
   return { projection, stop, transcript, owner, fallbackStop, list, port, rig, copy, open };
 }
 
 describe('Activity worker inspection', () => {
+  it.each(['standalone-chat', 'home-chat'] as const)(
+    'starts and leaves a wait during a turn without stopping direct workers on %s',
+    async (surface) => {
+      const seen: string[] = [];
+      let question = false;
+      const waits = new SiblingWaits(
+        () => 0,
+        ({ id, revision }) => {
+          seen.push(id + '-' + String(revision));
+          return () =>
+            question ? { id, state: 'question', questionRevision: 1 } : { id, state: 'running' };
+        },
+        vi.fn(),
+      );
+      try {
+        const { projection, stop, owner, open, rig: r } = arrange(waits.controls, surface);
+        projection.register(worker('first'), undefined, owner);
+        projection.register(worker('nested', 2), 'first', owner);
+        projection.register(worker('second'), undefined, owner);
+        open();
+        await painted(r);
+        expect(r.words()).toContain('Wait for 2 direct workers');
+        r.press('', { end: true });
+        r.press('', { upArrow: true });
+        expect(select(r)).toMatch(/^start-wait-/u);
+        await painted(r);
+        r.press('', { return: true });
+        await painted(r);
+        expect(seen.sort()).toEqual(['first-1', 'second-1']);
+        expect(r.words()).toContain('Leave wait');
+        question = true;
+        waits.changed('second');
+        await painted(r);
+        expect(r.words()).toContain('waiting for an answer');
+        r.press('', { home: true });
+        expect(select(r)).toMatch(/^leave-wait-/u);
+        await painted(r);
+        r.press('', { return: true });
+        await painted(r);
+        expect(waits.controls.current()).toBeUndefined();
+        expect(stop).not.toHaveBeenCalled();
+        expect(r.words()).toContain('Wait for 2 direct workers');
+      } finally {
+        waits.close();
+      }
+    },
+  );
+
   it('keeps duplicate-name labels with their worker across order changes and suffix collisions', () => {
     const first = 'alpha-123456';
     const second = 'beta-123456';

@@ -1,3 +1,4 @@
+import { PrivateExitReport } from '../authoring/private-delivery.js';
 import { withDiagnosticStatus } from '../render/tui/diagnostic-status.js';
 import { diagnosticsAccess } from '../diagnostics/entry.js';
 import { chatHistoryTitlePolicy } from '../chat/session-title.js';
@@ -533,6 +534,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // One chord history for every card the Home shows (ADR-0139 §4): the MCP consent card (this channel), the gate and budget cards and the
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();
+  const privateExits = new PrivateExitReport();
   let launchAuthored: ((draft: SavedDraft) => Promise<string>) | undefined;
   let launchWorkflowImpl: ((request: WorkflowRunRequest) => Promise<string>) | undefined;
   const nativePrompt = createNativePromptChannel({ history: chordHistory });
@@ -1661,6 +1663,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           {
             ...deps,
             inlineTitleNotices: !altScreenActive,
+            privateExits,
+            hostedBusy: () => {
+              const snapshot = hostedRuns.snapshot();
+              return snapshot.launching || !!snapshot.active;
+            },
             surface: 'home-chat', // `/help` and the unknown-slash hint list this chat's own commands, as its palette does
             hatchPorts,
             // The `/mode` popup's `[s]` (ADR-0148 §3, §6; MVP-11 unit 8, OD-25): the startup-default writer's own flow on the Home's native
@@ -2751,7 +2758,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           try {
             // A hosted leg the host gave up on may still be writing to the shared database: as at the clean exit below, the handle is
             // left to the process's exit, which follows at once (ADR-0139 §6).
-            if (runHost?.abandoned !== true) closeDb();
+            if (runHost?.abandoned !== true && !privateExits.abandoned) closeDb();
           } finally {
             exitProcess(128 + signo); // conventional 128+signo: 130 (SIGINT) / 143 (SIGTERM)
           }
@@ -3907,7 +3914,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       const closed = await Promise.allSettled(closing);
       // A leg the host gave up on may still be writing to the shared connection, which the surface's database tail would close under it:
       // keep the handle open for the process's exit, which the leg's armed finite-exit bound brings (ADR-0139 §6), as the unowned path does.
-      if (runHost?.abandoned === true) ownership.retainStore();
+      if (runHost?.abandoned === true || privateExits.abandoned) ownership.retainStore();
       // The invocation owns the database tail. Release parked claims after
       // the hosts drain, while we can still verify the final resume hint.
       finishHistory();
@@ -3947,7 +3954,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       if (unmounted && pasteDisabled && mouseDisabled) await flushEffectAttention();
       // Always close the shared db, except under a leg `close` gave up on: it may still be writing to it, so the handle is left to the
       // process's exit, which the leg's armed finite-exit bound brings (ADR-0139 §6).
-      if (runHost?.abandoned !== true) closeDb();
+      if (runHost?.abandoned !== true && !privateExits.abandoned) closeDb();
     }
     nativePrompt.ui.dispose();
     popups?.dispose();
@@ -3966,7 +3973,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     }
     // What the Home owes the person about a hosted run, once the screen is restored (ADR-0139 §6): one plain line for the leg that ended
     // with a safety fact (it also set the exit code) and one for a leg it had to abandon, each naming the run and the shell remedy.
-    for (const fact of runHost?.exitFacts() ?? []) {
+    for (const fact of [...(runHost?.exitFacts() ?? []), ...privateExits.facts()]) {
       const line = `${fact.line}\n`;
       if (ownership === undefined) deps.io.writeOut(line);
       else if (ownership.surface.invocation.registry.termination === undefined) {

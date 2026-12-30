@@ -19,6 +19,7 @@ import { verifyResumeCatalogContract } from './resume-catalog-contract.js';
 export interface AbandonDispatchRequest {
   readonly runId: string;
   readonly reviewedBlockedSequence: number;
+  readonly privateReview?: PrivateResumeReview;
 }
 
 /**
@@ -103,6 +104,10 @@ export async function abandonProtectedDispatch(
         },
       );
       return;
+    }
+    if (request.privateReview) {
+      verifyPrivateOwner(db, request.privateReview, request.runId, checkpoint.lastSequenceNumber);
+      assertPrivateTerminalClear(request.privateReview, request.runId);
     }
     if (
       hold === undefined ||

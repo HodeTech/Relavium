@@ -119,6 +119,23 @@ inherits the question revision as well as the assignment restriction.
 A stopped follow-up has no current model-readable answer. Its earlier
 report stays accessible by the original revision while eligible.
 
+The two chat hosts also expose one coordinated observation per immediate
+parent. The [Activity control](../cli/chat-session.md#wait-for-workers)
+uses the current page and a 30-second bound. The host freezes each
+selected assignment revision. An already pending or new question yields
+control to the usual parent relay. Both questions remain available if
+two arrive together. Resuming the observation spends the remaining
+time. It does not renew the deadline or hold a request slot.
+
+Recheck each result before use. Keep missing, changed, withdrawn, late,
+expired, failed, stopped, uncertain and incomplete positions separate.
+A paused automatic delivery can still leave a complete local report.
+Local readiness establishes no model delivery or permission to start
+another task. Require an eligible full result in every required position
+and a separate use check before proceeding. Leaving or closing the
+observer discards its view. A worker that finishes later keeps its usual
+delivery and accounting paths.
+
 Two paged views are available in a live host without reading report text.
 Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
 

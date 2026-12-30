@@ -1,3 +1,4 @@
+import { assertPrivateEffort } from '../authoring/private-effort.js';
 import { isDeepStrictEqual, toUSVString } from 'node:util';
 import { detectAndParse } from '@relavium/authoring';
 import { admitInvocationInputs, type AgentDefinition } from '@relavium/core';
@@ -122,6 +123,7 @@ function qualify(ctx: PrivateAgentContext) {
   if (!recipient) return refuse('Choose a verified official text connection.');
   const price = priceModel(agent.model, host.parentUsage.resolvePrice);
   const outputTokens = Math.min(agent.max_tokens ?? 4096, price.maxOutputTokens);
+  assertPrivateEffort(agent.provider, agent.model, agent.reasoning_effort, outputTokens);
   if (
     price.provider !== agent.provider ||
     !Number.isSafeInteger(outputTokens) ||
@@ -231,6 +233,12 @@ export class PrivateAgentHost {
       try {
         ctx.assertAdmitting();
         const route = ctx.route();
+        assertPrivateEffort(
+          agent.provider,
+          agent.model,
+          agent.reasoning_effort,
+          review.outputTokens,
+        );
         return (
           !signal.aborted &&
           ctx.canRun() &&

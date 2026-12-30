@@ -885,12 +885,72 @@ export function openHostedActivityPopup(
     enabled: false,
   });
 
+  const operator = port.delegations?.operator;
+  const wait = operator?.wait;
+  // Freeze the assignments shown when the action was rendered. Rows
+  // from older sessions or nested owners are never direct dependencies.
+  let offer: { id: string; targets: readonly { id: string; revision: number }[] } | undefined;
+  let generation = 0;
+  const waitRows = (): PopupListRow[] => {
+    if (!wait || !operator) return [];
+    const watching = wait.current();
+    if (watching) {
+      offer = undefined;
+      const detail = watching.questions
+        ? String(watching.questions) + ' waiting for an answer'
+        : String(watching.pending) + ' of ' + String(watching.count) + ' pending';
+      return [
+        {
+          id: 'leave-wait-' + String(watching.token),
+          label: 'Leave wait',
+          detail: detail + ' · workers continue',
+          enterVerb: 'leave',
+        },
+      ];
+    }
+    const targets = tree.current.flatMap(({ id }) => {
+      const row = operator.worker(id);
+      return row &&
+        row.depth === 1 &&
+        !row.parentId &&
+        (row.status === 'starting' || row.status === 'running')
+        ? [{ id, revision: row.revision }]
+        : [];
+    });
+    if (!targets.length) {
+      offer = undefined;
+      return [];
+    }
+    if (
+      !offer ||
+      offer.targets.length !== targets.length ||
+      targets.some(
+        (row, i) => row.id !== offer?.targets[i]?.id || row.revision !== offer.targets[i]?.revision,
+      )
+    )
+      offer = { id: 'start-wait-' + String(++generation), targets };
+    return [
+      {
+        id: offer.id,
+        label:
+          'Wait for ' +
+          String(targets.length) +
+          (targets.length === 1 ? ' direct worker' : ' direct workers'),
+        detail: 'This page · 30s · chat stays available',
+        enterVerb: 'wait',
+      },
+    ];
+  };
   const agentRows = (): PopupListRow[] => {
     const rows: PopupListRow[] = privateRows('agent');
     if (tree.current.length) rows.push(sectionRow('agents-current', tree.pageLabel || 'Current'));
     if (tree.previous)
       rows.push({ id: 'previous-workers', label: 'Previous workers', enterVerb: 'previous' });
+    const action = waitRows();
+    const active = wait?.current();
+    if (active) rows.unshift(...action);
     rows.push(...(tree.live ? tree.rows() : tree.current.map(agentRow)));
+    if (!active) rows.push(...action);
     if (tree.next) rows.push({ id: 'next-workers', label: 'Next workers', enterVerb: 'next' });
     if (tree.earlier.length)
       rows.push(
@@ -1320,6 +1380,16 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id.startsWith('start-wait-') || row.id.startsWith('leave-wait-')) {
+          const active = wait?.current();
+          const changed = active
+            ? row.id === 'leave-wait-' + String(active.token) && wait?.leave(active.token)
+            : offer?.id === row.id && wait?.start(offer.targets);
+          if (!changed) context.notify('The wait changed. Check the current workers.');
+          const current = wait?.current();
+          render(context, current ? 'leave-wait-' + String(current.token) : 'close');
+          return;
+        }
         if (row.id.startsWith('private-')) return inspectPrivate(context, row.id);
         if (row.id.startsWith('job-')) return showJob(context, row);
         if (row.id === 'worker-permissions' && port.delegations?.operator?.choices)
@@ -1351,6 +1421,7 @@ export function openHostedActivityPopup(
     const redraw = () => refresh(result.context, false);
     for (const unsubscribe of [
       privateWork?.subscribe(redraw),
+      wait?.subscribe(redraw),
       port.delegations?.operator?.subscribe(redraw),
       port.inline?.subscribe?.(redraw) ?? port.inline?.observe?.(redraw),
       port.subscribe?.(() => refresh(result.context)),

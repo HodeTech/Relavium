@@ -14,6 +14,7 @@ import {
 import { resolveInputs } from '../commands/inputs.js';
 import {
   RunHost,
+  HOSTED_LEG_SETTLE_BOUND_MS,
   type HostedLegEnd,
   type HostedLaunch,
   type HostedResumeRequest,
@@ -41,7 +42,9 @@ export interface PrivateWorkOptions extends PrivateAgentContext {
   readonly announce: (message: string) => void;
   readonly exits?: PrivateExitReport;
   readonly hostedBusy?: () => boolean;
-  readonly selection?: () => Pick<ReportSelection, 'privateResult' | 'attach'> | undefined;
+  readonly selection?: () =>
+    | Pick<ReportSelection, 'privateResult' | 'attach' | 'refreshPrivate'>
+    | undefined;
   readonly reconcile?: (warn?: (text: string) => void) => Promise<void>;
 }
 
@@ -110,6 +113,7 @@ export class PrivateWork {
   #launchSource: PrivateRunSourceStore | undefined;
   #running: Operation | undefined;
   #last: KeptPrivateResult | undefined;
+  #unsettled = false;
   #closed = false;
 
   constructor(ctx: PrivateWorkOptions) {
@@ -163,7 +167,9 @@ export class PrivateWork {
   }
   get active() {
     const op = this.#running;
-    return op ? { id: op.id, kind: op.kind, stopping: op.controller.signal.aborted } : undefined;
+    return op
+      ? { id: op.id, kind: op.kind, stopping: this.#unsettled || op.controller.signal.aborted }
+      : undefined;
   }
   get canChange() {
     return !this.#closed && this.#ctx.canRun();
@@ -315,7 +321,35 @@ export class PrivateWork {
     if (choice.kind === 'agent') {
       const review = choice.review;
       this.#begin('agent', review.operationId, async (signal) => {
-        const result = await this.#agent.run(review, signal);
+        const owner = this.#ctx.host.workOwner;
+        const start = () => this.#agent.run(review, signal);
+        const raw = owner ? owner.work.retainWork(start) : start();
+        // A late receipt belongs to this chat. Keep its raw work in the
+        // lifetime and leave the operation occupied if shutdown times out.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let expire!: () => void;
+        const timeout = new Promise<undefined>((resolve) => {
+          expire = () => resolve(undefined);
+        });
+        const stopping = () => {
+          timer = setTimeout(expire, HOSTED_LEG_SETTLE_BOUND_MS);
+        };
+        if (signal.aborted) stopping();
+        else signal.addEventListener('abort', stopping, { once: true });
+        const result = await Promise.race([raw, timeout]).finally(() => {
+          if (timer !== undefined) clearTimeout(timer);
+          signal.removeEventListener('abort', stopping);
+        });
+        if (!result) {
+          this.#unsettled = true;
+          const line = 'Private agent shutdown unconfirmed. Check /cost before starting again.';
+          this.#ctx.exits?.observe(
+            [{ kind: 'abandoned', runId: review.operationId, line }],
+            undefined,
+          );
+          owner?.cleanupUncertain(new Error(line));
+          return line;
+        }
         if (result.notSent)
           return 'Private request not sent. Check the selected route and spending limit.';
         if (!this.#closed) this.#last = privateDisplay(review, result);
@@ -443,19 +477,36 @@ export class PrivateWork {
       this.db,
       released
         ? { runId, released: { store: this.#store, receipt: row, lastSequenceNumber: sequence } }
-        : { runId, reviewedBlockedSequence: sequence },
+        : {
+            runId,
+            reviewedBlockedSequence: sequence,
+            privateReview: { store: this.#store, receipt: row, lastSequenceNumber: sequence },
+          },
       signal,
     );
   }
   async finish(row: PrivateRunReceipt, reason: Parameters<PrivateRunSourceStore['settle']>[2]) {
     this.#idle();
-    await this.#store.settle(this.db, row, reason);
+    try {
+      await this.#store.settle(this.db, row, reason);
+    } finally {
+      this.selection?.refreshPrivate();
+    }
   }
   releaseAgent(expected: KeptPrivateResult, keep: boolean) {
     this.#check();
     if (!this.#last || this.#last !== expected) return refuse('Reopen the private result.');
     if (keep) this.kept.keepResult(expected);
     this.#last = undefined;
+    this.selection?.refreshPrivate();
+  }
+  discardKept(operationId: string, digest: string) {
+    this.#check();
+    try {
+      this.kept.discardResult(operationId, digest);
+    } finally {
+      this.selection?.refreshPrivate();
+    }
   }
   stop(id: string) {
     if (!this.#running || this.#running.id !== id) return refuse('This operation has ended.');
@@ -543,7 +594,7 @@ export class PrivateWork {
         if (!signal.aborted && !(error instanceof CliError)) work?.failure(error);
       } finally {
         if (kind === 'agent') this.#agent.clearReview();
-        if (this.#running?.id === id) {
+        if (!this.#unsettled && this.#running?.id === id) {
           this.#running = undefined;
           this.#changed();
         }

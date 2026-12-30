@@ -1,3 +1,10 @@
+import {
+  prDelivery,
+  prRequest,
+  confirmAndReadPr,
+  parallelReview,
+} from '../authoring/private-pr.test-support.js';
+import { approvalDecision } from '../gate/decision.js';
 import { confirmClear } from '../render/tui/confirm-clear.test-support.js';
 import * as operatorSettings from '../popups/operator-settings-port.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
@@ -90,7 +97,12 @@ import { EXIT_CODES } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { RootApp, type RootAppProps } from '../render/tui/home-app.js';
-import { OwnedTtyInput, OwnedTtyOutput, seedRun } from '../test-support.js';
+import {
+  CHAT_TEXT_CAPABILITY_FLAGS,
+  OwnedTtyInput,
+  OwnedTtyOutput,
+  seedRun,
+} from '../test-support.js';
 import { DISABLE_MOUSE, ENABLE_MOUSE, SHOW_CURSOR } from '../render/alt-screen.js';
 import type { JobControlLifecycle, SuspendPort } from '../render/suspend.js';
 import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
@@ -2420,6 +2432,355 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
       await running;
     }
   });
+
+  it.each([false, true])(
+    'runs the Turkish PR review through Home (project %s)',
+    async (project) => {
+      cwd = realpathSync.native(cwd);
+      testHomeDir = realpathSync.native(testHomeDir);
+      client.sqlite.close();
+      mkdirSync(join(testHomeDir, '.relavium'), { mode: 0o700, recursive: true });
+      const path = join(testHomeDir, '.relavium', 'history.db');
+      client = createClient(path);
+      runMigrations(client.db);
+      const model = DEFAULT_CHAT_MODEL;
+      const storeDeps = { uuid: randomUUID, now: Date.now };
+      const providerId = createProviderStore(client.db, storeDeps).upsert({
+        name: 'anthropic',
+        displayName: 'Anthropic',
+        baseUrl: KNOWN_PROVIDERS.anthropic.baseUrl,
+      }).id;
+      createModelCatalogStore(client.db, storeDeps).upsert({
+        providerId,
+        modelId: model,
+        displayName: 'Official text',
+        capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
+        mediaSurface: 'chat',
+      });
+      const configPath = join(testHomeDir, 'config.toml');
+      writeFileSync(
+        configPath,
+        '[preferences]\ndefault_provider = "anthropic"\ndefault_model = "' + model + '"\n',
+        { mode: 0o600 },
+      );
+
+      if (project) mkdirSync(join(cwd, '.relavium'), { mode: 0o700 });
+      const delivery = prDelivery();
+      const provider: LlmProvider = {
+        ...scriptedProvider([], 'anthropic'),
+        stream: delivery.stream,
+        generate: () =>
+          Promise.resolve({
+            content: [{ type: 'text', text: parallelReview }],
+            stopReason: 'stop',
+            usage: { kind: 'complete', usage: { inputTokens: 5, outputTokens: 10 } },
+          }),
+      };
+      const providers: ProviderResolver = {
+        ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
+        ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
+        keyFor: () => 'test-key',
+      };
+      let home: RootAppProps | undefined;
+      const { deps, signalHandlers } = makeDeps(
+        (props) => {
+          home = props;
+        },
+        {
+          invocation: invocationFixture().invocation,
+          providers,
+          global: { ...global, configPath },
+          now: Date.now,
+          uuid: randomUUID,
+        },
+      );
+      const running = driveHome(deps);
+      try {
+        await vi.waitFor(() => expect(home).toBeDefined(), { timeout: WAIT_MS });
+        const p = home;
+        if (!p) throw new Error('missing Home');
+
+        type(p, prRequest);
+        p.controller.handleKey('', ENTER);
+        await vi.waitFor(
+          () => {
+            expect(p.controller.getSnapshot().session?.reports?.author?.current()?.kind).toBe(
+              'workflow',
+            );
+            expect(p.controller.getSnapshot().submitBusy).toBe(false);
+          },
+          { timeout: 5000 },
+        );
+        const port = p.controller.getSnapshot().session?.reports?.author;
+        if (!p.nativePrompt || !port) throw new Error('missing channel');
+        const tick = vi.spyOn(performance, 'now');
+        try {
+          await confirmAndReadPr(
+            port,
+            p.nativePrompt,
+            'home',
+            NATIVE_RETURN,
+            () => {
+              tick.mockReturnValue(performance.now() + 6000);
+            },
+            delivery,
+          );
+        } finally {
+          tick.mockRestore();
+        }
+        expect(existsSync(join(cwd, '.relavium'))).toBe(project);
+      } finally {
+        signalHandlers[0]?.(15);
+        await running;
+      }
+    },
+  );
+
+  it('keeps the Home composer and running worker when leaving a dependency wait', async () => {
+    let resolve!: () => void;
+    const pending = new Promise<void>((release) => {
+      resolve = release;
+    });
+    let calls = 0;
+    const provider: LlmProvider = {
+      ...scriptedProvider([]),
+      stream: async function* () {
+        if (++calls === 2) await pending;
+        yield* textTurn('Reply ' + String(calls));
+      },
+    };
+    const providers: ProviderResolver = {
+      ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
+      keyFor: () => 'test-key',
+    };
+    let home: RootAppProps | undefined;
+    const { deps, signalHandlers } = makeDeps(
+      (p) => {
+        home = p;
+      },
+      { providers },
+    );
+    const running = driveHome(deps);
+    try {
+      await vi.waitFor(() => expect(home).toBeDefined(), { timeout: WAIT_MS });
+      const p = home;
+      if (!p) throw new Error('missing Home');
+      type(p, 'Hello');
+      p.controller.handleKey('', ENTER);
+      const snapshot = () => p.controller.getSnapshot();
+      await vi.waitFor(
+        () => expect(snapshot().session?.store.getSnapshot().state.turnCount).toBe(1),
+        { timeout: WAIT_MS },
+      );
+      await vi.waitFor(() => expect(snapshot().submitBusy).toBe(false));
+      const chat = snapshot().session;
+      const wait = chat?.reports?.activity?.delegations?.operator?.wait;
+      const host = chat?.delegationHost;
+      if (!host || !wait) throw new Error('No worker wait owner');
+      const child = await host.delegates.delegateTask({
+        name: 'Reviewer',
+        task: 'Check the supplied claim',
+        tools: [],
+      });
+      if (child.status !== 'accepted') throw new Error(child.reason);
+      await vi.waitFor(() => expect(calls).toBe(2));
+      type(p, 'Unsubmitted draft');
+      const typed = snapshot().input;
+      const id = child.worker.id;
+      expect(wait.start([{ id, revision: 1 }])).toBe(true);
+      const current = wait.current();
+      if (!current) throw new Error('Missing current wait');
+      expect(wait.leave(current.token)).toBe(true);
+      expect(snapshot().input).toEqual(typed);
+      expect(host.result(id)).toMatchObject({ worker: { status: 'running' } });
+      resolve();
+      await vi.waitFor(
+        () => expect(host.result(id)).toMatchObject({ worker: { status: 'completed' } }),
+        { timeout: WAIT_MS },
+      );
+      expect(host.resultWasRead(id)).toBe(false);
+      expect(snapshot().input).toEqual(typed);
+    } finally {
+      resolve();
+      signalHandlers[0]?.(15);
+      await running;
+    }
+  });
+  it('restores a kept private answer and a parked workflow in the real Home chat', async () => {
+    cwd = realpathSync.native(cwd);
+    testHomeDir = realpathSync.native(testHomeDir);
+    client.sqlite.close();
+    mkdirSync(join(testHomeDir, '.relavium'), { mode: 0o700, recursive: true });
+    const path = join(testHomeDir, '.relavium', 'history.db');
+    client = createClient(path);
+    runMigrations(client.db);
+    const model = 'claude-haiku-5-5';
+    const storeDeps = { uuid: randomUUID, now: Date.now };
+    const providerId = createProviderStore(client.db, storeDeps).upsert({
+      name: 'anthropic',
+      displayName: 'Anthropic',
+      baseUrl: KNOWN_PROVIDERS.anthropic.baseUrl,
+    }).id;
+    createModelCatalogStore(client.db, storeDeps).upsert({
+      providerId,
+      modelId: model,
+      displayName: 'Claude Haiku 5.5',
+      capabilities: CHAT_TEXT_CAPABILITY_FLAGS,
+      mediaSurface: 'chat',
+    });
+    const configPath = join(testHomeDir, 'config.toml');
+    writeFileSync(
+      configPath,
+      '[preferences]\ndefault_provider = "anthropic"\ndefault_model = "' + model + '"\n',
+      { mode: 0o600 },
+    );
+    const privateGated = AUTHORING_EXAMPLE.replace(
+      '    - { id: summarize,',
+      '    - { id: review, type: human_gate, gate_type: approval }\n    - { id: summarize,',
+    ).replace(
+      'from: start, to: summarize',
+      'from: start, to: review }\n    - { from: review, to: summarize',
+    );
+    const candidates = [
+      JSON.stringify({
+        id: 'brief',
+        model,
+        provider: 'anthropic',
+        system_prompt: 'Summarize the provided text.',
+        tools: [],
+      }),
+      privateGated.replaceAll('claude-sonnet-4-6', model),
+    ];
+    const calls: LlmRequest[] = [];
+    const provider: LlmProvider = {
+      ...scriptedProvider(
+        [
+          textTurn('Hello'),
+          textTurn('Private Home answer'),
+          textTurn('Private Home report'),
+          textTurn('Ordinary reply'),
+        ],
+        'anthropic',
+        (req) => calls.push(req),
+      ),
+      generate: () =>
+        Promise.resolve({
+          content: [{ type: 'text', text: candidates.shift() ?? '' }],
+          stopReason: 'stop',
+          usage: { kind: 'complete', usage: { inputTokens: 5, outputTokens: 10 } },
+        }),
+    };
+    const providers: ProviderResolver = {
+      ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
+      ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
+      keyFor: () => 'test-key',
+    };
+    let owner: string | undefined;
+    let id: string | undefined;
+    for (const restored of [false, true]) {
+      let home: RootAppProps | undefined;
+      const { deps, signalHandlers } = makeDeps(
+        (props) => {
+          home = props;
+        },
+        {
+          invocation: invocationFixture().invocation,
+          providers,
+          global: { ...global, configPath },
+          now: Date.now,
+          uuid: randomUUID,
+        },
+      );
+      const running = driveHome(deps);
+      try {
+        await vi.waitFor(() => expect(home).toBeDefined(), { timeout: WAIT_MS });
+        const p = home;
+        if (!p) throw new Error('missing Home');
+        if (restored) {
+          p.controller.handleKey('', { downArrow: true });
+          await vi.waitFor(() => expect(p.controller.getSnapshot().slide).toBeUndefined());
+          if (p.controller.getSnapshot().stripFocus?.kind === 'run')
+            p.controller.handleKey('', { downArrow: true });
+          expect(p.controller.getSnapshot().stripFocus).toMatchObject({
+            kind: 'session',
+            id: owner,
+          });
+          await vi.waitFor(() => expect(p.controller.getSnapshot().slide).toBeUndefined());
+        } else type(p, 'hello');
+        p.controller.handleKey('', ENTER);
+        await vi.waitFor(
+          () => {
+            expect(p.controller.getSnapshot().mode).toBe('chat');
+            expect(p.controller.getSnapshot().submitBusy).toBe(false);
+          },
+          { timeout: 5000 },
+        );
+        const chat = p.controller.getSnapshot().session;
+        const work = chat?.reports?.author?.work;
+        if (!chat || !work) throw new Error('missing Home private owner');
+        if (!restored) {
+          owner = chat.sessionId;
+          await chat.processLine('Create an agent to summarize a document.');
+          expect(chat.reports?.author?.current()?.kind).toBe('agent');
+          work.launch(work.reviewAgent('Private Home instruction', [], 100000000));
+          await vi.waitFor(() => expect(work.active).toBeUndefined(), { timeout: 4000 });
+          const answer = work.result;
+          if (!answer) throw new Error('missing Home answer');
+          expect(answer.display.text).toBe('Private Home answer');
+          work.releaseAgent(answer, true);
+          await chat.processLine(
+            'Replace draft: Create a workflow that asks for approval before summarizing the supplied text.',
+          );
+          expect(chat.reports?.author?.current()?.kind).toBe('workflow');
+          work.launch(work.reviewWorkflow([['text', 'Private Home input']], 100000000));
+          await vi.waitFor(() => expect(work.active).toBeUndefined(), { timeout: 4000 });
+          const row = work.pending()[0];
+          if (!row) throw new Error('missing parked run');
+          expect(work.inspect(row).detail?.status).toBe('paused');
+          expect(row.ownerSessionId).toBe(owner);
+          id = row.runId;
+          expect(calls).toHaveLength(2);
+        } else {
+          expect(chat.sessionId).toBe(owner);
+          expect(work.kept.results().map((r) => r.display.text)).toEqual(['Private Home answer']);
+          const [row] = work.pending();
+          if (!row) throw new Error('missing restored run');
+          expect(row.runId).toBe(id);
+          const { parked, lastSequenceNumber } = work.inspect(row);
+          const gate = parked?.gates[0];
+          if (!gate || !lastSequenceNumber) throw new Error('missing gate');
+          expect(calls).toHaveLength(2);
+          work.resume(row, lastSequenceNumber, {
+            kind: 'human',
+            gate: gate.gateId,
+            reviewedGate: gate,
+            decision: approvalDecision(),
+          });
+          await vi.waitFor(() => expect(work.active).toBeUndefined(), { timeout: 4000 });
+          expect(work.inspect(row).detail?.outputJson).toContain('Private Home report');
+          expect(calls).toHaveLength(3);
+          expect(JSON.stringify(calls[2]?.messages)).not.toContain('Private Home answer');
+          await work.finish(row, 'delivered');
+          expect(work.pending()).toHaveLength(0);
+          await chat.processLine('How are you?');
+          expect(calls).toHaveLength(4);
+          expect(JSON.stringify(calls[3]?.messages)).not.toContain('Private Home');
+          expect(JSON.stringify(chat.store.getSnapshot().state.transcript)).not.toContain(
+            'Private Home',
+          );
+        }
+        expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      } finally {
+        signalHandlers[0]?.(15);
+        await running;
+      }
+      if (!restored) {
+        client.sqlite.close();
+        client = createClient(path);
+        runMigrations(client.db);
+      }
+    }
+  }, 30000);
 
   it('returns real independent text perspectives from an Auto Home chat to the parent report', async () => {
     const configPath = join(testHomeDir, 'config.toml');

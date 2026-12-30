@@ -13,6 +13,8 @@ export interface PositionalDescriptor {
   readonly description: string;
 }
 interface AuthoredPositional extends PositionalDescriptor {
+  /** The model manifest cannot offer operator-only arguments. */
+  readonly legacyDescription?: string;
   /** Headless model projection can require an ID while a TTY opens a picker. Never serialized. */
   readonly modelRequired?: boolean;
 }
@@ -908,10 +910,25 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         type: 'string',
         required: false,
         variadic: false,
-        description: 'the paused run (omit only with the list subcommand)',
+        description: 'the run (omit to list with --close-private or gate list)',
+        legacyDescription: 'the paused run (omit only with the list subcommand)',
       },
     ],
     options: [
+      {
+        binding: 'closePrivate',
+        model: false,
+        spellings: ['--close-private'],
+        deprecatedSpellings: [],
+        arity: 'required',
+        type: 'string',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        placeholder: 'sessionId',
+        description: 'list private deliveries or review closure of the specified run for this chat',
+        conflicts: [],
+      },
       {
         binding: 'closeTree',
         model: false,
@@ -2605,7 +2622,7 @@ export function legacyManifestEntries(): CommandManifestEntry[] {
           name: arg.binding,
           type: arg.type,
           ...((arg.modelRequired ?? arg.required) ? { required: true } : {}),
-          description: arg.description,
+          description: arg.legacyDescription ?? arg.description,
         })),
         ...entry.options
           .filter((arg) => arg.model !== false)

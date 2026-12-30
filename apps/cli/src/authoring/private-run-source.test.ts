@@ -1,3 +1,5 @@
+import { createRunHistoryStore } from '@relavium/db';
+import { reviewPrivateClosure } from '../run-core/private-close.js';
 import { randomUUID } from 'node:crypto';
 import {
   existsSync,
@@ -97,6 +99,84 @@ describe('private temporary workflow source custody', () => {
       assertAdmitting: () => undefined,
       providers: () => providers,
     });
+
+  it.each(['failed', 'cancelled'] as const)(
+    'releases private custody after a direct %s without an admission append',
+    async (status) => {
+      const path = join(home, 'history.db');
+      const client = createClient(path);
+      const owner = store();
+      const runId = randomUUID();
+      const ownerSessionId = 'owner-a';
+      const source = owner.confirm({ kind: 'run-temporarily', review: owner.review(current) });
+      try {
+        runMigrations(client.db);
+        client.sqlite
+          .prepare(
+            "INSERT INTO agent_sessions (id,agent_slug,working_dir,created_at,updated_at) VALUES (?,'default',?,1,1)",
+          )
+          .run(ownerSessionId, workspace);
+        const { definitionJson, artifactId, binding } = source;
+        const inputs = { text: 'review' };
+        owner.reserve(client.db, source, runId, inputs);
+        const history = createRunHistoryStore(client.db, {
+          uuid: randomUUID,
+          now: Date.now,
+          projectRoot: workspace,
+          workflow: { slug: 'short-summary', name: 'Short summary', definitionJson },
+        });
+        const workflowId = await history.resolveWorkflowId('short-summary');
+        history.armCatalogAdmission({
+          version: 2,
+          definitionJson,
+          privateAuthority: binding,
+          privateOwner: { ownerSessionId, runId, artifactId },
+        });
+        const base = { runId, timestamp: new Date().toISOString() };
+        await history.persistEvent({
+          ...base,
+          type: 'run:started',
+          executionMode: 'local',
+          workflowId,
+          inputs,
+          sequenceNumber: 0,
+        });
+        const lease = history.leases.acquire(runId, 'test', 30000);
+        if (!lease) throw new Error('missing lease');
+        const fence = { ownerId: lease.ownerId, generation: lease.generation };
+        await history.persistEvent(
+          status === 'failed'
+            ? {
+                ...base,
+                type: 'run:failed',
+                sequenceNumber: 2,
+                error: { code: 'internal', message: 'Interrupted', retryable: false },
+                partialOutputs: {},
+              }
+            : { ...base, type: 'run:cancelled', sequenceNumber: 2 },
+          { fence },
+        );
+        history.leases.release(runId, lease.ownerId, lease.generation);
+      } finally {
+        client.sqlite.close();
+      }
+      rmSync(workspace, { recursive: true });
+      const reopened = createClient(path);
+      try {
+        const closure = reviewPrivateClosure(reopened.db, home, runId, ownerSessionId, () => {});
+        expect(closure.card.action).toBe('Remove delivery');
+        await closure.close(new AbortController().signal);
+        expect(existsSync(source.binding.source.path)).toBe(false);
+        expect(createPrivateRunCustody(reopened.db).pending(ownerSessionId)).toEqual([]);
+        expect(reopened.sqlite.prepare('SELECT status FROM runs WHERE id=?').get(runId)).toEqual({
+          status,
+        });
+        expect(keyFor).not.toHaveBeenCalled();
+      } finally {
+        reopened.sqlite.close();
+      }
+    },
+  );
 
   it('keeps library and legacy definitions review-only through private storage', () => {
     const owner = store();

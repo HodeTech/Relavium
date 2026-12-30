@@ -393,6 +393,10 @@ export class ReportSelection implements WorkerAttachmentPort {
     return { ok: true as const };
   };
 
+  refreshPrivate(): void {
+    if (this.#reports[0]?.privateResult) this.refresh();
+  }
+
   refresh(): void {
     if (this.#phase !== 'draft' || !this.#reports.length || this.#ready()) return;
     this.#reports = [];
@@ -446,8 +450,9 @@ export class ReportSelection implements WorkerAttachmentPort {
   }
   #canSubmit(version: number, input: ReportSubmit) {
     if (version !== this.#version || this.#phase !== 'draft' || !this.#ready()) {
+      const prior = this.#version;
       this.refresh();
-      this.#host.note(changed);
+      if (prior === this.#version) this.#host.note(changed);
       return false;
     }
     if (!input.display.trim() || input.source?.attachmentOnly === true) {

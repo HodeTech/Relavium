@@ -444,16 +444,15 @@ export async function resumeRun(
   const rejectsBudget =
     answer?.request.kind === 'budget' && answer.request.decision.decision === 'rejected';
   const admission = verifyResumeCatalogContract(snapshot, parked.checkpoint, rejectsBudget);
-  // This build can read the new contract, but has not qualified the dispatch
-  // path (original authority, route custody and scheduler-time admission).
-  // Do not silently fall back to legacy execution for an attested history.
+  // Only the originating chat can carry the exact private receipt through
+  // scheduler admission. No legacy fallback for an attested history.
   const privateText = ports.privateReview
     ? restorePrivateReview(ctx, parked, ports.privateReview, request, rejectsBudget)
     : undefined;
   if (!rejectsBudget && admission === 'candidate-aware' && !privateText)
     throw new CliError(
       'invalid_invocation',
-      'This run requires a build with verified admission continuation. The run remains parked.',
+      'Reopen the originating chat and use /author → Private work. The run remains parked.',
     );
   const frozenInputs = parseInputs(snapshot.inputJson, runId);
   const inputs =

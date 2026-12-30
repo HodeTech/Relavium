@@ -151,7 +151,7 @@ async function showResult(
       )
         continue;
       if (live) work.releaseAgent(row, keep);
-      else work.kept.discardResult(value.operationId, row.digest);
+      else work.discardKept(value.operationId, row.digest);
       await flow.done({ message: keep ? 'Private answer kept.' : 'Answer discarded.', lines: [] });
       return;
     } else return;

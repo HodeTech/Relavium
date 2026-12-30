@@ -71,6 +71,8 @@ import {
   type NativeProcessController,
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
+import { PrivateExitReport } from '../authoring/private-delivery.js';
+import type { PrivateWorkOptions } from '../authoring/private-work.js';
 import { resumeHint, visibleResumeTarget } from '../chat/resume-hint.js';
 import { sessionWriterClaims } from '../history/session-writer.js';
 import { resolveChatAgentSource } from '../chat/agent-source.js';
@@ -891,6 +893,9 @@ export interface ChatResumeCommandDeps {
 
 /** The subset the shared {@link runReplLoop} needs — satisfied by both {@link ChatCommandDeps} and {@link ChatResumeCommandDeps}. */
 interface ChatReplDeps {
+  readonly privateExits?: PrivateExitReport;
+  readonly hostedBusy?: () => boolean;
+  readonly retainStore?: () => void;
   readonly inlineTitleNotices?: boolean;
   readonly interactive?: boolean;
   readonly printPrompt?: string;
@@ -3123,7 +3128,11 @@ function chatModeSettings(
  * between turns; an unknown slash warns; anything else is appended + persisted + sent as a turn. The cancel/stop
  * state is internal — the caller reads it via `shouldStop` and fires the terminal via `cancelOnce` on teardown.
  */
-function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptions): string {
+function foregroundDraftNextAction(
+  draft: ArtifactDraft,
+  options: DraftHostOptions,
+  attended: boolean,
+): string {
   if (draft.reviewOnly !== true)
     return draft.kind === 'workflow'
       ? 'Say “review draft” to inspect, save to the project, and independently confirm a run.'
@@ -3132,6 +3141,15 @@ function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptio
     return draft.kind === 'workflow'
       ? 'Say “review draft” to inspect the in-memory YAML. To save a workflow to the project, say “replace draft: Create a project workflow…” and review its destination.'
       : 'Say “review draft” to inspect the in-memory YAML. To save an agent to the project, say “replace draft: Create a project agent…” and review its destination.';
+  if (
+    attended &&
+    options.canSave?.() !== false &&
+    (draft.privateOrigin === 'generated' || draft.privateOrigin === 'pasted')
+  )
+    return (
+      'Say “review draft” to inspect, run temporarily or keep the draft.' +
+      (canTestDraft(draft, options) ? ' For a sample, say “test draft: <sample>”.' : '')
+    );
   if (canTestDraft(draft, options))
     return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect, keep privately or copy to your library. Text sample only; no private runtime.';
   if (draft.kind === 'workflow')
@@ -3351,6 +3369,19 @@ export function createChatLineHandler(
   let delegatedDeliveryRunning = false;
   let localCommandOpen = false;
   let workflowLaunchRunning = false;
+  let openingWorkflow = false;
+  async function requestHostedLaunch(open: () => Promise<string>) {
+    if (openingWorkflow || authoring?.work?.active) {
+      emitOutput('Finish or stop the current operation in /activity before launching a workflow.');
+      return '';
+    }
+    openingWorkflow = true;
+    try {
+      return await open();
+    } finally {
+      openingWorkflow = false;
+    }
+  }
   const workflowOwner = interactive || deps.surface === 'home-chat' ? built.workflows : undefined;
   const workflowSharing = workflowOwner?.sharing;
   const mayList =
@@ -3512,7 +3543,8 @@ export function createChatLineHandler(
               );
               continue;
             }
-            const message = await deps.launchWorkflow(request);
+            const launch = deps.launchWorkflow;
+            const message = await requestHostedLaunch(() => launch(request));
             if (message !== '') emitOutput(message);
           } catch (cause) {
             emitOutput(
@@ -4786,14 +4818,16 @@ export function createChatLineHandler(
           }
           if (reportTurn) {
             if (!owner || !reportTurn.current() || !built.session.canContinueRecipient()) {
-              emitOutput('Report or destination changed. Review the result again in /activity.');
+              emitOutput(
+                'Report or destination changed. Reopen the result in /activity or /author.',
+              );
               return false;
             }
             owner.bindRevision(
-              () =>
+              (check) =>
                 (owner.work.accepted && reportTurn.target?.intent === 'continue'
                   ? reportTurn.destinationCurrent?.() === true
-                  : reportTurn.current()) && built.session.canContinueRecipient(),
+                  : reportTurn.current(check)) && built.session.canContinueRecipient(),
               reportTurn.reports.some((report) => report.workflow)
                 ? (signal) => reportSourcesCurrent(reportTurn, signal)
                 : undefined,
@@ -5187,7 +5221,7 @@ export function createChatLineHandler(
             `${draft.kind === 'workflow' ? 'Workflow' : 'Agent'} draft ready · ${flowText(draft.slug)}`,
             ...draft.routes.map((route) => `Model: ${flowText(route)}`),
             'Tools: none · no file written · not executed',
-            foregroundDraftNextAction(draft, port.options),
+            foregroundDraftNextAction(draft, port.options, !!port.work),
           ].join('\n'),
         );
       }
@@ -5609,6 +5643,55 @@ export function createChatLineHandler(
     };
   }
 
+  function privateOptions(): Omit<PrivateWorkOptions, 'currentDraft' | 'kept'> | undefined {
+    const providers = wiring.authoringServices?.providers;
+    const parentUsage = built.delegatedUsage;
+    const invocation = deps.invocation ?? workOwner?.invocation;
+    if (
+      !interactive ||
+      deps.global.json ||
+      !providers ||
+      !parentUsage?.bindChild ||
+      !invocation ||
+      !deps.privateExits
+    )
+      return undefined;
+    const cwd = built.context.workingDir;
+    return {
+      host: {
+        buildSession: buildChatSession,
+        parentUsage,
+        providers,
+        cwd,
+        homeDir: built.operatorHomeDir ?? homedir(),
+        projectConfigDir: undefined,
+        get chat() {
+          return readLiveConfig().config.chat;
+        },
+        now: Date.now,
+        uuid: randomUUID,
+        ...(workOwner ? { workOwner } : {}),
+      },
+      run: { invocation, db: opened.db, global: { ...deps.global, cwd }, io: deps.io },
+      exits: deps.privateExits,
+      hostedBusy: () => openingWorkflow || workflowLaunchRunning || !!deps.hostedBusy?.(),
+      ...(opened.reconcileInterruptedRuns ? { reconcile: opened.reconcileInterruptedRuns } : {}),
+      route: () => ({ provider: built.agent.provider, model: built.agent.model }),
+      selection: () => reports,
+      canDispatch: () =>
+        reportWorkspaceCurrent() && !wiring.sendGuard?.() && built.session.canContinueRecipient(),
+      canRun: () =>
+        !stop &&
+        !cancelled &&
+        !store.isSealed() &&
+        !persister.durabilityFailure &&
+        !workOwner?.signal.aborted &&
+        store.getSnapshot().mode !== 'plan',
+      assertAdmitting: () => workOwner?.assertAdmitting(),
+      announce: emitInfo,
+    };
+  }
+
   const authoring =
     interactive && deps.notesFlow !== undefined
       ? createAuthoringPort(
@@ -5634,12 +5717,15 @@ export function createChatLineHandler(
               deps.launchAuthored === undefined
                 ? undefined
                 : async (saved) => {
-                    const message = (await deps.launchAuthored?.(saved)) ?? '';
+                    const message = await requestHostedLaunch(
+                      async () => (await deps.launchAuthored?.(saved)) ?? '',
+                    );
                     if (deps.surface !== 'home-chat' && message !== '') announce(message);
                     return message;
                   },
           },
           deps.notesFlow,
+          privateOptions(),
         )
       : undefined;
 
@@ -5706,6 +5792,8 @@ export function createChatLineHandler(
                 }
                 const reportLabel = () => {
                   if (turn.target) return intentLabels[turn.target.intent];
+                  const privateResult = turn.reports[0]?.privateResult;
+                  if (privateResult) return 'Private ' + privateResult.kind + ' result';
                   const count = turn.reports.length;
                   let workflow = false;
                   for (const report of turn.reports)
@@ -5816,7 +5904,14 @@ export function createChatLineHandler(
           () => reports?.close(),
           () => workerChoices?.close(),
         ],
-        () => delegationHost?.close(),
+        async () => {
+          const outcomes = await Promise.allSettled([
+            (async () => authoring?.work?.close())(),
+            (async () => delegationHost?.close())(),
+          ]);
+          const failure = outcomes.find((entry) => entry.status === 'rejected');
+          if (failure) throw failure.reason;
+        },
         workOwner?.cleanupUncertain,
       ),
     cancelOnce,
@@ -7163,8 +7258,10 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     built.workOwner?.assertAdmitting();
     if (!modeSettingsActive) throw new CliError('invalid_invocation', 'The chat is closing.');
   };
+  const privateExits = new PrivateExitReport();
   const modeDeps: ChatReplDeps = {
     ...deps,
+    privateExits,
     inlineTitleNotices: !chatAltActive(deps, wiring.altScreen),
     ...(native === undefined || runtime === undefined
       ? {}
@@ -7543,6 +7640,14 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     liveCompactionNotice = undefined;
     liveSessionNotice = undefined; // the session is ending — never route a notice to a torn-down store
     await closeDelegations(); // every child is stopped and its recorded result retained (the parent is ending)
+    if (privateExits.abandoned) deps.retainStore?.();
+    for (const fact of privateExits.facts()) {
+      try {
+        deps.io.writeErr(fact.line + '\n');
+      } catch (cause) {
+        built.workOwner?.failure(cause);
+      }
+    }
     cancelOnce(); // emit the terminal even on /exit, /clear, or EOF (idempotent); flips the row to 'ended'
     closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
     // Attempt EVERY teardown step (a reject in one must not skip the next) and never let a cleanup fault mask the
@@ -7811,6 +7916,7 @@ export async function runReplLoop(
       noMouseFlag: deps.global.noMouse === true,
       configMouse: wiring.mouse,
     });
+  let retainStore = false;
   const terminalOwner =
     deps.chatLifetime === undefined || !interactive
       ? undefined
@@ -8022,7 +8128,13 @@ export async function runReplLoop(
                   };
             let outcome: ChatDriveOutcome;
             try {
-              outcome = await driveOneSession(current, sessionDeps);
+              outcome = await driveOneSession(current, {
+                ...sessionDeps,
+                retainStore: () => {
+                  retainStore = true;
+                  deps.chatLifetime?.retainStore();
+                },
+              });
             } finally {
               if (current.persister.durabilityFailure !== undefined) {
                 if (lastSavedSessionId === current.built.sessionId) lastSavedSessionId = undefined;
@@ -8180,7 +8292,7 @@ export async function runReplLoop(
     } finally {
       opened.reseatWriter?.();
       // The shared db follows actual producer, terminal and required-warning acknowledgements.
-      if (deps.chatLifetime === undefined)
+      if (deps.chatLifetime === undefined && !retainStore)
         closeQuietly(deps.io, 'session store', () => opened.close());
     }
   }

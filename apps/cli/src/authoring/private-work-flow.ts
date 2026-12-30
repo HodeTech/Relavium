@@ -115,6 +115,8 @@ function routing(choice: TemporaryReview): string[] {
         formatUsdExact(inputPerMtokMicrocents) +
         ' - output ' +
         formatUsdExact(outputPerMtokMicrocents),
+      'Plain text inputs. Output is free text.',
+      'Input and output schemas are not enforced.',
       'One request charged to this chat. No history sent.',
       'Answer stays here until close or explicit Keep.',
     ];
@@ -167,7 +169,7 @@ async function confirmLaunch(
   const scope = [
     'Temporary ' + choice.kind,
     ...limits,
-    ...(agent?[]:PRIVATE_WORKFLOW_SCOPE),
+    ...(agent ? [] : PRIVATE_WORKFLOW_SCOPE),
     'Workspace',
     workspace.path,
     ...routes,
@@ -270,7 +272,10 @@ export async function startPrivateFlow(
     work.launch(choice);
     await flow.done({
       message: 'Temporary ' + choice.kind + ' submitted.',
-      lines: [...(agent?['You can continue in chat.']:PRIVATE_WORKFLOW_SCOPE), 'Stop in /activity. Read results in /author.'],
+      lines: [
+        ...(agent ? ['You can continue in chat.'] : PRIVATE_WORKFLOW_SCOPE),
+        'Stop in /activity. Read results in /author.',
+      ],
     });
     return true;
   } finally {

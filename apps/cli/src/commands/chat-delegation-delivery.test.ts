@@ -251,6 +251,63 @@ async function openChat(
 }
 
 describe('delegated result delivery into the parent chat', () => {
+  it('leaves a standalone dependency wait without suppressing delivery', async () => {
+    const children = scriptedResolver([textTurn('Settled after leaving')], 'openai');
+    const worker = children.resolveProvider('openai');
+    if (!worker) throw new Error('missing child transport');
+    const release = latch();
+    const send = worker.stream.bind(worker);
+    const sent = vi.spyOn(worker, 'stream').mockImplementation((...args) => {
+      const chunks = send(...args);
+      return (async function* () {
+        await release.promise;
+        yield* chunks;
+      })();
+    });
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver([textTurn('Received')], 'openai', (request) =>
+      requests.push(request),
+    );
+    const { delegation, built, persister, handler, close } = await openChat(
+      providers,
+      false,
+      true,
+      { inline: true, children },
+      true,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Source',
+        task: 'Summarize',
+        tools: [],
+      });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+      const id = launch.worker.id;
+      const owner = handler.reports?.activity?.delegations?.operator;
+      const wait = owner?.wait;
+      if (!wait || !owner) throw new Error('missing standalone controls');
+      expect(wait.start([{ id, revision: 1 }])).toBe(true);
+      const current = wait.current();
+      if (!current) throw new Error('missing wait');
+      expect(wait.leave(current.token)).toBe(true);
+      expect(owner.worker(id)?.status).toBe('running');
+      release.resolve();
+      await vi.waitFor(() => expect(owner.delivery?.(id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0]?.messages.at(-1))).toContain('Settled after leaving');
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(wait.current()).toBeUndefined();
+    } finally {
+      release.resolve();
+      await close();
+    }
+  });
+
   it.each(['chat', 'home'] as const)(
     'retains a failed tree close until the finite exit deadline (%s)',
     async (surface) => {
