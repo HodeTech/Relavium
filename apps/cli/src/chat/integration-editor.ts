@@ -4,26 +4,24 @@ import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { effectScope, type PreparedSessionEffect } from '@relavium/shared';
+import { effectScope } from '@relavium/shared';
 import type { EffectJournalStore } from '@relavium/db';
 import {
   IntegrationReview,
   type IntegrationObservation,
   type IntegrationPlan,
-  type PolicyTarget,
+  type ToolDispatchContext,
 } from '@relavium/core';
 import type { IntegrationBinding } from './integration-host.js';
 
 type Slot = { readonly turn: number; readonly slot: number };
 type Write = Pick<IntegrationPlan['changes'][number], 'file' | 'before' | 'after' | 'metadata'>;
-type Observation = Pick<IntegrationObservation, 'observed' | 'complete' | 'exit'>;
-type Receipt = {
-  beforeLocalDispatch: (
-    tool: string,
-    target: PolicyTarget,
-    claim: PreparedSessionEffect,
-    replacement?: string,
-  ) => void;
+type Receipt = { beforeLocalDispatch: NonNullable<ToolDispatchContext['beforeLocalDispatch']> };
+type Claim = Parameters<Receipt['beforeLocalDispatch']>[2];
+/** Attach the live claim at observation time. A saved summary can
+ * never substitute for evidence from this dispatch. */
+type Observation = Pick<IntegrationObservation, 'observed' | 'complete' | 'exit'> & {
+  readonly claim: Claim;
 };
 const digest = (input: string) => createHash('sha256').update(input).digest('hex');
 /** Only a directly identified local program can participate in the pilot. */
@@ -96,7 +94,7 @@ export function observeIntegration(
     )
       return;
     const address = { kind: 'session', sessionId, turn } as const;
-    let started: PreparedSessionEffect | undefined;
+    let started: Claim | undefined;
     const state = (claim = started) => {
       const rows = journal.recordsFor(address).filter((row) => row.identity.slot === slot);
       if (!rows.length) return 'absent';
@@ -119,7 +117,7 @@ export function observeIntegration(
     const { scope, candidate } = initial;
     const operation = 'turn.' + turn + '.slot.' + slot;
     let finished = false;
-    const admit = (id: string, claim: PreparedSessionEffect, matches: boolean) => {
+    const admit = (id: string, claim: Claim, matches: boolean) => {
       const live = read();
       const active = live && review.inspect(live.scope, live.candidate);
       if (
@@ -148,14 +146,24 @@ export function observeIntegration(
       changed();
       try {
         const status = state();
-        if (!started && status === 'absent') return 'refused';
+        if (status === 'absent') {
+          if (!started) return 'refused';
+          if (tool === 'run_command' && started.commandOutcome() === 'denied') return 'denied';
+        }
         if (started && status === 'committed' && current()) return 'committed';
       } catch {
         /* A lost receipt cannot be reconstructed from bytes. */
       }
       return 'uncertain';
     };
-    return { scope, candidate, operation, admit, outcome };
+    return {
+      scope,
+      candidate,
+      operation,
+      admit,
+      outcome,
+      matchesClaim: (claim: Claim) => !!started && started === claim,
+    };
   }
   const observer: IntegrationObserver = {
     write(where, target) {
@@ -238,15 +246,26 @@ export function observeIntegration(
         settle(result) {
           const receipt = entry.outcome();
           if (!receipt) return false;
+          if (receipt === 'denied' && result === 'denied')
+            return review.finishCheck(owner, ticket, 'denied');
           if (receipt === 'refused' && typeof result === 'string')
             return review.finishCheck(owner, ticket, result);
           if (receipt === 'committed' && typeof result !== 'string') {
             try {
+              const { claim, ...evidence } = result;
+              if (
+                !entry.matchesClaim(claim) ||
+                claim.commandOutcome() !== evidence.exit ||
+                'operation' in evidence ||
+                'candidate' in evidence ||
+                'command' in evidence
+              )
+                return review.finishCheck(owner, ticket, 'uncertain');
               const live = read();
               if (!matches(dispatched)) review.invalidate(owner);
               if (live && live.scope === entry.scope)
                 return review.finishCheck(owner, ticket, {
-                  ...result,
+                  ...evidence,
                   operation: entry.operation,
                   command,
                   candidate: live.candidate,

@@ -27,6 +27,8 @@ import { executableIdentity, type IntegrationObserver } from '../../chat/integra
 import { ApprovalCache, buildTurnPolicy } from '../../chat/chat-mode.js';
 import {
   IntegrationReview,
+  ToolPreparationError,
+  type ToolDispatchContext,
   BUILTIN_TOOLS,
   createToolRegistry,
   type IntegrationObservation,
@@ -84,7 +86,7 @@ const roots: string[] = [];
 afterEach(() => {
   for (const home of roots.splice(0)) rmSync(home, { recursive: true, force: true });
 });
-function fixture() {
+function fixture(failedExit = false) {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'review-change-')));
   roots.push(home);
   const workspace = join(home, 'project');
@@ -93,7 +95,7 @@ function fixture() {
   const read = (name: string) => readFileSync(path(name), 'utf8');
   const metadata = (name: string) => hash(String(lstatSync(path(name)).mode));
   writeFileSync(path('limit.mjs'), old, { mode: 0o640 });
-  writeFileSync(path('check.mjs'), check);
+  writeFileSync(path('check.mjs'), failedExit ? check + '\nprocess.exitCode = 1;' : check);
   writeFileSync(path('untracked'), 'existing work');
   const candidate = (replacement?: string) =>
     hash(
@@ -318,6 +320,11 @@ it.each([
   'restored before inspection',
   'session grant',
   'managed release guard',
+  'declined release',
+  'unresolved decline',
+  'wrong exit',
+  'another observation',
+  'another claim',
   'changed receipt',
   'other slot',
   'other session',
@@ -330,7 +337,7 @@ it.each([
   'binds the root tool registry and journal to Activity · %s',
   async (mode) => {
     const client = createClient(':memory:');
-    const f = fixture();
+    const f = fixture(mode === 'wrong exit');
     const checkSource = f.read('check.mjs');
     try {
       runMigrations(client.db);
@@ -547,6 +554,63 @@ it.each([
         expect(host.open()?.state.check).not.toBe('verified');
         return;
       }
+      if (mode === 'declined release' || mode === 'unresolved decline') {
+        const confined = createToolRegistry({
+          tools: BUILTIN_TOOLS,
+          host: {
+            process: {
+              spawn: () => Promise.reject(Error('Unexpected execution')),
+              prepareCommand: () =>
+                Promise.resolve({
+                  facts: { cwd: f.workspace, executableTrusted: true, operands: 'admitted' },
+                  dispatch: async (_signal, disposition) => {
+                    if (
+                      disposition?.kind === 'require' &&
+                      (await disposition.offerToolchainRelease?.()) === 'reject'
+                    )
+                      throw new ToolPreparationError('confinement_release_declined');
+                    throw Error('Expected a toolchain release decision');
+                  },
+                }),
+            },
+          },
+        });
+        await expect(
+          confined.dispatch(
+            {
+              type: 'tool_call',
+              id: 'decline',
+              name: 'run_command',
+              args: { command: process.execPath, args: f.argv('default|matrix') },
+            },
+            {
+              ...base,
+              effectSlot: 1,
+              ...(mode === 'unresolved decline'
+                ? { effects: { ...effects, discard: () => Promise.reject(Error('Busy')) } }
+                : {}),
+              approval: {
+                confirm: () =>
+                  Promise.resolve({
+                    outcome: 'approve',
+                    commandDisposition: {
+                      kind: 'require',
+                      offerToolchainRelease: () => Promise.resolve('reject' as const),
+                    },
+                  }),
+              },
+              beforeLocalDispatch: check.beforeLocalDispatch,
+            },
+          ),
+        ).rejects.toMatchObject({ code: 'tool_denied', reason: 'user_rejected' });
+        expect(check.settle('denied')).toBe(true);
+        expect(host.open()?.state.check).toBe(mode === 'declined release' ? 'denied' : 'uncertain');
+        expect(existsSync(f.path('observation'))).toBe(false);
+        return;
+      }
+      let prepared:
+        | Parameters<NonNullable<ToolDispatchContext['beforeLocalDispatch']>>[2]
+        | undefined;
       const run = registry.dispatch(
         {
           type: 'tool_call',
@@ -565,6 +629,7 @@ it.each([
           effectSlot: 1,
           beforeLocalDispatch: (id, target, claim) => {
             check.beforeLocalDispatch(id, target, claim);
+            prepared = claim;
             if (mode === 'managed release guard') {
               // The registry checks the same preparation again just
               // before an approved release of a confined command.
@@ -588,7 +653,8 @@ it.each([
         expect(observer.check({ turn, slot: 2 }, f.command)).toBeUndefined();
       } else {
         const result = await run;
-        expect(result.output).toMatchObject({ exitCode: 0 });
+        expect(result.output).toMatchObject({ exitCode: mode === 'wrong exit' ? 1 : 0 });
+        if (!prepared) throw Error('Missing dispatch receipt');
         const observed = f
           .read('observation')
           .trim()
@@ -600,6 +666,21 @@ it.each([
           writeFileSync(f.path('untracked'), 'existing work');
           stamp++;
         };
+        if (mode === 'another claim' || mode === 'another observation' || mode === 'wrong exit') {
+          const foreign = {
+            claim: mode === 'another claim' ? { ...prepared } : prepared,
+            exit: 0,
+            complete: true,
+            observed,
+            ...(mode === 'another observation'
+              ? { candidate: 'old', operation: 'turn.0.slot.1', command: f.command }
+              : {}),
+          };
+          expect(check.settle(foreign)).toBe(true);
+          expect(host.open()?.state.check).toBe('uncertain');
+          expect(host.open()?.state.evidence).toBeUndefined();
+          return;
+        }
         if (mode === 'changed receipt') {
           const row = journal.recordsFor(correlation).find((row) => row.identity.slot === 1);
           if (!row?.recordId) throw Error('Missing check receipt');
@@ -608,14 +689,14 @@ it.each([
               .prepare('UPDATE run_effects SET id = ? WHERE id = ?')
               .run(randomUUID(), row.recordId).changes,
           ).toBe(1);
-          expect(check.settle({ exit: 0, complete: true, observed })).toBe(true);
+          expect(check.settle({ claim: prepared, exit: 0, complete: true, observed })).toBe(true);
           expect(host.open()?.state.check).toBe('uncertain');
           expect(host.open()?.state.evidence).toBeUndefined();
           return;
         }
         if (mode === 'restored') restore();
         if (mode === 'changed context') context = { ...context, isolation: 'changed' };
-        expect(check.settle({ exit: 0, complete: true, observed })).toBe(true);
+        expect(check.settle({ claim: prepared, exit: 0, complete: true, observed })).toBe(true);
         if (mode === 'later edit') restore();
         if (['restored', 'later edit', 'changed context'].includes(mode)) {
           expect(host.open()?.state.check).toBe('stale');
