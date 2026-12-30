@@ -1,5 +1,5 @@
 /** ADR-0291. Visible acknowledgement must not wait for a child's final join. */
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { highlightedRow } from '../popups/popup-reducer.js';
@@ -58,7 +58,9 @@ it.each(cases)(
       surface === 'home-chat'
         ? await mountHostedChat(variant, setup, options)
         : mountStandaloneChat(variant, setup, options);
-    const visible = (label: string) => expect.poll(() => m.text()).toContain(label);
+    // The inline emulator keeps scrollback. Only the last screenful is visible.
+    const screen = () => m.frame().slice(-variant.size.rows).join('\n');
+    const visible = (label: string) => expect.poll(screen).toContain(label);
     const press = (key: string) => {
       m.skip(2300);
       m.key(key);
@@ -92,9 +94,9 @@ it.each(cases)(
       press(KEYS.enter);
       await visible('Stop all remaining readers?');
       expect(run.inspect().reason).toBeUndefined();
-      expect(m.text()).not.toMatch(/\bstopped\b/u);
+      expect(screen()).not.toMatch(/\bstopped\b/u);
       press(KEYS.ctrlY);
-      await expect.poll(() => m.text()).toMatch(/\bstopped\b/u);
+      await expect.poll(screen).toMatch(/\bstopped\b/u);
       await expect.poll(() => waiting).toBe(Math.min(4, sections));
       expect(tree.active).toBe(waiting);
       expect(run.inspect()).toMatchObject({ reason: 'stopped', busy: true, running: waiting });
