@@ -378,6 +378,10 @@ export const GlobalConfigSchema = z
         // Home does not open it by itself again (`/providers` and the keyless `Enter` still open it at any time). Written only by its own
         // closed setter (`prepareFirstRunSetupSkipped`); it records the skip, never anything the person typed.
         first_run_setup_skipped: z.boolean().optional(),
+        // Explicit local authoring controls (ADR-0292). No repository layer.
+        workflow_examples: z.boolean().optional(),
+        workflow_rehearsal: z.boolean().optional(),
+        workflow_comparison: z.boolean().optional(),
         // The historical theme string never opted an operator into a palette.
         theme: z.string().optional(),
         terminal_palette_v1: z.enum(['terminal', 'pastel-dark', 'pastel-light']).optional(),
