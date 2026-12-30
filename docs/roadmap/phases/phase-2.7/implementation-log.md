@@ -1385,3 +1385,33 @@ the new replacement check. With the text dependency preserved,
 all 151 focused tests passed. Both source hashes across the
 static checks, tests, seven builds and migration check matched.
 The two edits to CLI tests leave the shipped renderer unchanged.
+
+## 2026-12-31 · O · Second review of the integration corrections
+
+Two fresh reviewers inspected all 14 files in `8ce16423c..3830ede51`.
+No blocker, high, medium or low finding remained. They reproduced
+all three diff digests and checked the isolated counts, the shared
+dock and both reports against the original
+[route and obligation controls](qualification-results.md#o--changing-routes-and-obligations).
+The separate defensive review found no change to isolation,
+credential or launch authority, confirmation, billing or storage
+access. These were read-only reviews. The author ran the checks.
+
+The [33 ms p95](qualification-results.md#o--passive-activity-sampling)
+runs from requesting a scripted review through owner confirmation
+to the visible dock. The 7 ms p95 measures Down to visible Activity
+content. Actual terminal Ctrl+Y feedback remains unmeasured.
+
+For `3830ede51` the local Node 22.23.1 macOS arm64 package test
+produced tarball SHA-256
+`9cbce00ea3bfc526eb8711e073ff41a0492c52d52983f151aa9a27ca6dd1d8d7`.
+All ten installed command cases passed. The installed file
+inventory matched all 421 entries before each set. The four
+[six-reader comparisons](qualification-results.md#o--installed-six-reader-decisions)
+reconciled 20,600 synthetic microcents. All twelve
+[release runs](qualification-results.md#o--installed-release-drivers)
+passed across both hosts, three sizes and both repair choices.
+The largest repair checked 201 children, 1,000 observations and
+140,700 synthetic microcents. The drivers used scripted providers.
+Keep [phase acceptance](README.md#what-remains-before-acceptance)
+and publication separate from the PR checks.
