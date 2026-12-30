@@ -55,12 +55,14 @@ function selected(db: Db, projectRoot: string, runId: string) {
   // model can collapse retries or supply a type from the snapshot.
   const types = new Map(workflow.nodes.map((node) => [node.id, engineNodeType(node)]));
   const steps = reader.listStepSummaries(runId);
-  const attempts = new Set<string>();
+  // A budget approval can redispatch under the same attempt
+  // number. Require one durable row per start before collapsing.
+  const attempts = new Map<string, number>();
   const key = (id: string, attempt: number) => JSON.stringify([id, attempt]);
   for (const step of steps) {
     const attempt = key(step.nodeId, step.attemptNumber);
-    if (types.get(step.nodeId) !== step.nodeType || attempts.has(attempt)) return;
-    attempts.add(attempt);
+    if (types.get(step.nodeId) !== step.nodeType) return;
+    attempts.set(attempt, (attempts.get(attempt) ?? 0) + 1);
   }
   let consistent = true;
   const loaded = readRunDetail({
@@ -70,12 +72,12 @@ function selected(db: Db, projectRoot: string, runId: string) {
       loadRunEventsAfter: (id, after, limit) => {
         const page = reader.loadRunEventsAfter(id, after, limit);
         for (const event of page.events) {
-          if (
-            event.type === 'node:started' &&
-            (types.get(event.nodeId) !== event.nodeType ||
-              !attempts.delete(key(event.nodeId, event.attemptNumber ?? 1)))
-          )
-            consistent = false;
+          if (event.type !== 'node:started') continue;
+          const attempt = key(event.nodeId, event.attemptNumber ?? 1);
+          const count = attempts.get(attempt);
+          if (!count || types.get(event.nodeId) !== event.nodeType) consistent = false;
+          else if (count === 1) attempts.delete(attempt);
+          else attempts.set(attempt, count - 1);
         }
         return page;
       },

@@ -30,7 +30,7 @@ it('catches the first changed value without trusting the labels', async () => {
   const source = procedureDraft(cases, 'trial');
   const report = await run(source.replace('inputs.al', 'inputs.ar'), cases);
   expect(report.results[0]?.state).toBe('passed');
-  expect(report.results[1]?.issue).toBe('Incorrect observation at al');
+  expect(report.results[1]?.issue).toBe('Incorrect observation at al. Output answer affected.');
   expect(report.complete).toBe(false);
 });
 it.each([
@@ -225,7 +225,7 @@ it('retains an earlier failed observation after rechecking a passing baseline', 
     cases,
     new AbortController().signal,
     new Set(['baseline']),
-    first.results,
+    first,
   );
   expect(again.results[0]?.state).toBe('passed');
   expect(again.results[1]).toMatchObject({
@@ -234,4 +234,42 @@ it('retains an earlier failed observation after rechecking a passing baseline', 
     issue: first.results[1]?.issue,
   });
   expect(again.complete).toBe(false);
+});
+it('keeps successful single observations for the same candidate without claiming completeness', async () => {
+  const cases = suppliedExamples('compare', 'trial');
+  const source = procedureDraft(cases, 'trial');
+  const signal = new AbortController().signal;
+  const first = await rehearseProcedure(source, cases, signal, new Set(['baseline']));
+  const again = await rehearseProcedure(source, cases, signal, new Set(['change-br']), first);
+  expect(again.complete).toBe(false);
+  expect(again.results.find((r) => r.id === 'baseline')).toMatchObject({
+    state: 'passed',
+    earlier: true,
+    outputs: first.results[0]?.outputs,
+  });
+  expect(again.results.find((r) => r.id === 'change-br')?.state).toBe('passed');
+  const all = await run(source, cases);
+  const single = await rehearseProcedure(source, cases, signal, new Set(['baseline']), all);
+  expect(single.results.filter((r) => r.earlier && r.state === 'passed')).toHaveLength(13);
+  expect(single.complete).toBe(false);
+  const revised = cases.replaceAll('"independent":true', '"independent":false');
+  const other = await rehearseProcedure(source, revised, signal, new Set(['change-br']), all);
+  expect(other.results[0]).toEqual({ id: 'baseline', state: 'untested', steps: [] });
+});
+it('reports the upstream malformed observation before its downstream failure', async () => {
+  const cases = suppliedExamples('compare', 'trial').replaceAll(
+    '"independent":true',
+    '"independent":false',
+  );
+  const source = procedureDraft(cases, 'trial').replace(
+    "({label: 'al', value: inputs.al})",
+    'null',
+  );
+  const result = await rehearseProcedure(
+    source,
+    cases,
+    new AbortController().signal,
+    new Set(['baseline']),
+  );
+  expect(result.results[0]?.issue).toMatch(/Incorrect observation at al.*answer affected/u);
 });

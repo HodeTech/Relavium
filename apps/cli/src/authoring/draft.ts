@@ -117,6 +117,8 @@ export interface DraftHostOptions {
   readonly repeatQuestions?: () => readonly import('./repeat-question.js').RepeatQuestion[];
   readonly readOperator?: () => import('@relavium/shared').GlobalConfig | undefined;
   /** Bind an already published draft to its chat before asking about launch. */
+  /** A foreground popup can close before an admitted publication settles. */
+  readonly onInterruptedSave?: (message: string) => void;
   readonly onSaved?: (draft: SavedDraft) => void;
   readonly ownerSessionId?: string;
   readonly cwd: string;

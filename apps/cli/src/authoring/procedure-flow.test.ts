@@ -8,6 +8,7 @@ import { createNativePromptChannel } from '../render/tui/native-prompt-channel.j
 import { createAuthoringPort, runAuthoringFlow } from './flow.js';
 import { loadChatConfig } from '../config/load.js';
 import { makeStarterDraft } from './draft.js';
+import { publishProcedureFile } from './procedure-flow.js';
 import { openProcedure } from './procedure-store.js';
 let root: string;
 beforeEach(() => {
@@ -219,4 +220,36 @@ it.each(['home', 'chat'] as const)(
     }
   },
   25000,
+);
+it.each(['workflow', 'examples'] as const)(
+  'keeps the %s publication outcome after late cancellation',
+  async (kind) => {
+    for (const confirmed of [false, true]) {
+      const channel = createNativePromptChannel({});
+      const signal = channel.flow.begin();
+      const onInterruptedSave = vi.fn<(message: string) => void>();
+      const publish = vi.fn(async () => {
+        await Promise.resolve();
+        channel.flow.cancel();
+        if (!confirmed) throw Error('private detail');
+        return 'published';
+      });
+      const result = publishProcedureFile(
+        { onInterruptedSave },
+        channel.flow,
+        signal,
+        kind,
+        publish,
+      );
+      if (confirmed) await expect(result).resolves.toBe('published');
+      else await expect(result).rejects.toThrow('private detail');
+      await channel.flow.end();
+      expect(publish).toHaveBeenCalledOnce();
+      expect(onInterruptedSave).toHaveBeenCalledOnce();
+      const [message] = onInterruptedSave.mock.calls[0] ?? [];
+      expect(message).toMatch(confirmed ? /saved/iu : /before retrying/iu);
+      expect(message?.toLowerCase()).toContain(kind);
+      expect(message).not.toContain('private detail');
+    }
+  },
 );

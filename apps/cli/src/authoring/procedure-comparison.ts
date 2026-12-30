@@ -44,7 +44,11 @@ export async function compareExamples(
       message,
       options: observations
         .filter((r) => r.id !== exclude)
-        .map((r) => ({ value: r.id, label: r.id, hint: r.state })),
+        .map((r) => ({
+          value: r.id,
+          label: r.id,
+          hint: r.earlier ? 'earlier · ' + r.state : r.state,
+        })),
       escape: 'back',
     });
     const found = observations.find((r) => r.id === id && r.id !== exclude);
@@ -60,7 +64,10 @@ export async function compareExamples(
     revision ? undefined : before.example,
   );
   if (!after) return;
-  const diff = compareProcedures(before, after);
+  const diff = compareProcedures(before, {
+    ...after,
+    incomplete: !!revision && !revision.complete,
+  });
   const observed = observedChanges(diff, before.result, after.result);
   const counts = (side: typeof diff.before) => side.verified + ' of ' + side.required + ' verified';
   const lines = [
@@ -69,11 +76,16 @@ export async function compareExamples(
           review.suite.workflow + ' to ' + revision.review.suite.workflow,
           revision.complete
             ? 'Second full rehearsal passed'
-            : 'Second rehearsal incomplete. Check failed and untested examples.',
+            : 'Second rehearsal incomplete. Check missing controls, failed and untested examples.',
         ]
       : []),
-    before.example + ', ' + counts(diff.before),
-    after.example + ', ' + counts(diff.after),
+    (before.result.earlier ? 'Earlier · ' : '') + before.example + ', ' + counts(diff.before),
+    (after.result.earlier ? 'Earlier · ' : '') + after.example + ', ' + counts(diff.after),
+    ...(!diff.comparable
+      ? ['Not comparable. Review historical evidence before claiming a resolution.']
+      : []),
+    ...review.missing.map((m) => 'Missing · ' + m),
+    ...(revision?.review.missing.map((m) => 'Second workflow missing · ' + m) ?? []),
     'Shared ' +
       diff.shared.length +
       ', added ' +
@@ -114,7 +126,7 @@ export async function compareExamples(
           .map((r) => r.id + ', ' + r.state + (r.issue ? ', ' + r.issue : ''))
       : []),
     ...diff.shared.flatMap((s) => [
-      s.id + ', ' + s.finding,
+      s.id + ', ' + s.finding + (s.historical ? ' · review earlier evidence' : ''),
       ...[s.before, s.after].map(
         (row, index) =>
           (index ? 'After · ' : 'Before · ') +

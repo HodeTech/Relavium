@@ -2970,6 +2970,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       const homeAuthoring = createAuthoringPort(
         {
           providers,
+          onInterruptedSave: (message) => notifications.notify(message, homeAnnouncements),
           readOperator: () => startingModes.read(deps.global.cwd).globalConfig,
           cwd: deps.global.cwd,
           home: homeDir,

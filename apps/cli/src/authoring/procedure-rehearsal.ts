@@ -75,20 +75,9 @@ function verdict(plan: Review['plan'], example: Example, events: readonly RunEve
         ? 'denied'
         : example.gates.guarded
       : undefined;
-  for (const id of plan.order) {
-    const count = id === unselected ? 0 : 1;
-    if (
-      starts.filter((s) => s.nodeId === id).length !== count ||
-      completions.filter((c) => c.nodeId === id).length !==
-        (plan.vertices.get(id)?.type === 'human_in_the_loop' ? 0 : count)
-    )
-      return 'Execution count at ' + id;
-  }
-  if (terminal?.type !== 'run:completed' || terminal.totalCostMicrocents !== 0)
-    return 'Missing local completion';
   let expected: unknown;
+  const values = new Map<string, { value: unknown; issue: string }>();
   if (example.kind === 'compare') {
-    if (skips.length) return 'Skipped comparison';
     const { sample, items } = example;
     const sources: { label: string; value: number }[] = [];
     for (const item of items) {
@@ -97,15 +86,34 @@ function verdict(plan: Review['plan'], example: Example, events: readonly RunEve
         [item.rightProducer, item.right],
       ] as const) {
         const value = sample.values[label];
-        if (value === undefined || !equal(completed(producer)?.output, { label, value }))
-          return 'Incorrect observation at ' + producer;
-        sources.push({ label, value });
+        if (value === undefined) return 'Missing reviewed input at ' + producer;
+        const source = { label, value };
+        values.set(producer, { value: source, issue: 'Incorrect observation at ' + producer });
+        sources.push(source);
       }
     }
-    if (items.length && !equal(completed('combine')?.output, sources))
-      return 'Order or value at combine';
+    if (items.length) values.set('combine', { value: sources, issue: 'Order or value at combine' });
     expected = { sources, unit: items[0]?.unit ?? 'count', direction: sample.expected };
-    if (!equal(completed('check')?.output, expected)) return 'Directions, sources or unit at check';
+    values.set('check', { value: expected, issue: 'Directions, sources or unit at check' });
+  }
+  // A malformed projection can fail a downstream transform. Check
+  // each completed observation before advancing to its consumers.
+  for (const id of plan.order) {
+    const count = id === unselected ? 0 : 1;
+    if (
+      starts.filter((s) => s.nodeId === id).length !== count ||
+      completions.filter((c) => c.nodeId === id).length !==
+        (plan.vertices.get(id)?.type === 'human_in_the_loop' ? 0 : count)
+    )
+      return 'Execution count at ' + id + '. Output answer affected.';
+    const expectedValue = values.get(id);
+    if (expectedValue && !equal(completed(id)?.output, expectedValue.value))
+      return expectedValue.issue + '. Output answer affected.';
+  }
+  if (terminal?.type !== 'run:completed' || terminal.totalCostMicrocents !== 0)
+    return 'Missing local completion';
+  if (example.kind === 'compare') {
+    if (skips.length) return 'Skipped comparison';
   } else {
     const { sample, gates } = example;
     const pauses = events.filter((e) => e.type === 'human_gate:paused');
@@ -260,13 +268,17 @@ export async function rehearseProcedure(
   cases: string,
   signal: AbortSignal,
   selected?: ReadonlySet<string>,
-  earlier: readonly CaseResult[] = [],
+  earlier?: { readonly candidate: string; readonly results: readonly CaseResult[] },
 ) {
   const deadline = performance.now() + 60000;
   const timed = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
   const expired = () => timed.aborted || performance.now() >= deadline;
   const review = reviewProcedure(source, cases);
   const { suite, missing } = review;
+  const candidate = createHash('sha256')
+    .update(canonicalJson([source, cases]))
+    .digest('hex');
+  const prior = earlier?.candidate === candidate ? earlier.results : [];
   const all: Example[] =
     suite.objective === 'compare'
       ? suite.cases.map((sample) => ({ kind: 'compare', items: suite.items, sample }))
@@ -280,12 +292,18 @@ export async function rehearseProcedure(
     const id = example.sample.id;
     if (ids.has(id) && !expired()) await yieldToHost();
     if (!ids.has(id) || !sandbox || expired()) {
-      const failure = earlier.find((r) => r.id === id && r.state === 'failed');
-      results.push(failure ? { ...failure, earlier: true } : { id, state: 'untested', steps: [] });
+      // A test we requested but could not run must never inherit a pass.
+      const previous = prior.find(
+        (r) => r.id === id && (r.state === 'failed' || (!ids.has(id) && r.state === 'passed')),
+      );
+      results.push(
+        previous ? { ...previous, earlier: true } : { id, state: 'untested', steps: [] },
+      );
     } else results.push(await run(review, example, sandbox, timed, deadline));
   }
   return {
     results,
+    candidate,
     missing,
     complete:
       !expired() && !selected && !missing.length && results.every((x) => x.state === 'passed'),

@@ -5768,6 +5768,7 @@ export function createChatLineHandler(
             home: built.operatorHomeDir ?? homedir(),
             ownerSessionId: built.sessionId,
             onSaved: (draft) => workflowSharing?.saved(draft),
+            onInterruptedSave: (message) => store.notice(message),
             readOperator: () => readLiveConfig().globalConfig,
             repeatQuestions: () => repeatQuestions(release, comparison),
             configPath: deps.global.configPath,

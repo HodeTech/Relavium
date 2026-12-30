@@ -31,7 +31,7 @@ const original = {
   system_prompt: 'PRIVATE_RULE',
   tools: ['read_file'],
 };
-async function seed(id: string, agent = original) {
+async function seed(id: string, agent = original, redispatch = false) {
   const definition = {
     schema_version: '1.0',
     workflow: {
@@ -48,6 +48,34 @@ async function seed(id: string, agent = original) {
     runId: id,
     definitionJson: JSON.stringify(definition),
     events: [
+      ...(redispatch
+        ? ([
+            { type: 'node:started', nodeId: 'read', nodeType: 'agent', attemptNumber: 1 },
+            {
+              type: 'budget:paused',
+              nodeId: 'read',
+              gateId: 'cost',
+              spentMicrocents: 10,
+              limitMicrocents: 10,
+            },
+            {
+              type: 'human_gate:paused',
+              nodeId: 'read',
+              gateId: 'cost',
+              gateType: 'approval',
+              message: 'Resume?',
+              timeoutMs: 1000,
+              timeoutAction: 'reject',
+            },
+            {
+              type: 'human_gate:resumed',
+              nodeId: 'read',
+              gateId: 'cost',
+              decision: 'approved',
+              decidedBy: 'user',
+            },
+          ] as const)
+        : []),
       { type: 'node:started', nodeId: 'read', nodeType: 'agent' },
       {
         type: 'node:completed',
@@ -136,4 +164,15 @@ it('reports the total including truncated activity and limits the claim to the l
   expect(compareHistory({ home, cwd }, first, second)).toContain(
     'last terminal · 3 tool calls recorded (3 omitted)',
   );
+});
+it('pairs each start after budget approval even when the attempt number repeats', async () => {
+  await seed(first);
+  await seed(second, original, true);
+  expect(compareHistory({ home, cwd }, first, second)).toContain('Same recorded');
+  client.sqlite
+    .prepare(
+      'DELETE FROM step_executions WHERE rowid=(SELECT min(rowid) FROM step_executions WHERE run_id=?)',
+    )
+    .run(second);
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
 });

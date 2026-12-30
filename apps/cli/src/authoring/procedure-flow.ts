@@ -186,8 +186,44 @@ async function runCases(
     procedure.cases,
     signal,
     typeof id === 'string' ? new Set([id]) : undefined,
-    earlier?.results,
+    earlier,
   );
+}
+
+/** A late cancel closes the popup, but cannot reverse publication. Report
+ * the final disposition through its host after native cleanup settles. */
+export async function publishProcedureFile<T>(
+  options: Pick<DraftHostOptions, 'onInterruptedSave'>,
+  flow: Pick<FramedChordFlow, 'note' | 'committedNote'>,
+  signal: AbortSignal,
+  kind: 'workflow' | 'examples',
+  publish: () => Promise<T>,
+): Promise<T> {
+  signal.throwIfAborted();
+  let confirmed = false;
+  try {
+    const result = await publish();
+    confirmed = true;
+    return result;
+  } finally {
+    if (signal.aborted) {
+      const message =
+        kind === 'workflow'
+          ? confirmed
+            ? 'Workflow saved. Examples were not saved.'
+            : 'Check the workflow destination before retrying.'
+          : confirmed
+            ? 'Workflow and examples saved.'
+            : 'Workflow already saved. Check the examples file before retrying.';
+      try {
+        if (options.onInterruptedSave) options.onInterruptedSave(message);
+        else if (flow.committedNote) flow.committedNote(message);
+        else flow.note(message);
+      } catch {
+        // The original outcome survives a retired host.
+      }
+    }
+  }
 }
 
 async function save(
@@ -232,12 +268,15 @@ async function save(
     if (answer !== 'allow' || signal.aborted) return;
     if (catalogCurrent && !catalogCurrent()) return stale(flow);
     flow.at(2).busy('Saving workflow…');
-    const saved = await saveDraft(draft, target, options, signal, init);
-    try {
-      options.onSaved?.(saved);
-    } catch {
-      flow.note('Workflow saved. Refresh the project list.');
-    }
+    await publishProcedureFile(options, flow, signal, 'workflow', async () => {
+      const saved = await saveDraft(draft, target, options, signal, init);
+      try {
+        options.onSaved?.(saved);
+      } catch {
+        flow.note('Workflow saved. Refresh the project list.');
+      }
+    });
+    if (signal.aborted) return;
     try {
       const current = openProcedure(options, id, false);
       if (current.source === source) return { ...procedure, file: current };
@@ -270,7 +309,11 @@ async function save(
   });
   if (answer !== 'allow' || signal.aborted || !file.current()) return;
   flow.at(2).busy('Saving examples…');
-  return { ...procedure, file: await plan.publish(signal), savedExamples: true };
+  return {
+    ...procedure,
+    file: await publishProcedureFile(options, flow, signal, 'examples', () => plan.publish(signal)),
+    savedExamples: true,
+  };
 }
 
 async function stale(flow: FramedChordFlow) {
