@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createClient, createSessionUsageStore } from '@relavium/db';
 import { expect, it, vi } from 'vitest';
-import { rig, cleanups } from './release-run.test-support.js';
+import { rig, cleanups, trialInventory } from './release-run.test-support.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
@@ -60,7 +60,8 @@ it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ section
     expect(requests).toHaveLength(status.requests);
     expect(sessions.size).toBe(status.attempts);
     expect(new Set(receipts).size).toBe(45 * sections);
-    expect(receipts.length).toBe(status.reads);
+    expect(receipts).toHaveLength(status.reads);
+    trialInventory(sections, fail).live(status, receipts);
     expect(tree.active).toBe(0);
     for (const request of requests)
       expect(request.tools?.map((tool) => tool.name)).toEqual(['read_file']);

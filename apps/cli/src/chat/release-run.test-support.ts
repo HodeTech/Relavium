@@ -10,7 +10,7 @@ import {
   runMigrations,
 } from '@relavium/db';
 import { makeLlmError, priceModel, type LlmProvider, type LlmRequest } from '@relavium/llm';
-import type { ReleaseObservation } from '@relavium/shared';
+import { compareCodeUnits, type ReleaseObservation } from '@relavium/shared';
 import { afterEach, expect } from 'vitest';
 import { z } from 'zod';
 import { createSessionPersister } from './persister.js';
@@ -156,7 +156,7 @@ export function trialInventory(sections: number, repair: boolean) {
       expect(status.differences).toEqual(ids);
       expect(status.selected).toEqual(ids);
       expect(status.checked).toEqual(ids);
-      expect(receipts.toSorted()).toEqual(expected.toSorted());
+      expect(receipts.toSorted(compareCodeUnits)).toEqual(expected.toSorted(compareCodeUnits));
     },
     recovered(evidence: (n: number) => { target: number; verdict: string } | undefined) {
       const targets = ids.map((_, s) => {
