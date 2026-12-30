@@ -57,13 +57,13 @@ export class ReleaseAssignments {
   inspect() {
     const selection = this.#selection.inspect();
     const displaced: Target[] = [],
-      checked: string[] = [],
+      checked = new Set<string>(),
       running: string[] = [];
     for (const [{ target: key }, result] of this.#history) {
       const member = this.#members.get(key.member);
       if (!this.#selection.current(key)) displaced.push(key);
       if (member?.revision !== key.revision || member.result !== 'different') continue;
-      if (result === 'checked') checked.push(key.member);
+      if (result === 'checked') checked.add(key.member);
       if (result === 'running') running.push(key.member);
     }
     const differences = [...this.#members]
@@ -73,11 +73,11 @@ export class ReleaseAssignments {
     return {
       ...selection,
       displaced,
-      checked,
+      checked: differences.filter((member) => checked.has(member)),
       running,
       differences,
       due,
-      uncovered: differences.filter((member) => !checked.includes(member)),
+      uncovered: differences.filter((member) => !checked.has(member)),
       remaining: Math.max(0, this.#capacity - this.#history.size),
     };
   }

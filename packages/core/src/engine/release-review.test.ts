@@ -257,12 +257,17 @@ it('stops only the selected branch and keeps its late cost without accepting blo
 });
 it('holds a pending section while siblings finish, then resumes the original work', () => {
   const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
-  expect(book.branch('s1', 'paused', 0)).toBe(true);
-  expect(drain(book)).toHaveLength(10);
+  expect(book.branch('s0', 'paused', 0)).toBe(true);
+  const first = drain(book);
+  expect(first).toHaveLength(10);
+  expect(first[0]?.section).toBe('s1');
   expect(book.partial(1)).toBeUndefined();
-  expect(book.branch('s1', 'active', 1)).toBe(true);
+  expect(book.branch('s0', 'active', 1)).toBe(true);
   expect(drain(book)).toHaveLength(10);
-  expect(book.inspect(1)).toMatchObject({ verified: 20, complete: true });
+  const result = book.inspect(1);
+  expect(result).toMatchObject({ verified: 20, complete: true });
+  expect(result.checked).toEqual(result.differences);
+  expect(result.checked).toEqual(result.selected);
 });
 
 it('exposes the first missing read independently of further scheduling and late arrivals', () => {
