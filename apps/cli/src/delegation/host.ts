@@ -1,3 +1,4 @@
+import { directLaunchHeld } from './review-cost.js';
 import { incident, classified } from '../diagnostics/source.js';
 import { observeStream } from '../diagnostics/stream.js';
 import { inspectRoutes, type WorkerChoices, type WorkerRoute } from './worker-choices.js';
@@ -1804,9 +1805,11 @@ export class DelegationHost {
     if (
       this.#depth === 0 &&
       cap > 0 &&
-      this.#options.parentCostMicrocents() +
-        (this.#options.parentIncludesWorkers === true ? 0 : this.#tree.spendMicrocents) >=
-        cap * 0.9
+      directLaunchHeld(
+        cap,
+        this.#options.parentCostMicrocents() +
+          (this.#options.parentIncludesWorkers === true ? 0 : this.#tree.spendMicrocents),
+      )
     )
       return refusal('The chat budget is nearly spent; delegated work cannot start now.');
     // The worker builder validates the actual reviewed price and every
