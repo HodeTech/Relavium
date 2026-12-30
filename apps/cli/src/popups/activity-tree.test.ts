@@ -981,6 +981,10 @@ it.each([undefined, 'repeat'] as const)(
       r.press('', { escape: true });
       expect(r.host.getSnapshot().open).toBe(false);
       r.clock.advance(550);
+      if (eventType) {
+        expect(r.host.consumeActivityRepeat?.({ downArrow: true })).toBe(false);
+        r.clock.advance(5000);
+      }
       expect(
         r.host.consumeActivityRepeat?.({ escape: true, ...(eventType ? { eventType } : {}) }),
       ).toBe(true);

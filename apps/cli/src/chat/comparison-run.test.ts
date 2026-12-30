@@ -1066,3 +1066,35 @@ it.each(['preview', 'complete'])(
     }
   },
 );
+
+it('returns to the authorized reading after the optional check disappears', async () => {
+  let enabled = true;
+  const run = setup({ check: { ...consumer(vi.fn()), enabled: () => enabled } }).begin();
+  try {
+    await vi.advanceTimersByTimeAsync(200);
+    const { r, show } = openCheck(run);
+    try {
+      const selected = () => {
+        const frame = r.host.getSnapshot().frame;
+        return frame && highlightedRow(frame)?.id;
+      };
+      for (let i = 0; i < 15 && selected() !== 'row/m4'; i++) r.press('', { downArrow: true });
+      show();
+      expect(selected()).toBe('row/m4');
+      r.press('', { return: true });
+      show();
+      expect(r.words()).toContain('m4');
+      enabled = false;
+      await vi.advanceTimersByTimeAsync(1100);
+      show();
+      expect(r.words()).toContain('m4');
+      r.press('', { escape: true });
+      show();
+      expect(selected()).toBe('row/m4');
+    } finally {
+      r.host.dispose();
+    }
+  } finally {
+    run.close();
+  }
+});

@@ -103,7 +103,7 @@ function terms(view: ReleaseView) {
   }
   return lines;
 }
-function dashboard(s: Status, preserveChoice = false): PopupContent {
+function dashboard(s: Status, preserveChoice = false, selected?: string): PopupContent {
   const view = releaseProgress(s);
   const rows: PopupListRow[] = [
     {
@@ -159,10 +159,19 @@ function dashboard(s: Status, preserveChoice = false): PopupContent {
   }
   if (!s.busy) rows.push({ id: 'discard', label: 'Discard live readings' });
   rows.push(...view.attempts);
+  // A promoted gap or finding may move back into the ordinary list.
+  // Keep the same attempt when its former priority row disappears.
+  const promoted = selected && /^(?:gap|finding)\/(\d+)$/u.exec(selected)?.[1];
+  const fallback = promoted && 'read/' + promoted;
+  const focusRow =
+    fallback && !rows.some((row) => row.id === selected) && rows.some((row) => row.id === fallback)
+      ? fallback
+      : undefined;
   return {
     kind: 'list',
     lead: view.lead,
     rows,
+    ...(focusRow ? { focusRow } : {}),
     ...(preserveChoice ? { preserveChoice: true } : {}),
   };
 }
@@ -233,6 +242,7 @@ export function openRelease(
       return parent.notify('Check the release inputs, read permissions and remaining budget.');
   }
   let consent: ReleaseView['storage'];
+  let inspectedRow: string | undefined;
   let reportMode: 'summary' | 'cost' | number | undefined;
   function attemptLines(status: Status, n: number) {
     const lines = releaseAttempt(status, n);
@@ -314,6 +324,7 @@ export function openRelease(
         const n = Number(id.slice(id.indexOf('/') + 1));
         const lines = attemptLines(state, n);
         if (!lines) return child.notify('This attempt is no longer available.');
+        inspectedRow = id;
         reportMode = n;
         return show(child, detail, lines);
       }
@@ -469,7 +480,8 @@ export function openRelease(
         reportMode = undefined;
         child.setContent(detail, report([]));
       }
-      if (to === live && run) child.setContent(live, dashboard(run.inspect()));
+      if (to === live && run) child.setContent(live, dashboard(run.inspect(), false, inspectedRow));
+      if (from === detail) inspectedRow = undefined;
     },
     chordDenied: (child) => child.close('Cancelled. No action taken.'),
     closed: () => {
@@ -495,7 +507,8 @@ export function openRelease(
       );
     // Updating a hidden step would restart the visible confirmation's
     // dwell. Refresh progress on return instead.
-    if (draw && child.stepIndex() === live) child.setContent(live, dashboard(status, true));
+    if (draw && child.stepIndex() === live)
+      child.setContent(live, dashboard(status, true, child.selectedRow?.()?.id));
     if (child.stepIndex() !== detail || reportMode === undefined) return;
     const lines =
       reportMode === 'summary'

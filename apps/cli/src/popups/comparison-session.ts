@@ -471,7 +471,8 @@ export function openComparison(
         child.setContent(check, report([]));
         child.setContent(cancelCheck, report([]));
         child.setContent(inspect, report([]));
-        child.setContent(live, report([]));
+        // Scrub in place so an authorized reading retains its row.
+        child.setContent(live, progress(status));
       }
       rootVisible = !!status.check;
       // Refresh on return from a decision. Off-screen updates must

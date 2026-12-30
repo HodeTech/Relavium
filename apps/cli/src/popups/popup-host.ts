@@ -348,7 +348,7 @@ export interface PopupHostSnapshot {
 export interface PopupHost {
   /** Deliver a handoff failure after the opening popup has closed. */
   readonly handoffFailed: (text: string) => void;
-  /** Swallow repeats of the closing Up, Escape or Enter before the restored composer or queue can read them. */
+  /** Swallow repeats of the closing Up, interrupt, Escape or Enter before the restored composer or queue can read them. */
   readonly consumeActivityRepeat?: (key: PopupKey, input?: string) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => PopupHostSnapshot;
@@ -557,22 +557,40 @@ const ENTRY_OVERFLOW_NOTICE = 'Text is too long. The previous entry was kept.';
 
 export function createPopupHost(options: PopupHostOptions): PopupHost {
   const now = options.now ?? (() => performance.now());
-  let returnKey: 'upArrow' | 'return' | 'escape' | 'interrupt' = 'upArrow';
-  let returnedAt: number | undefined;
+  type ClosingKey = 'upArrow' | 'return' | 'escape' | 'interrupt';
+  // An unrelated keystroke ends the short legacy debounce. Explicit
+  // autorepeat still belongs to the key that closed the view, even if
+  // another key moves the selection before its release.
+  const held = new Set<ClosingKey>();
+  let legacy: { key: ClosingKey; at: number } | undefined;
+  function returning(key: ClosingKey) {
+    held.add(key);
+    legacy = { key, at: now() };
+  }
   function consumeActivityRepeat(key: PopupKey, input = ''): boolean {
-    if (returnedAt === undefined) return false;
+    const code = isInterrupt(input, key)
+      ? 'interrupt'
+      : key.escape
+        ? 'escape'
+        : key.return
+          ? 'return'
+          : key.upArrow
+            ? 'upArrow'
+            : undefined;
     const at = now();
+    const debounce = legacy && legacy.key === code && at - legacy.at < APPROVAL_LOCKOUT_MS;
+    legacy = undefined;
+    if (!code || !held.has(code)) return false;
+    if (key.eventType === 'release') return held.delete(code);
     if (
-      (returnKey === 'interrupt' ? !isInterrupt(input, key) : !key[returnKey]) ||
-      (key.eventType === 'press' && returnKey !== 'return') ||
-      ((key.eventType === undefined || key.eventType === 'press') &&
-        at - returnedAt >= APPROVAL_LOCKOUT_MS)
+      key.eventType === 'repeat' ||
+      (debounce && (key.eventType === undefined || code === 'return'))
     ) {
-      returnedAt = undefined;
-      return false;
+      legacy = { key: code, at };
+      return true;
     }
-    returnedAt = key.eventType === 'release' ? undefined : at;
-    return true;
+    held.delete(code);
+    return false;
   }
   const history = options.history ?? createChordHistory();
   const chord = createChordGuard({ now, history });
@@ -1251,8 +1269,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     // A worker form that returns to a draft must never submit that draft
     // with the same Enter, even on a reader without key event labels.
     if (record.frame.spec.id.startsWith('activity-worker-') && stack.length === 0) {
-      returnKey = 'return';
-      returnedAt = now();
+      returning('return');
     }
   };
 
@@ -1516,8 +1533,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       const boundary = stack.length === 1 ? activityBoundary(record.frame, input, key) : undefined;
       if (boundary && !admitKey(record, action, stamp)) return true;
       if (boundary === 'chat') {
-        returnKey = 'upArrow';
-        returnedAt = now();
+        returning('upArrow');
         closeTop(1, 'escape');
         return true;
       }
@@ -1546,8 +1562,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
           (key.return || key.escape || action.kind === 'close-all') &&
           !stack.length
         ) {
-          returnKey = action.kind === 'close-all' ? 'interrupt' : key.escape ? 'escape' : 'return';
-          returnedAt = now();
+          returning(action.kind === 'close-all' ? 'interrupt' : key.escape ? 'escape' : 'return');
         }
       }
       // An `Enter` that reaches a GUARDED form inside its lockout restarts it even when the key was not admitted (a frame nobody has seen yet,

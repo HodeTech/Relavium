@@ -1883,3 +1883,76 @@ it('releases the popup owner even when a review expires on open', async () => {
     subscribe.mockRestore();
   }
 });
+
+it('returns to the inspected attempt when another gap takes priority', async () => {
+  const { context, input } = await rig(2);
+  let release = () => {};
+  const gate = new Promise<void>((done) => {
+    release = done;
+  });
+  const host = new ReleaseHost(context, () => ({
+    ...input,
+    scope: (lease, live) => {
+      const original = input.scope(lease, live);
+      const fs = original.host.fs;
+      if (!fs) throw Error('Missing read scope');
+      return {
+        ...original,
+        host: {
+          ...original.host,
+          fs: {
+            ...fs,
+            readFile: async (path, options, signal) => {
+              if (path === 's0-c0-m4.json') await gate;
+              if (path === 's0-c0-m4.json' || path === 's1-c0-m4.json')
+                throw Error('Missing source');
+              return fs.readFile(path, options, signal);
+            },
+          },
+        },
+      };
+    },
+  }));
+  const r = reportRig();
+  try {
+    const offer = host.review();
+    if (!offer) throw Error('Missing review');
+    const run = host.confirm(offer);
+    if (!run) throw Error('Missing run');
+    await vi.waitFor(() => expect(run.inspect().missing).toHaveLength(1), { timeout: 6000 });
+    const p = r.host.openForUser({
+      id: 'activity',
+      title: 'Activity',
+      origin: 'home',
+      steps: [{ name: 'Release', content: { kind: 'list', rows: [releaseRow(host)] } }],
+    });
+    if (!p.opened) throw Error('Missing parent');
+    const show = () => {
+      r.show();
+      r.clock.advance(1300);
+    };
+    const selection = () => {
+      const frame = r.host.getSnapshot().frame;
+      return frame && highlightedRow(frame)?.id;
+    };
+    show();
+    openRelease(p.context, 'home', host, () => true);
+    show();
+    for (let i = 0; i < 12 && selection() !== 'gap/2'; i++) r.press('', { downArrow: true });
+    show();
+    expect(selection()).toBe('gap/2');
+    r.press('', { return: true });
+    show();
+    release();
+    await run.done;
+    expect(run.inspect().missing).toHaveLength(2);
+    expect(r.words()).toContain('Attempt 2');
+    r.press('', { escape: true });
+    show();
+    expect(selection()).toBe('read/2');
+  } finally {
+    release();
+    r.host.dispose();
+    await host.close();
+  }
+}, 15000);
