@@ -1,5 +1,5 @@
 import { countWorkers, workerCountsText } from '../../delegation/worker-counts.js';
-import { Box } from 'ink';
+import { Box, useApp } from 'ink';
 import type { WorkerPage } from '../../delegation/worker-activity.js';
 import type { HostedActivityPort } from '../../home/hosted-activity.js';
 import { useCallback, useEffect, useReducer, useSyncExternalStore } from 'react';
@@ -264,6 +264,12 @@ export function AgentsPanel(
   }>,
 ): ReactElement | undefined {
   const plain = usePlainGlyphs(props.color);
+  const app = useApp();
+  // A launch can otherwise wait another full frame behind the Home transition.
+  // Flush only a new label. This gives no authority to accept a decision.
+  useEffect(() => {
+    if (props.review) void app.waitUntilRenderFlush().catch(() => undefined);
+  }, [app, props.review]);
   const separator = legendSeparator(plain);
   const visibleWorkers = () => {
     if (props.page) {

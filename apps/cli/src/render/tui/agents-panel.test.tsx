@@ -1,7 +1,7 @@
 import { WorkerProjection } from '../../delegation/worker-activity.js';
 import { withoutStyles } from './harness-util.js';
 import { createElement } from 'react';
-import { Box } from 'ink';
+import { Box, useApp } from 'ink';
 import { cleanup, render } from 'ink-testing-library';
 import type { DelegationSnapshot } from '@relavium/shared';
 import { createInlineWorkflowActivity } from '../../chat/inline-activity.js';
@@ -36,6 +36,45 @@ const worker = (overrides: Partial<DelegationSnapshot> = {}): DelegationSnapshot
 });
 
 describe('the delegated-agents dock', () => {
+  it('flushes a new review label once and leaves progress on the normal frame clock', async () => {
+    let app: ReturnType<typeof useApp> | undefined;
+    function Dock({ review, workflows }: { review?: string; workflows: number }) {
+      app = useApp();
+      return (
+        <AgentsPanel
+          workers={[]}
+          review={review}
+          workflows={workflows}
+          state={{ open: false, selected: 0 }}
+          nowMs={0}
+          color={false}
+        />
+      );
+    }
+    const view = render(<Dock workflows={1} />);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (!app) throw Error('No renderer');
+    const flush = vi.spyOn(app, 'waitUntilRenderFlush').mockRejectedValueOnce(new Error('Closed'));
+    try {
+      view.rerender(<Dock workflows={1} review="Release review" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(flush).toHaveBeenCalledOnce();
+      expect(view.lastFrame()).toContain('Release review');
+      view.rerender(<Dock workflows={2} review="Release review" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(view.lastFrame()).toContain('2 workflows');
+      expect(flush).toHaveBeenCalledOnce();
+      view.rerender(<Dock workflows={2} />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(flush).toHaveBeenCalledOnce();
+      view.rerender(<Dock workflows={2} review="Independent readings" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(flush).toHaveBeenCalledTimes(2);
+    } finally {
+      flush.mockRestore();
+    }
+  });
+
   it('updates a still dock on a workflow start, ignores node churn and detaches on unmount', async () => {
     const inline = createInlineWorkflowActivity({ now: () => 3 });
     let launching = false;
