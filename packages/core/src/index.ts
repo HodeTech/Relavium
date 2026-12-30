@@ -698,3 +698,15 @@ export {
 } from './reviewer/index.js';
 
 export { AUTHORING_EXAMPLE } from './engine/authoring-guide.js';
+
+export {
+  ChildArtifactSchema,
+  inspectArtifacts,
+  type ArtifactAccess,
+  type ArtifactReader,
+  type ArtifactIndex,
+  type ArtifactView,
+  type ArtifactEntry,
+  type ArtifactStore,
+  type ChildArtifact,
+} from './engine/child-artifacts.js';
