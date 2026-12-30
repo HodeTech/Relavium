@@ -3,6 +3,8 @@ import { AgentSchema, SessionContextSchema, type RunEvent } from '@relavium/shar
 import { beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { group } from '../../test-support/review-group.js';
+import type { ReviewLease } from './review-pool.js';
 import { buildRunPlan } from '../dag.js';
 import { createExpressionSandbox, type ExpressionSandbox } from '../expression/sandbox.js';
 import { parseWorkflow } from '../parser.js';
@@ -162,18 +164,25 @@ function scriptProvider(
   };
 }
 
-async function investigate(inputs: Partial<Inputs>, response: unknown) {
+async function investigate(
+  inputs: Partial<Inputs> | readonly unknown[],
+  response: unknown,
+  sessionId = 'review',
+  model = 'claude-opus-4-8',
+) {
   const requests: LlmRequest[] = [];
   const events: SessionStreamEvent[] = [];
   const provider = scriptProvider(requests, () => response);
   const agent = AgentSchema.parse({
     id: 'review',
     provider: provider.id,
-    model: 'claude-opus-4-8',
-    system_prompt: 'Compare supplied values in seconds from left to right.',
+    model,
+    system_prompt: Array.isArray(inputs)
+      ? 'Compare each supplied reading to its baseline in milliseconds.'
+      : 'Compare supplied values in seconds from left to right.',
   });
   const session = new AgentSession({
-    sessionId: 'review',
+    sessionId,
     agentRef: agent.id,
     agent,
     context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
@@ -193,11 +202,12 @@ async function investigate(inputs: Partial<Inputs>, response: unknown) {
       emit: (event) => events.push(event),
     },
   });
-  const question = JSON.stringify({ unit: 'seconds', inputs });
+  const question = JSON.stringify({ unit: Array.isArray(inputs) ? 'ms' : 'seconds', inputs });
   try {
     session.start();
     await session.sendMessage(question);
     expect(requests).toHaveLength(1);
+    expect(requests[0]?.model).toBe(model);
     expect(requests[0]?.messages.at(-1)?.content).toContainEqual(
       expect.objectContaining({ type: 'text', text: question }),
     );
@@ -432,3 +442,74 @@ it.each(['valid', 'wrong operator', 'bare number', 'absent operator'])(
     );
   },
 );
+
+it('runs 200 separate sessions on four seats through a route outage and a slow collector', async () => {
+  const a = 'claude-opus-4-8',
+    b = 'claude-haiku-4-5';
+  const route = (i: number) => (i % 2 ? b : a);
+  const { pool, delivery, owner, evidence, reader } = group(200, 5, 5000, { seats: 4, route });
+  const sessions = new Set<string>();
+  const waiting: ReviewLease[] = [];
+  let now = 0,
+    peak = 0,
+    oldest = 0,
+    first: number | undefined;
+  for (let wave = 0; wave < 50; wave++) {
+    const active = wave < 25 ? b : a;
+    const window = { now, routes: new Set(wave < 25 ? [b] : [a, b]), authorized: true };
+    oldest = Math.max(oldest, pool.inspect(now).oldestReadyMs);
+    const tasks = Array.from({ length: 4 }, () => {
+      const lease = pool.claim(window);
+      if (!lease) throw Error('No eligible assignment');
+      expect(lease.route).toBe(active);
+      expect(lease.route).toBe(route(Number(lease.position.slice(1))));
+      expect(sessions.has(lease.position)).toBe(false);
+      sessions.add(lease.position);
+      const { expected, report } = evidence(lease);
+      return {
+        lease,
+        expected,
+        result: investigate(expected, report, lease.position, lease.route),
+      };
+    });
+    expect(pool.claim(window)).toBeUndefined();
+    peak = Math.max(peak, pool.inspect(now).residents);
+    const completed = await Promise.all(tasks.map((task) => task.result));
+    now += 2;
+    for (const [i, { lease, expected }] of tasks.entries()) {
+      expect(delivery.capture(lease, owner(lease), expected, completed[i], now)).toBe(
+        lease.position === 'p1' ? 'different' : 'equal',
+      );
+      first ??= now;
+      waiting.push(lease);
+    }
+    if (wave === 24) expect(sessions.size).toBe(100);
+    // Eight accepted returns fill the consumer window. Do not construct the
+    // next reader until collection releases the space for its whole report.
+    if (waiting.length === 8) {
+      pool.hold(true);
+      expect(pool.claim({ ...window, now })).toBeUndefined();
+      now += 3;
+      for (const lease of waiting.splice(0)) {
+        const selected = delivery.select(lease.position, reader, now);
+        if (!selected) throw Error('No delivery');
+        expect(delivery.consumed(selected.handle, reader, selected.report, now)).toBe(true);
+      }
+      pool.hold(false);
+    }
+  }
+  expect({ peak, oldest, first, now, count: sessions.size }).toEqual({
+    peak: 4,
+    oldest: 170,
+    first: 2,
+    now: 175,
+    count: 200,
+  });
+  expect(pool.inspect(now)).toMatchObject({ residents: 0, attempts: 200, supported: 200 });
+  expect(delivery.verify(reader, now)).toMatchObject({
+    complete: true,
+    differences: ['p1'],
+    observations: { verified: 1000 },
+  });
+  delivery.close();
+}, 15000);
