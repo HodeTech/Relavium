@@ -188,14 +188,20 @@ describing the new candidate as verified.
 
 ## Historical comparison
 
-Selecting two synthetic cases uses the fresh outcomes in this review.
+Selecting two synthetic cases uses outcomes from this open review.
+A single-case rerun labels previous observations for other cases as
+earlier when the source and companion bytes still match. A requested
+case that cannot run never inherits a pass. Only a complete rehearsal
+can establish a new full-suite result.
 After a full passing rehearsal the operator may select a second project
 workflow with a companion. Inspect its goal, bytes, synthetic inputs and
 expected answers. Rehearsal needs its own confirmation. Selecting cases to
 compare does not execute either definition. Match check IDs before looking
 at outcomes. Distinguish changed bindings and units, producers,
 membership, definition and input changes. Missing evidence and changed
-obligations cannot establish resolution. With the same graph and
+obligations cannot establish resolution. Missing controls on either
+side or an incomplete second rehearsal require inspection of the
+whole current plan, even if the selected examples passed. With the same graph and
 bindings, changing the independence requirement in either direction
 requires review of both producers and all their downstream consumers.
 Include the steps affected by input changes as well. List the whole

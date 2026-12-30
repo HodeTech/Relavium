@@ -1823,6 +1823,8 @@ table, including gaps, to the chat model. Check its exact input
 and cost before confirming. Declining keeps the local view. Agreement
 on a partial result leaves missing readings unresolved. Expiry,
 closing the chat or discarding the result removes live evidence.
+Withdrawing access removes the details of the check. Its settlement
+status and charge remain visible. Wait for settlement before dismissing it.
 Use `/cost` to inspect charges. See [one root check](../contracts/delegation-io.md#root-review-of-a-comparison).
 
 ### Integration review in an enabled pilot
@@ -1833,6 +1835,12 @@ switch for attaching one. The page shows the baseline, operator edits,
 known failures, recommendations, conflicting evidence, consumers,
 proposed revisions and the required checks. Read the full proposal
 before recording agreement. Leaving the page records no decision.
+Repeated evidence from one source counts once. A more severe report
+updates the recorded severity. Pending publication remains pending
+until the original owner confirms the effect. The [editing
+host](../shared-core/tool-registry.md) compares the actual approved
+file or command at dispatch. A temporary input change during
+verification invalidates the claim even when the bytes are restored.
 A new candidate needs a fresh review.
 
 Recording agreement grants no edit, command or publication rights.

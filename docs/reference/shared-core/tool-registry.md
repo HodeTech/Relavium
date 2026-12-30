@@ -302,6 +302,19 @@ If discard fails, the claim remains unresolved. This admission
 check does not guard settlement of an effect that already started. Session hosts use it to enforce their
 live durability latch independently of journal tier or cached effect identity.
 
+A trusted editing host can additionally supply `beforeLocalDispatch`
+for one [integration operation](../../decisions/0293-bind-integration-evidence-to-one-reviewed-candidate.md).
+It runs synchronously after the ordinary guard at each dispatch or
+release check. The registry admits a direct built-in replacement with
+no append or directory creation, or a built-in command without
+environment, timeout or working directory overrides. Other calls on
+that restricted context fail closed. Pass the same frozen target,
+including the literal argument vector for a command. For a replacement
+also pass the parsed content privately to the host for comparison with
+the approved bytes. Keep this check local and out of events and
+diagnostics. No permission comes from this hook. Replay skips both
+guards and cannot confirm a new integration effect.
+
 > **Loop-correctable vs terminal.** `UnknownToolError` and `ToolArgsInvalidError` are **thrown** by the registry; the agent loop (1.O) **catches** them and synthesizes a correctable `isError` `tool_result` (from the secret-free `error.message`) so the model can fix its call, within a **bounded correction budget** it owns — escalating to a node `ErrorCode` only when that budget is spent. A `ToolPolicyError` is structurally fatal (`tool_denied`) and **never** fed back as a correctable result (re-asking a denied tool just burns budget), with **one Step-14 exception**: a `recoverable` SCOPE denial (`media_scope_denied` / the fs pure scope-tier escape — refused before any side effect) IS fed back on the `recoverToolFailures` surfaces (chat / Home / one-shot `agent run`) so the model can adapt to an in-bounds path (see the `recoverable` note under the error taxonomy). A `ToolDeniedByUserError` whose reason is `user_rejected` is **also fed back** on those surfaces ([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md), implemented in MVP-3b): the person's rejection, a mode refusal and the headless *unavailable* refusal each return as one fixed-text `isError` result and draw on the correction budget, and an identical repeat the person already declined in the turn is refused without asking again. The two wiring faults (`no_approval_hook`, `approval_error`), a revoked starting-`auto` authority and a workflow run (which never sets `recoverToolFailures`) stay fatal. See [agent-runner.md §the failure ladder](agent-runner.md). A `ToolCancelledError` maps to `cancelled` ahead of all other classifications (cancel wins).
 
 ```ts
@@ -333,6 +346,7 @@ interface ToolDispatchContext {
   readonly askUserTurn?: AskUserTurnState; // the per-turn skip state (no card count), built once per session turn and shared by reference; travels WITH askUser
   readonly limits?: ToolResultLimits;      // the result-bounding ceilings; absent ⇒ DEFAULT_TOOL_RESULT_LIMITS
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void; // synchronous admission immediately before dispatch
+  readonly beforeLocalDispatch?: (toolId: ToolId, target: PolicyTarget, replacement?: string) => void;
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview; // trusted local inspection only
   readonly networkReceipt?: () => {
     readonly summary: string;
