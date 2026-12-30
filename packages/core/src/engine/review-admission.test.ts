@@ -1,0 +1,148 @@
+import { expect, it, vi } from 'vitest';
+import type { ReviewPlan, ReviewPosition } from '@relavium/shared';
+import { assessReview, type ReviewCapacity } from './review-admission.js';
+
+const job = (id: string): ReviewPosition => ({
+  id,
+  subject: id,
+  occurrence: 1,
+  predicate: 'compare',
+  members: [id],
+  role: 'reader',
+  choice: { key: 'inherit' },
+  method: 'independent',
+  after: [],
+});
+const first = job('first'),
+  second = job('second');
+const plan: ReviewPlan = {
+  operation: 'review',
+  generation: 1,
+  source: 'input',
+  objective: 'read',
+  recipient: 'root',
+  purpose: 'inspect',
+  positions: [first, second],
+};
+const estimate = { requests: 2, questions: 1, evidenceBytes: 100, microcents: 10, durationMs: 5 };
+const permission = {};
+const host: ReviewCapacity = {
+  inventory: { id: 'input', members: ['first', 'second'], bytes: 42, current: () => true },
+  now: 0,
+  preparationMicrocents: 5,
+  allowance: {
+    attempts: 3,
+    residents: 1,
+    requests: 8,
+    questions: 4,
+    evidenceBytes: 400,
+    microcents: 45,
+    deadline: 30,
+  },
+  close: estimate,
+  reviewed: () => true,
+  quote: () => ({ permission, scope: 'chat', estimate, validThrough: 30 }),
+};
+it('reserves the worst reviewed branch, closing request and one extra attempt together', () => {
+  const secondIf = {
+    ...second,
+    after: ['first'],
+    when: { position: 'first', outcome: 'different' as const },
+    members: ['first'],
+  };
+  const conditional = {
+    ...plan,
+    positions: [{ ...first, members: ['first', 'second'] }, secondIf],
+    replacement: 'first',
+  };
+  const quote = vi.fn(host.quote);
+  expect(assessReview(conditional, { ...host, quote })).toMatchObject({
+    state: 'eligible',
+    summary: {
+      positions: 2,
+      attempts: 3,
+      physicalRequests: 8,
+      observations: 3,
+      residents: 1,
+      depth: 2,
+      edges: 1,
+      microcents: 45,
+    },
+  });
+  expect(quote).toHaveBeenLastCalledWith(conditional.positions[0], true);
+  for (const change of [
+    { attempts: 2 },
+    { residents: 0 },
+    { requests: 7 },
+    { questions: 3 },
+    { evidenceBytes: 399 },
+    { deadline: 20 },
+    { microcents: 44 },
+  ]) {
+    expect(
+      assessReview(conditional, { ...host, allowance: { ...host.allowance, ...change } }).state,
+    ).toBe('held');
+  }
+});
+it('rejects invalid scope before obtaining a quote', () => {
+  const quote = vi.fn(host.quote);
+  for (const change of [
+    { extra: true },
+    { replacement: 'missing' },
+    { source: 'other' },
+    { positions: [first, first] },
+    { positions: [{ ...first, members: ['first', 'first'] }, second] },
+    {
+      positions: [
+        { ...first, after: ['second'] },
+        { ...second, after: ['first'] },
+      ],
+    },
+    { positions: [first, { ...second, after: ['absent'] }] },
+    { positions: [first, { ...second, subject: 'first' }] },
+    { positions: [first, { ...second, subject: 'first', occurrence: 3 }] },
+    { positions: [first, { ...second, when: { position: 'first', outcome: 'equal' } }] },
+    { positions: [first] },
+  ])
+    expect(assessReview({ ...plan, ...change }, { ...host, quote }).state).toBe('held');
+  expect(assessReview(plan, { ...host, quote, reviewed: () => false }).state).toBe('held');
+  expect(quote).not.toHaveBeenCalled();
+  expect(
+    assessReview(
+      { ...plan, positions: [first, { ...second, subject: 'first', occurrence: 2 }] },
+      host,
+    ).state,
+  ).toBe('eligible');
+});
+it('does not reuse a task permission across assignments or a repair', () => {
+  const task = () => ({ scope: 'task' as const, permission, estimate, validThrough: 30 });
+  expect(assessReview(plan, { ...host, quote: task })).toEqual({
+    state: 'held',
+    reason: 'permission',
+  });
+  expect(
+    assessReview(
+      { ...plan, replacement: 'first' },
+      { ...host, quote: (job) => (job.id === 'first' ? task() : host.quote(job, false)) },
+    ).state,
+  ).toBe('held');
+  expect(assessReview(plan, { ...host, quote: () => ({ ...task(), permission: {} }) }).state).toBe(
+    'eligible',
+  );
+  expect(assessReview(plan, { ...host, quote: () => undefined }).state).toBe('held');
+});
+it('distinguishes a complete empty selection from denied access and lost authority', () => {
+  const inventory = { ...host.inventory, members: [], bytes: 0 };
+  expect(assessReview({ ...plan, positions: [] }, { ...host, inventory }).state).toBe('empty');
+  expect(
+    assessReview(
+      { ...plan, positions: [] },
+      { ...host, inventory: { ...inventory, current: () => false } },
+    ).state,
+  ).toBe('held');
+  const current = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  expect(assessReview(plan, { ...host, inventory: { ...host.inventory, current } })).toEqual({
+    state: 'held',
+    reason: 'inventory',
+  });
+});

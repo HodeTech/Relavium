@@ -120,6 +120,18 @@ export {
   type AdaptiveDecision,
   type AdaptiveSettlement,
 } from './engine/adaptive-run.js';
+export {
+  assessReview,
+  type ReviewInventory,
+  type ReviewCapacity,
+  type ReviewEstimate,
+  type ReviewAllowance,
+} from './engine/review-admission.js';
+export {
+  chooseReviewRoute,
+  type ReviewRequirements,
+  type ReviewRoute,
+} from './engine/review-route.js';
 export type {
   AdaptiveReply,
   AdaptiveWorkflowHost,

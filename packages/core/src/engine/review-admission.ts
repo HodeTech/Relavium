@@ -1,0 +1,228 @@
+/** ADR-0278. Pure preflight for a closed, read-only plan. All claims
+ * are upper bounds. Preflight never grants a tool or starts work. */
+import {
+  ReviewPlanSchema,
+  REVIEW_LIMITS as cap,
+  type ReviewPlan,
+  type ReviewPosition,
+} from '@relavium/shared';
+import { serialisedByteLength } from './size-bounds.js';
+
+export interface ReviewInventory {
+  readonly id: string;
+  readonly members: readonly string[];
+  readonly bytes: number;
+  readonly current: () => boolean;
+}
+
+export interface ReviewAllowance {
+  readonly attempts: number;
+  readonly residents: number;
+  readonly requests: number;
+  readonly questions: number;
+  readonly evidenceBytes: number;
+  readonly microcents: number;
+  readonly deadline: number;
+}
+
+export interface ReviewEstimate {
+  readonly requests: number;
+  readonly questions: number;
+  readonly evidenceBytes: number;
+  readonly microcents: number;
+  readonly durationMs: number;
+}
+
+export interface ReviewCapacity {
+  readonly inventory: ReviewInventory;
+  readonly now: number;
+  readonly preparationMicrocents: number;
+  readonly allowance: ReviewAllowance;
+  readonly close: ReviewEstimate;
+  /** The host checks operator constraints, assignments, exact consumers,
+   * independent join, revision and any explicit contingency together. */
+  readonly reviewed: (plan: ReviewPlan) => boolean;
+  /** The same permission must have a stable identity across aliases. */
+  readonly quote: (
+    position: ReviewPosition,
+    repair: boolean,
+  ) =>
+    | {
+        readonly permission: object;
+        readonly scope: 'task' | 'chat' | 'inherited';
+        readonly estimate: ReviewEstimate;
+        readonly validThrough: number;
+      }
+    | undefined;
+}
+
+function order(plan: ReviewPlan, inventory: ReviewInventory) {
+  const domain = new Set(inventory.members);
+  if (
+    domain.size !== inventory.members.length ||
+    domain.size > cap.members ||
+    inventory.id !== plan.source ||
+    !bounded(inventory.bytes, cap.sourceBytes)
+  )
+    return;
+  const index = new Map(plan.positions.map((job) => [job.id, job]));
+  if (index.size !== plan.positions.length || (plan.replacement && !index.has(plan.replacement)))
+    return;
+  const occurrences = new Map<string, Set<number>>();
+  const covered = new Set<string>();
+  const depths = new Map<string, number>();
+  let edges = 0,
+    observations = 0;
+  for (const job of plan.positions) {
+    const key = JSON.stringify([job.subject, job.predicate]);
+    const used = occurrences.get(key) ?? new Set<number>();
+    if (used.has(job.occurrence)) return;
+    used.add(job.occurrence);
+    occurrences.set(key, used);
+    if (
+      new Set(job.members).size !== job.members.length ||
+      new Set(job.after).size !== job.after.length
+    )
+      return;
+    observations += job.members.length;
+    edges += job.after.length;
+    if (observations > cap.observations || edges > cap.edges) return;
+    for (const id of job.members) {
+      if (!domain.has(id)) return;
+      if (!job.when) covered.add(id);
+    }
+    if (job.when && !job.after.includes(job.when.position)) return;
+    // Require topological input. A skipped predicate can never be a
+    // prerequisite of an unconditional job in the initial profile.
+    let depth = 1;
+    for (const id of job.after) {
+      const prior = depths.get(id);
+      if (prior === undefined || index.get(id)?.when) return;
+      depth = Math.max(depth, prior + 1);
+    }
+    if (depth > cap.depth) return;
+    depths.set(job.id, depth);
+  }
+  if (covered.size !== domain.size) return;
+  for (const used of occurrences.values()) if (Math.max(...used) !== used.size) return;
+  return {
+    observations,
+    edges,
+    depth: Math.max(0, ...depths.values()),
+    replacement: plan.replacement && index.get(plan.replacement),
+  };
+}
+
+const bounded = (value: number, max = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(value) && value >= 0 && value <= max;
+
+function validEstimate(estimate: ReviewEstimate) {
+  return (
+    bounded(estimate.requests, cap.physicalRequests) &&
+    bounded(estimate.questions, cap.questions) &&
+    bounded(estimate.evidenceBytes, cap.evidenceBytes) &&
+    bounded(estimate.microcents) &&
+    bounded(estimate.durationMs)
+  );
+}
+
+function freezePlan(plan: ReviewPlan) {
+  for (const job of plan.positions) {
+    Object.freeze(job.members);
+    Object.freeze(job.choice);
+    Object.freeze(job.after);
+    if (job.when) Object.freeze(job.when);
+    Object.freeze(job);
+  }
+  Object.freeze(plan.positions);
+  return Object.freeze(plan);
+}
+
+type Obstacle =
+  | 'proposal'
+  | 'inventory'
+  | 'scope'
+  | 'capacity'
+  | 'permission'
+  | 'budget'
+  | 'deadline';
+const hold = (reason: Obstacle) => ({ state: 'held', reason }) as const;
+
+export function assessReview(value: unknown, host: ReviewCapacity) {
+  const size = serialisedByteLength(value);
+  if (size === undefined || size > cap.proposalBytes) return hold('proposal');
+  const result = ReviewPlanSchema.safeParse(value);
+  if (!result.success) return hold('proposal');
+  const plan = freezePlan(result.data);
+  const { inventory, allowance, now, close, preparationMicrocents } = host;
+  if (!inventory.current()) return hold('inventory');
+  const graph = order(plan, inventory);
+  if (!graph || !host.reviewed(plan)) return hold('scope');
+  if (!plan.positions.length) return { state: 'empty', plan } as const;
+  const jobs = plan.positions.slice();
+  if (graph.replacement) jobs.push(graph.replacement);
+  if (!bounded(now) || !bounded(allowance.deadline) || now >= allowance.deadline)
+    return hold('deadline');
+  if (
+    !bounded(allowance.attempts, cap.attempts) ||
+    jobs.length > allowance.attempts ||
+    !bounded(allowance.residents, cap.positions) ||
+    !allowance.residents ||
+    !bounded(allowance.requests, cap.physicalRequests) ||
+    !bounded(allowance.evidenceBytes, cap.evidenceBytes) ||
+    !bounded(allowance.questions, cap.questions) ||
+    !bounded(allowance.microcents) ||
+    !bounded(preparationMicrocents) ||
+    !validEstimate(close)
+  )
+    return hold('capacity');
+
+  const permissions = new Map<object, 'chat' | 'task' | 'inherited'>();
+  let { requests, questions, microcents, durationMs, evidenceBytes } = close;
+  microcents += preparationMicrocents;
+  let expires = allowance.deadline;
+  for (const [index, job] of jobs.entries()) {
+    const quote = host.quote(job, index === plan.positions.length);
+    if (!quote || !bounded(quote.validThrough)) return hold('permission');
+    const prior = permissions.get(quote.permission);
+    if (prior === 'task' || (prior && quote.scope === 'task')) return hold('permission');
+    permissions.set(quote.permission, quote.scope);
+    expires = Math.min(expires, quote.validThrough);
+    const e = quote.estimate;
+    if (!validEstimate(e) || !e.requests || !e.evidenceBytes || !e.durationMs)
+      return hold('capacity');
+    requests += e.requests;
+    questions += e.questions;
+    microcents += e.microcents;
+    durationMs += e.durationMs;
+    evidenceBytes += e.evidenceBytes;
+  }
+  if (
+    requests > allowance.requests ||
+    questions > allowance.questions ||
+    evidenceBytes > allowance.evidenceBytes
+  )
+    return hold('capacity');
+  if (microcents > allowance.microcents) return hold('budget');
+  // Deliberately conservative until the host can prove overlap.
+  if (now + durationMs >= expires) return hold('deadline');
+  if (!inventory.current()) return hold('inventory');
+  return {
+    state: 'eligible',
+    plan,
+    summary: {
+      positions: plan.positions.length,
+      attempts: jobs.length,
+      residents: Math.min(plan.positions.length, allowance.residents),
+      physicalRequests: requests,
+      questions,
+      preparationMicrocents,
+      microcents,
+      evidenceBytes,
+      durationMs,
+      observations: graph.observations,
+      edges: graph.edges,
+      depth: graph.depth,
+    },
+  } as const;
+}
