@@ -48,7 +48,8 @@ interface Port {
   readonly source: ReleaseInput;
   readonly tree: DelegationTree;
   readonly current: () => boolean;
-  readonly reserve: (assignments: number) => Funds | undefined;
+  readonly fitsTime: (count: number) => boolean;
+  readonly reserve: (assignments: number, renewal: object) => Funds | undefined;
   readonly price: ReturnType<typeof priceModel>;
   readonly perRequest: number;
   readonly deadline: number;
@@ -121,7 +122,12 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const now = host.now(),
     reviewBy = now + 30 * 60_000;
   const liveMs = 300000;
-  const duration = (assignments: number) => Math.ceil(assignments / residents) * turnMs + closeMs;
+  // Every reader is bounded by turnMs. The source, comparison and
+  // selected recheck can form a serial chain of up to three waves.
+  const duration = (assignments: number) => {
+    const chain = Math.min(3, assignments);
+    return (chain + Math.ceil((assignments - chain) / residents)) * turnMs + closeMs;
+  };
   if (!fits(positions) || !Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return;
   const active = () => {
     try {
@@ -153,7 +159,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     limits: { max_turns: 2, max_tool_turns: 1 },
     ...(effort ? { reasoning_effort: effort } : {}),
   };
-  const quote = (assignments: number, expires: number) => {
+  const quote = (assignments: number, expires: number, renewal?: object) => {
     const start = host.now();
     if (
       start < now ||
@@ -163,7 +169,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       !fits(assignments)
     )
       return;
-    return reserve({ provider, model, assignments, perRequest, retry: false });
+    return reserve({ provider, model, assignments, perRequest, retry: false }, renewal);
   };
 
   const recovery =
@@ -209,7 +215,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       if (started < now || started >= reviewBy || !Number.isSafeInteger(started)) return;
       const expires = started + liveMs;
       const book = new ReleaseBook(plan, { now: started, expires, residents, attempts: positions });
-      const window = sharedWindow(provider, started, expires, 4);
+      const quota = sharedWindow(provider, started, expires);
+      const { window } = quota;
       if (window.limit < residents || !isDeepStrictEqual(plan, source.plan)) return;
       const funds = quote(positions, expires);
       if (!funds) return;
@@ -227,14 +234,17 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         agent,
         source,
         current: active,
-        reserve: (count) => quote(count, expires),
+        fitsTime: (count) => host.now() + duration(count) < expires,
+        reserve: (count, renewal) => quote(count, expires, renewal),
         price,
         perRequest,
         deadline: expires,
         window,
         publish: context.publish,
       };
-      return new ReleaseRun(port, book, funds);
+      const run = new ReleaseRun(port, book, funds);
+      quota.commit();
+      return run;
     },
   };
 }
@@ -259,7 +269,20 @@ export class ReleaseRun {
     this.#port = port;
     this.#book = book;
     this.#funds = funds;
-    this.#done = Promise.resolve().then(() => this.#drain());
+    this.#done = this.#start();
+  }
+  #start() {
+    const work = () => Promise.resolve().then(() => this.#drain());
+    try {
+      return this.#port.host.workOwner?.work.retainWork(work) ?? work();
+    } catch {
+      this.#busy = false;
+      this.stop();
+      return Promise.resolve();
+    }
+  }
+  get operation() {
+    return this.#id;
   }
   get perReader() {
     return this.#port.perRequest * 2;
@@ -290,9 +313,12 @@ export class ReleaseRun {
   #now() {
     return this.#port.host.now();
   }
-  #visible() {
+  #visible(lease?: ReleaseLease) {
     try {
-      if (this.#port.current() && this.#port.source.current()) return true;
+      if (this.#port.current() && this.#port.source.current()) {
+        if (this.#port.storage) this.#port.storage.ready(lease);
+        return true;
+      }
     } catch {
       // Withhold the entire batch on an unreadable originating grant.
     }
@@ -316,14 +342,22 @@ export class ReleaseRun {
       !this.#book.acceptPartial(view, this.#now())
     )
       return false;
+    this.#funds.release();
     this.#changed();
     return true;
   }
   inspect() {
     this.#visible();
-    const status = this.#book.inspect(this.#now());
+    const status = this.#book.progress(this.#now());
     return {
       ...status,
+      provider: this.#port.agent.provider,
+      model: this.#port.agent.model,
+      effort: this.#port.agent.reasoning_effort ?? 'default',
+      remainingExposure: this.#busy
+        ? (status.running + (status.reason ? 0 : status.ceiling - status.attempts)) * this.perReader
+        : this.#funds.remaining(),
+      perReader: this.perReader,
       busy: this.#busy,
       storageFailed: this.#storageFailed,
       captured: this.#port.storage?.count(),
@@ -361,6 +395,7 @@ export class ReleaseRun {
       return;
     }
     this.#stopped = true;
+    this.#funds.release();
     this.#book.stop(reason);
     for (const controller of this.#active.values()) controller.abort();
     this.#changed();
@@ -379,7 +414,9 @@ export class ReleaseRun {
   approve(view: ReleaseRepair, total: number) {
     if (this.#busy || this.#stopped || view !== this.#repair || total !== view.required)
       return false;
-    const funds = this.#port.reserve(view.pending);
+    if (!this.#visible() || this.#book.inspect(this.#now()).revision !== view.revision)
+      return false;
+    const funds = this.#port.reserve(view.pending, this.#funds.renewal);
     if (!funds) return false;
     if (!this.#book.approve(view, total, this.#now())) {
       funds.release();
@@ -389,7 +426,7 @@ export class ReleaseRun {
     this.#funds = funds;
     this.#index = 0;
     this.#busy = true;
-    this.#done = Promise.resolve().then(() => this.#drain());
+    this.#done = this.#start();
     this.#changed();
     return true;
   }
@@ -399,7 +436,7 @@ export class ReleaseRun {
     try {
       while (!this.#stopped) {
         const state = this.#book.inspect(this.#now());
-        if (!this.#port.current()) {
+        if (!this.#visible()) {
           this.stop('withdrawn');
           break;
         }
@@ -408,6 +445,10 @@ export class ReleaseRun {
           break;
         }
         if (!state.ready && !state.running && !state.held && !this.#paused.size) break;
+        if (!this.#port.fitsTime(state.running + state.ceiling - state.attempts)) {
+          this.stop('stopped');
+          break;
+        }
         const lane = window.inspect({
           now: this.#now(),
           deadline: this.#port.deadline,
@@ -442,7 +483,16 @@ export class ReleaseRun {
       this.stop('uncertain');
     } finally {
       await Promise.allSettled(pending);
-      this.#funds.release();
+      const status = this.#book.progress(this.#now());
+      // The original conditional reservation remains in the same
+      // governor during deliberation. Do not spend it on a sibling.
+      if (
+        status.reason ||
+        status.complete ||
+        status.partialAccepted ||
+        (!status.canRepair && !status.unassigned)
+      )
+        this.#funds.release();
       this.#busy = false;
       this.#changed();
     }
@@ -456,6 +506,7 @@ export class ReleaseRun {
     );
     let permit: object | undefined;
     let calls = 0;
+    let registered = false;
     const current = () =>
       !this.#stopped &&
       !controller.signal.aborted &&
@@ -478,6 +529,7 @@ export class ReleaseRun {
         begin: (child) => {
           try {
             this.#port.storage?.begin(lease, child);
+            registered = true;
           } catch (error) {
             this.#storageFailed = true;
             this.stop('stopped');
@@ -492,6 +544,15 @@ export class ReleaseRun {
         signal: controller.signal,
         current,
         wait,
+        dispatchable: () => {
+          if (!this.#visible(lease)) return false;
+          const state = this.#book.inspect(this.#now());
+          if (!this.#port.fitsTime(state.running + state.ceiling - state.attempts)) {
+            this.stop();
+            return false;
+          }
+          return true;
+        },
         ceiling: perRequest * 2,
         uncertain: () => this.stop('uncertain'),
         pressure: () => window.throttle(this.#now()),
@@ -545,9 +606,9 @@ export class ReleaseRun {
         );
       pair?.read.release();
       pair?.answer.release();
-      if (!this.#port.current()) this.stop('withdrawn');
+      if (!this.#stopped) this.#visible();
       this.#book.settle(lease, receipt, this.#now());
-      if (this.#port.storage) {
+      if (registered && this.#port.storage) {
         const verdict = this.#book.disposition(lease);
         let committed = false;
         if (verdict) {

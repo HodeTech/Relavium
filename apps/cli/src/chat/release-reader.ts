@@ -25,6 +25,7 @@ interface Reader {
   readonly signal: AbortSignal;
   readonly ceiling: number;
   readonly current: () => boolean;
+  readonly dispatchable: () => boolean;
   readonly wait: () => Promise<void> | undefined;
   readonly preEgress: PreEgressHook;
   readonly begin: (child: import('@relavium/db').SessionChildOwner) => void;
@@ -77,7 +78,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     uncertain = true;
   };
   const off = child.handle.subscribe((event) => {
-    if (event.type === 'agent:token' && !failed) {
+    if (event.type === 'agent:token' && !failed && child.liveEvidence?.attempts.length === 2) {
       if (body.length + event.token.length > 8192) failed = true;
       else body += event.token;
     }
@@ -110,7 +111,11 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     const owner = child.bindWorkerUsage(reader.worker, () => lease.generation);
     if (!owner) throw Error('Missing release owner.');
     reader.begin(owner);
-    child.liveEvidence.bindReleaseReader(scope.current, agent.reasoning_effort, reader.wait);
+    child.liveEvidence.bindReleaseReader(
+      () => scope.current() && reader.dispatchable(),
+      agent.reasoning_effort,
+      reader.wait,
+    );
     signal.addEventListener('abort', stop, { once: true });
     signal.throwIfAborted();
     child.session.start();

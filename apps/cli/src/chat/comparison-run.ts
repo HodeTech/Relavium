@@ -498,7 +498,14 @@ export class ComparisonRun {
         return;
       }
       if (status.residents >= host.residents) break;
-      const send = { now: this.#last, deadline, current: true, held: false, priced: true };
+      const send = {
+        comparison: true as const,
+        now: this.#last,
+        deadline,
+        current: true,
+        held: false,
+        priced: true,
+      };
       const limit = host.window.inspect(send);
       if (limit.state !== 'ready') {
         if (limit.state === 'expired') {

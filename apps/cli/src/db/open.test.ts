@@ -283,3 +283,52 @@ it('forwards a deferred opening notice to acknowledged process stderr by default
     opened.close();
   }
 });
+
+it('collects expired review batches on reopen and at the live deadline while preserving links', async () => {
+  const { openLocalDb } = await import('./open.js');
+  const { createSessionReviewStore, createSessionUsageStore } = await import('@relavium/db');
+  const audience = { sessionId: 's', project: 'a'.repeat(64), recipient: 'b'.repeat(64) };
+  const specs = [{ requirement: 'synthetic', allowance: 256 }];
+  const first = openLocalDb(home);
+  let operation = '';
+  try {
+    const ledger = createSessionUsageStore(first.db);
+    ledger.createFreshSession({
+      id: 's',
+      agentSlug: 'chat',
+      context: { workingDir: '/project', fsScopeTier: 'project' },
+      createdAt: '2026-12-30T00:00:00.000Z',
+    });
+    const writer = createSessionReviewStore(first.db, () => 1);
+    for (let i = 0; i < 10; i++) {
+      const current = writer.create(audience, 'c'.repeat(64), specs, 100);
+      if (!i) {
+        const child = ledger.registerChild({
+          sessionId: 's',
+          workerId: 'w1',
+          childRunId: 'child1',
+        });
+        current.begin(1, 0, 1, child);
+        current.capture(1, 1, child, 'synthetic');
+        operation = current.key.operation;
+      }
+      current.close();
+    }
+  } finally {
+    first.close();
+  }
+  const next = openLocalDb(home);
+  try {
+    const rest = () =>
+      next.db.$client.prepare('SELECT count(*) AS n FROM session_review_positions').get();
+    await vi.waitFor(() => expect(rest()).toEqual({ n: 0 }));
+    const live = createSessionReviewStore(next.db, Date.now);
+    expect(live.usage('s', operation)).toHaveLength(1);
+    live.create(audience, 'd'.repeat(64), specs, Date.now() + 300).close();
+    expect(rest()).toEqual({ n: 1 });
+    await vi.waitFor(() => expect(rest()).toEqual({ n: 0 }), { timeout: 3000 });
+    expect(live.usage('s', operation)).toHaveLength(1);
+  } finally {
+    next.close();
+  }
+});

@@ -1,0 +1,149 @@
+/** ADR-0291. Both hosts display the same complete, revisioned local
+ * snapshot. A skipped update never requires a model turn. */
+import type { ReleaseRun } from '../chat/release-run.js';
+import { formatUsdExact } from '../render/notation.js';
+import type { PopupListRow } from './frame-model.js';
+
+export type ReleaseStatus = ReturnType<ReleaseRun['inspect']>;
+type Reading = ReleaseStatus['history'][number];
+const gap = (row: Reading) =>
+  row.current && ['missing', 'disputed', 'uncertain'].includes(row.state);
+const finding = (row: Reading) =>
+  row.current && row.role === 'recheck' && row.state === 'different';
+const priority = (row: Reading) => (gap(row) ? 0 : finding(row) ? 1 : 2);
+
+export function releaseProgress(s: ReleaseStatus) {
+  const ordered = s.history
+    .slice()
+    .sort((a, b) => priority(a) - priority(b) || a.attempt - b.attempt);
+  const first = ordered.find(gap);
+  const gaps = ordered.filter(gap);
+  const critical = ordered.find(finding);
+  const spare = s.ceiling - s.attempts;
+  const needed = s.primary + s.conditional + 1 - s.attempts;
+  const failedReads = first?.settlement?.missing ?? [];
+  const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
+  const next = s.storageFailed
+    ? 'Inspect committed results'
+    : s.reason
+      ? s.running
+        ? 'Wait for settlement'
+        : 'Inspect the stopped work'
+      : s.canRepair
+        ? 'Review one replacement'
+        : first
+          ? 'Inspect the gap'
+          : s.complete
+            ? 'Inspect the verified release'
+            : s.partialAccepted
+              ? 'Inspect accepted omissions'
+              : s.spendingHeld || s.startsHeld
+                ? 'Review holds'
+                : s.uncovered.length && !s.busy
+                  ? 'Review a partial answer'
+                  : critical
+                    ? 'Inspect a checked difference'
+                    : 'Inspect progress';
+  const lead =
+    s.verified +
+    '/' +
+    s.required +
+    ' verified · ' +
+    s.running +
+    ' running · ' +
+    s.unassigned +
+    ' undecided';
+  const spending =
+    formatUsdExact(s.microcents) +
+    ' settled · ' +
+    (s.reason === 'uncertain'
+      ? 'unknown exposure'
+      : 'up to ' + formatUsdExact(s.remainingExposure) + ' open');
+  const rows: PopupListRow[] = [];
+  if (first)
+    rows.push({
+      id: 'gap/' + first.attempt,
+      label: 'Gap · ' + first.section + ' · ' + first.subject,
+      detail:
+        (failedReads.length ? 'Missing ' + failedReads[0] : first.state) +
+        ' · ' +
+        affected +
+        ' affected',
+    });
+  if (critical)
+    rows.push({
+      id: 'finding/' + critical.attempt,
+      label: 'Checked difference · ' + critical.subject,
+      detail: critical.section + ' · inspect original values',
+    });
+  const summary = [
+    {
+      id: 'cost',
+      label: spending,
+      detail: s.attempts + '/' + s.ceiling + ' starts · ' + s.requests + ' settled calls',
+    },
+    ...rows,
+  ];
+  const detail = [
+    'Review ' + s.operation + ' · revision ' + s.revision,
+    lead,
+    next,
+    'Original plan · ' + s.primary + ' fixed and up to ' + s.conditional + ' conditional positions',
+    'Current requirement · ' +
+      s.primary +
+      ' fixed + ' +
+      s.differences.length +
+      ' extra. Each new difference adds one required check.',
+    'Elapsed · ' + Math.floor(s.elapsedMs / 1000) + ' s · completion estimate unavailable',
+    spending,
+    s.running + ' active · sections waiting ' + s.waiting.length + ' · blocked ' + s.blocked.length,
+    'Gaps ' +
+      gaps.length +
+      ' · disputed ' +
+      gaps.filter((r) => r.state === 'disputed').length +
+      ' · affected positions ' +
+      affected,
+    ...(s.canRepair
+      ? [
+          needed +
+            ' further starts at most · ' +
+            spare +
+            ' available · short by ' +
+            Math.max(0, needed - spare),
+        ]
+      : []),
+  ];
+  const attempts = ordered.map((row) => ({
+    id: 'read/' + row.attempt,
+    label: 'Attempt ' + row.attempt + ' · ' + row.section + ' · ' + row.subject,
+    detail: row.role + ' · ' + row.state + (row.current ? '' : ' · replaced'),
+  }));
+  return { lead, summary, ordered, detail, attempts, next, needed, spare };
+}
+
+export function releaseAttempt(s: ReleaseStatus, n: number) {
+  const row = s.history.find((r) => r.attempt === n);
+  if (!row) return;
+  const m = row.settlement;
+  return [
+    row.section + ' · ' + row.subject + ' · ' + row.role + ' · ' + row.state,
+    'Attempt ' +
+      row.attempt +
+      ' · generation ' +
+      row.generation +
+      ' · occurrence ' +
+      row.occurrence +
+      (row.current ? '' : ' · replaced'),
+    s.provider + ' / ' + s.model + ' · ' + s.effort + ' effort',
+    'Read five supplied values with read_file. Compare the first two integers. No other tool or skill.',
+    m
+      ? (m.requests ?? 'Unknown') +
+        ' requests · ' +
+        (m.microcents === undefined ? 'cost unresolved' : formatUsdExact(m.microcents))
+      : 'Active reader. Sent requests can still incur charges.',
+    ...(m?.missing.length ? ['Missing · ' + m.missing.join(', ')] : []),
+    ...(gap(row)
+      ? ['Affects ' + row.affected + ' positions. The gap cannot support a complete answer.']
+      : []),
+  ];
+}

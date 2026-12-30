@@ -978,6 +978,12 @@ export function openHostedActivityPopup(
     if (release) {
       if (release.current) rows.unshift(releaseRow(release));
       else rows.push(releaseRow(release));
+      if (release.storage && !release.current)
+        rows.push({
+          id: 'release-save',
+          label: 'Release review with local history',
+          detail: 'Choose whether to retain readings before starting',
+        });
       if (release.storage)
         rows.push({
           id: 'review-history',
@@ -1401,8 +1407,14 @@ export function openHostedActivityPopup(
         if (row === undefined || row.id === 'close') return context.close();
         if (row.id === 'review-history' && release)
           return openReviewHistory(context, request.origin, release);
-        if (row.id === 'release' && release)
-          return openRelease(context, request.origin, release, () => !request.turnInFlight());
+        if ((row.id === 'release' || row.id === 'release-save') && release)
+          return openRelease(
+            context,
+            request.origin,
+            release,
+            () => !request.turnInFlight(),
+            row.id === 'release-save',
+          );
         if (row.id === 'comparison' && comparison)
           return openComparison(context, request.origin, comparison, () => !request.turnInFlight());
         if (row.id.startsWith('start-wait-') || row.id.startsWith('leave-wait-')) {

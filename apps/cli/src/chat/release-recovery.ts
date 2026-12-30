@@ -86,9 +86,15 @@ export function prepareReleaseStorage(
         { child: SessionChildOwner; header: Omit<ReviewCapture, 'observations' | 'verdict'> }
       >();
       let committed = 0;
+      const grants = new Map<ReleaseLease, () => boolean>();
       return {
         key: writer.key,
-        ready: writer.ready,
+        ready(lease?: ReleaseLease) {
+          writer.ready();
+          const permit = lease && grants.get(lease);
+          if (permit ? !permit() : [...grants.values()].some((check) => !check()))
+            throw Error('Inspection withdrawn.');
+        },
         count: () => committed,
         begin(lease: ReleaseLease, child: SessionChildOwner) {
           const target = index.get(lease.subject);
@@ -104,11 +110,19 @@ export function prepareReleaseStorage(
             revision: versions.get(position) ?? 0,
           }));
           if (depends.some((d) => !d.revision)) throw Error('Required original is not durable.');
+          const original = requirements[target - 1];
+          if (!original) throw Error('Missing original.');
+          const permits = () =>
+            access.permits(structuredClone(r), child.childRunId) &&
+            (original === r || access.permits(structuredClone(original), child.childRunId));
+          if (!permits()) throw Error('Unavailable reader.');
+          grants.set(lease, permits);
           const identity = writer.begin(
             position,
             versions.get(position) ?? 0,
             lease.generation,
             child,
+            lease.assignment,
           );
           live.set(lease, {
             child,
@@ -129,6 +143,7 @@ export function prepareReleaseStorage(
           committed++;
         },
         close() {
+          grants.clear();
           live.clear();
           writer.close();
         },

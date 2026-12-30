@@ -174,6 +174,7 @@ export class ComparisonCheck {
     const refuse = () => this.#settled({ state: 'refused' });
     if (!live() || !this.#fits()) return refuse();
     const acquired = window.acquire({
+      comparison: true,
       now: now(),
       deadline,
       current: true,

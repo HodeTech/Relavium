@@ -69,12 +69,14 @@ export async function runReviewPeer(trial: PeerTrial) {
   // provenance labels, routing reasons or the previous reader's verdict.
   const task = comparisonInput(row);
   if (untrustedSecretMaskRanges(task).length) return;
+  let reserved = false;
   let sent = false;
+  let delivered = false;
   const current = () =>
     bound() &&
     (!notice ||
       (sent
-        ? exchange.retained(actor, notice)
+        ? delivered && exchange.retained(actor, notice)
         : isDeepStrictEqual(exchange.preview(actor, notice), fact)));
   const operationId = randomUUID();
   const result = await runReviewedTextSession(
@@ -89,7 +91,7 @@ export async function runReviewPeer(trial: PeerTrial) {
           },
           preEgress: async (info) => {
             if (
-              sent ||
+              reserved ||
               !current() ||
               info.route !== 'text' ||
               info.inputTokensEstimate > 4096 ||
@@ -99,17 +101,12 @@ export async function runReviewPeer(trial: PeerTrial) {
               throw Error('Unreviewed observation.');
             const permit = await ticket.preEgress(info);
             try {
-              if (
-                !permit ||
-                !current() ||
-                (notice && !isDeepStrictEqual(exchange.send(actor, notice), fact))
-              )
-                throw Error('Observation withdrawn.');
+              if (!permit || !current()) throw Error('Observation withdrawn.');
             } catch (error) {
               permit?.release();
               throw error;
             }
-            sent = true;
+            reserved = true;
             return permit;
           },
         },
@@ -124,6 +121,10 @@ export async function runReviewPeer(trial: PeerTrial) {
       ceilingMicrocents: perAttempt,
       outputTokens: 512,
       onUncertain: trial.uncertain,
+      onInvoked: () => {
+        sent = true;
+        delivered = !notice || isDeepStrictEqual(exchange.send(actor, notice), fact);
+      },
     },
     price,
     current,
@@ -139,7 +140,7 @@ export async function runReviewPeer(trial: PeerTrial) {
     answer.verdict === (row.value === row.baseline ? 'equal' : 'different') &&
     (!notice || exchange.use(actor, notice, [check]));
   return {
-    sent: !result.notSent,
+    sent,
     verified,
     cost: result.costMicrocents,
     usageComplete: result.usageComplete,

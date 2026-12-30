@@ -5987,7 +5987,10 @@ export function createChatLineHandler(
                   undefined,
                 );
             })(),
-            (async () => release?.close())(),
+            (async () => {
+              const result = await release?.close();
+              if (result) deps.privateExits?.observe([result], undefined);
+            })(),
             (async () => authoring?.work?.close())(),
             (async () => delegationHost?.close())(),
           ]);

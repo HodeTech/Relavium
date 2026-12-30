@@ -708,6 +708,8 @@ it.each(['current', 'revoked', 'foreign'] as const)(
           tree.release();
         }
       }
+      expect(exchange.inspect(operator)?.exposures).toBe(mode === 'current' ? 2 : 0);
+      expect(results.filter((r) => r?.sent)).toHaveLength(mode === 'current' ? 4 : 0);
       expect(requests).toHaveLength(mode === 'current' ? 4 : 0);
       expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
         results.reduce((sum, r) => sum + (r?.cost ?? 0), 0),

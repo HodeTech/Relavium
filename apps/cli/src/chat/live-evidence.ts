@@ -42,6 +42,7 @@ export class LiveEvidence implements SessionOriginBinding {
   #invocations = 0;
   #privateAgent: { readonly current: () => boolean; readonly effort?: string } | undefined;
   /** A reviewed private use authorizes exactly one tool-free handoff. */
+  #privateInvoked: (() => void) | undefined;
   #privateReserved = false;
   get privateReserved() {
     return this.#privateReserved;
@@ -82,6 +83,7 @@ export class LiveEvidence implements SessionOriginBinding {
     current: () => boolean,
     effort?: string,
     dispatchHold?: () => Promise<void> | undefined,
+    invoked?: () => void,
   ) {
     if (
       this.#releaseReader ||
@@ -92,6 +94,7 @@ export class LiveEvidence implements SessionOriginBinding {
       this.#effort
     )
       throw new Error('This session already has an owner.');
+    this.#privateInvoked = invoked;
     this.#dispatchHold = dispatchHold;
     this.#privateAgent = { current, ...(effort ? { effort } : {}) };
   }
@@ -192,6 +195,7 @@ export class LiveEvidence implements SessionOriginBinding {
       ...(this.#revision ? { revision: this.#revision() } : {}),
     });
     if (this.#used.length > 64) this.#used.shift();
+    this.#privateInvoked?.();
   }
   get attempts() {
     return this.#used.map((row) => ({ ...row }));

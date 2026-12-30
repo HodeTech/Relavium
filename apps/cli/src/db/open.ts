@@ -1,7 +1,13 @@
 import { incident } from '../diagnostics/source.js';
 import { join } from 'node:path';
 
-import { createClient, runMigrations, type Db, type SessionEffectCheckpoint } from '@relavium/db';
+import {
+  createClient,
+  maintainSessionArtifacts,
+  runMigrations,
+  type Db,
+  type SessionEffectCheckpoint,
+} from '@relavium/db';
 
 import { globalConfigDir } from '../config/paths.js';
 import {
@@ -92,6 +98,7 @@ export function openLocalDb(
       captureClose: captureNativeClose,
     });
     hardenAtRest(path);
+    captureNativeClose(maintainSessionArtifacts(client.db, Date.now));
   } catch (err) {
     try {
       close();

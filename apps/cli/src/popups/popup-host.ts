@@ -1454,6 +1454,16 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     disarm(record);
     if (offered) tellRefused(record, 'typed');
   };
+  const eligible = (record: FrameRecord) => {
+    try {
+      return !record.handlers.stillVisible || (record.handlers.stillVisible() && top() === record);
+    } catch {
+      return false;
+    }
+  };
+  // Never expose more of an expired page between the reader's timer
+  // and a render. Keep command ownership until the frame closes.
+  const hidden: PopupHostSnapshot = { ...CLOSED, placement };
   const host: PopupHost = {
     handoffFailed: (text) => {
       if (!disposed) notify(text);
@@ -1463,7 +1473,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       return () => listeners.delete(listener);
     },
     consumeActivityRepeat,
-    getSnapshot: () => snapshot,
+    getSnapshot: () => {
+      const record = top();
+      return record && !eligible(record) ? hidden : snapshot;
+    },
     openForUser: (spec, handlers = {}, options = {}) => {
       if (disposed) return { opened: false, reason: 'closed' };
       if (stack.length > 0) {
@@ -1485,18 +1498,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       // Every key a popup takes is the person's hand at the keyboard: a card that opens next sees it (one key history per host).
       const stamp = chord.stamp();
       chord.foreign(stamp);
-      if (record.handlers.stillVisible) {
-        let visible = false;
-        try {
-          visible = record.handlers.stillVisible();
-        } catch {
-          /* Close when the reader has gone away. */
-        }
-        if (!visible || top() !== record) {
-          chord.resolved(stamp);
-          if (top() === record) closeTop(1, 'escape');
-          return true;
-        }
+      if (!eligible(record)) {
+        chord.resolved(stamp);
+        if (top() === record) closeTop(1, 'escape');
+        return true;
       }
       if (modifiedWorkerEnter(record, input, key)) {
         chord.resolved(stamp);
@@ -1605,6 +1610,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (!fitsTerminal) formShownAt = undefined;
       const record = top();
       if (record === undefined) return;
+      if (!eligible(record)) {
+        if (top() === record) closeTop(1, 'escape');
+        return;
+      }
       // The frame is measured again: a confirmation line's dwell restarts at the acknowledgement of the frame drawn at the new size.
       beginLine(record);
       lock.sync();

@@ -53,19 +53,20 @@ export function openReviewHistory(
   const history = recoveryHistory(storage.db, storage.access);
   let after: string | undefined;
   let list: Group[];
+  let more: string | undefined;
   try {
-    list = history.list();
+    ({ entries: list, next: more } = history.page());
   } catch {
     return parent.notify('Review history is unavailable. Check access to this chat and project.');
   }
-  if (!list.length) return parent.notify('No saved reviews are available for this chat.');
+  if (!list.length && !more) return parent.notify('No saved reviews are available for this chat.');
   const choices = (): PopupContent => {
     const rows: PopupListRow[] = list.map((e) => ({
       id: e.key.operation,
       label: formatTimestamp(e.admittedAt) + ' · ' + e.positions + ' positions',
       detail: 'Review ' + e.key.operation,
     }));
-    if (list.length === 20) rows.push({ id: 'more', label: 'More reviews' });
+    if (more) rows.push({ id: 'more', label: 'More reviews' });
     if (after) rows.push({ id: 'first', label: 'First page' });
     return { kind: 'list', lead: 'Local inspection only. Opening a review starts no work.', rows };
   };
@@ -97,7 +98,7 @@ export function openReviewHistory(
   let removal: { positions: readonly number[] | undefined } | undefined;
   const timers = new Set<ReturnType<typeof setInterval>>();
   const current = () => {
-    if (!selected) return isDeepStrictEqual(list, history.list(after));
+    if (!selected) return isDeepStrictEqual({ entries: list, next: more }, history.page(after));
     const fresh = history.inspect(selected.entry.key);
     return (
       fresh.revision === selected.review.revision &&
@@ -109,6 +110,8 @@ export function openReviewHistory(
     if (!selected || child.stepIndex() !== 1) return;
     if (owner.current) return child.notify('Close the live review before removing saved results.');
     const { entry, review } = selected;
+    if (position && review.report.results[position - 1]?.state === 'withdrawn')
+      return child.notify('This position was already removed.');
     const positions = position ? review.affected(position) : undefined;
     removal = { positions };
     child.setContent(
@@ -146,11 +149,12 @@ export function openReviewHistory(
         if (!row) return;
         if (child.stepIndex() === 0) {
           if (row.id === 'more' || row.id === 'first') {
-            const cursor = row.id === 'more' ? list.at(-1)?.key.operation : undefined;
-            const next = history.list(cursor);
-            if (!next.length) return child.notify('No more saved reviews.');
+            const cursor = row.id === 'more' ? more : undefined;
+            const next = history.page(cursor);
+            if (!next.entries.length && !next.next) return child.notify('No more saved reviews.');
             after = cursor;
-            list = next;
+            list = next.entries;
+            more = next.next;
             child.setContent(0, choices());
             return;
           }

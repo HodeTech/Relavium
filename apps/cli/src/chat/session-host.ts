@@ -4334,7 +4334,7 @@ export function buildGovernorWiring(
   return {
     preEgress: (info) => governor.checkPreEgress(info),
     reserveReview: (quote) => governor.reserveReview(quote),
-    reserveRelease: (quote) => governor.reserveRelease(quote),
+    reserveRelease: (quote, prior) => governor.reserveRelease(quote, prior),
     get exposureMicrocents() {
       return governor.exposureMicrocents;
     },

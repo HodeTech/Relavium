@@ -114,16 +114,22 @@ export function admitRecovery(
     key: writer.key,
     bytes,
     expiresAt: writer.expiresAt,
-    begin: (position: number, previous: number, assignment: number, child: SessionChildOwner) =>
+    begin: (
+      position: number,
+      previous: number,
+      assignment: number,
+      child: SessionChildOwner,
+      attempt = attempts.size + 1,
+    ) =>
       guard(() => {
         const r = rows[position - 1];
         if (!r || !access.permits(structuredClone(r), child.childRunId)) denied();
-        const revision = writer.begin(position, previous, assignment, child);
+        const revision = writer.begin(position, previous, assignment, child, attempt);
         const identity = Object.freeze({
           position,
           revision,
           assignment,
-          attempt: attempts.size + 1,
+          attempt,
         });
         attempts.set(child, identity);
         return identity;
@@ -265,6 +271,12 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
     };
   }
   return Object.freeze({
+    page: (after?: string) => {
+      visible();
+      const page = store.page(who, after);
+      visible();
+      return page;
+    },
     list: (after?: string) => {
       visible();
       const list = store.list(who, after);

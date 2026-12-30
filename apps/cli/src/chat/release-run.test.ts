@@ -22,6 +22,8 @@ import { noInstructions } from '../instructions/options.js';
 import { DelegationTree } from '../delegation/host.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
+import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
+import { releaseProgress } from '../popups/release-progress.js';
 import { reportRig } from '../popups/report.test-support.js';
 import { highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
@@ -29,7 +31,7 @@ import { ReleaseHost } from './release-host.js';
 import { releaseInput } from './release-input.js';
 import { reviewRelease, type ReleaseContext } from './release-run.js';
 
-const cleanups: (() => void | Promise<void>)[] = [];
+const cleanups: (() => void | Promise<unknown>)[] = [];
 let epoch = 0;
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
@@ -101,6 +103,7 @@ async function rig(
           : [],
       );
       if (!results.length) {
+        yield { type: 'text_delta', text: 'I will read the five supplied values.' };
         const part = request.messages.find((message) => message.role === 'user')?.content[0];
         if (part?.type !== 'text') throw Error('No reader task');
         const paths = z
@@ -284,6 +287,13 @@ it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ section
         observations: size * 5 - 10,
         complete: false,
       });
+      const frame = releaseProgress(run.inspect());
+      expect(frame.needed).toBe(2);
+      expect(frame.spare).toBe(1);
+      expect(frame.attempts).toHaveLength(size - 1);
+      expect(frame.summary.find((row) => row.id.startsWith('gap/'))?.detail).toContain('s0-c1-m4');
+      expect(frame.summary.some((row) => row.id.startsWith('finding/'))).toBe(true);
+      expect(frame.detail.join(' ')).toContain('short by 1');
       const revision = run.repair();
       if (!revision) throw Error('Missing repair');
       expect(run.approve(revision, size)).toBe(false);
@@ -453,7 +463,7 @@ it.each(
     try {
       r.open({ surface, activity }, { kind: 'activity' });
       show();
-      select('release');
+      select(saved ? 'release-save' : 'release');
       expect(r.words()).toContain('90 supplied originals');
       if (saved) expect(r.words()).toContain('Unencrypted local session history');
       expect(history.list()).toHaveLength(0);
@@ -477,6 +487,14 @@ it.each(
         expect(release.current).toBeUndefined();
         return;
       }
+      if (saved) {
+        expect(history.list()).toHaveLength(0);
+        expect(requests).toHaveLength(0);
+        expect(r.words()).toContain('No readers started');
+        arm();
+        r.press('y', { ctrl: true });
+        show();
+      }
       const active = release.current;
       if (!active) throw Error('No reviewed run ' + r.words());
       select('starts');
@@ -486,6 +504,41 @@ it.each(
       await active.done;
       expect(requests).toHaveLength(38);
       await vi.waitFor(() => expect(r.words()).toContain('Review one replacement'));
+      const issue = active.inspect().missing[0];
+      if (!issue) throw Error('Missing gap');
+      const frame = r.host.getSnapshot().frame;
+      if (!frame) throw Error('No readings');
+      for (const renderer of ['inline', 'alt'] as const) {
+        const text = popupBoxOf(frame, {
+          renderer,
+          color: false,
+          size: { cols: 80, rows: 24 },
+        }).rows.join('\n');
+        expect(text).toContain('18/19 verified');
+        expect(text).toContain('Gap');
+        expect(text).toContain('s0-c1-m4');
+        expect(text).toContain('Checked difference');
+      }
+      const back = () => {
+        r.press('', { escape: true });
+        show();
+      };
+      select('gap/' + issue);
+      expect(r.words()).toContain('Missing · s0-c1-m4');
+      back();
+      const revisited = r.host.getSnapshot().frame;
+      expect(revisited && highlightedRow(revisited)?.id).toBe('gap/' + issue);
+      select('cost');
+      expect(r.words()).toContain('short by 1');
+      back();
+      const critical = releaseProgress(active.inspect()).summary.find((row) =>
+        row.id.startsWith('finding/'),
+      );
+      if (!critical) throw Error('Missing finding');
+      select(critical.id);
+      expect(r.words()).toContain('12 ms');
+      back();
+      expect(requests).toHaveLength(38);
       select(mode === 'approve' ? 'repair' : 'partial');
       arm();
       expect(requests).toHaveLength(38);
@@ -747,3 +800,193 @@ it.each(['begin', 'capture'])(
     expect(report.report.results[0]?.state).toBe(fault === 'begin' ? 'unstarted' : 'pending');
   },
 );
+
+it('refuses a serial replacement and recheck with only sixteen seconds left', async () => {
+  const { preview, policy, requests } = await rig(2, true);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing readers');
+  cleanups.push(() => run.close());
+  await run.done;
+  const repair = run.repair();
+  if (!repair) throw Error('Missing repair');
+  policy.time += run.inspect().remainingMs - 16000;
+  expect(run.approve(repair, repair.required)).toBe(false);
+  await run.done;
+  expect(requests).toHaveLength(38);
+});
+it('does not start a waiting release too late to close', async () => {
+  const { preview, policy, requests } = await rig(2);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing readers');
+  cleanups.push(() => run.close());
+  run.hold('starts', true);
+  policy.time += run.inspect().remainingMs - 1000;
+  run.hold('starts', false);
+  await run.done;
+  expect(requests).toHaveLength(0);
+});
+it.each(['stop', 'reverse'] as const)(
+  'preserves unrelated durable work during delayed construction · %s',
+  async (mode) => {
+    const { context, input, client, root, requests } = await rig(2);
+    const access = {
+      sessionId: root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: context.host.now,
+    };
+    const reader = recoveryHistory(client.db, access);
+    let resume = () => {};
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let first = true;
+    const delayed: ReleaseContext = {
+      ...context,
+      storage: { db: client.db, access },
+      host: {
+        ...context.host,
+        buildSession: async (options) => {
+          if (first) {
+            first = false;
+            await gate;
+          }
+          return context.host.buildSession(options);
+        },
+      },
+    };
+    const preview = reviewRelease(delayed, input);
+    if (!preview) throw Error('Missing offer');
+    const run = preview.confirm(preview.view, preview.view.storage);
+    if (!run) throw Error('Missing readers');
+    cleanups.push(() => run.close());
+    try {
+      await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0), { timeout: 3000 });
+      if (mode === 'stop') expect(run.branch('s0', 'stopped')).toBe(true);
+    } finally {
+      resume();
+    }
+    await run.done;
+    expect(run.inspect()).toMatchObject({
+      storageFailed: false,
+      verified: mode === 'stop' ? 10 : 20,
+    });
+    const [entry] = reader.list();
+    if (!entry) throw Error('Missing history');
+    const view = reader.inspect(entry.key);
+    expect(view.evidence(10)?.attempt).toBe(2);
+    if (mode === 'reverse') expect(view.evidence(1)?.attempt).toBe(1);
+    expect(requests).toHaveLength(mode === 'stop' ? 20 : 40);
+  },
+);
+it.each([4, 12])(
+  'preserves completed independent checks after removing unrelated position %i',
+  async (position) => {
+    const { context, input, client, root, requests } = await rig(
+      2,
+      false,
+      (s, n) => s === 0 && n <= 2,
+    );
+    const access = {
+      sessionId: root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: context.host.now,
+    };
+    const reader = recoveryHistory(client.db, access);
+    const preview = reviewRelease({ ...context, storage: { db: client.db, access } }, input);
+    if (!preview) throw Error();
+    const run = preview.confirm(preview.view, preview.view.storage);
+    if (!run) throw Error();
+    await run.done;
+    await run.close();
+    const [entry] = reader.list();
+    if (!entry) throw Error();
+    const before = reader.inspect(entry.key);
+    expect(before.report.supported).toBe(20);
+    const affected = before.affected(position);
+    expect(affected).toEqual([position]);
+    expect(reader.remove(entry.key, before.revision, affected, () => true)).toBe(true);
+    const after = reader.inspect(entry.key);
+    expect(after.report).toMatchObject({ supported: 19, complete: false, unchecked: [] });
+    expect(after.evidence(19)).toBeDefined();
+    expect(after.evidence(20)).toBeDefined();
+    expect(requests).toHaveLength(40);
+  },
+);
+
+it.each(['held', 'completed'])(
+  'honors a second connection removing a %s saved release',
+  async (state) => {
+    const { context, input, client, root, requests } = await rig(2);
+    const access = {
+      sessionId: root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: context.host.now,
+    };
+    const preview = reviewRelease({ ...context, storage: { db: client.db, access } }, input);
+    if (!preview) throw Error();
+    const run = preview.confirm(preview.view, preview.view.storage);
+    if (!run) throw Error();
+    cleanups.push(() => run.close());
+    if (state === 'held') run.hold('spending', true);
+    else await run.done;
+    const other = createClient(client.path);
+    try {
+      const reader = recoveryHistory(other.db, access);
+      const [entry] = reader.list();
+      if (!entry) throw Error();
+      const view = reader.inspect(entry.key);
+      expect(reader.remove(entry.key, view.revision, undefined, () => true)).toBe(true);
+    } finally {
+      other.sqlite.close();
+    }
+    run.hold('spending', false);
+    await run.done;
+    expect(run.evidence(1)).toBeUndefined();
+    expect(run.inspect()).toMatchObject({ reason: 'withdrawn', verified: 0, history: [] });
+    expect(requests).toHaveLength(state === 'held' ? 0 : 40);
+  },
+);
+it('bounds visible shutdown while the original host still owns a delayed reader', async () => {
+  const { context, input, tree, requests } = await rig(2);
+  let resume = () => {};
+  const pending = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const host = new ReleaseHost(
+    {
+      ...context,
+      host: {
+        ...context.host,
+        buildSession: async (options) => {
+          await pending;
+          return context.host.buildSession(options);
+        },
+      },
+    },
+    () => input,
+  );
+  const view = host.review();
+  if (!view) throw Error();
+  const run = host.confirm(view);
+  if (!run) throw Error();
+  try {
+    await vi.waitFor(() => expect(tree.active).toBeGreaterThan(0));
+    expect(await host.close()).toMatchObject({ kind: 'abandoned', runId: run.operation });
+    expect(tree.active).toBeGreaterThan(0);
+  } finally {
+    resume();
+    await run.done;
+    await host.close();
+  }
+  expect(tree.active).toBe(0);
+  expect(requests).toHaveLength(0);
+}, 10000);

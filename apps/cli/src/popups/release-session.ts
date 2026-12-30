@@ -1,3 +1,4 @@
+import { releaseProgress, releaseAttempt } from './release-progress.js';
 import type { ReleasePartial, ReleaseRepair } from '@relavium/core';
 import type { ReleaseHost, ReleaseView } from '../chat/release-host.js';
 import type { ReleaseRun } from '../chat/release-run.js';
@@ -28,7 +29,9 @@ export function releaseRow(owner: ReleaseHost): PopupListRow {
     id: 'release',
     label: 'Release review',
     enterVerb: 'open',
-    detail: status ? progress(status) : 'Check original readings and independent rechecks',
+    detail: status
+      ? progress(status)
+      : (owner.expired ?? 'Check original readings without saving results'),
   };
 }
 function terms(view: ReleaseView) {
@@ -40,7 +43,8 @@ function terms(view: ReleaseView) {
       ' fixed readers and up to ' +
       String(view.conditional) +
       ' fresh rechecks.',
-    'Each reader reads five supplied values and compares the first two. No other tools, project files or session history.',
+    'Parallel readers can continue unrelated sections while one is blocked. A complete answer needs every primary reading and each required recheck.',
+    'Each reader reads five supplied values and compares the first two. The source pair must agree. No other tools, project files or session history.',
     'One recheck per section for the first difference. Unused places go to remaining differences in order when all sections finish. Excess differences require a decision.',
     'Destination · ' + view.provider + ' / ' + view.model + ' · ' + view.effort + ' effort',
     'Up to ' +
@@ -60,7 +64,7 @@ function terms(view: ReleaseView) {
     'No automatic replacement. You can pause, stop or inspect in Activity. Pausing does not extend the deadline.',
     ...(view.storage
       ? [
-          'Save review results for local inspection? This decision authorizes storage and the displayed readers together.',
+          'Allow local storage? Confirming storage alone starts no readers. Review launch separately.',
           'Unencrypted local session history · up to ' +
             view.storage.bytes +
             ' bytes for 24 hours or less. Only the current local operator with access to this project and chat can reopen it.',
@@ -94,6 +98,7 @@ function terms(view: ReleaseView) {
   return lines;
 }
 function dashboard(s: Status): PopupContent {
+  const view = releaseProgress(s);
   const rows: PopupListRow[] = [
     {
       id: 'summary',
@@ -103,9 +108,10 @@ function dashboard(s: Status): PopupContent {
           ? 'Verified release'
           : s.partialAccepted
             ? 'Partial answer accepted'
-            : (s.reason ?? 'Review progress'),
+            : (s.reason ?? view.next),
       detail: String(s.observations) + ' observations · ' + formatUsdExact(s.microcents),
     },
+    ...view.summary,
   ];
   if (s.busy && !s.reason) {
     rows.push(
@@ -134,22 +140,16 @@ function dashboard(s: Status): PopupContent {
       );
     }
   } else if (!s.reason && !s.complete && !s.partialAccepted) {
-    if (s.missing.length === 1 && s.generation === 1)
-      rows.push({ id: 'repair', label: 'Review one replacement' });
+    if (s.canRepair) rows.push({ id: 'repair', label: 'Review one replacement' });
     if (s.verified) rows.push({ id: 'partial', label: 'Review a partial answer' });
   }
   if (!s.busy) rows.push({ id: 'discard', label: 'Discard live readings' });
-  for (let i = 1; i <= s.attempts && s.required; i++)
-    rows.push({
-      id: 'read/' + i,
-      label: 'Attempt ' + i,
-      detail: s.missing.includes(i) ? 'Unresolved' : 'Inspect readings',
-    });
-  return { kind: 'list', lead: progress(s), rows };
+  rows.push(...view.attempts);
+  return { kind: 'list', lead: view.lead, rows };
 }
 function statusLines(s: Status) {
   return [
-    progress(s),
+    ...releaseProgress(s).detail,
     String(s.attempts) +
       ' of ' +
       s.ceiling +
@@ -183,7 +183,8 @@ function statusLines(s: Status) {
 const summary = 0,
   live = 1,
   detail = 2,
-  decision = 3;
+  decision = 3,
+  launch = 4;
 const approval = (name: string, back: number): PopupStep => ({
   name,
   back,
@@ -199,16 +200,19 @@ export function openRelease(
   origin: PopupSpec['origin'],
   owner: ReleaseHost,
   idle: () => boolean,
+  save = false,
 ) {
   let run = owner.current;
   let offer: ReleaseView | undefined;
   if (!run) {
     if (!idle() || parent.activityIdle?.() === false)
       return parent.notify('Wait for the current turn to finish.');
-    offer = owner.review();
+    offer = owner.review(save);
     if (!offer)
       return parent.notify('Check the release inputs, read permissions and remaining budget.');
   }
+  let consent: ReleaseView['storage'];
+  let reportMode: 'summary' | 'cost' | undefined;
   let action:
     | 'stop'
     | { readonly stop: string }
@@ -235,6 +239,7 @@ export function openRelease(
       },
       { name: 'Readings', content: report([]), back: live },
       approval('Decision', live),
+      approval('Launch', summary),
     ],
   };
   const show = (child: PopupContext, index: number, lines: string[]) => {
@@ -243,14 +248,18 @@ export function openRelease(
   };
   const cleanup: (() => void)[] = [];
   const result = parent.openChild(spec, {
+    stillVisible: () =>
+      offer
+        ? owner.currentView(offer)
+        : !!run && run === owner.current && run.inspect().remainingMs > 0,
     enter: (child, row) => {
       const step = child.stepIndex();
-      if (step === summary || step === decision) {
+      if (step === summary || step === decision || step === launch) {
         if (!child.reportRead()) return child.notify('Read all pages before confirming.');
         const text =
-          step === summary
-            ? offer?.storage
-              ? 'Save the reviewed results locally and start the readers?'
+          step === summary || step === launch
+            ? offer?.storage && step === summary
+              ? 'Allow local storage of the reviewed originals and results?'
               : 'Start the reviewed readers?'
             : action === 'stop'
               ? 'Stop all remaining readers?'
@@ -269,18 +278,18 @@ export function openRelease(
       if (step !== live || !run || run !== owner.current || !row) return;
       const id = row.id;
       const state = run.inspect();
+      reportMode = id === 'summary' || id === 'cost' ? id : undefined;
       if (id === 'summary') return show(child, detail, statusLines(state));
-      if (id.startsWith('read/')) {
-        const result = run.evidence(Number(id.slice(5)));
-        if (!result) return child.notify('No current verified result for this attempt.');
-        const { lease, verdict } = result;
-        return show(child, detail, [
-          lease.section + ' · ' + lease.subject + ' · ' + lease.role + ' · ' + verdict,
-          'Attempt ' + lease.assignment + ' · generation ' + lease.generation,
-          ...lease.originals.map(
-            (o) => o.member + '@' + o.version + ' · ' + o.value + ' ' + o.unit,
-          ),
-        ]);
+      if (id === 'cost') return show(child, detail, releaseProgress(state).detail);
+      if (id.startsWith('read/') || id.startsWith('gap/') || id.startsWith('finding/')) {
+        const n = Number(id.slice(id.indexOf('/') + 1));
+        const lines = releaseAttempt(state, n);
+        if (!lines) return child.notify('This attempt is no longer available.');
+        const result = run.evidence(n);
+        if (result)
+          for (const o of result.lease.originals)
+            lines.push(o.member + '@' + o.version + ' · ' + o.value + ' ' + o.unit);
+        return show(child, detail, lines);
       }
       if (
         id === 'starts' ||
@@ -320,12 +329,25 @@ export function openRelease(
             ' · occurrence ' +
             repair.occurrence +
             '.',
-          'The same provider, original values and expiry apply. Keep every earlier charge.',
+          state.provider +
+            ' / ' +
+            state.model +
+            ' · ' +
+            state.effort +
+            ' effort · expires in ' +
+            Math.floor(state.remainingMs / 1000) +
+            ' s.',
+          'Preserve ' +
+            state.verified +
+            ' positions and all earlier charges. Read the same originals again with read_file. Each fresh reader may send two requests.',
           'Up to ' +
             repair.pending +
             ' further starts, including any remaining checks · ' +
             formatUsdExact(run.perReader * repair.pending) +
             '.',
+          'Increase the allowance by ' +
+            (repair.required - state.ceiling) +
+            ' reader. This includes one replacement. Other checks still depend on the results.',
           'Approve ' + repair.required + ' total starts instead of ' + state.ceiling + '?',
         ]);
       }
@@ -354,9 +376,30 @@ export function openRelease(
     chord: (child) => {
       if (!child.reportRead()) return child.close('Review changed. No action taken.');
       const allowed = idle() && child.activityIdle?.() !== false;
-      if (child.stepIndex() === summary) {
+      if (child.stepIndex() === summary || child.stepIndex() === launch) {
         if (!offer || !allowed) return child.close('No readers started.');
-        run = owner.confirm(offer, offer.storage);
+        if (offer.storage && child.stepIndex() === summary) {
+          consent = offer.storage;
+          return show(child, launch, [
+            'Local storage approved. No readers started.',
+            'Start ' +
+              offer.initial +
+              ' fixed readers and up to ' +
+              offer.conditional +
+              ' rechecks with ' +
+              offer.provider +
+              ' / ' +
+              offer.model +
+              '?',
+            'At most ' +
+              offer.requests +
+              ' calls · ' +
+              formatUsdExact(offer.maximum) +
+              ' · local history for up to 24 hours.',
+            'Exit now to cancel both actions.',
+          ]);
+        }
+        run = owner.confirm(offer, consent);
         offer = undefined;
         child.setContent(summary, report([]));
         if (!run) return child.close('The review changed. No readers started.');
@@ -383,6 +426,7 @@ export function openRelease(
       child.goToStep(live);
     },
     stepChanged: (child, from, to) => {
+      if (from === launch && to !== live) return child.close('No readers started.');
       if (from === live && to !== decision && to !== detail) return child.close();
       if (from === decision) {
         action = undefined;
@@ -409,6 +453,11 @@ export function openRelease(
     if (run !== owner.current || !status.remainingMs)
       return child.close('The live evidence is no longer available.');
     if (draw) child.setContent(live, dashboard(status));
+    if (child.stepIndex() === detail && reportMode)
+      child.setContent(
+        detail,
+        report(reportMode === 'summary' ? statusLines(status) : releaseProgress(status).detail),
+      );
   };
   if (child.signal.aborted) return;
   cleanup.push(owner.subscribe(() => update(true)));

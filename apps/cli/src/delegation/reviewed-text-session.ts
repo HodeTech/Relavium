@@ -7,6 +7,7 @@ import { redactSourceExcerpt } from '../render/sanitize.js';
 import { createDelegationSessionFactory, type DelegationSessionFactoryOptions } from './session.js';
 
 interface ReviewedTextCall {
+  readonly onInvoked?: () => void;
   readonly onUncertain?: () => void;
   readonly dispatchHold?: () => Promise<void> | undefined;
   readonly operationId: string;
@@ -102,7 +103,12 @@ export async function runReviewedTextSession(
         'invalid_invocation',
         'The private agent could not establish its original allowance and empty grant.',
       );
-    child.liveEvidence.bindPrivateAgent(current, agent.reasoning_effort, review.dispatchHold);
+    child.liveEvidence.bindPrivateAgent(
+      current,
+      agent.reasoning_effort,
+      review.dispatchHold,
+      review.onInvoked,
+    );
     signal.addEventListener('abort', stop, { once: true });
     signal.throwIfAborted();
     child.session.start();

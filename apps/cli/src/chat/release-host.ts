@@ -1,3 +1,4 @@
+import { HOSTED_RUN_EXIT_SETTLE_MS } from '../render/tui/tui-constants.js';
 import { reviewRelease, type ReleaseContext, type ReleaseRun } from './release-run.js';
 import type { ReleaseInput } from './release-input.js';
 
@@ -18,6 +19,10 @@ export class ReleaseHost {
   readonly #listeners = new Set<() => void>();
   #pending: { source: ReleaseInput; offer: Offer; view: ReleaseView } | undefined;
   #active: ReleaseRun | undefined;
+  #expired: string | undefined;
+  get expired() {
+    return this.#expired;
+  }
   #closed = false;
   #watch: ReturnType<typeof setInterval> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -55,7 +60,7 @@ export class ReleaseHost {
     this.#pending = undefined;
     pending?.source.release();
   }
-  review() {
+  review(save = false) {
     this.discard();
     const session = this.context.host.parentUsage?.sessionId;
     if (!session || this.#active || this.#closed) return;
@@ -63,7 +68,12 @@ export class ReleaseHost {
     try {
       source = this.capture(session, this.context.host.cwd);
       if (!source) return;
-      const offer = reviewRelease({ ...this.context, publish: () => this.#publish() }, source);
+      const { storage, ...context } = this.context;
+      if (save && !storage) return;
+      const offer = reviewRelease(
+        { ...context, ...(save && storage ? { storage } : {}), publish: () => this.#publish() },
+        source,
+      );
       if (!offer || !offer.current() || this.#closed || this.#active) return;
       const plan = source.plan;
       for (const section of plan.sections) {
@@ -101,8 +111,21 @@ export class ReleaseHost {
       this.#active = pending.offer.confirm(pending.offer.view, consent);
       const active = this.#active;
       if (active) {
+        this.#expired = undefined;
         this.#watch = setInterval(() => {
-          if (active === this.#active && !active.inspect().remainingMs) void this.dismiss(active);
+          if (active !== this.#active) return;
+          const status = active.inspect();
+          if (status.remainingMs) return;
+          const summary = status.expiredSummary;
+          if (summary)
+            this.#expired =
+              '0 s left · unresolved sections ' +
+              summary.unresolvedSections +
+              ' · undecided ' +
+              summary.undecided +
+              ' · unchecked ' +
+              summary.unchecked;
+          void this.dismiss(active);
         }, 1000);
         this.#watch.unref?.();
       }
@@ -126,6 +149,24 @@ export class ReleaseHost {
     this.#listeners.clear();
     clearTimeout(this.#timer);
     this.discard();
-    if (this.#active) await this.dismiss(this.#active);
+    const active = this.#active;
+    if (!active) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const closed = await Promise.race([
+        this.dismiss(active).then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), HOSTED_RUN_EXIT_SETTLE_MS);
+        }),
+      ]);
+      if (!closed) {
+        const line = 'Release shutdown unconfirmed. Check /cost before starting again.';
+        this.context.host.workOwner?.cleanupUncertain(new Error(line));
+        return { kind: 'abandoned' as const, runId: active.operation, line };
+      }
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

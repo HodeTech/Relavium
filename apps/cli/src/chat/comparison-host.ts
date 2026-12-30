@@ -23,20 +23,21 @@ import {
 // A fresh foreground approval after all earlier authority has expired
 // may open a new window. Waiting work never clears unknown pressure.
 const windows = new Map<string, { window: ReviewWindow; expires: number }>();
-export function sharedWindow(
-  provider: string,
-  reviewed: number,
-  deadline: number,
-  capacity: 2 | 4 = 2,
-) {
+export function sharedWindow(provider: string, reviewed: number, deadline: number) {
   const current = windows.get(provider);
-  if (current && (current.window.active || reviewed < current.expires)) {
-    current.expires = Math.max(deadline, current.expires);
-    return current.window;
-  }
-  const window = new ReviewWindow(capacity);
-  windows.set(provider, { window, expires: deadline });
-  return window;
+  const entry =
+    current && (current.window.active || reviewed < current.expires)
+      ? current
+      : { window: new ReviewWindow(4), expires: deadline };
+  // Publish and extend a quota window only after admission. A comparison
+  // constrains the shared window to two for the lifetime of its permits.
+  return {
+    window: entry.window,
+    commit() {
+      entry.expires = Math.max(entry.expires, deadline);
+      windows.set(provider, entry);
+    },
+  };
 }
 
 export interface ComparisonContext {
@@ -215,9 +216,8 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
             retain: (work) => (host.workOwner ? host.workOwner.work.retainWork(work) : work()),
           }
         : undefined;
-    const window = sharedWindow(provider, now, start + 300000);
-    // A release pilot cannot enlarge the original shared two-reader limit.
-    if (window.limit > 2) return;
+    const quota = sharedWindow(provider, start, start + 300000);
+    const window = quota.window;
     const port: ComparisonPort = {
       ...(check ? { check } : {}),
       quote: { provider, model, perAttempt, attempts: count + Number(repair), close: 0 },
@@ -270,7 +270,9 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
         );
       },
     };
-    return ComparisonRun.start(port, text, repair ? replacement : undefined);
+    const run = ComparisonRun.start(port, text, repair ? replacement : undefined);
+    if (run) quota.commit();
+    return run;
   };
   return { view, activate };
 }
