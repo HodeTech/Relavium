@@ -72,6 +72,7 @@ export * from './usage-coverage.js';
 export * from './usage-coverage-fold.js';
 export * from './delegation.js';
 export * from './review-plan.js';
+export * from './release-review.js';
 export * from './adaptive-workflow.js';
 
 export {
