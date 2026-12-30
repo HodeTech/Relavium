@@ -314,6 +314,9 @@ it.each([
   'restored',
   'latched',
   'in flight',
+  'restored during receipt',
+  'restored before inspection',
+  'session grant',
   'duplicate',
   'invalid',
   'later edit',
@@ -340,7 +343,7 @@ it.each([
       });
       let observer: IntegrationObserver | undefined;
       const revision = {};
-      let stamp = {};
+      let stamp = 0;
       let context = f.command;
       const { plan, findings } = f.record.preview();
       const repeat = findings.map((row) => ({
@@ -386,9 +389,12 @@ it.each([
       expect(view?.accept()).toBe(true);
       expect(view?.visible()).toBe(false);
       const approved: string[] = [];
+      const cache = new ApprovalCache();
+      if (mode === 'session grant')
+        cache.rememberAlwaysCommand([process.execPath, ...f.argv('default|matrix')]);
       const approval = buildTurnPolicy('ask', {
         governed: new Set(['write_file', 'run_command']),
-        cache: new ApprovalCache(),
+        cache,
         autoAccepted: () => false,
         commandProject: {
           workRoot: f.workspace,
@@ -466,11 +472,21 @@ it.each([
         return;
       }
       await write;
-      stamp = {};
-      if (mode === 'in flight') {
+      stamp++;
+      if (mode === 'in flight' || mode === 'restored during receipt') {
         expect(host.open()?.state).toMatchObject({ current: true, files: [{ effect: 'pending' }] });
         expect(observer.check({ turn, slot: 1 }, f.command)).toBeUndefined();
         expect(host.open()?.state.current).toBe(true);
+      }
+      if (mode === 'restored during receipt' || mode === 'restored before inspection') {
+        writeFileSync(f.path('untracked'), 'temporary');
+        stamp++;
+        writeFileSync(f.path('untracked'), 'existing work');
+        stamp++;
+        expect(edit.settle('applied')).toBe(true);
+        expect(host.open()?.state.current).toBe(false);
+        expect(observer.check({ turn, slot: 1 }, f.command)).toBeUndefined();
+        return;
       }
       expect(edit.settle('applied')).toBe(true);
       expect(edit.settle('applied')).toBe(false);
@@ -519,9 +535,9 @@ it.each([
           .map((id) => ({ id, result: 'passed' as const }));
         const restore = () => {
           writeFileSync(f.path('untracked'), 'transient');
-          stamp = {};
+          stamp++;
           writeFileSync(f.path('untracked'), 'existing work');
-          stamp = {};
+          stamp++;
         };
         if (mode === 'restored') restore();
         if (mode === 'changed context') context = { ...context, isolation: 'changed' };
@@ -536,7 +552,9 @@ it.each([
           'committed',
         ]);
       }
-      expect(approved).toEqual(['write_file', 'run_command']);
+      expect(approved).toEqual(
+        mode === 'session grant' ? ['write_file'] : ['write_file', 'run_command'],
+      );
     } finally {
       client.sqlite.close();
       await f.owner.journal.close();

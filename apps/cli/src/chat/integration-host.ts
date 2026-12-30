@@ -15,9 +15,11 @@ export interface IntegrationBinding {
   readonly read: (
     file?: string,
   ) => { scope: string; candidate: string; content?: string; operatorEdits?: string } | undefined;
-  /** Fresh host identity for each relevant input change, including a
-   * temporary edit and its restoration. Excludes UI and receipt changes. */
-  readonly generation: () => object;
+  /** Monotone counter. Advance exactly once for each relevant input
+   * change including the approved publication, a temporary edit and its
+   * restoration. Exclude UI and receipt changes. Decline the pilot if the
+   * owner cannot observe every change. */
+  readonly generation: () => number;
   /** Map the admitted write path to a reviewed file, or decline. */
   readonly fileFor: (path: string) => string | undefined;
   /** The active command owner supplies its actual execution context.

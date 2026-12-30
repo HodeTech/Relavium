@@ -54,7 +54,7 @@ function fixture() {
     attach: vi.fn(),
     read: () => ({ scope: 'project', candidate }),
     revision: () => stamp,
-    generation: () => owner,
+    generation: () => 0,
     context: () => undefined,
     fileFor: () => undefined,
   };

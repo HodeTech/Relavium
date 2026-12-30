@@ -63,10 +63,17 @@ export function observeIntegration(
     if (review.observeFinding(finding) === 'invalid') throw Error('Invalid integration evidence.');
   }
   let generation = binding.generation();
-  let publishing = false;
+  if (!Number.isSafeInteger(generation) || generation < 0) throw Error('Invalid input generation.');
+  let publishing: string | undefined;
   const read = () => {
     const live = binding.read();
-    if (!live || (!publishing && binding.generation() !== generation)) review.invalidate(owner);
+    const stamp = binding.generation();
+    // Only the reviewed publication may advance the counter. A second
+    // change is stale even when all bytes have already been restored.
+    const expected =
+      publishing !== undefined && stamp === generation + 1 && live?.candidate === publishing;
+    if (!live || !Number.isSafeInteger(stamp) || (!expected && stamp !== generation))
+      review.invalidate(owner);
     return live;
   };
   let revision = {};
@@ -148,19 +155,24 @@ export function observeIntegration(
               replacement !== undefined &&
               digest(replacement) === after,
           );
-          publishing = true;
+          publishing = review
+            .preview()
+            .plan.changes.find((row) => row.file === ticket.file)?.expectedCandidate;
         },
         settle(result) {
           const receipt = entry.outcome();
           if (!receipt) return false;
-          publishing = false;
+          publishing = undefined;
           if (receipt === 'refused' && result !== 'applied')
             return review.settle(owner, ticket, result);
           if (receipt === 'committed' && result === 'applied') {
             try {
               const live = binding.read(ticket.file);
               if (live && live.scope === entry.scope && live.content && live.operatorEdits) {
-                generation = binding.generation();
+                const stamp = binding.generation();
+                if (!Number.isSafeInteger(stamp) || stamp !== generation + 1)
+                  review.invalidate(owner);
+                else generation = stamp;
                 return review.settle(owner, ticket, 'applied', {
                   candidate: live.candidate,
                   content: live.content,
