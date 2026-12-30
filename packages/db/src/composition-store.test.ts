@@ -9,6 +9,7 @@ import type { RunEvent } from '@relavium/shared';
 import { createClient, type DbClient, runMigrations } from './client.js';
 import { createRunHistoryStore } from './run-history-store.js';
 import {
+  compositionDescendants,
   compositionInvocationDigest,
   findCompositionChild,
   loadCompositionSnapshot,
@@ -106,6 +107,12 @@ it('binds the starter, exact pending dispatch and child once, including across a
     expect(client.db.select().from(compositionWrites).all()).toEqual([]);
     const current = id === 'child' ? one : two;
     const own = await current.claim();
+    expect(compositionDescendants(connection, root, projectRoot)).toEqual([
+      { runId: id, parentRunId: 'root' },
+    ]);
+    expect(compositionDescendants(connection, { ...child, runId: id }, projectRoot)).toEqual([]);
+    expect(() => compositionDescendants(connection, root, '/other')).toThrow();
+    expect(await parent.store.listInterruptedRuns()).toEqual([]);
     parent.store.leases.release('root', fence.ownerId, fence.generation);
     expect(() => current.store.leases.heartbeat(id, own.ownerId, own.generation, 1000)).toThrow();
     other.sqlite.close();

@@ -176,6 +176,9 @@ export interface NodeReceiptContext {
 export interface NodeExecContext {
   /** The child must already be bound to this dispatch. Never allocate on this path. */
   readonly rejoinChild?: true;
+  /** Only a subworkflow handler may present this parent lease for a child creation. */
+  readonly parentLane?: import('./composition-lane.js').CompositionLane;
+  readonly parentFence?: import('@relavium/shared').RunFence;
   readonly scopedSpendOwner?: NonNullable<
     import('./agent-turn.js').AgentTurnParams['scopedSpendOwner']
   >;

@@ -157,6 +157,7 @@ export class BudgetPauseError extends RelaviumError {
    */
   toGateRequest(): GateRequest {
     const quote = this.allowanceQuote;
+    const owners = quote?.kind === 'quoted' ? quote.quote.limitingRunIds : undefined;
     const approval =
       quote === undefined
         ? 'No allowance was recorded; approving retries under the current budget checks. '
@@ -166,6 +167,9 @@ export class BudgetPauseError extends RelaviumError {
     return {
       gateType: 'approval',
       message:
+        (owners
+          ? `This dispatch needs approval from all listed run budgets (${owners.join(', ')}). `
+          : '') +
         `This agent step's next LLM call would push the run past its budget cap of ${this.limitMicrocents} ` +
         `micro-cents (already spent ${this.spentMicrocents}). ${approval}` +
         `Reject to fail the run with budget_exceeded.`,
@@ -382,6 +386,23 @@ export class BudgetGovernor {
    */
   #routeHeldMicrocents = 0;
   #conservativeCostMicrocents = 0;
+  // Each descendant persists its own cumulative amount. Never copy it into
+  // this run's next absolute commitment or replay would charge it twice.
+  #descendantConservative = 0;
+  restoreDescendantUsage(realized: number, conservative: number): void {
+    if (
+      ![
+        realized,
+        conservative,
+        this.#descendantConservative + conservative,
+        this.#cumulativeCostMicrocents + realized,
+      ].every((n) => Number.isSafeInteger(n) && n >= 0)
+    )
+      throw new InvalidTokenEstimateError('unrepresentable_cost');
+    this.recordExternalCost(realized);
+    this.#descendantConservative += conservative;
+  }
+
   /**
    * The durability barrier for conservative commitments (ADR-0074 §2).
    *
@@ -792,6 +813,7 @@ export class BudgetGovernor {
     const projected =
       this.#cumulativeCostMicrocents +
       this.#conservativeCostMicrocents +
+      this.#descendantConservative +
       this.#reservedCostMicrocents +
       estimate;
     if (this.#usdCap <= 0 || projected <= this.#usdCap) {
@@ -853,6 +875,7 @@ export class BudgetGovernor {
   async checkPreEgress(
     info: PreEgressInfo,
     token?: DispatchAllowanceToken,
+    descendant = false,
   ): Promise<BudgetAdmission | undefined> {
     const { model } = info;
     this.#assertAllowanceLive(token);
@@ -927,7 +950,9 @@ export class BudgetGovernor {
     // an awaited operation can interleave a sibling: it must see this admission, including on the warn arm.
     let admission: BudgetAdmission | undefined;
     try {
-      admission = permits ? this.#admit(model, evaluation.estimateMicrocents, debit) : undefined;
+      admission = permits
+        ? this.#admit(model, evaluation.estimateMicrocents, debit, descendant)
+        : undefined;
     } catch (error) {
       debit?.release();
       throw error;
@@ -1316,6 +1341,7 @@ export class BudgetGovernor {
     model: string,
     estimateMicrocents: number | undefined,
     debit?: AllowanceDebit,
+    descendant = false,
   ): BudgetAdmission | undefined {
     if (debit === undefined && (estimateMicrocents === undefined || estimateMicrocents <= 0))
       return undefined;
@@ -1355,6 +1381,7 @@ export class BudgetGovernor {
         takeReservation();
         // Global money changes BEFORE the host lifetime predicate inside debit.settle can re-enter admission.
         if (realizedMicrocents > 0) {
+          if (descendant) this.#externalCostMicrocents += realizedMicrocents;
           this.#cumulativeCostMicrocents += realizedMicrocents;
           this.#warningArmed = true;
         }
@@ -1366,6 +1393,12 @@ export class BudgetGovernor {
         const reserved = takeReservation();
         // A genuine zero or an unpriced call cannot manufacture a positive commitment row.
         if (reserved !== undefined && reserved > 0) {
+          if (descendant) {
+            this.#descendantConservative += reserved;
+            this.#warningArmed = true;
+            debit?.retain();
+            return;
+          }
           this.#conservativeCostMicrocents += reserved;
           if (origin?.routeLedgerOwnsCommitment === true) this.#routeHeldMicrocents += reserved;
           this.#warningArmed = true;

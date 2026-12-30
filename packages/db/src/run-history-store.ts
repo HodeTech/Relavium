@@ -998,7 +998,17 @@ function readInterruptedRuns(db: Db): InterruptedRunInfo[] {
     })
     .from(runs)
     .leftJoin(runEvents, eq(runEvents.runId, runs.id))
-    .where(and(inArray(runs.status, [...NON_TERMINAL_STATUSES]), isNull(runs.deletedAt)))
+    // Version 3 recovers from the reviewed root with every owner present.
+    .where(
+      and(
+        inArray(runs.status, [...NON_TERMINAL_STATUSES]),
+        isNull(runs.deletedAt),
+        or(
+          isNull(runs.catalogAdmissionVersion),
+          ne(runs.catalogAdmissionVersion, CATALOG_ADMISSION_VERSIONS.composition),
+        ),
+      ),
+    )
     .orderBy(asc(runs.id), asc(runEvents.seq))
     .all();
   const interrupted = new Map<string, InterruptedRunInfo>();

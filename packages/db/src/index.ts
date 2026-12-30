@@ -157,6 +157,7 @@ export { SessionEffectTurnError } from './session-effect-turns.js';
 // ADR-0036) plus the list/logs/status read API (2.I) and the cross-process resume substrate (2.G). The
 // platform-free engine never imports this — a host wires it over history.db (unencrypted on the CLI, ADR-0050).
 export {
+  compositionDescendants,
   compositionInvocationDigest,
   loadCompositionSnapshot,
   findCompositionChild,

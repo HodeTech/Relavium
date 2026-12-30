@@ -1,5 +1,7 @@
 import type { RunEvent } from '@relavium/shared';
 import { createStandardNodeExecutor } from './node-handlers/dispatcher.js';
+import { CompositionLane } from './composition-lane.js';
+import { BudgetGovernor } from './budget-governor.js';
 import { WorkflowEngine } from './engine.js';
 import { createInMemoryHost, InMemoryRunStore } from './execution-host.js';
 import { reconstructCheckpointState } from './checkpoint.js';
@@ -83,6 +85,17 @@ function context(plan: CompositionPlan): NodeExecContext {
     secretInputNames: new Set(),
     toolPolicy: {},
     emit: () => undefined,
+    parentLane: new CompositionLane({
+      runId: 'parent',
+      limit: 1,
+      governor: new BudgetGovernor({
+        budget: { on_exceed: 'fail', max_cost_microcents: 1000 },
+        emit: () => Promise.resolve(),
+      }),
+      pause: false,
+      current: () => true,
+    }),
+    parentFence: { ownerId: 'owner', generation: 1 },
     attemptNumber: 1,
     scopedSpendOwner: { kind: 'run', id: 'parent', runNodeId: vertex.id, runStartedAt: 1 },
   };
@@ -261,6 +274,7 @@ it('executes the admitted child with its own ledger and uses only the named retu
     const binding = {
       plan: job.plan,
       runId: childId,
+      parentLane: job.parentLane,
       parentRunId: job.parentRunId,
       current: () => true,
     };

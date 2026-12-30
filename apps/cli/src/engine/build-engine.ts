@@ -43,6 +43,7 @@ import { createProviderResolver, type ProviderResolver } from './providers.js';
 import { assembleToolEnv, type ToolEnvProfile } from './tool-host/assemble.js';
 
 interface BuildEngineBaseOptions {
+  readonly composition?: import('@relavium/core').CompositionHost;
   readonly adaptive?: {
     readonly attempts: AdaptiveAttemptGuard;
     readonly projectRead: (relativePath: string) => boolean;
@@ -185,8 +186,13 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   // Compose the inbound MCP tools (2.R Step 3b): the discovered namespaced ToolDefs join the built-ins in the
   // registry AND `AgentRunnerDeps.tools` below (so a granted MCP tool is surfaced to the LLM), and the
   // McpCapability is wired onto the registry's `ToolHost.mcp` so a `tools/call` routes to the owning connection.
-  const tools =
-    options.mcp === undefined ? BUILTIN_TOOLS : [...BUILTIN_TOOLS, ...options.mcp.toolDefs];
+  if (options.composition && (options.mcp || options.toolEnv || options.adaptive))
+    throw new CliError('invalid_invocation', 'A workflow tree only supports tool-free text.');
+  const tools = options.composition
+    ? []
+    : options.mcp === undefined
+      ? BUILTIN_TOOLS
+      : [...BUILTIN_TOOLS, ...options.mcp.toolDefs];
   // 2.5.A (ADR-0055): the shared factory wires the read+write fs + process arms when `toolEnv` is given;
   // absent ⇒ a fail-closed `{}` base host. The MCP arm is then MERGED with a conditional spread — a true
   // merge, never a replace (the prior bug that dropped a sibling fs/process arm once one was added).
@@ -300,7 +306,12 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   };
 
   const endpointKind = providers.endpointKind;
-  const executor = createStandardNodeExecutor({ sandbox, agent, humanGate: {} });
+  const executor = createStandardNodeExecutor({
+    sandbox,
+    agent,
+    humanGate: {},
+    ...(options.composition ? { composition: options.composition } : {}),
+  });
   const parent = options.parentPreEgress;
   return new WorkflowEngine({
     host,

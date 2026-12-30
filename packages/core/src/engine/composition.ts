@@ -41,6 +41,9 @@ export interface CompositionBinding {
   readonly plan: CompositionPlan;
   readonly runId: string;
   readonly parentRunId?: string;
+  readonly parentLane?: import('./composition-lane.js').CompositionLane;
+  readonly owns?: (fence: import('@relavium/shared').RunFence) => boolean;
+  readonly descendantUsage?: () => { readonly realized: number; readonly conservative: number };
   /** Checks the exact durable assignment, approval, and current owner. */
   readonly current: () => boolean;
 }
@@ -55,6 +58,7 @@ export function isBoundComposition(
   if (
     depth === undefined ||
     (depth === 0) !== (binding.parentRunId === undefined) ||
+    binding.parentRunId !== binding.parentLane?.runId ||
     binding.parentRunId === runId
   )
     return false;
@@ -107,6 +111,12 @@ function checkAgent(agent: Agent) {
   validateText(templateReferences(agent.system_prompt));
 }
 function checkProfile({ workflow }: Workflow) {
+  check(
+    !Object.keys(workflow.metadata ?? {}).some((k) =>
+      /^(?:relavium|managed|generated|provenance)/iu.test(k),
+    ),
+    'Only operator-authored project sources can compose.',
+  );
   check(!workflow.trigger || workflow.trigger.type === 'manual', 'Use a manual trigger.');
   check(
     !workflow.tools && !workflow.context?.length,
@@ -208,6 +218,10 @@ export async function admitComposition(
     check(
       nodes <= ADMISSION_CEILINGS.nodes && edges <= ADMISSION_CEILINGS.edges,
       'Expanded graph exceeds admission ceilings.',
+    );
+    check(
+      (workflow.agents ?? []).filter((a) => '$ref' in a).length <= 64,
+      'Too many agent references.',
     );
     const agents: CompositionPlan['agents'][number][] = [];
     const ids = new Set((workflow.agents ?? []).flatMap((a) => ('id' in a ? [a.id] : [])));

@@ -107,6 +107,7 @@ import {
 } from './size-bounds.js';
 import type { AgentPlanConfig, PlanVertex, RunPlan } from '../run-plan.js';
 import type { WorkflowDefinition } from '../parser.js';
+import { CompositionLane, type TreeAllowance } from './composition-lane.js';
 import { compositionAgents, isBoundComposition, type CompositionBinding } from './composition.js';
 import { resolveAndValidateWorkflowInputs } from './input-admission.js';
 import { verifyFrozenWorkflowContent, verifyResumeIdentity } from './resume-identity.js';
@@ -864,6 +865,8 @@ class RunExecution {
   readonly #provenance: WorkflowProvenance;
   readonly #executionMode: ExecutionMode;
   readonly #catalogAdmissionVersion: CatalogAdmissionVersion | undefined;
+  readonly #lane: CompositionLane | undefined;
+  readonly #treeAllowances = new Map<number, TreeAllowance>();
   readonly #composition: CompositionBinding | undefined;
   readonly #markedBudgetRejectionOnly: boolean;
   readonly #checkDispatchAdmission: WorkflowEngineDeps['checkDispatchAdmission'];
@@ -1265,13 +1268,15 @@ class RunExecution {
           throw new DurableAppendNotPersistedError(acknowledgement);
         }
       },
-      ...(params.plan.budget === undefined
+      ...(params.plan.budget === undefined && !params.composition
         ? {}
         : { flushConservative: async () => this.#budgetGovernor?.flushCommitments() }),
     });
-    if (params.plan.budget !== undefined) {
+    if (params.plan.budget !== undefined || params.composition) {
       this.#budgetGovernor = new BudgetGovernor({
-        budget: params.plan.budget,
+        // An uncapped child still owns its receipts and can ask for
+        // an allowance against a pause policy further up the tree.
+        budget: params.plan.budget ?? { on_exceed: 'fail' },
         defaultMaxTokensEstimate: this.#maxTokensEstimate,
         emit: async (draft) => {
           const acknowledgement = await this.#emitDurable({ ...draft, runId: this.runId });
@@ -1304,6 +1309,26 @@ class RunExecution {
       this.#abort.signal.addEventListener('abort', () => {
         this.#budgetGovernor?.releaseAllLegacyMediaJobHolds();
       });
+      if (params.composition) {
+        const binding = params.composition;
+        const prior = binding.descendantUsage?.();
+        if (prior) this.#budgetGovernor.restoreDescendantUsage(prior.realized, prior.conservative);
+        this.#lane = new CompositionLane(
+          {
+            runId: this.runId,
+            governor: this.#budgetGovernor,
+            limit: params.plan.maxParallel ?? DEFAULT_MAX_PARALLEL,
+            pause: params.plan.budget?.on_exceed === 'pause_for_approval',
+            current: () =>
+              this.#canAuthorizeBudget() &&
+              !!this.#fence &&
+              binding.owns?.(this.#fence) === true &&
+              (this.#plan.timeoutMs === undefined || this.#elapsedMs() < this.#plan.timeoutMs) &&
+              isBoundComposition(binding, this.runId, this.#workflow),
+          },
+          binding.parentLane,
+        );
+      }
     }
 
     // **ADR-0085 §3 — one grace window, armed off the abort signal itself.** Registered here,
@@ -2342,6 +2367,7 @@ class RunExecution {
   async beginResumeWaits(): Promise<void> {
     await this.#startUsageCoverage('legacy_unverified');
     if (
+      !(this.#composition && this.#pendingGates.size) &&
       !this.#childWaits.size &&
       (this.#checkpoint?.pendingMediaJobs.length ?? this.#pendingMediaJobs.size) === 0
     ) {
@@ -2353,7 +2379,7 @@ class RunExecution {
         { runId: this.runId },
       );
     }
-    if (this.#pendingGates.size > 0) {
+    if (!this.#composition && this.#pendingGates.size > 0) {
       // The run is parked on BOTH a media job AND a human gate (AG-A-FC-3) but the caller supplied no gate
       // decision (the media-only resume form). Re-attaching the media job alone would leave the gate
       // unresolved: after the job settles the run would silently re-park on the gate with no caller signal.
@@ -2615,6 +2641,10 @@ class RunExecution {
     ) {
       return;
     }
+    if (!this.#canCommitTreeDecision(gate, decision)) {
+      this.#schedule();
+      return;
+    }
     this.#pendingGates.delete(gateId);
     const state = this.#states.get(gate.vertexId);
     if (state !== undefined) {
@@ -2640,6 +2670,7 @@ class RunExecution {
     try {
       await this.#emitDurable({
         type: 'human_gate:resumed',
+        ...(this.#composition ? { gateId } : {}),
         runId: this.runId,
         nodeId: gate.vertexId,
         decision: decision.decision,
@@ -2681,6 +2712,34 @@ class RunExecution {
     }
   }
 
+  /** Recheck after pinning or reclaiming the lease. A stale decision cannot
+   * commit authority for the work that it would enable. */
+  #canCommitTreeDecision(gate: PendingGate, decision: GateDecision): boolean {
+    const binding = this.#composition;
+    if (!binding) return true;
+    try {
+      if (
+        this.#canAuthorizeBudget() &&
+        this.#fence &&
+        binding.owns?.(this.#fence) &&
+        (decision.decidedBy === 'timeout' ||
+          !gate.expiresAt ||
+          Date.parse(this.#host.clock.now()) < Date.parse(gate.expiresAt)) &&
+        (this.#plan.timeoutMs === undefined || this.#elapsedMs() < this.#plan.timeoutMs) &&
+        (decision.decision === 'rejected' ||
+          isBoundComposition(binding, this.runId, this.#workflow))
+      )
+        return true;
+    } catch {
+      /* An unreadable assignment also prevents a decision. */
+    }
+    this.#failGateResume(gate.vertexId, {
+      code: 'validation',
+      message: 'The workflow tree or its decision deadline changed.',
+      retryable: false,
+    });
+    return false;
+  }
   #canAuthorizeBudget(): boolean {
     return (
       !this.#settled &&
@@ -2698,6 +2757,8 @@ class RunExecution {
     for (const token of this.#dispatchAllowances.values())
       this.#budgetGovernor?.closeDispatchAllowance(token);
     this.#dispatchAllowances.clear();
+    for (const allowance of this.#treeAllowances.values()) allowance.close();
+    this.#treeAllowances.clear();
   }
 
   async #resumeBudgetGate(
@@ -2783,6 +2844,7 @@ class RunExecution {
     this.#disarmTimer(gateId);
     try {
       if (this.#ownership === 'parked' && !(await this.#reclaim('resume'))) return;
+      if (!this.#canCommitTreeDecision(gate, decision)) return;
       const authorization = BudgetAuthorizationStateSchema.parse({
         state: 'decided',
         allowance: gate.allowance ?? { kind: 'legacy_no_allowance' },
@@ -3497,7 +3559,18 @@ class RunExecution {
     this.#budgetApprovals.delete(vertex.id);
     try {
       this.#armNodeDeadline(vertex);
-      if (approval !== undefined && this.#budgetGovernor !== undefined) {
+      if (approval && this.#lane) {
+        this.#treeAllowances.set(
+          dispatchId,
+          this.#lane.activate(
+            vertex.id,
+            dispatchId,
+            approval.amountMicrocents,
+            approval.quote,
+            () => this.#canAuthorizeBudget() && this.#isLive(vertex.id, dispatchId),
+          ),
+        );
+      } else if (approval !== undefined && this.#budgetGovernor !== undefined) {
         this.#dispatchAllowances.set(
           dispatchId,
           this.#budgetGovernor.activateDispatchAllowance({
@@ -3514,6 +3587,8 @@ class RunExecution {
       const token = this.#dispatchAllowances.get(dispatchId);
       if (token !== undefined) this.#budgetGovernor?.closeDispatchAllowance(token);
       this.#dispatchAllowances.delete(dispatchId);
+      this.#treeAllowances.get(dispatchId)?.close();
+      this.#treeAllowances.delete(dispatchId);
       // **Release the slot only if this dispatch is really finished with it.**
       //
       // Not released while the node is still non-terminal: after a cancel the grace window governs and
@@ -3979,9 +4054,25 @@ class RunExecution {
    * it sees the run's current cumulative cost and may emit a re-armable `budget:warning` or throw
    * `BudgetExceededError` / `BudgetPauseError` for `fail` / `pause_for_approval`.
    */
-  #makePreEgressHook(dispatchId: number): import('./agent-turn.js').PreEgressHook | undefined {
+  #makePreEgressHook(
+    dispatchId: number,
+    vertex: PlanVertex,
+  ): import('./agent-turn.js').PreEgressHook | undefined {
     if (this.#budgetGovernor === undefined) {
       return undefined;
+    }
+    const lane = this.#lane;
+    if (lane) {
+      const allowance = this.#treeAllowances.get(dispatchId);
+      return (info) =>
+        lane.admit(info, {
+          signal: this.#abort.signal,
+          current: () =>
+            this.#isLive(vertex.id, dispatchId) &&
+            this.#dispatchRefusal(vertex, info) === undefined &&
+            this.#v2DeadlineFailure(vertex) === undefined,
+          ...(allowance ? { allowance } : {}),
+        });
     }
     const governor = this.#budgetGovernor;
     // Pass the media-unit estimate (1.AF/D17) so the governor folds a per-modality media addend into the
@@ -4020,7 +4111,7 @@ class RunExecution {
     const dispatchId = this.#dispatchIdForVertex.get(vertex.id) ?? -1;
     try {
       // Every attempt retains governance. The captured token identifies this dispatch across retries.
-      const preEgress = this.#makePreEgressHook(dispatchId);
+      const preEgress = this.#makePreEgressHook(dispatchId, vertex);
       const raw = this.#hostWork.invoke((scope) => {
         const stoppedBeforeAcquisition = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
         if (stoppedBeforeAcquisition !== undefined)
@@ -4040,6 +4131,12 @@ class RunExecution {
           rawEffects === undefined ? undefined : this.#effectHealth.bind(rawEffects, correlation);
         const receipts = this.#receiptContext(scope, vertex.id, dispatchId, effects);
         const ctx: NodeExecContext = {
+          ...(vertex.type === 'subworkflow' &&
+          this.#ownership === 'held' &&
+          this.#lane &&
+          this.#fence
+            ? { parentLane: this.#lane, parentFence: Object.freeze({ ...this.#fence }) }
+            : {}),
           ...(this.#childWaits.delete(vertex.id) ? { rejoinChild: true } : {}),
           continueReceipt: receipts.continueReceipt,
           scopedSpendOwner: {
@@ -7730,6 +7827,13 @@ export class WorkflowEngine {
     | undefined
   > {
     if (input.gateId === undefined || input.decision === undefined) {
+      if (
+        input.composition &&
+        input.gateId === undefined &&
+        input.decision === undefined &&
+        checkpoint.pendingGates.length
+      )
+        return undefined;
       if (!checkpoint.childWaits?.size && checkpoint.pendingMediaJobs.length === 0)
         throw new EngineStateError(
           'run_not_paused',
@@ -7763,7 +7867,11 @@ export class WorkflowEngine {
     if (input.decision.decision !== 'approved' || amount === undefined) return undefined;
     const prepare = this.#executor.prepareBudgetDispatch?.bind(this.#executor);
     const vertex = plan.vertices.get(gate.nodeId);
-    if (prepare === undefined || vertex === undefined || plan.budget === undefined)
+    if (
+      prepare === undefined ||
+      vertex === undefined ||
+      (!input.composition && plan.budget === undefined)
+    )
       throw new EngineStateError(
         'invalid_decision',
         'this executor cannot prepare the quoted budget dispatch; reject remains available',
@@ -7797,7 +7905,7 @@ export class WorkflowEngine {
         prepared.preparation,
         input.gateId,
         input.runId,
-        plan.budget.strict_cost_cap === true,
+        plan.budget?.strict_cost_cap === true,
         this.#resolvePrice,
         checkpoint.startedAtMs,
       );

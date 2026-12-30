@@ -220,3 +220,51 @@ export function compositionWrite<T>(
     tx.delete(compositionWrites).where(eq(compositionWrites.runId, runId)).run();
   }
 }
+
+/** Read the bounded tree in parent order while the root has fenced out
+ * prior owners. Consumers fold each descendant's own absolute receipts. */
+export function compositionDescendants(db: Db, owner: CompositionOwner, projectRoot: string) {
+  const expected = position(owner);
+  const rows = db
+    .select({
+      runId: compositionRuns.runId,
+      parentRunId: compositionRuns.parentRunId,
+      depth: compositionRuns.depth,
+      planDigest: compositionRuns.planDigest,
+      project: runs.projectRoot,
+      version: runs.catalogAdmissionVersion,
+      deleted: runs.deletedAt,
+    })
+    .from(compositionRuns)
+    .innerJoin(runs, eq(compositionRuns.runId, runs.id))
+    .where(eq(compositionRuns.rootRunId, expected.rootRunId))
+    .orderBy(compositionRuns.depth)
+    .limit(501)
+    .all();
+  if (rows.length > 500) throw refuse();
+  const depths = new Map<string, number>();
+  const visible = new Set<string>();
+  const result: { runId: string; parentRunId: string }[] = [];
+  for (const row of rows) {
+    if (
+      row.deleted !== null ||
+      row.version !== version ||
+      row.project !== projectRoot ||
+      row.planDigest !== expected.planDigest ||
+      (row.parentRunId === null
+        ? row.runId !== expected.rootRunId || row.depth !== 0
+        : depths.get(row.parentRunId) !== row.depth - 1)
+    )
+      throw refuse();
+    depths.set(row.runId, row.depth);
+    if (row.runId === owner.runId) {
+      if (row.parentRunId !== expected.parentRunId || row.depth !== expected.depth) throw refuse();
+      visible.add(row.runId);
+    } else if (row.parentRunId !== null && visible.has(row.parentRunId)) {
+      visible.add(row.runId);
+      result.push({ runId: row.runId, parentRunId: row.parentRunId });
+    }
+  }
+  if (!visible.has(owner.runId)) throw refuse();
+  return result;
+}

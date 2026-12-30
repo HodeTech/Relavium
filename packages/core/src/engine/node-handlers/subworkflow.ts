@@ -7,6 +7,8 @@ import { cancelled, failed } from './scope.js';
 
 export interface ChildInvocation {
   readonly rejoinOnly: boolean;
+  readonly parentLane: import('../composition-lane.js').CompositionLane;
+  readonly fence: import('@relavium/shared').RunFence;
   readonly parentRunId: string;
   readonly nodeId: string;
   readonly attempt: number;
@@ -63,11 +65,19 @@ export function createSubworkflowExecutor(host?: CompositionHost): NodeExecutor 
         if (raw[input] === undefined) return refused();
       }
       const bound = resolveAndValidateWorkflowInputs(child.definition, raw);
-      if (!bound.ok || measureNodeOutput(id, bound.inputs).breach) return refused();
+      if (
+        !ctx.parentLane ||
+        !ctx.parentFence ||
+        !bound.ok ||
+        measureNodeOutput(id, bound.inputs).breach
+      )
+        return refused();
       if (ctx.signal.aborted) return cancelled();
       let result: ChildOutcome;
       try {
         result = await host.join({
+          parentLane: ctx.parentLane,
+          fence: ctx.parentFence,
           rejoinOnly: ctx.rejoinChild === true,
           parentRunId: owner.id,
           nodeId: id,

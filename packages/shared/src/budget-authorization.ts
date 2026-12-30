@@ -124,6 +124,14 @@ export const AllowanceAmountSchema = z
 export type AllowanceAmount = z.infer<typeof AllowanceAmountSchema>;
 export const AllowanceQuoteSchema = z
   .object({
+    // Only a composed dispatch can request this joint, owner-specific decision.
+    limitingRunIds: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(4)
+      .refine((ids) => new Set(ids).size === ids.length)
+      .readonly()
+      .optional(),
     amount: AllowanceAmountSchema,
     provenance: AllowanceProvenanceSchema,
     excludedEntries: z.array(AllowanceExcludedEntrySchema).readonly(),
