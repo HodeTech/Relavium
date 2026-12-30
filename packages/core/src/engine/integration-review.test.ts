@@ -16,13 +16,14 @@ const command = {
 };
 const first = {
   file: 'policy',
+  expectedCandidate: 'one',
   before: 'old',
   after: 'new',
   metadata: 'mode',
   rule: 'limit',
   consumers: ['runtime'],
 };
-const last = { ...first, file: 'settings', consumers: ['user'] };
+const last = { ...first, expectedCandidate: 'two', file: 'settings', consumers: ['user'] };
 const plan: IntegrationPlan = {
   scope: 'root',
   baseline: 'base',
@@ -193,6 +194,8 @@ it('requires distinct targets and independent checks', () => {
     { heldOut: [] },
     { heldOut: ['other'] },
     { changes: [first, first] },
+    { changes: [first, { ...last, expectedCandidate: 'one' }] },
+    { changes: [{ ...first, expectedCandidate: 'base' }] },
     { checks: ['zero', 'zero'] },
   ]) {
     expect(() => new IntegrationReview({}, { ...plan, ...change })).toThrow(/current candidate/);
@@ -238,3 +241,40 @@ it('retains a late command receipt without promoting a stopped candidate', () =>
   expect(job.inspect('root', 'two').evidence?.observed).toHaveLength(2);
   expect(job.inspect('root', 'other').evidence).toBeUndefined();
 });
+
+it.each(['one', 'two'])('rejects unreviewed work during edit %s', (step) => {
+  const { owner, job, ticket } = prepare();
+  let edit = ticket;
+  if (step === 'two') {
+    job.settle(owner, ticket, 'applied', {
+      candidate: 'one',
+      content: 'new',
+      operatorEdits: 'edits',
+    });
+    const next = job.begin(owner, 'root', 'one', 'two', last);
+    if (!next) throw Error();
+    edit = next;
+  }
+  expect(
+    job.settle(owner, edit, 'applied', {
+      candidate: 'unrelated-change',
+      content: 'new',
+      operatorEdits: 'edits',
+    }),
+  ).toBe(true);
+  expect(job.inspect('root', 'unrelated-change').current).toBe(false);
+  expect(job.startCheck(owner, 'root', 'unrelated-change', 'test', command)).toBeUndefined();
+});
+
+it.each(['denied', 'uncertain', 'unsupported'] as const)(
+  'keeps the %s check disposition when the candidate changes',
+  (result) => {
+    const { owner, job, check } = checked();
+    job.finishCheck(owner, check, result);
+    expect(job.inspect('root', 'changed')).toMatchObject({
+      check: 'stale',
+      disposition: result,
+      current: false,
+    });
+  },
+);

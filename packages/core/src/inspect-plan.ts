@@ -23,9 +23,12 @@ function expression(config: PlanConfig) {
 }
 function reads(vertex: PlanVertex) {
   const config = vertex.config;
-  const agent = config.kind === 'agent' ? config.resolvedAgent : undefined;
-  const refs = vertex.inputSites.flatMap((site) => site.references);
-  if (agent) refs.push(...templateReferences(agent.system_prompt));
+  // Both system fields are literal at the model seam. Validation
+  // and dependency ordering still use every planned reference site.
+  const refs =
+    config.kind === 'agent'
+      ? templateReferences(config.node.prompt_template ?? '')
+      : vertex.inputSites.flatMap((site) => site.references);
   const inputs = new Set<string>();
   const values = new Set<string>();
   const other = new Set<string>();

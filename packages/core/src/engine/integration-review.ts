@@ -23,6 +23,7 @@ const change = z
     file: id,
     before: id,
     after: id,
+    expectedCandidate: id,
     metadata: id,
     rule: id,
     consumers: z.array(id).max(64).refine(distinct),
@@ -45,6 +46,7 @@ const integration = z
     command,
   })
   .strict()
+  .refine((p) => distinct([p.baseline, ...p.changes.map((c) => c.expectedCandidate)]))
   .refine((p) => p.heldOut.every((t) => p.checks.includes(t)));
 const finding = z
   .object({
@@ -110,7 +112,6 @@ export class IntegrationReview {
   readonly #plan: IntegrationPlan;
   readonly #findings = new Map<string, IntegrationFinding>();
   readonly #effects: Effect[] = [];
-  readonly #candidates = new Set<string>();
   #observation: IntegrationObservation | undefined;
   readonly #seen = new Set<string>();
   #candidate: string;
@@ -126,7 +127,6 @@ export class IntegrationReview {
     this.#owner = root;
     this.#plan = parsed.data;
     this.#candidate = parsed.data.baseline;
-    this.#candidates.add(this.#candidate);
   }
   /** Deduplicate repeated observations, not disagreements. */
   observe(input: IntegrationFinding) {
@@ -230,15 +230,14 @@ export class IntegrationReview {
     if (effect === 'applied') {
       if (
         !current ||
-        !id.safeParse(current.candidate).success ||
-        this.#candidates.has(current.candidate) ||
-        current.content !== row?.after ||
+        !row ||
+        current.candidate !== row.expectedCandidate ||
+        current.content !== row.after ||
         current.operatorEdits !== this.#plan.operatorEdits
       ) {
         this.#stale = true;
       } else {
         this.#candidate = current.candidate;
-        this.#candidates.add(this.#candidate);
       }
     } else this.#stopped = true;
     this.#effects.push(effect);
@@ -327,6 +326,9 @@ export class IntegrationReview {
               ? 'skipped'
               : 'proposed'),
       })),
+      // Freshness gates claims. The physical outcome still governs
+      // reconciliation and cannot be erased by a later edit.
+      disposition: this.#check === 'verified' && !current ? 'stale' : this.#check,
       check: !current ? 'stale' : this.#check,
       current,
       stopped: this.#stopped,
