@@ -1741,7 +1741,10 @@ Reopen `/create` or `/author` after changing them.
    to check `baseline` against `change-bl`. B now compares 12 with 12.
    In `omit-cl` a missing input should prevent a start. For a revision
    choose **Compare another saved workflow** after a full pass.
-   An added or removed check changes the obligations.
+   An added or removed check changes the obligations. If a pair starts
+   or stops requiring independent readings, review both producers and
+   the dependent checks even if the values did not change. See
+   [historical comparison](../contracts/workflow-cases.md#historical-comparison).
 6. Launch the saved definition separately through [Run](home.md#running-a-workflow-run-mvp-8-step-3-increment-5a-2026-11-23).
    Supply new inputs. For the example use `al`, `ar`, `bl`, `br`, `cl`
    and `cr`. Running never imports the example file. A real approval
@@ -1821,6 +1824,26 @@ and cost before confirming. Declining keeps the local view. Agreement
 on a partial result leaves missing readings unresolved. Expiry,
 closing the chat or discarding the result removes live evidence.
 Use `/cost` to inspect charges. See [one root check](../contracts/delegation-io.md#root-review-of-a-comparison).
+
+### Integration review in an enabled pilot
+
+An isolated coding host can attach an existing root editor to
+**Activity → Agents → Integration review**. The regular CLI has no
+switch for attaching one. The page shows the baseline, operator edits,
+known failures, recommendations, conflicting evidence, consumers,
+proposed revisions and the required checks. Read the full proposal
+before recording agreement. Leaving the page records no decision.
+A new candidate needs a fresh review.
+
+Recording agreement grants no edit, command or publication rights.
+Each tool uses its existing permission and environment checks. Read
+the outcome per file. Reconcile a missing or uncertain operation
+through its original owner before doing anything else. A changed
+candidate invalidates test claims. A denied command stays denied.
+Use [undo](#6-undo-in-a-session) only for covered file edits. A
+command cannot be reversed by restoring a file. The [evidence
+requirements](../../decisions/0293-bind-integration-evidence-to-one-reviewed-candidate.md)
+apply in both chat hosts.
 
 ### Release review in an enabled pilot
 

@@ -195,8 +195,14 @@ expected answers. Rehearsal needs its own confirmation. Selecting cases to
 compare does not execute either definition. Match check IDs before looking
 at outcomes. Distinguish changed bindings and units, producers,
 membership, definition and input changes. Missing evidence and changed
-obligations cannot establish resolution. Proposed affected steps never
-authorize skipping a check.
+obligations cannot establish resolution. With the same graph and
+bindings, changing the independence requirement in either direction
+requires review of both producers and all their downstream consumers.
+Include the steps affected by input changes as well. List the whole
+current plan if the affected set cannot be established, including a
+changed definition, changed membership or missing evidence. Keep the
+previous finding historical even when the sample output is unchanged.
+The list guides inspection. A fresh rehearsal runs the full graph.
 
 An independent read of two actual [run histories](../cli/home.md) uses
 full operator-selected run IDs. Use only durable, finished runs of the
