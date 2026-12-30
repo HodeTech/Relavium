@@ -119,10 +119,10 @@ export async function installedDriver(
   const { driveHome, chatCommand } = await runtime(installed);
   const dbpath = join(dir, '.relavium/history.db');
   const client = createClient(dbpath);
-  runMigrations(client.db);
   cleanups.push(() => {
     if (client.sqlite.open) client.sqlite.close();
   });
+  runMigrations(client.db);
   const deps = { uuid: randomUUID, now: Date.now };
   const { id } = createProviderStore(client.db, deps).upsert({
     name: provider,

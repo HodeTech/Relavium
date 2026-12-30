@@ -108,9 +108,10 @@ it.each(
         if (confirmed === undefined && run.inspect().checked.length) confirmed = elapsed();
         const text = m.text();
         occupancy = Math.max(occupancy, tree.active);
-        const verified = Number(/(\d+)\/\d+ verified/u.exec(text)?.[1]);
+        const progress = /(\d+)\/(\d+) verified/u.exec(text);
+        const verified = Number(progress?.[1]);
         if (verified >= 1) first ??= elapsed();
-        if (verified >= 10 && text.includes('running')) partial ??= elapsed();
+        if (verified >= 10 && verified < Number(progress?.[2])) partial ??= elapsed();
         if (text.includes('Checked difference')) critical ??= elapsed();
         if (text.includes('s0-c1-m4')) gap ??= elapsed();
       };
@@ -211,6 +212,8 @@ it.each(
         );
       expect(confirmed).toBeDefined();
       expect(critical).toBeDefined();
+      if (critical !== undefined && confirmed !== undefined)
+        expect(critical).toBeGreaterThanOrEqual(confirmed);
       if (repair) expect(gap).toBeDefined();
       if (qualification || size >= 100) {
         expect(first).toBeLessThan(initial);
