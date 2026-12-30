@@ -374,3 +374,62 @@ it.each(['retained', 'pending', 'connected', 'publisher', 'replacement'] as cons
     );
   },
 );
+
+it.each(['retained', 'resolve', 'ask', 'reply', 'check'] as const)(
+  'retires all uses of a shared grant on first denial via %s',
+  (route) => {
+    const { exchange, actor, operator, take, policy } = setup();
+    const reader = actor(1),
+      publisher = actor(0);
+    exchange.publish(publisher, fact());
+    const observation = take(1),
+      sibling = take(2);
+    for (const [who, notice, check] of [
+      [reader, observation, '1-original'],
+      [actor(2), sibling, '2-other'],
+    ] as const) {
+      exchange.send(who, notice);
+      expect(exchange.use(who, notice, [check])).toBe(true);
+    }
+    const request = { kind: 'clarify', source: 'm0', version: 'v1', report: 1 };
+    function response() {
+      const id = exchange.ask(reader, request);
+      if (!id) throw Error('No question');
+      const question = take(0);
+      exchange.send(publisher, question);
+      expect(exchange.use(publisher, question, [])).toBe(true);
+      expect(exchange.reply(publisher, id)).toBe(true);
+      const answer = take(1);
+      expect(exchange.send(reader, answer)?.kind).toBe('reply');
+      return answer;
+    }
+    const a = response(),
+      b = response();
+    expect(exchange.use(reader, a, ['1-a'])).toBe(true);
+    expect(exchange.use(reader, b, ['1-b', '1-a'])).toBe(true);
+    if (route === 'check') {
+      const fresh = response();
+      policy.withheld = '1-a';
+      expect(exchange.use(reader, fresh, ['1-a'])).toBe(false);
+      policy.withheld = '';
+    } else {
+      if (route === 'reply') policy.reply = false;
+      else policy.clarify = false;
+      if (route === 'resolve')
+        expect(exchange.resolve(reader, 'm0', 'source', 'compare')).toHaveProperty('reason');
+      else if (route === 'ask') expect(exchange.ask(reader, request)).toBeUndefined();
+      else expect(exchange.retained(reader, a, '1-a')).toBe(false);
+      policy.reply = true;
+      policy.clarify = true;
+    }
+    expect(exchange.retained(reader, b, '1-b')).toBe(route === 'check');
+    expect(exchange.retained(reader, a, '1-a')).toBe(false);
+    expect(exchange.retained(reader, b, '1-a')).toBe(false);
+    expect(exchange.retained(reader, observation, '1-original')).toBe(true);
+    expect(exchange.retained(actor(2), sibling, '2-other')).toBe(true);
+    expect(exchange.inspect(operator)?.stale).toEqual(route === 'check' ? ['1-a'] : ['1-a', '1-b']);
+    const next = response();
+    expect(exchange.use(reader, next, ['1-a', '1-b'])).toBe(true);
+    expect(exchange.inspect(operator)?.stale).toEqual([]);
+  },
+);

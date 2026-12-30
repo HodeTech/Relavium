@@ -31,7 +31,12 @@ interface Window {
   readonly pendingMicrocents: number;
   readonly closeMs: number;
 }
+interface Estimate {
+  readonly microcents: number;
+  readonly durationMs: number;
+}
 interface Proposal {
+  readonly estimates: readonly Estimate[];
   readonly revision: number;
   readonly generation: number;
   readonly before: readonly Batch[];
@@ -89,6 +94,7 @@ export class ReviewGrouping {
     errors: 0,
   };
   #pending: readonly Batch[];
+  #estimates: readonly Estimate[];
   #generation: number;
   #revision = 0;
   #attempts = 0;
@@ -130,6 +136,20 @@ export class ReviewGrouping {
     if (!batches)
       throw new ReviewAdmissionError('invalid_review', 'Incompatible initial assignments.');
     this.#pending = batches;
+    // Before a measured revision, preserve the independent reservation
+    // for each member, including when several are collected together.
+    const quotes = new Map(admitted.plan.positions.map((p, i) => [p.id, admitted.reservations[i]]));
+    this.#estimates = batches.map((batch) => {
+      let microcents = 0,
+        durationMs = 0;
+      for (const id of batch) {
+        const quote = quotes.get(id);
+        if (!quote) throw new ReviewAdmissionError('review_capacity', 'Missing forecast.');
+        microcents += quote.microcents;
+        durationMs += quote.durationMs;
+      }
+      return { microcents, durationMs };
+    });
   }
 
   #partition(next: readonly Batch[]) {
@@ -194,11 +214,23 @@ export class ReviewGrouping {
       ),
     );
     if (!batch) return;
+    let remaining = 0,
+      duration = 0;
+    for (const estimate of this.#estimates) {
+      remaining += estimate.microcents;
+      duration += estimate.durationMs;
+    }
+    if (
+      remaining > window.pendingMicrocents ||
+      window.now + duration + window.closeMs >= this.#admitted.expires
+    )
+      return;
     const ticket = Object.freeze({
       attempt: ++this.#attempts,
       generation: this.#generation,
       batch,
     });
+    this.#estimates = this.#estimates.filter((_, i) => this.#pending[i] !== batch);
     this.#pending = Object.freeze(this.#pending.filter((g) => g !== batch));
     this.#live.add(ticket);
     this.#touch();
@@ -240,6 +272,7 @@ export class ReviewGrouping {
     forecast: {
       readonly revisionMicrocents: number;
       readonly beforeMicrocents: number;
+      readonly estimates: readonly Estimate[];
       readonly afterMicrocents: number;
       readonly durationMs: number;
     },
@@ -260,6 +293,7 @@ export class ReviewGrouping {
     const { revisionMicrocents, beforeMicrocents, afterMicrocents, durationMs } = forecast;
     if (
       !after ||
+      forecast.estimates.length !== after.length ||
       JSON.stringify(after) === JSON.stringify(this.#pending) ||
       ![revisionMicrocents, beforeMicrocents, afterMicrocents, durationMs].every(natural) ||
       !durationMs ||
@@ -269,7 +303,20 @@ export class ReviewGrouping {
       window.now + durationMs + window.closeMs >= this.#admitted.expires
     )
       return;
+    const estimates: Estimate[] = [];
+    let cost = 0,
+      duration = 0;
+    for (const estimate of forecast.estimates) {
+      if (!estimate) return;
+      const { microcents, durationMs: time } = estimate;
+      if (!natural(microcents) || !natural(time) || !time) return;
+      cost += microcents;
+      duration += time;
+      estimates.push(Object.freeze({ microcents, durationMs: time }));
+    }
+    if (cost !== afterMicrocents || duration !== durationMs) return;
     const view = Object.freeze({
+      estimates: Object.freeze(estimates),
       revision: this.#revision,
       generation: this.#generation + 1,
       before: this.#pending,
@@ -300,6 +347,7 @@ export class ReviewGrouping {
     this.#lastSample = view.sample.items;
     this.#generation = view.generation;
     this.#pending = view.after;
+    this.#estimates = view.estimates;
     this.#revisionCost += view.revisionMicrocents;
     return 'accepted';
   }

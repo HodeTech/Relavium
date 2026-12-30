@@ -251,17 +251,29 @@ export class ReviewExchange {
         }
     return false;
   }
+  #grant(edge: Edge, kind: Kind) {
+    try {
+      return this.#owner.allow(edge.channel, kind);
+    } catch {
+      return false;
+    }
+  }
   #allowed(edge: Edge, kind: Kind) {
     if (!this.#open() || edge.closed) return false;
     const { reader, stream, channel } = edge;
     if (!this.#bound(reader) || !this.#bound(stream.publisher)) return false;
-    if (channel.expires <= this.#now || !this.#owner.allow(channel, 'observation')) {
+    if (channel.expires <= this.#now || !this.#grant(edge, 'observation')) {
       edge.closed = true;
       this.#invalidate(edge);
       return false;
     }
     if (kind === 'observation') return true;
-    return (kind === 'reply' ? channel.reply : channel.ask) && this.#owner.allow(channel, kind);
+    if ((kind === 'reply' ? channel.reply : channel.ask) && this.#grant(edge, kind)) return true;
+    // The grant belongs to this direction and kind, not a single
+    // callback. An observed loss retires prior uses and pending replies.
+    for (const m of this.#messages.values())
+      if (m.edge === edge && m.notice.kind === kind) this.#retire(m);
+    return false;
   }
   #invalidate(edge: Edge) {
     for (const m of this.#messages.values())
@@ -514,9 +526,12 @@ export class ReviewExchange {
     } catch {
       // An unavailable check cannot support this conclusion again.
     }
-    const retired = this.#retiredChecks.get(m) ?? new Set<string>();
-    retired.add(check);
-    this.#retiredChecks.set(m, retired);
+    for (const prior of this.#depends.get(check) ?? []) {
+      if (prior.target !== m.target) continue;
+      const retired = this.#retiredChecks.get(prior) ?? new Set<string>();
+      retired.add(check);
+      this.#retiredChecks.set(prior, retired);
+    }
     return false;
   }
   retained(actor: object, notice: Notice, check?: string) {
@@ -563,7 +578,7 @@ export class ReviewExchange {
     const fact = m.notice.kind === 'observation' || m.notice.kind === 'reply';
     if (!fact && checks.length) return false;
     if (
-      checks.some((id) => !this.#owner.check(m.target, id)) ||
+      checks.some((id) => !this.#applicable(m, id)) ||
       new Set([...this.#depends.keys(), ...checks]).size > REVIEW_LIMITS.observations ||
       this.#eligible(actor, notice) !== m
     )

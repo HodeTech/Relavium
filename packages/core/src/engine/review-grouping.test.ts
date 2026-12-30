@@ -6,7 +6,9 @@ const ids = Array.from({ length: 200 }, (_, i) => 'item-' + i);
 const root = {};
 const audience = {};
 const window = { stamp: {}, now: 5, pendingMicrocents: 3000, closeMs: 20, authorized: true };
+const capacity = { ...window, pendingMicrocents: 4000 };
 const forecast = {
+  estimates: Array.from({ length: 10 }, () => ({ microcents: 200, durationMs: 200 })),
   revisionMicrocents: 10,
   beforeMicrocents: 2600,
   afterMicrocents: 2000,
@@ -76,7 +78,7 @@ function fixture(width = 1, mode = 'flexible', bound = 4) {
     partition(width),
   );
 }
-function complete(pool: ReviewGrouping, ticket = pool.claim(window), shared = 0) {
+function complete(pool: ReviewGrouping, ticket = pool.claim(capacity), shared = 0) {
   if (!ticket) throw new Error('Expected a live sample.');
   const usage = {
     durationMs: 3 + ticket.batch.length,
@@ -91,7 +93,12 @@ function complete(pool: ReviewGrouping, ticket = pool.claim(window), shared = 0)
   expect(pool.settle(ticket, new Set(ticket.batch), usage, window)).toBe(false);
 }
 function offer(pool: ReviewGrouping, next = partition(20, ids.slice(1))) {
-  return pool.propose(root, pool.inspect().revision, next, window, forecast);
+  const size = Math.floor(2000 / next.length);
+  const estimates = next.map((_, i) => {
+    const share = i === 0 ? 2000 - size * (next.length - 1) : size;
+    return { microcents: share, durationMs: share };
+  });
+  return pool.propose(root, pool.inspect().revision, next, window, { ...forecast, estimates });
 }
 it.each([200, 20, 5, 1])('keeps exactly 200 per-item receipts under groups of %i', (width) => {
   const pool = fixture(width);
@@ -105,7 +112,7 @@ it.each([200, 20, 5, 1])('keeps exactly 200 per-item receipts under groups of %i
   expect(report.settled.map((r) => r.id)).toEqual(ids);
   expect(new Set(report.settled.map((r) => r.assignment)).size).toBe(200 / width);
   if (width !== 1) expect(() => fixture(width, 'fresh')).toThrow('Incompatible');
-  else expect(fixture(width, 'fresh').claim(window)?.batch).toHaveLength(1);
+  else expect(fixture(width, 'fresh').claim(capacity)?.batch).toHaveLength(1);
 });
 
 it('charges the actual sample once and requires new evidence before a reversal', () => {
@@ -167,11 +174,11 @@ it.each(['claim', 'answer', 'report', 'stop', 'expiry', 'charge', 'decline', 'wi
   (race) => {
     const pool = fixture();
     complete(pool);
-    const lease = race === 'report' ? pool.claim(window) : undefined;
+    const lease = race === 'report' ? pool.claim(capacity) : undefined;
     const view = offer(pool, partition(20, ids.slice(lease ? 2 : 1)));
     if (!view) throw new Error('missing review');
     if (race === 'report') complete(pool, lease);
-    if (race === 'claim') expect(pool.claim(window)?.batch).toEqual(['item-1']);
+    if (race === 'claim') expect(pool.claim(capacity)?.batch).toEqual(['item-1']);
     if (race === 'stop') pool.stop();
     const latest = {
       ...window,
@@ -191,6 +198,9 @@ it('reserves revision cost and the last inspection window before presenting a ch
   const pool = fixture();
   complete(pool);
   for (const change of [
+    { estimates: forecast.estimates.slice(1) },
+    { afterMicrocents: 1999 },
+    { durationMs: 1999 },
     { afterMicrocents: 2590 },
     { durationMs: 4975 },
     { revisionMicrocents: -1 },
@@ -204,3 +214,37 @@ it('reserves revision cost and the last inspection window before presenting a ch
     ).toBeUndefined();
   }
 });
+
+it.each([false, true])(
+  'rechecks the whole pending forecast before a claim · revised=%s',
+  (revised) => {
+    for (const exhausted of ['money', 'time']) {
+      const pool = fixture();
+      if (revised) {
+        complete(pool);
+        const proposal = offer(pool);
+        if (!proposal) throw Error('No proposal');
+        expect(pool.decide(proposal, true, window)).toBe('accepted');
+      }
+      const prior = pool.inspect();
+      const cost = revised ? 2000 : 4000;
+      const closeBy = 5000 - 20 - cost;
+      const current = { ...window, stamp: {}, pendingMicrocents: cost, now: closeBy - 1 };
+      expect(
+        pool.claim(
+          exhausted === 'money'
+            ? { ...current, pendingMicrocents: cost - 1 }
+            : { ...current, now: closeBy },
+        ),
+      ).toBeUndefined();
+      expect(pool.inspect()).toEqual(prior);
+      if (exhausted === 'money') {
+        const accepted = pool.claim(current);
+        expect(accepted?.batch).toHaveLength(revised ? 20 : 1);
+        const left = cost - (revised ? 200 : 20);
+        expect(pool.claim({ ...current, pendingMicrocents: left - 1 })).toBeUndefined();
+        expect(pool.claim({ ...current, pendingMicrocents: left })).toBeDefined();
+      }
+    }
+  },
+);

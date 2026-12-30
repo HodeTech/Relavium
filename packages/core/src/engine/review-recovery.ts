@@ -51,7 +51,12 @@ export function verifyManifest(value: unknown) {
   if (!result.success) return;
   const rows = result.data;
   const release = rows[0]?.role !== 'fixed';
-  if (release && rows.length % 10 !== 0) return;
+  return validLayout(rows, release) ? rows : undefined;
+}
+// Recovery may have erased or withheld slots. Validate every known
+// requirement against its original position, even with a missing peer.
+function validLayout(rows: readonly (ReviewRequirement | undefined)[], release: boolean) {
+  if (release && rows.length % 10 !== 0) return false;
   const sections = new Set<string>(),
     subjects = new Set<string>(),
     members = new Set<string>();
@@ -59,6 +64,10 @@ export function verifyManifest(value: unknown) {
     observations = 0;
   const depths = [0];
   for (const [i, r] of rows.entries()) {
+    if (!r) {
+      depths.push(0);
+      continue;
+    }
     if (r.position !== i + 1 || subjects.has(r.subject)) return;
     subjects.add(r.subject);
     const depth = 1 + Math.max(0, ...r.after.map((p) => depths[p] ?? Infinity));
@@ -75,21 +84,28 @@ export function verifyManifest(value: unknown) {
       members.add(o.member);
     }
     if (i >= (rows.length * 9) / 10) {
-      if (r.role !== 'recheck') return;
+      const owner = rows[(i - (rows.length * 9) / 10) * 9];
+      if (r.role !== 'recheck' || (owner && owner.section !== r.section)) return;
       edges++;
     } else if (i % 9 === 0) {
-      if (r.role !== 'source' || sections.has(r.section) || r.after.length) return;
+      if (
+        r.role !== 'source' ||
+        sections.has(r.section) ||
+        r.after.length ||
+        r.originals[0]?.value !== r.originals[1]?.value
+      )
+        return;
       sections.add(r.section);
     } else if (
       r.role !== 'comparison' ||
-      r.section !== rows[i - (i % 9)]?.section ||
+      (!!rows[i - (i % 9)] && r.section !== rows[i - (i % 9)]?.section) ||
       r.after.length !== 1 ||
       r.after[0] !== i - (i % 9) + 1
     )
       return;
   }
   if (observations > cap.observations || edges > cap.edges) return;
-  return rows;
+  return true;
 }
 type Absence = 'lost' | 'withheld' | 'withdrawn' | 'pending' | 'unstarted';
 export type RecoveryItem =
@@ -108,6 +124,15 @@ type Support = Absence | 'gap' | 'uncertain' | 'disputed' | 'supported' | 'stopp
 export function recoverReview(items: readonly RecoveryItem[], release: boolean) {
   if (!items.length || items.length > cap.positions || (release && items.length % 10))
     throw new ReviewAdmissionError('invalid_review', 'Invalid recovered review.');
+  const rows = items.map((item) => {
+    if (item.requirement === undefined && item.state !== 'captured') return;
+    const parsed = ReviewRequirementSchema.safeParse(item.requirement);
+    if (!parsed.success)
+      throw new ReviewAdmissionError('invalid_review', 'Invalid recovered requirement.');
+    return parsed.data;
+  });
+  if (!validLayout(rows, release))
+    throw new ReviewAdmissionError('invalid_review', 'Invalid recovered layout.');
   const verified = new Map<number, ReviewCapture>();
   const targets = new Set<number>();
   const results: { position: number; state: Support }[] = [];
@@ -115,7 +140,12 @@ export function recoverReview(items: readonly RecoveryItem[], release: boolean) 
   function check(item: RecoveryItem): Support {
     if (item.state !== 'captured') return item.state;
     const { requirement: r, capture: c, position: n } = item;
-    if (r.position !== n || c.position !== n || c.procedure !== (release ? 'release-v1' : 'exact'))
+    if (
+      !ReviewCaptureSchema.safeParse(c).success ||
+      r.position !== n ||
+      c.position !== n ||
+      c.procedure !== (release ? 'release-v1' : 'exact')
+    )
       return 'lost';
     const recheck = r.role === 'recheck';
     const base = items[c.target - 1]?.requirement;
