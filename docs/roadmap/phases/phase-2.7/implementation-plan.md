@@ -651,3 +651,22 @@ reports ten input and five output tokens. In the six-row control
 require one additional non-streaming response with thirty input
 and twenty output tokens among the five closing requests. Account
 for all root and child calls exactly once.
+
+### Remaining controlled cases on development
+
+Prepared on 2026-12-31 at `570c11045`. Keep these cases together
+under O. Use the existing fixtures and decisions. No new provider,
+credential, permission, storage or launch surface.
+
+| Owner | Change and rejecting control |
+|---|---|
+| [Pool](../../../../packages/core/src/engine/review-pool.test.ts) · E | At width one let dependency completions introduce new branches. Exercise equal and unequal prices, slow settlement, saturated routes and duplicate timed wakes. Require every continuously ready branch within one rotation. A busy permit must stay occupied until its actual release. |
+| [Evidence](../../../../apps/cli/src/chat/evidence-grants.test.ts) · G | Count the distinct intermediate restrictions rather than just testing a lower bound. Compare bulk and incremental results for every purpose, at the boundary and after withdrawal. |
+| [Release](../../../../packages/core/src/engine/release-review.test.ts) · I | Leave one comparison pending while a completed section could spend a spare check. Compare a timely return with timeout and withdrawal, including the time spent waiting, the terminal gap and the late charge. |
+| [Example comparison](../../../../apps/cli/src/authoring/procedure-comparison.ts) · M | Put comparability and review scope on the first compact page. Show the affected steps before per-item detail. Keep a changed obligation visible even when every output is unchanged. Exercise both keyboard entry points. |
+
+Use two fresh review rounds for the combined change. Keep the open
+[acceptance cases](../phase-2.7-agent-workflow-coordination.md#workstreams)
+open until their evidence exists. Run integrated verification on
+GitHub Actions after the implementation and reviews finish. No
+further local test runs for this increment.

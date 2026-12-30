@@ -1479,3 +1479,21 @@ one worker and the original deadlines. The interrupted test and
 static checks supply no full pass for the new revision. Use one
 worker and one focused command at a time during development.
 Keep integrated checks for the final revision.
+
+### Two reviews of the ordering and stop controls
+
+The first two readers reviewed `35c1636eb..b55ac55d9`. Removing an
+unused import corrected a lint issue. Reversing edges alone left
+dependencies in authored node order. Reverse the node list as well.
+With both sorts removed in a temporary copy, the test failed at
+`combine`. All 39 authoring cases passed with the implementation.
+All six stop cases passed with the last 24 rows in place of the
+emulator's entire scrollback. Both reruns used one worker.
+Seven Markdown checks passed.
+
+Two fresh readers reviewed `35c1636eb..02da8b912`. One identified
+a missing screen assertion while the internal counts were correct.
+`570c11045` requires the stopped marker and running count together
+in each frame, including zero after cleanup. The last assertion
+awaits integrated CI. The [remaining controls](implementation-plan.md#remaining-controlled-cases-on-development)
+follow the same review procedure without more local test runs.
