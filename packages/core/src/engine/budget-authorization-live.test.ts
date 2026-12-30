@@ -2672,3 +2672,28 @@ it.each([false, true])(
     );
   },
 );
+
+it('refuses an expired private agent allowance before recording an approval', async () => {
+  const run = await parkedRun({ privateRoute: () => true });
+  const { runId } = run.handle;
+  try {
+    for (let i = 0; i < 6000; i++) run.host.clock.now();
+    await run.engine.resume(runId, run.authority.gateId, {
+      decision: 'approved',
+      decidedBy: 'operator',
+      approvedAmountMicrocents: run.amount,
+    });
+    await run.drained;
+    const events = run.store.eventsFor(runId);
+    expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'run_timeout' } });
+    expect(
+      events.filter((e) => e.type === 'budget:authorization').map((e) => e.authorization.state),
+    ).toEqual(['paused']);
+    expect(events.filter((e) => e.type === 'human_gate:resumed')).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'node:started')).toHaveLength(1);
+    expect(run.requests).toEqual([]);
+  } finally {
+    run.handle.cancel();
+    await run.drained;
+  }
+});

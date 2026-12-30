@@ -2708,7 +2708,7 @@ class RunExecution {
     if (expired) return expired;
     if (
       this.#composition &&
-      decision.decision !== 'rejected' &&
+      !(gate.isBudgetGate && decision.decision === 'rejected') &&
       !isBoundComposition(this.#composition, this.runId, this.#workflow)
     )
       throw new EngineStateError(
@@ -2874,7 +2874,7 @@ class RunExecution {
     if (!this.#canAuthorizeBudget()) return false;
     try {
       if (
-        (decision.decision === 'rejected' ||
+        ((gate.isBudgetGate && decision.decision === 'rejected') ||
           isBoundComposition(binding, this.runId, this.#workflow)) &&
         this.#lane?.current(binding.current) &&
         (decision.decidedBy === 'timeout' ||
@@ -3003,6 +3003,16 @@ class RunExecution {
         return;
       }
       if (!this.#canCommitTreeDecision(gateId, gate, decision)) return;
+      // A clock jump can overtake the timer while the operator reads the quote.
+      // Do not persist permission to spend after the original attempt expires.
+      if (activeTextProfile(this.#catalogAdmissionVersion) && decision.decision === 'approved') {
+        const vertex = this.#plan.vertices.get(gate.vertexId);
+        if (!vertex)
+          throw new EngineStateError('unknown_gate', 'budget gate has no vertex', {
+            runId: this.runId,
+          });
+        if (this.#v2DeadlineFailure(vertex)) return;
+      }
       const authorization = BudgetAuthorizationStateSchema.parse({
         state: 'decided',
         allowance: gate.allowance ?? { kind: 'legacy_no_allowance' },
@@ -3293,7 +3303,10 @@ class RunExecution {
           this.#dispatchAdmissionBlocked !== undefined
         )
           return;
-        if (!this.#admitPendingDispatch(vertex)) return;
+        if (!this.#admitPendingDispatch(vertex)) {
+          this.#schedule();
+          return;
+        }
         const continuation = this.#continuationDispatchBases.get(vertex.id);
         const wait = this.#childWaits.get(vertex.id);
         const firstAttempt = wait ?? continuation?.nextAttemptNumber ?? 1;
@@ -3541,6 +3554,14 @@ class RunExecution {
   }
 
   #admitPendingDispatch(vertex: PlanVertex): boolean {
+    // Preserve the existing durable wait. Starting a sibling on an obsolete
+    // tree would fail the parent and strand the original child or question.
+    if (
+      this.#composition &&
+      (this.#parkedChildren.size > 0 || this.#pendingGates.size > 0) &&
+      !isBoundComposition(this.#composition, this.runId, this.#workflow)
+    )
+      return false;
     const reason = this.#dispatchRefusal(vertex);
     if (reason === undefined) return true;
     this.#recordBlockedDispatch(
@@ -4299,6 +4320,7 @@ class RunExecution {
   #makePreEgressHook(
     dispatchId: number,
     vertex: PlanVertex,
+    attemptNumber: number,
   ): import('./agent-turn.js').PreEgressHook | undefined {
     if (this.#budgetGovernor === undefined) {
       return undefined;
@@ -4310,10 +4332,17 @@ class RunExecution {
         lane.admit(info, {
           ...(this.#composition ? { checkedAuthority: this.#composition.current } : {}),
           signal: this.#abort.signal,
-          current: () =>
-            this.#isLive(vertex.id, dispatchId) &&
-            this.#dispatchRefusal(vertex, info) === undefined &&
-            this.#v2DeadlineFailure(vertex) === undefined,
+          current: () => {
+            if (!this.#isLive(vertex.id, dispatchId) || this.#v2DeadlineFailure(vertex))
+              return false;
+            // The parent slot may have been occupied since the last check.
+            // Keep the same attempt until its unsent receipt is durable.
+            const refusal =
+              this.#dispatchAdmissionBlocked?.reason ?? this.#dispatchRefusal(vertex, info);
+            if (!refusal) return true;
+            this.#refuseBeforeSend(vertex, attemptNumber, refusal);
+            return false;
+          },
           ...(allowance ? { allowance } : {}),
         });
     }
@@ -4354,7 +4383,7 @@ class RunExecution {
     const dispatchId = this.#dispatchIdForVertex.get(vertex.id) ?? -1;
     try {
       // Every attempt retains governance. The captured token identifies this dispatch across retries.
-      const preEgress = this.#makePreEgressHook(dispatchId, vertex);
+      const preEgress = this.#makePreEgressHook(dispatchId, vertex, attemptNumber);
       const raw = this.#hostWork.invoke((scope) => {
         const stoppedBeforeAcquisition = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
         if (stoppedBeforeAcquisition !== undefined)
