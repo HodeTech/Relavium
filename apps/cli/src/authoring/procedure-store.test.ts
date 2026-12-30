@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   rmSync,
   readFileSync,
+  realpathSync,
   renameSync,
   symlinkSync,
   linkSync,
@@ -14,7 +15,12 @@ import { join } from 'node:path';
 import { beforeEach, afterEach, expect, it } from 'vitest';
 import { suppliedExamples, procedureDraft, detectAndParse } from '@relavium/authoring';
 import { draftFromParsed, draftDestination, saveDraft } from './draft.js';
-import { openProcedure, planCaseSave, validProcedureId } from './procedure-store.js';
+import {
+  checkProcedureCatalog,
+  openProcedure,
+  planCaseSave,
+  validProcedureId,
+} from './procedure-store.js';
 
 let root: string;
 const slug = 'three-pairs';
@@ -39,6 +45,50 @@ function setup(save = true) {
   }
   return { options: { cwd, home }, directory, file, sibling };
 }
+
+it.each([false, true])(
+  'uses the reviewed project within a Git work root, initialized=%s',
+  async (initialized) => {
+    const repo = join(root, 'repo');
+    const options = { cwd: join(repo, 'app'), home: join(root, 'home') };
+    const directory = join(options.cwd, '.relavium', 'workflows');
+    const file = join(directory, slug + '.relavium.yaml');
+    const sibling = join(directory, slug + '.relavium.cases.json');
+    mkdirSync(options.home);
+    mkdirSync(options.cwd, { recursive: true });
+    mkdirSync(join(repo, '.git'));
+    const outer = join(repo, '.relavium', 'workflows');
+    const createOuter = () => {
+      mkdirSync(outer, { recursive: true });
+      writeFileSync(join(outer, slug + '.relavium.yaml'), source);
+    };
+    if (initialized) {
+      mkdirSync(directory, { recursive: true });
+      createOuter();
+      expect(checkProcedureCatalog(options, slug)()).toBe(true);
+    }
+    const draft = draftFromParsed(
+      detectAndParse(source, 'review', 'review.relavium.yaml'),
+      false,
+      options,
+    );
+    const published = await saveDraft(draft, draftDestination(draft, options), options, signal);
+    expect(openProcedure(options, slug, false).path).toBe(published.identity.artifact.path);
+    if (!initialized) createOuter();
+    const selected = openProcedure(options, slug, false);
+    expect(selected.path).toBe(realpathSync.native(file));
+    await planCaseSave(options, slug, source, cases).publish(signal);
+    expect(readFileSync(sibling, 'utf8')).toBe(cases);
+    expect(existsSync(join(outer, slug + '.relavium.cases.json'))).toBe(false);
+    const nested = { ...options, cwd: join(options.cwd, 'nested') };
+    mkdirSync(nested.cwd);
+    const prior = openProcedure(nested, slug, true);
+    expect(prior.current()).toBe(true);
+    mkdirSync(join(nested.cwd, '.relavium'));
+    expect(prior.current()).toBe(false);
+    expect(() => openProcedure(nested, slug, true)).toThrow();
+  },
+);
 
 it('publishes a reviewed procedure and a separately reviewed companion and reopens both without execution', async () => {
   const { options, file, sibling } = setup(false);

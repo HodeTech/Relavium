@@ -7,6 +7,7 @@ import {
   suppliedExamples,
 } from '@relavium/authoring';
 import { relative } from 'node:path';
+import { assertAuthoredLaunchIdentity } from '../run-core/artifact-identity.js';
 import type { FramedChordFlow } from '../home/framed-flow.js';
 import { CliError, toUserFacing } from '../process/errors.js';
 import { flowText } from '../render/tui/flow-text.js';
@@ -247,7 +248,7 @@ async function save(
     if (draft.content !== source || draft.slug !== id)
       throw new CliError('invalid_invocation', 'Review the changed definition again.');
     const target = draftDestination(draft, options);
-    const catalogCurrent = target.parentIdentity ? checkProcedureCatalog(options, id) : undefined;
+    const catalogCurrent = checkProcedureCatalog(options, id, target.parentIdentity === undefined);
     const init =
       target.parentIdentity === undefined
         ? prepareProjectInit(options.cwd, options.home, { repairCatalogs: true })
@@ -266,20 +267,22 @@ async function save(
       deny: 'Back',
     });
     if (answer !== 'allow' || signal.aborted) return;
-    if (catalogCurrent && !catalogCurrent()) return stale(flow);
+    if (!catalogCurrent()) return stale(flow);
     flow.at(2).busy('Saving workflow…');
-    await publishProcedureFile(options, flow, signal, 'workflow', async () => {
+    const published = await publishProcedureFile(options, flow, signal, 'workflow', async () => {
       const saved = await saveDraft(draft, target, options, signal, init);
       try {
         options.onSaved?.(saved);
       } catch {
         flow.note('Workflow saved. Refresh the project list.');
       }
+      return saved.identity;
     });
     if (signal.aborted) return;
     try {
       const current = openProcedure(options, id, false);
-      if (current.source === source) return { ...procedure, file: current };
+      assertAuthoredLaunchIdentity(published, current.path, options.cwd);
+      if (current.source === source && current.current()) return { ...procedure, file: current };
     } catch {
       // The workflow is already published. Never offer the same write again.
     }

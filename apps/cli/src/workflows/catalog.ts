@@ -37,7 +37,7 @@ import { redactSourceExcerpt } from '../render/sanitize.js';
 import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
-import { assertProjectArtifactPath } from '../config/project-directory.js';
+import { assertProjectArtifactPath, resolveProjectDirectory } from '../config/project-directory.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import { isProtectedPath } from '../engine/tool-host/fs.js';
 
@@ -1318,16 +1318,28 @@ export function resolveWorkflowAgents(
 /** A single project and read budget for an authored invocation tree.
  * Exact reads use the same descriptor, identity and directory guards as
  * catalog publication. A graph never expands a reference outside this root. */
-export function openCompositionCatalog(cwd: string, homeDir: string) {
-  const work = resolveWorkRoot(cwd, homeDir);
+export function openCompositionCatalog(
+  cwd: string,
+  homeDir: string,
+  scope: 'composition' | 'procedure' = 'composition',
+) {
   const refuse = (): never => {
     throw new CliError(
       'invalid_invocation',
       'Check the project workflow files, references and unique catalog IDs.',
     );
   };
-  if (work.via === 'none') return refuse();
-  const root = referenceDirectoryIdentity(work.root);
+  // A procedure is published to the nearest project inside the work
+  // root. Its examples must follow that project even inside a Git tree.
+  const resolveRoot = () => {
+    const work = resolveWorkRoot(cwd, homeDir);
+    if (work.via === 'none') return refuse();
+    if (scope === 'composition') return work.root;
+    const project = realpathSync.native(dirname(resolveProjectDirectory(cwd, homeDir)));
+    if (!isWithinFsRoot(work.root, project) || !isWithinFsRoot(project, work.cwd)) return refuse();
+    return project;
+  };
+  const root = referenceDirectoryIdentity(resolveRoot());
   assertProjectArtifactPath(root.path, homeDir);
   const checks: (() => boolean)[] = [];
   const budget = newScanBudget('workflows', checks);
@@ -1404,7 +1416,7 @@ export function openCompositionCatalog(cwd: string, homeDir: string) {
     current: () => {
       try {
         return (
-          resolveWorkRoot(cwd, homeDir).root === root.path &&
+          resolveRoot() === root.path &&
           referenceDirectoryMatches(root) &&
           currentDirectories() &&
           checks.every((check) => check()) &&

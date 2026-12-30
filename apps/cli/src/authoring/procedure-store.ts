@@ -31,17 +31,17 @@ export function validProcedureId(id: string) {
 }
 
 /** A new file must be readable under the same catalog rules as its companion. */
-export function checkProcedureCatalog(options: DraftHostOptions, id: string) {
+export function checkProcedureCatalog(options: DraftHostOptions, id: string, initializing = false) {
   options.assertAdmitting?.();
-  const files = openCompositionCatalog(options.cwd, options.home);
-  if (files.hasWorkflow(id) || !files.current()) return changed();
+  const files = openCompositionCatalog(options.cwd, options.home, 'procedure');
+  if ((!initializing && files.hasWorkflow(id)) || !files.current()) return changed();
   return files.current;
 }
 
 function pinned(options: DraftHostOptions, id: string) {
   options.assertAdmitting?.();
   if (!validProcedureId(id)) return changed();
-  const files = openCompositionCatalog(options.cwd, options.home);
+  const files = openCompositionCatalog(options.cwd, options.home, 'procedure');
   const path = files.lookup(id);
   if (path !== join(files.root, '.relavium', 'workflows', authoredFileName('workflow', id)))
     return changed();
