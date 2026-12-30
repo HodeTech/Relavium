@@ -278,6 +278,64 @@ it.each(['paused', 'stopped'] as const)(
     expect(book.inspect(1)).toMatchObject({ complete: true, verified: 20, requests: 42 });
   },
 );
+it('restricts conditional actions to spare targets that could still be selected', () => {
+  for (let paused = 0; paused < 3; paused++) {
+    for (let a = 0; a <= 8; a++)
+      for (let b = 0; b <= 8; b++) {
+        const counts = [a, b];
+        counts.splice(paused, 0, 0);
+        const book = new ReleaseBook(
+          inventory(3, (s, c) => c > 0 && c <= (counts[s] ?? 0)),
+          { ...limits, attempts: 30 },
+        );
+        expect(book.branch('s' + paused, 'paused', 0)).toBe(true);
+        drain(book);
+        const snapshot = book.inspect(1);
+        const eligible = snapshot.sections.filter((s) => s.pending).map((s) => s.section);
+        expect(book.branch('s' + paused, 'active', 1)).toBe(true);
+        // An equal section leaves every possible spare to the other two.
+        const later = new Set(drain(book).map((lease) => lease.section));
+        expect(new Set(eligible)).toEqual(later);
+      }
+  }
+});
+it('preserves the sibling repair when an excess difference cannot receive the last check', () => {
+  const book = new ReleaseBook(
+    inventory(3, (s, c) => s !== 2 && c > 0 && c <= 2),
+    { ...limits, attempts: 30 },
+  );
+  expect(book.branch('s2', 'paused', 0)).toBe(true);
+  drain(book);
+  expect(book.branch('s1', 'stopped', 1)).toBe(false);
+  expect(book.branch('s2', 'active', 1)).toBe(true);
+  drain(book, 's2-c1/comparison');
+  expect(book.repair(1)).toMatchObject({ required: 31, pending: 2 });
+});
+it.each([1, 2, 10, 20])('renews just the failed independent check with %i sections', (size) => {
+  const book = new ReleaseBook(
+    inventory(size, (s, c) => s === 0 && c === 1),
+    { ...limits, attempts: size * 10 },
+  );
+  const attempted = size * 9 + 1;
+  expect(drain(book, 's0-c1/recheck')).toHaveLength(attempted);
+  expect(book.inspect(1)).toMatchObject({
+    unassigned: 0,
+    selected: ['s0-c1'],
+    uncovered: ['s0-c1'],
+    ceiling: attempted,
+    attempts: attempted,
+  });
+  const repair = book.repair(1);
+  if (!repair) throw Error();
+  expect(repair).toMatchObject({ required: attempted + 1, pending: 1, occurrence: 2 });
+  expect(book.approve(repair, attempted + 1, 1)).toBe(true);
+  expect(drain(book)).toHaveLength(1);
+  expect(book.inspect(1)).toMatchObject({
+    attempts: attempted + 1,
+    verified: attempted,
+    complete: true,
+  });
+});
 it('preserves a hold on a conditional check that depends on another section', () => {
   const book = new ReleaseBook(
     inventory(2, (s, c) => s === 1 && c > 0 && c <= 2),

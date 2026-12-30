@@ -124,7 +124,6 @@ export class ReleaseBook {
   readonly #residents: number;
   readonly #expires: number;
   readonly #operation: string;
-  readonly #capacity: number;
   readonly #started: number;
   #now: number;
   #ceiling: number;
@@ -155,7 +154,6 @@ export class ReleaseBook {
       throw new ReviewAdmissionError('invalid_review', 'Invalid release inventory.');
     const plan = parsed.data;
     const { now, expires, attempts, residents } = limit;
-    this.#capacity = plan.sections.length * 10;
     if (
       !count(now) ||
       !count(expires) ||
@@ -163,7 +161,7 @@ export class ReleaseBook {
       !count(residents) ||
       residents < 1 ||
       residents > 4 ||
-      attempts !== this.#capacity
+      attempts !== plan.sections.length * 10
     )
       throw new ReviewAdmissionError(
         'review_capacity',
@@ -246,11 +244,17 @@ export class ReleaseBook {
     for (const work of this.#base.values()) if (this.#eligible(work)) pending.add(work.section);
     for (const target of selection.due) pending.add(target.section);
     if (!selection.settled && selection.unassigned && pending.size) {
-      const selected = new Set(selection.targets.map((t) => t.member));
+      // Treat all unknown comparisons as equal to get the most spare
+      // checks any other section could receive. This grants no target.
+      const first = new Set<string>();
+      const extra: string[] = [];
       for (const id of selection.differences) {
         const work = this.#base.get(id);
-        if (work && !selected.has(id)) pending.add(work.section);
+        if (!work) continue;
+        if (first.has(work.section)) extra.push(work.section);
+        else first.add(work.section);
       }
+      for (const section of extra.slice(0, this.#sections.size - first.size)) pending.add(section);
     }
     return pending;
   }
@@ -379,6 +383,12 @@ export class ReleaseBook {
       const observation = status === 'uncertain' || status === 'stopped' ? 'missing' : status;
       if (!this.#allocations.record(work.row.id, entry.revision, observation))
         throw new ReviewAdmissionError('invalid_review', 'Invalid comparison revision.');
+      // Only a missing occurrence may be replaced. Once all primary
+      // decisions settle the target set is final, even if a recheck
+      // itself fails. A replacement already started remains charged.
+      const selection = this.#allocations.inspect();
+      if (selection.settled)
+        this.#ceiling = this.#base.size + selection.targets.length + (this.#generation - 1);
     }
     return true;
   }
@@ -403,7 +413,7 @@ export class ReleaseBook {
     )
       return;
     const count = this.#history.length;
-    const required = this.#capacity + 1;
+    const required = this.#ceiling + 1;
     const { subject, assignment, occurrence } = gap.lease;
     this.#partial = undefined;
     this.#repair = Object.freeze({
@@ -563,8 +573,7 @@ export class ReleaseBook {
         this.#stop === 'expired'
           ? {
               unresolvedSections: selection.waiting.length,
-              undecided:
-                selection.settled && !selection.uncovered.length ? 0 : selection.unassigned,
+              undecided: selection.settled ? 0 : selection.unassigned,
               missing: missing.length,
               unchecked: selection.uncovered.length,
             }
@@ -582,8 +591,7 @@ export class ReleaseBook {
       selected: visible ? selection.targets.map((item) => item.member) : [],
       checked: visible ? selection.checked : [],
       uncovered: visible ? selection.uncovered : [],
-      unassigned:
-        visible && (!selection.settled || selection.uncovered.length) ? selection.unassigned : 0,
+      unassigned: visible && !selection.settled ? selection.unassigned : 0,
       ready: !this.#stop && !this.#accepted && !this.#hold && !!this.#ready(selection.due),
       complete:
         !this.#stop &&
