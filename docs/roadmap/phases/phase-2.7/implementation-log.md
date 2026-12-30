@@ -1077,3 +1077,20 @@ cover three high and three medium findings. All reproduced locally.
   All 14 test and build tasks passed, six cached. Packages passed
   15,073 with 13 skipped. CLI passed 40,104 with 93 skipped.
   The repeat build and migration sync passed.
+
+## 2026-12-30 · L–N · Fifth cumulative review
+
+A fresh reviewer compared `e83d8c7ee..40c6e7615`. See the
+[fifth cumulative controls](qualification-results.md#ln--fifth-cumulative-controls).
+The reviewer's retest of the two corrections passed. The isolated
+package coverage run at `40c6e7615` passed 15,073 with 13 skipped.
+Lines and branches were 95.326% and 91.849% in core, 96.832% and
+92.645% in LLM, and 97.378% and 93.075% in MCP.
+
+- `558a509c8` guards the remaining held decision chords.
+  `6378e186a` and `e0a94cb07` keep valid gate deadlines.
+- CLI and reference diff SHA-256
+  `15376e73b0505d0ef89051e5086d3fb17dfaa0067f3230df6fd3ac5e2d8c8f5f`.
+  Isolation, links, all 21 static tasks, engine dependencies,
+  bundle closure, the eight affected CLI suites (430 tests),
+  seven builds and migration sync passed.

@@ -2115,3 +2115,20 @@ output change was missed. On `e6659ae6e` the author repeated the
 nine scheduling and limit suites (101), procedure comparison and
 effective definition (16) and the CLI rehearsal suite (15). All
 132 passed.
+
+### L–N · Fifth cumulative controls
+
+Close Activity with Escape after pressing Ctrl+R. After 550 ms send a
+labelled Ctrl+R repeat. The approval's denial field used to open on
+all four mounted combinations. Confirm the field stays closed and the
+card remains pending. The isolated control covers Ctrl+N, Ctrl+Y,
+Ctrl+R, Ctrl+G and Ctrl+S through release and a fresh press. All 17
+focused controls passed.
+
+Compare manual runs of one approval node. Approve the first. Let a
+500 ms reject deadline expire on the second. The engine records
+`node:failed` with `run_timeout` directly after the wait. The initial
+comparison rejected this valid sequence. The reviewer repeated the
+command with SQLite and confirmed that the expired run now appears.
+Nine ordering controls passed including refusal of a late decision.
+The reviewer also passed 410 focused tests and 128 rehearsal pairs.
