@@ -440,3 +440,27 @@ and migration checks. These revisions do not enable the caller.
   checks. See the [minimum build](../mvp-6/implementation-log.md#attended-private-text-pilot).
   This evidence does not enable groups. Coordinated waits and the
   independent reviews of E–H as a whole remain required.
+
+### Attended integration and sibling observation
+
+- `0beda3676` integrates the private text readers, recovery closure
+  and immediate-child observations in both hosts. The
+  [retained build](qualification-results.md#eh--integrated-attended-reader-and-sibling-waits)
+  passed the earlier reader checks again. An operator-only option
+  reached the legacy description during the first run (39,532 CLI
+  passes, one failure and 92 skipped). Preserve the legacy manifest.
+  The 152 targeted compatibility and dispatch tests then passed.
+- Independent source review found a pending send classified as
+  uncertain, incomplete evidence on a confirmed send and an out-of-date
+  timeout notice. Seven new cases reproduced those defects. The
+  corrections passed all 25 focused tests. The reviewer checked
+  the corresponding source and tests again and found no further
+  material gap in that scope.
+- Git binary diff SHA-256 before commit
+  `86f8add6cc8f8634c0e724bb8e9d972eac8d5a6dac008be86fc0cb326aa81bf2`.
+  Isolation, standards, seven documentation checks and 20 lint and
+  type tasks passed. Build passed seven tasks and tests passed 14
+  tasks in 15 minutes 44 seconds. CLI passed 39,558 tests with 92 skipped.
+  Core passed 7,137 with one skipped. Migration parity passed.
+  These checks cover the attended profile. The first group still
+  requires its own implementation and two complete review rounds.

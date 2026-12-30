@@ -678,3 +678,37 @@ reference, unknown or effectful tool, secret input, unknown model
 and an excessive grant. All eight stopped after two requests with
 zero candidates and zero starts. None of these measurements qualify
 unattended execution, general models or provider latency.
+
+### E–H · Integrated attended reader and sibling waits
+
+The first workspace rebuild had the same entry point and matched
+all 937 non-declaration checksums of the attended pilot. The 29
+differences in its 1,304-entry manifest were emitted TypeScript
+declarations. The retained pilot itself passed every checksum after
+extraction. The legacy command compatibility test detected a positional
+description that mentioned an operator-only option. The integration
+keeps the legacy description and exposes the new wording in the CLI.
+
+The corrected build on the same host includes the sibling control.
+Using the same procedure from `ec79a75b9`, its 49-file source manifest
+has SHA-256
+`4bd8235b3ed663fcfd97eb9578923acfbf7d75412e9c73013bd4f916f91e6849`.
+Entry file SHA-256
+`ef2e004c3f821f0383f24211d88ae33b76bddec12c125304f361eb68a1702f86`.
+Runtime manifest SHA-256
+`daa4bac1b6a54b2b909476db789e83d8507b882bbe3192f4c6377397b389fb4b`.
+The local archive (SHA-256
+`10df75236dcd985598f3dff0881c1219a7e8b515b1dbdb35103cedcc8ac8bdc1`)
+verified all 1,304 entries on extraction. It relies on the same workspace
+dependency installation. It is local review evidence, separate from a
+distributed package. The 13 predecessor and two forward probes passed.
+
+Both chat drivers retained the running child after leaving. The Home
+kept unsent text. Standalone chat sent exactly one report after leaving.
+The shared sheet supported the keyboard action during a turn in both
+hosts. Two simultaneous relays survived the first answer. Tests also
+covered changes of revision, count before deduplication, late results,
+withdrawal, clock rollback, stale leave actions and the original timeout.
+A burst of 200 unrelated notifications caused no further inspection.
+Two hundred relevant notifications in the same turn caused one pass.
+The worker ceiling and ordinary model read semantics remain unchanged.

@@ -593,6 +593,10 @@ manifest SHA-256
 Require the entire matching build. The entry file or package version
 alone cannot identify its reader. This qualifies the supervised
 one-shot agent and private text workflow paths for local integration.
+The [corrected integration](../phase-2.7/qualification-results.md#eh--integrated-attended-reader-and-sibling-waits)
+at `0beda3676` preserves the legacy command description, includes the
+sibling control and repeats the compatibility checks. Use its matching
+archive for that revision.
 It does not qualify general library launch, editing private receipts,
 managed publication, a release package or other platforms.
 
