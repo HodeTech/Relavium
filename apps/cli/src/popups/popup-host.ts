@@ -561,24 +561,33 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   // An unrelated keystroke ends the short legacy debounce. Explicit
   // autorepeat still belongs to the key that closed the view, even if
   // another key moves the selection before its release.
-  const held = new Set<ClosingKey>();
+  type DecisionKey = ClosingKey | 'yes' | 'no' | 'always';
+  const held = new Set<DecisionKey>();
+  function decisionKey(input: string, key: PopupKey): DecisionKey | undefined {
+    if (isInterrupt(input, key)) return 'interrupt';
+    if (key.escape) return 'escape';
+    if (key.return) return 'return';
+    if (key.upArrow) return 'upArrow';
+    if (key.ctrl && !key.meta) {
+      if (input === 'n') return 'no';
+      if (input === 'y') return 'yes';
+      if (input === 'a') return 'always';
+    }
+    return undefined;
+  }
   let legacy: { key: ClosingKey; at: number } | undefined;
   function returning(key: ClosingKey) {
     held.add(key);
     legacy = { key, at: now() };
   }
   function consumeActivityRepeat(key: PopupKey, input = ''): boolean {
-    const code = isInterrupt(input, key)
-      ? 'interrupt'
-      : key.escape
-        ? 'escape'
-        : key.return
-          ? 'return'
-          : key.upArrow
-            ? 'upArrow'
-            : undefined;
+    const code = decisionKey(input, key);
+    // Swallowing a labelled repeat of a different held key does
+    // not constitute fresh input for the unlabelled closing key.
+    if (code && held.has(code) && key.eventType === 'repeat' && legacy?.key !== code) return true;
     const at = now();
-    const debounce = legacy && legacy.key === code && at - legacy.at < APPROVAL_LOCKOUT_MS;
+    const closing = legacy?.key;
+    const debounce = legacy && closing === code && at - legacy.at < APPROVAL_LOCKOUT_MS;
     legacy = undefined;
     if (!code || !held.has(code)) return false;
     if (key.eventType === 'release') return held.delete(code);
@@ -586,7 +595,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       key.eventType === 'repeat' ||
       (debounce && (key.eventType === undefined || code === 'return'))
     ) {
-      legacy = { key: code, at };
+      if (closing === code) legacy = { key: closing, at };
       return true;
     }
     held.delete(code);
@@ -1517,6 +1526,15 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     input: (input, key) => {
       const record = top();
       if (record === undefined || disposed) return false;
+      // A decision key can still be held when a different key closes
+      // Activity. A repeat must never answer the newly revealed card.
+      if (stack[0]?.frame.spec.id === 'activity' && key.eventType) {
+        const code = decisionKey(input, key);
+        if (code) {
+          if (key.eventType === 'release') held.delete(code);
+          else held.add(code);
+        }
+      }
       // Every key a popup takes is the person's hand at the keyboard: a card that opens next sees it (one key history per host).
       const stamp = chord.stamp();
       chord.foreign(stamp);

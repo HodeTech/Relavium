@@ -1084,10 +1084,15 @@ it('returns to the authorized reading after the optional check disappears', asyn
       r.press('', { return: true });
       show();
       expect(r.words()).toContain('m4');
+      r.host.bindPageRows(() => 3);
+      r.press('', { downArrow: true });
+      const offset = () => r.host.getSnapshot().frame?.steps[6]?.offset;
+      expect(offset()).toBe(1);
       enabled = false;
       await vi.advanceTimersByTimeAsync(1100);
       show();
       expect(r.words()).toContain('m4');
+      expect(offset()).toBe(1);
       r.press('', { escape: true });
       show();
       expect(selected()).toBe('row/m4');

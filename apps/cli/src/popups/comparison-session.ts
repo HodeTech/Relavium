@@ -466,11 +466,18 @@ export function openComparison(
       const lostRoot = rootVisible && !status.check;
       // Keep the visibility guard active while each setContent publishes
       // synchronously. No subscriber may see a retired preview or verdict.
+      const inspection = () =>
+        !status.positions.length
+          ? report(['This reading is no longer available.'])
+          : selected
+            ? detail(active, selected, status)
+            : overview(status);
       if (lostRoot) {
         clean();
         child.setContent(check, report([]));
         child.setContent(cancelCheck, report([]));
-        child.setContent(inspect, report([]));
+        // A temporary empty report also discards the scroll offset.
+        child.setContent(inspect, step === inspect ? inspection() : report([]));
         // Scrub in place so an authorized reading retains its row.
         child.setContent(live, progress(status));
       }
@@ -510,15 +517,8 @@ export function openComparison(
         child.goToStep(live);
         child.notify('Review expired. Nothing sent.');
       }
-      if (child.stepIndex() === inspect)
-        child.setContent(
-          inspect,
-          cleared
-            ? report(['This reading is no longer available.'])
-            : selected
-              ? detail(active, selected, status)
-              : overview(status),
-        );
+      if (child.stepIndex() === inspect && (!lostRoot || cleared))
+        child.setContent(inspect, inspection());
     };
     visibility = setInterval(() => {
       if (owner.current !== active) child.close('The comparison changed.');

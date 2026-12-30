@@ -930,12 +930,15 @@ describe.each(VARIANTS)('Activity with a pinned card at 80×24 in $renderer', (v
         m.skip(PAST_THE_SETTLE_MS);
         m.key(bracketed('1\r'));
         m.key(KEYS.ctrlY);
+        m.key('\x1b[110;5:1u');
         await m.settle();
         expect(answer).not.toHaveBeenCalled();
         m.key(KEYS.escape);
         await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
         await m.settle();
         await new Promise((resolve) => setTimeout(resolve, 550));
+        m.key('\x1b[110;5:2u');
+        await m.settle();
         m.key(KEYS.escape);
         await new Promise((resolve) => setTimeout(resolve, 90));
         await m.settle();
