@@ -239,11 +239,16 @@ events in order. A budget continuation can restart at one, even after
 a higher attempt number. The writer closes all matching rows at once.
 Use the latest observed state for the step, regardless of ordinal.
 An authored gate needs its own start, pause and decision in that
-order. Match the gate ID when the decision records one. The original
+order. A generic step completion cannot stand in for a decision.
+Match the pause to the authored gate type and apply the
+[engine decision rules](../../../packages/core/src/engine/gate-decision-fit.ts).
+Match the gate ID when the decision records one. The original
 1.0 decision can omit it. A pending gate can remain stopped after
 cancellation. A gate deadline can instead record a non-retryable
 `run_timeout` failure without a decision. A later decision conflicts
-with that failure. A completed run cannot leave the gate waiting.
+with that failure. In a completed run every observed node must
+have completed, received a valid gate decision or been skipped.
+A recorded failure, wait or pending retry conflicts with that outcome.
 An interruption can leave a durable step without a terminal event. Conflicting evidence or failure to read either history leaves
 the comparison unavailable.
 
