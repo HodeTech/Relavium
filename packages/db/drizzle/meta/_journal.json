@@ -477,6 +477,20 @@
       "when": 1798600737164,
       "tag": "0067_session_child_attribution",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1798602512884,
+      "tag": "0068_session_artifacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798603438030,
+      "tag": "0069_child_continuation",
+      "breakpoints": true
     }
   ]
 }

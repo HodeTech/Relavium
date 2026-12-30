@@ -420,3 +420,10 @@ export {
   type McpAuthorityDecision,
   type McpDecisionSubject,
 } from './mcp-authority-store.js';
+
+export {
+  createSessionArtifactStore,
+  SessionArtifactError,
+  type SessionArtifactKey,
+  type SessionArtifactSlot,
+} from './session-artifacts.js';

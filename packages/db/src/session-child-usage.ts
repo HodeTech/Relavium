@@ -37,7 +37,7 @@ export interface ChildAssignment {
 
 const owners = new WeakMap<SessionChildOwner, Db>();
 
-function confirm(db: Db, tx: TxDb, sessionId: string, owner: SessionChildOwner) {
+export function confirmSessionChild(db: Db, tx: TxDb, sessionId: string, owner: SessionChildOwner) {
   if (owners.get(owner) !== db || owner.sessionId !== sessionId)
     throw new SessionUsageError('receipt_invalid');
   const row = tx.select().from(children).where(eq(children.childRunId, owner.childRunId)).get();
@@ -63,7 +63,7 @@ export function registerSessionChild(db: Db, input: SessionChildInput): SessionC
   )
     throw new SessionUsageError('receipt_invalid');
   const created = withSessionUsageWrite(db, [sessionId], (tx) => {
-    if (parent) confirm(db, tx, sessionId, parent);
+    if (parent) confirmSessionChild(db, tx, sessionId, parent);
     const depth = (parent?.depth ?? 0) + 1;
     if (depth > DELEGATION_MAX_DEPTH) throw new SessionUsageError('receipt_invalid');
     const visible = tx
@@ -104,7 +104,7 @@ export function bindChildInvocation(
   const { owner, assignment } = child;
   if (!Number.isSafeInteger(assignment) || assignment < 1)
     throw new SessionUsageError('receipt_invalid');
-  confirm(db, tx, receipt.sessionId, owner);
+  confirmSessionChild(db, tx, receipt.sessionId, owner);
   const key = { childRunId: owner.childRunId, assignment };
   const updated = tx
     .insert(usage)
@@ -144,7 +144,7 @@ export function settleChildInvocation(
   >,
 ) {
   const { owner, assignment } = child;
-  confirm(db, tx, receipt.sessionId, owner);
+  confirmSessionChild(db, tx, receipt.sessionId, owner);
   const { producerId, ordinal } = receipt.invocation;
   const row = tx
     .select()

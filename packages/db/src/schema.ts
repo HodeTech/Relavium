@@ -2244,3 +2244,98 @@ export type RunEffectRow = typeof runEffects.$inferSelect;
 export type NewRunEffectRow = typeof runEffects.$inferInsert;
 export type RunPinRow = typeof runPins.$inferSelect;
 export type NewRunPinRow = typeof runPins.$inferInsert;
+
+/** ADR-0282. No grants, account names or conversation text in the operation index. */
+export const sessionArtifactSets = sqliteTable(
+  'session_artifact_sets',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    operation: text('operation').notNull().primaryKey(),
+    reader: integer('reader').notNull(),
+    scope: text('scope').notNull(),
+    positions: integer('positions').notNull(),
+    admittedAt: epochMs('admitted_at').notNull(),
+    expiresAt: epochMs('expires_at').notNull(),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_artifacts_owner').on(t.sessionId, t.operation),
+    index('idx_artifacts_expiry').on(t.expiresAt, t.operation),
+    check(
+      'session_artifact_set_bounds',
+      sql`length(${t.operation}) between 1 and 96 and
+    length(${t.scope}) = 64 and length(${t.digest}) = 64 and
+    typeof(${t.reader}) = 'integer' and ${t.reader} >= 1 and
+    typeof(${t.positions}) = 'integer' and ${t.positions} between 1 and 200 and
+    typeof(${t.admittedAt}) = 'integer' and typeof(${t.expiresAt}) = 'integer' and
+    ${t.admittedAt} >= 0 and ${t.admittedAt} < ${t.expiresAt} and
+    ${t.expiresAt} - ${t.admittedAt} <= 86400000`,
+    ),
+  ],
+);
+
+/** An empty slot is materialized at admission. Missing rows therefore mean loss. */
+export const sessionArtifacts = sqliteTable(
+  'session_artifacts',
+  {
+    sessionId: text('session_id').notNull(),
+    operation: text('operation').notNull(),
+    position: integer('position').notNull(),
+    revision: integer('revision').notNull(),
+    childRunId: text('child_run_id'),
+    state: text('state', { enum: ['unstarted', 'pending', 'captured', 'withdrawn'] }).notNull(),
+    payload: text('payload'),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.operation, t.position] }),
+    foreignKey({
+      columns: [t.sessionId, t.operation],
+      foreignColumns: [sessionArtifactSets.sessionId, sessionArtifactSets.operation],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.childRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    index('idx_artifacts_child').on(t.sessionId, t.childRunId),
+    check(
+      'session_artifact_bounds',
+      sql`
+    typeof(${t.position}) = 'integer' and ${t.position} between 1 and 200 and
+    typeof(${t.revision}) = 'integer' and ${t.revision} between 0 and 201 and
+    length(${t.digest}) = 64 and
+    ((${t.state} = 'unstarted' and ${t.revision} = 0 and ${t.childRunId} is null and ${t.payload} is null)
+      or (${t.state} = 'pending' and ${t.revision} > 0 and ${t.childRunId} is not null and ${t.payload} is null)
+      or (${t.state} = 'captured' and ${t.revision} > 0 and ${t.childRunId} is not null and typeof(${t.payload}) = 'text' and length(cast(${t.payload} as blob)) between 1 and 262144)
+      or (${t.state} = 'withdrawn' and ${t.payload} is null and ${t.childRunId} is null))`,
+    ),
+  ],
+);
+
+/** One fresh, explicitly linked assignment after an interrupted inspection.
+ * Keep only accounting identities after the private result expires. */
+export const sessionChildContinuations = sqliteTable(
+  'session_child_continuations',
+  {
+    sessionId: text('session_id').notNull(),
+    previousChildRunId: text('previous_child_run_id').primaryKey().notNull(),
+    nextChildRunId: text('next_child_run_id').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_child_continuation_next').on(t.nextChildRunId),
+    foreignKey({
+      columns: [t.sessionId, t.previousChildRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.nextChildRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    check(
+      'session_child_continuation_distinct',
+      sql`${t.previousChildRunId} <> ${t.nextChildRunId}`,
+    ),
+  ],
+);
