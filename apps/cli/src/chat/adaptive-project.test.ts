@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  comparisonRoute,
+  pairFile,
+  pairSource,
+  pairCases,
+  pairReader,
+} from './coordination-pairs.test-support.js';
 import { assignmentPacket } from './adaptive-report.js';
 import { AdaptiveEvidence } from './adaptive-evidence.js';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
@@ -65,21 +72,21 @@ function setup(
   permission: 'task' | 'chat' | 'discover' = 'chat',
 ) {
   const live = new LiveEvidence(
-    root,
+    options.root ?? root,
     () => true,
     () => {},
   );
   const choices = new WorkerChoices({
-    parent: root,
+    parent: options.root ?? root,
     current: () => true,
     parentCurrent: () => true,
     mode: () => 'ask',
     capped: () => false,
     catalog: {
       load: () => ({
-        entries: ['parent', 'one', 'two'].map((modelId) => ({
+        entries: [options.root?.model ?? 'parent', 'one', 'two'].map((modelId) => ({
           modelId,
-          provider: 'openai',
+          provider: options.root?.provider ?? 'openai',
           alias: modelId,
           displayName: modelId,
           available: true,
@@ -1089,7 +1096,11 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   expect(retention.usage.held).toBe(0);
 });
 
-function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurrency = 2) {
+function scheduling(
+  large?: 'question' | 'report' | 'kind' | 'linked',
+  concurrency = 2,
+  route?: typeof comparisonRoute,
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
@@ -1099,6 +1110,7 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurren
   const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
   const { project, choices } = setup({
     review,
+    ...(route ? { root: route } : {}),
     slots: tree,
     retain,
     execute: (job, signal) => execute(job, signal),
@@ -1150,7 +1162,7 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurren
           ],
           textTurn(JSON.stringify(result)),
         ],
-        'openai',
+        route?.provider ?? 'openai',
       ),
       homeDir: home,
       workspaceDir,
@@ -1187,7 +1199,8 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurren
     );
   };
   const begin = async (observe = true) => {
-    await project.run(start, undefined);
+    const opened = await project.run(start, undefined);
+    expect(opened.status, opened.reason).toBe('ok');
     await settled('scout');
     if (observe) await send({ action: 'observe', operation: 'discover', after: 0, waitMs: 0 });
   };
@@ -2201,3 +2214,64 @@ it.each(['unchanged', 'changed', 'held', 'edited-while-held', 'cancel-while-held
     }
   },
 );
+
+it.each(pairCases)('2.7.A adaptive review checks the supplied pairs ($scenario)', async (row) => {
+  const source = scheduling('kind', 1, comparisonRoute);
+  try {
+    writeFileSync(join(source.workspaceDir, pairFile), pairSource);
+    await source.begin();
+    const reader = pairReader(
+      JSON.stringify({
+        scope: 'reviewer',
+        examined: ['folder'],
+        conclusion: { kind: 'findings', items: [{ evidenceId: 'folder', detail: row.response }] },
+        uncertainty: [],
+        omissions: [],
+      }),
+    );
+    source.execute.mockImplementationOnce((job) =>
+      runInlineWorkflow({
+        ...job,
+        providers: reader.providers,
+        homeDir: join(source.workspaceDir, '..'),
+        workspaceDir: source.workspaceDir,
+        fsScopeTier: 'sandboxed',
+        parentSpentMicrocents: () => 0,
+        parentTools: ['read_file'],
+      }),
+    );
+    expect(
+      await source.revise('review', [
+        {
+          ...source.task('reviewer'),
+          instruction: 'Read docs/file and compare the pairs in seconds.',
+          inputs: [{ id: 'folder', kind: 'file', path: pairFile }],
+          tools: ['read_file'],
+        },
+      ]),
+    ).toMatchObject({ status: 'ok' });
+    await source.settled('reviewer');
+    const seen = await source.send({
+      action: 'observe',
+      operation: 'checked',
+      after: 0,
+      waitMs: 0,
+    });
+    const reports = z
+      .object({ reports: z.array(z.object({ id: z.string(), report: z.string() })) })
+      .parse(seen.information).reports;
+    const report = reports.find((item) => item.id === 'reviewer');
+    if (!report) throw new Error('No reviewer report');
+    const answer = z
+      .object({
+        conclusion: z.object({ items: z.array(z.object({ detail: z.string() })).length(1) }),
+      })
+      .parse(JSON.parse(report.report));
+    reader.check(answer.conclusion.items[0]?.detail, row);
+    const closed = await source.send({ action: 'join', operation: 'finish', omissions: [] });
+    expect(closed.observation?.status).toBe('complete');
+    expect(source.execute).toHaveBeenCalledTimes(2);
+  } finally {
+    await source.close();
+  }
+});

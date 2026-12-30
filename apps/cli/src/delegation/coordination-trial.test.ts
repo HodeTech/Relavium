@@ -4,10 +4,20 @@ import { join } from 'node:path';
 
 import type { StreamChunk } from '@relavium/llm';
 import type { AgentDefinition } from '@relavium/core';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { buildChatSession, type DelegatedUsageWriter } from '../chat/session-host.js';
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
+import {
+  comparisonRoute,
+  pairFile,
+  pairSource,
+  pairCases,
+  pairReader,
+} from '../chat/coordination-pairs.test-support.js';
+import { buildChatSession as buildSingleReader } from '../chat/session-host.test-support.js';
+import { noInstructions } from '../instructions/options.js';
 import { resolveConfig } from '../config/resolve.js';
 import { DelegationHost, type DelegatedOutcome } from './host.js';
 import { createDelegationSessionFactory } from './session.js';
@@ -50,6 +60,42 @@ const CHILD: AgentDefinition = {
   system_prompt: 'Review the supplied change and return evidence.',
   tools: ['read_file'],
 };
+
+const readPayload = z.object({ content: z.string(), sizeBytes: z.number().int() });
+
+function checkedRead(
+  result: { toolCallId: string; result?: unknown; isError?: boolean | undefined } | undefined,
+  callId: string,
+  expected: string,
+  missing: boolean,
+) {
+  if (!result || result.toolCallId !== callId) throw new Error('Missing read receipt');
+  if (missing) {
+    if (result.isError !== true) throw new Error('Expected the missing file');
+    return undefined;
+  }
+  if (result.isError) throw new Error('Unexpected read error');
+  const { content, sizeBytes } = readPayload.parse(result.result);
+  if (content !== expected || sizeBytes !== Buffer.byteLength(expected))
+    throw new Error('Wrong read result');
+  return content;
+}
+
+it('2.7.A rejects a marker in an error, another slot or a partial read', () => {
+  const body = 'OBS_4_0_21_END';
+  const result = { toolCallId: 'read-0', result: { content: body, sizeBytes: body.length } };
+  expect(checkedRead(result, 'read-0', body, false)).toBe(body);
+  expect(() => checkedRead({ ...result, isError: true }, 'read-0', body, false)).toThrow(
+    'Unexpected read error',
+  );
+  expect(() => checkedRead({ ...result, isError: true }, 'read-4', body, true)).toThrow(
+    'Missing read receipt',
+  );
+  expect(() => checkedRead(result, 'read-0', body, true)).toThrow('Expected the missing file');
+  expect(() => checkedRead(result, 'read-0', body.slice(0, -1), false)).toThrow(
+    'Wrong read result',
+  );
+});
 
 // Phase 2.7.A. Real child sessions and file reads. The coordinator owns the
 // queue and simulates acknowledgement. No parent request is observed here.
@@ -101,7 +147,7 @@ it.each([
     const turn = new Map<number, number>();
     const providers = scriptedResolver(scripts, CHILD.provider, (q) => {
       calls++;
-      const msg = JSON.stringify(q.messages);
+      const msg = JSON.stringify(q);
       const match = /JOB_(\d+)_SRC_(\d+)_END/.exec(msg);
       if (!match) throw Error('brief missing');
       const id = Number(match[1]),
@@ -142,14 +188,14 @@ it.each([
       const values: number[] = [];
       for (let k = 0; k < 5; k++) {
         const result = observations.find((part) => part.toolCallId === 'read-' + k);
-        const body = JSON.stringify(result?.result) ?? '';
-        const v = new RegExp(key(src, k) + '([0-9]+)_END').exec(body)?.[1];
-        if (v === undefined) {
+        const missing = fault && !restored && id === 4 && src === 4 && k === 4;
+        const content = checkedRead(result, 'read-' + k, fact(src, k), missing);
+        if (content === undefined) {
           failedInputs++;
           continue;
         }
-        if (!body.includes(fact(src, k))) errors.push('incorrect observation');
-        values.push(Number(v));
+        const value = Number(content.slice(key(src, k).length, -'_END'.length));
+        values.push(value);
         const occurrence = [id, src, k, restored].join('-');
         if (seenReads.has(occurrence)) errors.push('duplicate read');
         seenReads.add(occurrence);
@@ -185,6 +231,15 @@ it.each([
       now: Date.now,
       uuid: () => 'trial-' + String(++seq),
     };
+    const created = new Set<string>();
+    const closed = new Set<string>();
+    const cleanupNotices: string[] = [];
+    // Hold the first cleanup through eviction. A drained job queue cannot
+    // prove the disposal chain has joined.
+    let releaseFirst = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
     const host = new DelegationHost({
       ...common,
       ownerSessionId: 'root',
@@ -197,7 +252,9 @@ it.each([
       mode: () => 'ask',
       route: () => ({ provider: CHILD.provider, model: CHILD.model }),
       assertAdmitting: () => undefined,
-      onProgress: () => undefined,
+      onProgress: (notice) => {
+        if (/cleanup failed|could not be confirmed/u.test(notice)) cleanupNotices.push(notice);
+      },
       onSettled: (outcome) => {
         results.push(outcome);
         host.recordDelivery(outcome, { state: 'sent' });
@@ -207,7 +264,24 @@ it.each([
       buildSession: createDelegationSessionFactory({
         ...common,
         parentUsage: testLedger(),
-        buildSession: buildChatSession,
+        buildSession: async (options) => {
+          const built = await buildChatSession(options);
+          const id = built.sessionId;
+          const first = created.size === 0;
+          created.add(id);
+          return {
+            ...built,
+            whenHostSafeToClose: async () => {
+              await built.whenHostSafeToClose();
+              if (first) await held;
+            },
+            closeOutputStore: async () => {
+              await built.closeOutputStore?.();
+              if (closed.has(id)) throw new Error('Duplicate cleanup');
+              closed.add(id);
+            },
+          };
+        },
         providers,
         chat: resolveConfig({}).chat,
       }),
@@ -335,9 +409,122 @@ it.each([
         0,
         Number(fault),
       ]);
+      expect(created.size).toBe(ids.size);
+      expect(closed.size).toBeLessThan(created.size);
     } finally {
+      releaseFirst();
       await host.close();
+      await vi.waitFor(() => expect(closed).toEqual(created), { timeout: 5000 });
+      expect(cleanupNotices).toEqual([]);
     }
   },
   90000,
+);
+
+it.each(pairCases)('2.7.A direct worker checks the supplied pairs ($scenario)', async (row) => {
+  mkdirSync(join(cwd, 'docs'));
+  writeFileSync(join(cwd, pairFile), pairSource);
+  const { providers, check } = pairReader(row.response);
+  const common = {
+    cwd,
+    homeDir: home,
+    projectConfigDir: undefined,
+    now: Date.now,
+    uuid: () => 'case-one',
+  };
+  const settled: DelegatedOutcome[] = [];
+  const closed = vi.fn();
+  const notices: string[] = [];
+  const host = new DelegationHost({
+    ...common,
+    ownerSessionId: 'root',
+    parentAgent: { ...CHILD, ...comparisonRoute },
+    parentTools: ['read_file'],
+    parentMaxCostMicrocents: undefined,
+    parentCostMicrocents: () => 0,
+    maxActive: 1,
+    maxDepth: 1,
+    mode: () => 'ask',
+    route: () => comparisonRoute,
+    assertAdmitting: () => {},
+    onProgress: (notice) => {
+      if (/cleanup failed|could not be confirmed/u.test(notice)) notices.push(notice);
+    },
+    onSettled: (outcome) => {
+      settled.push(outcome);
+      host.recordDelivery(outcome, { state: 'sent' });
+    },
+    buildSession: createDelegationSessionFactory({
+      ...common,
+      parentUsage: testLedger(),
+      buildSession: async (options) => {
+        const built = await buildChatSession(options);
+        return {
+          ...built,
+          closeOutputStore: async () => {
+            await built.closeOutputStore?.();
+            closed();
+          },
+        };
+      },
+      providers,
+      chat: resolveConfig({}).chat,
+    }),
+  });
+  try {
+    const accepted = await host.delegateTask({
+      name: 'reviewer',
+      task: 'Read docs/file and compare the pairs in seconds.',
+      tools: ['read_file'],
+      files: [pairFile],
+    });
+    if (accepted.status !== 'accepted') throw new Error(accepted.reason);
+    await vi.waitFor(() => expect(settled).toHaveLength(1), { timeout: 5000 });
+    expect(settled[0]?.worker.id).toBe(accepted.worker.id);
+    expect(settled[0]?.worker.status).toBe('completed');
+    check(settled[0]?.result, row);
+  } finally {
+    await host.close();
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce(), { timeout: 5000 });
+    expect(notices).toEqual([]);
+  }
+});
+
+it.each(pairCases)(
+  '2.7.A single investigator checks the supplied pairs ($scenario)',
+  async (row) => {
+    mkdirSync(join(cwd, 'docs'));
+    writeFileSync(join(cwd, pairFile), pairSource);
+    const { providers, check } = pairReader(row.response);
+    const built = await buildSingleReader({
+      providers,
+      cwd,
+      projectConfigDir: undefined,
+      operatorHomeDir: home,
+      now: Date.now,
+      uuid: () => 'single-reader',
+      oneShot: true,
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat: resolveConfig({}).chat,
+      agentRef: undefined,
+      agent: { ...CHILD, ...comparisonRoute },
+      disableMcp: true,
+    });
+    const tokens: string[] = [];
+    const detach = built.handle.subscribe((event) => {
+      if (event.type === 'agent:token') tokens.push(event.token);
+    });
+    try {
+      built.session.start();
+      await built.session.sendMessage('Read docs/file and compare the pairs in seconds.');
+      check(tokens.join(''), row);
+    } finally {
+      detach();
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      await built.closeOutputStore?.();
+      await built.closeMcp?.();
+    }
+  },
 );

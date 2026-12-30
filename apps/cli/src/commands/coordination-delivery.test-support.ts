@@ -49,11 +49,111 @@ function report(index: number, markers: boolean) {
   return 'report-' + label + '-begin' + 'x'.repeat(900) + facts + '-end-' + label;
 }
 
+// Compare each boundary with an independent baseline. A complete superset
+// is fine. Replacing one member with another is a regression.
+function firstLoss(stages: { stage: string; required: number[]; observed: number[] }[]) {
+  for (const { stage, required, observed } of stages) {
+    const present = new Set(observed);
+    const missing = required.filter((id) => !present.has(id));
+    if (missing.length) return { stage, missing };
+  }
+  return undefined;
+}
+
+function frameMembers(
+  messages: LlmRequest['messages'],
+  captured: ReadonlyMap<string, number>,
+  reports: string[],
+  history = false,
+) {
+  const positions: number[] = [];
+  let bodies = 0;
+  for (const message of messages) {
+    for (const part of message.content) {
+      if (part.type !== 'text') continue;
+      bodies += part.text.match(/report-\d+-begin/gu)?.length ?? 0;
+      for (const line of part.text.split('\n')) {
+        if (!line.startsWith('"Worker: ')) continue;
+        const frame: unknown = JSON.parse(line);
+        const match =
+          typeof frame === 'string' &&
+          /^Worker: Same \(([^)]+)\)\nStatus: completed\nTask: Read this\nResult:\n(.+)$/u.exec(
+            frame,
+          );
+        if (!match || !match[1]) throw new Error('Malformed report');
+        // Only earlier excerpts can retire the handle. A fresh delivery
+        // needs a live ID paired with the exact body in the captured result.
+        const position =
+          history && match[1] === '[worker]' && match[2] !== undefined
+            ? reports.indexOf(match[2])
+            : captured.get(match[1]);
+        if (position === undefined || position < 0 || match[2] !== reports[position])
+          throw new Error('Report does not match the worker');
+        positions.push(position);
+      }
+    }
+  }
+  if (bodies !== positions.length || new Set(positions).size !== positions.length)
+    throw new Error('Duplicate or unbound report');
+  return sorted(positions);
+}
+
+function ordinaryLatency(times: number[]) {
+  if (times.length !== 30) throw new Error('Missing trial');
+  const ordered = [...times].sort((a, b) => a - b);
+  return {
+    samples: times.length,
+    p50: ordered[14],
+    p95: ordered[28],
+    completed: times.filter(Number.isFinite).length,
+  };
+}
+
 export function deliveryBaseline(
   open: Open,
   launch: (...calls: [string, string, unknown][]) => StreamChunk[],
   latch: () => { promise: Promise<void>; resolve(): void },
 ) {
+  it('2.7.A locates a same-count substitution at the first affected boundary', () => {
+    const required = range(32);
+    const observed = required.map((id) => (id === 7 ? 32 : id));
+    expect(
+      firstLoss([
+        { stage: 'capture', required, observed: range(100) },
+        { stage: 'enqueue', required, observed },
+        { stage: 'summary', required, observed },
+      ]),
+    ).toEqual({ stage: 'enqueue', missing: [7] });
+    const reports = [report(0, false), report(1, false)];
+    const captured = new Map([
+      ['w0', 0],
+      ['w1', 1],
+    ]);
+    const frame = (i: number, body: number) =>
+      JSON.stringify(
+        'Worker: Same (w' + i + ')\nStatus: completed\nTask: Read this\nResult:\n' + reports[body],
+      );
+    const read = (...frames: string[]) =>
+      frameMembers(
+        [{ role: 'user', content: [{ type: 'text', text: frames.join('\n') }] }],
+        captured,
+        reports,
+      );
+    expect(read(frame(0, 0), frame(1, 1))).toEqual([0, 1]);
+    expect(() => read(frame(0, 1), frame(1, 0))).toThrow('does not match');
+    expect(() => read(frame(0, 0), frame(0, 0))).toThrow('Duplicate');
+  });
+
+  it('2.7.A includes missing answers in ordinary latency', () => {
+    const one = [...range(29), Infinity];
+    expect(ordinaryLatency(one)).toMatchObject({ completed: 29, p95: 28 });
+    expect(ordinaryLatency([...range(28), Infinity, Infinity])).toMatchObject({
+      completed: 28,
+      p95: Infinity,
+    });
+    expect(() => ordinaryLatency(range(29))).toThrow('Missing trial');
+  });
+
   it.each([true, false])(
     '2.7.A ordinary chat, inline %s',
     async (inline) => {
@@ -71,8 +171,16 @@ export function deliveryBaseline(
       );
       const times: number[] = [];
       const answers: string[] = [];
+      const usage: { input: number; output: number; microcents: number; priced: boolean }[] = [];
       const detach = built.handle.subscribe((event) => {
         if (event.type === 'agent:token') answers.push(event.token);
+        if (event.type === 'cost:updated')
+          usage.push({
+            input: event.inputTokens,
+            output: event.outputTokens,
+            microcents: event.costMicrocents,
+            priced: event.priced !== false,
+          });
       });
       try {
         persister.start();
@@ -80,22 +188,35 @@ export function deliveryBaseline(
         for (const i of range(35)) {
           const start = performance.now();
           await handler.processLine('Explain item ' + i);
-          if (i >= 5) times.push(performance.now() - start);
+          const elapsed = performance.now() - start;
+          const answered = answers.at(-1) === 'Answer ' + i;
+          if (i >= 5) times.push(answered ? elapsed : Infinity);
+          else expect(answered).toBe(true);
           expect(built.session.completedTurnCount).toBe(i + 1);
           expect(requests).toHaveLength(i + 1);
-          expect(answers.at(-1)).toBe('Answer ' + i);
         }
         expect(persister.durabilityFailure).toBeUndefined();
         expect(handler.delegationHost?.list()).toEqual([]);
-        if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1') {
-          times.sort((a, b) => a - b);
+        const latency = ordinaryLatency(times);
+        const measured = usage.slice(5);
+        const charge = measured.reduce((sum, u) => sum + u.microcents, 0);
+        if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1')
           console.info('Ordinary turn (ms)', {
             inline,
-            samples: times.length,
-            p50: times[14],
-            p95: times[28],
+            ...latency,
+            charge,
+            priced: measured.filter((u) => u.priced).length,
           });
-        }
+        expect(measured).toHaveLength(30);
+        for (const sample of measured)
+          expect(sample).toMatchObject({
+            input: 10,
+            output: 5,
+            priced: true,
+            microcents: 3_500,
+          });
+        expect(charge).toBeGreaterThan(0);
+        expect(latency.completed).toBe(30);
       } finally {
         detach();
         await close();
@@ -222,22 +343,20 @@ export function deliveryBaseline(
           expect(position).toBe(captured.get(item.worker.id));
           return position;
         });
-        const members = (messages: unknown) => {
-          const encoded = JSON.stringify(messages) ?? '';
-          return reports.flatMap((body, i) => (encoded.includes(body) ? [i] : []));
-        };
+        const members = (messages: LlmRequest['messages'], history = false) =>
+          frameMembers(messages, captured, reports, history);
         const deliveries = requests.slice(launches.length + 1);
-        const batches = deliveries.map((q) => members(q.messages.at(-1)));
+        const batches = deliveries.map((q) => members(q.messages.slice(-1)));
         const union = sorted(batches.flat());
         expect(union).toEqual(sorted(enqueued));
         expect(union).toHaveLength(size - dropped.length);
         expect(new Set(union).size).toBe(union.length);
         expect(batches.every((batch) => batch.length > 0 && batch.length <= 8)).toBe(true);
-        const expected = (count: number) => (reverse ? union.slice(0, count) : union.slice(-count));
-        const finalRequest = members(deliveries.at(-1)?.messages);
-        // Allow a strict improvement to the legacy result. Each identity
-        // previously usable must still be present for that consumer.
-        expect(finalRequest).toEqual(expect.arrayContaining(expected(last)));
+        const burst = width === size;
+        const required = burst ? range(32) : ids;
+        const expected = (count: number) =>
+          reverse ? required.slice(0, count) : required.slice(-count);
+        const finalRequest = members(deliveries.at(-1)?.messages ?? [], true);
         // Local inspection is distinct from model eligibility. Reading
         // the same retained bodies twice must never enqueue another turn.
         const before = requests.length;
@@ -264,9 +383,25 @@ export function deliveryBaseline(
         expect(saved.length).toBeGreaterThanOrEqual(32);
         expect(new Set(saved).size).toBe(saved.length);
         expect(ids).toEqual(expect.arrayContaining(saved));
-        const summaryIds = members(summary);
+        const summaryIds = members(summary ?? [], true);
         expect(retained).toEqual(expect.arrayContaining(summaryIds));
-        expect(summaryIds).toEqual(expect.arrayContaining(expected(next)));
+        // A burst pins 0–31. A reversed 100-report replay starts with
+        // twelve 8-wide groups and ends with a 4-wide group.
+        const inspection = burst
+          ? [...range(32), ...ids.slice(52)]
+          : reverse && size === 100
+            ? [...range(76), ...ids.slice(80, 84)]
+            : expected(80);
+        expect(
+          firstLoss([
+            { stage: 'enqueue', required, observed: enqueued },
+            { stage: 'delivery', required, observed: union },
+            { stage: 'final request', required: expected(last), observed: finalRequest },
+            { stage: 'local inspection', required: inspection, observed: retained },
+            { stage: 'saved workers', required: ids.slice(-32), observed: saved },
+            { stage: 'summary', required: expected(next), observed: summaryIds },
+          ]),
+        ).toBeUndefined();
         if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1') {
           console.info('Direct report IDs', {
             inline,
