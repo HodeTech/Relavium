@@ -947,6 +947,19 @@ describe.each(VARIANTS)('Activity with a pinned card at 80×24 in $renderer', (v
           m.key('2');
           await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
           expect(JSON.stringify(answer.mock.calls)).toContain('Önceki');
+        } else if (card === 'checkpoint') {
+          m.key('\u001b[1;5B');
+          await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+          m.skip(PAST_THE_SETTLE_MS);
+          m.key('\x1b[99;5:1u');
+          await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+          await new Promise((resolve) => setTimeout(resolve, 550));
+          m.key('\x1b[99;5:2u');
+          await m.settle();
+          expect(answer).not.toHaveBeenCalled();
+          expect(m.store.getSnapshot().checkpoint).toBeDefined();
+          m.key('\x1b[99;5:1u');
+          await vi.waitFor(() => expect(answer).toHaveBeenCalledWith('stop'));
         } else asking.abort();
         await vi.waitFor(() => expect(m.text()).toContain('taslak'));
         expect(m.submitted).toEqual([]);

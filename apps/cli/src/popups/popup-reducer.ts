@@ -584,7 +584,7 @@ function enterOverride(enter: string | false | undefined): { readonly enter?: st
 }
 
 /** `Ctrl+C`, as a key and as the byte a terminal sends for it: the interrupt that closes a popup (and only disarms a confirmation line). */
-function isInterrupt(input: string, key: PopupKey): boolean {
+export function isInterrupt(input: string, key: PopupKey): boolean {
   return (
     (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'c') || input === '\u0003'
   );

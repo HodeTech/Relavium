@@ -1471,7 +1471,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         chatStore?.noteQueueOverlayEscape();
       return;
     }
-    if (props.popups?.consumeActivityRepeat?.(key)) return;
+    if (props.popups?.consumeActivityRepeat?.(key, input)) return;
     if (consumeMouseReport(input)) return;
     cancelSelectionDrag();
     if (

@@ -1045,8 +1045,14 @@ it.each(['preview', 'complete'])(
         show();
         expect(r.words()).toContain('Exact data');
       } else expect(r.words()).toContain('Model agrees');
+      const exposed = vi.fn();
+      const unsubscribe = r.host.subscribe(() => {
+        if (/Model agrees|Exact data/u.test(JSON.stringify(r.host.getSnapshot()))) exposed();
+      });
       enabled = false;
       await vi.advanceTimersByTimeAsync(1100);
+      unsubscribe();
+      expect(exposed).not.toHaveBeenCalled();
       enabled = true;
       expect(run.inspect()).toMatchObject({ supported: 6, check: undefined });
       expect(r.words()).not.toMatch(/Model agrees|Exact data|Review one model check/u);

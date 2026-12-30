@@ -509,6 +509,8 @@ export function openRelease(
   if (child.signal.aborted) return;
   if (offer) child.setContent(summary, report(terms(offer)));
   else update(true);
+  // Initial refresh can close an already expired view synchronously.
+  if (child.signal.aborted) return;
   cleanup.push(owner.subscribe(() => update(true)));
   const timer = setInterval(() => update(false), 1000);
   timer.unref?.();

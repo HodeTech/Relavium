@@ -464,12 +464,16 @@ export function openComparison(
       const status = active.inspect();
       const step = child.stepIndex();
       const lostRoot = rootVisible && !status.check;
-      rootVisible = !!status.check;
+      // Keep the visibility guard active while each setContent publishes
+      // synchronously. No subscriber may see a retired preview or verdict.
       if (lostRoot) {
         clean();
         child.setContent(check, report([]));
         child.setContent(cancelCheck, report([]));
+        child.setContent(inspect, report([]));
+        child.setContent(live, report([]));
       }
+      rootVisible = !!status.check;
       // Refresh on return from a decision. Off-screen updates must
       // neither reset its dwell nor retain evidence past withdrawal.
       if (!status.positions.length && !cleared) {

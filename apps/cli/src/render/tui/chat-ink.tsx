@@ -4109,7 +4109,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       routePopupKey(char, key);
       return;
     }
-    if (popups?.consumeActivityRepeat?.(key)) return;
+    if (popups?.consumeActivityRepeat?.(key, char)) return;
     if (!acceptsInput()) {
       cancelSelectionDrag();
       if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)

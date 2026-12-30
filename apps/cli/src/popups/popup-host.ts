@@ -156,6 +156,7 @@ import { unrefTimer } from './notifications.js';
 import { createOpeningGuard, POPUP_SELECT_SETTLE_MS, type OpeningGuard } from './opening-guard.js';
 import {
   activityBoundary,
+  isInterrupt,
   answersALine,
   backOf,
   currentStep,
@@ -348,7 +349,7 @@ export interface PopupHost {
   /** Deliver a handoff failure after the opening popup has closed. */
   readonly handoffFailed: (text: string) => void;
   /** Swallow repeats of the closing Up, Escape or Enter before the restored composer or queue can read them. */
-  readonly consumeActivityRepeat?: (key: PopupKey) => boolean;
+  readonly consumeActivityRepeat?: (key: PopupKey, input?: string) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => PopupHostSnapshot;
   /**
@@ -556,13 +557,13 @@ const ENTRY_OVERFLOW_NOTICE = 'Text is too long. The previous entry was kept.';
 
 export function createPopupHost(options: PopupHostOptions): PopupHost {
   const now = options.now ?? (() => performance.now());
-  let returnKey: 'upArrow' | 'return' | 'escape' = 'upArrow';
+  let returnKey: 'upArrow' | 'return' | 'escape' | 'interrupt' = 'upArrow';
   let returnedAt: number | undefined;
-  function consumeActivityRepeat(key: PopupKey): boolean {
+  function consumeActivityRepeat(key: PopupKey, input = ''): boolean {
     if (returnedAt === undefined) return false;
     const at = now();
     if (
-      !key[returnKey] ||
+      (returnKey === 'interrupt' ? !isInterrupt(input, key) : !key[returnKey]) ||
       (key.eventType === 'press' && returnKey !== 'return') ||
       ((key.eventType === undefined || key.eventType === 'press') &&
         at - returnedAt >= APPROVAL_LOCKOUT_MS)
@@ -1540,8 +1541,12 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         dispatchKey(record, action, stamp, typedBefore);
         // Close can return directly to an answerable card. Some keyboards
         // mark the first repeat as a press, even in enhanced input mode.
-        if (activity && (key.return || key.escape) && !stack.length) {
-          returnKey = key.escape ? 'escape' : 'return';
+        if (
+          activity &&
+          (key.return || key.escape || action.kind === 'close-all') &&
+          !stack.length
+        ) {
+          returnKey = action.kind === 'close-all' ? 'interrupt' : key.escape ? 'escape' : 'return';
           returnedAt = now();
         }
       }

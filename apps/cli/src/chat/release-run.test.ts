@@ -1853,3 +1853,33 @@ it('handles an operator stop between fast batches before refilling every ready s
   expect(tree.active).toBe(0);
   expect(run.inspect()).toMatchObject({ complete: false, reason: 'stopped' });
 });
+
+it('releases the popup owner even when a review expires on open', async () => {
+  const { context, input, policy } = await rig(2);
+  const host = new ReleaseHost(context, () => input);
+  cleanups.push(() => host.close());
+  const offer = host.review();
+  if (!offer) throw Error('Missing offer');
+  const run = host.confirm(offer);
+  if (!run) throw Error('Missing run');
+  const r = reportRig();
+  cleanups.push(() => r.host.dispose());
+  const parent = r.host.openForUser({
+    id: 'activity',
+    title: 'Activity',
+    origin: 'home',
+    steps: [{ name: 'Release', content: { kind: 'list', rows: [releaseRow(host)] } }],
+  });
+  if (!parent.opened) throw Error('Missing parent');
+  r.show();
+  const subscribe = vi.spyOn(host, 'subscribe');
+  try {
+    policy.time += 300000;
+    expect(run.inspect().remainingMs).toBe(0);
+    openRelease(parent.context, 'home', host, () => true);
+    expect(r.host.getSnapshot().depth).toBe(1);
+    expect(subscribe).not.toHaveBeenCalled();
+  } finally {
+    subscribe.mockRestore();
+  }
+});
