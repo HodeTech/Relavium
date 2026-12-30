@@ -73,6 +73,8 @@ const CHAT_ORDER = [
   'remember',
   'notes',
   'rename',
+  'spawn',
+  'tell',
   'trim',
   'compact',
   // inspect
@@ -173,6 +175,8 @@ const CLASSES: Readonly<Record<string, Partial<Record<'home' | 'chat', SurfaceCl
   remember: { chat: 'instant' },
   notes: { home: 'popup', chat: 'popup' },
   rename: { chat: 'popup' },
+  spawn: { chat: 'popup' },
+  tell: { chat: 'popup' },
   skills: { home: 'popup', chat: 'popup' },
   trim: { chat: 'instant' },
   clear: { home: 'instant', chat: 'instant' },
@@ -212,6 +216,8 @@ const chat = {
   effort: 'popups/effort-popup.ts',
   mode: 'popups/mode-popup.ts',
   rename: 'chat/rename.ts',
+  spawn: 'delegation/operator-command.ts',
+  tell: 'delegation/operator-command.ts',
   undo: 'popups/undo-session.ts',
   author: 'popups/authoring-session.ts',
   create: 'popups/authoring-session.ts',
@@ -383,16 +389,16 @@ describe('the order of each surface is the contract (ADR-0145 §7.3)', () => {
     expect(HOME_ORDER).toHaveLength(23);
   });
 
-  it('a stand-alone chat: Model, Context, Inspect, Take away, End (34 entries)', () => {
+  it('a stand-alone chat: Model, Context, Inspect, Take away, End (36 entries)', () => {
     expect(names(commandDefinitionsOf('standalone-chat'))).toEqual(CHAT_ORDER);
     expect(names(REPL_COMMANDS)).toEqual(CHAT_ORDER);
-    expect(CHAT_ORDER).toHaveLength(34);
+    expect(CHAT_ORDER).toHaveLength(36);
   });
 
-  it('the chat the Home hosts: a chat’s list with /resume first in End, with /activity in Inspect, without /providers and /init (35 entries)', () => {
+  it('the chat the Home hosts: a chat’s list with /resume first in End, with /activity in Inspect, without /providers and /init (37 entries)', () => {
     expect(names(commandDefinitionsOf('home-chat'))).toEqual(HOME_CHAT_ORDER);
     expect(names(HOME_CHAT_PALETTE_COMMANDS)).toEqual(HOME_CHAT_ORDER);
-    expect(HOME_CHAT_ORDER).toHaveLength(35);
+    expect(HOME_CHAT_ORDER).toHaveLength(37);
     expect(HOME_CHAT_ORDER.slice(-4)).toEqual(['resume', 'clear', 'cancel', 'exit']);
     for (const home of ['providers', 'init', 'import', 'pricing', 'run', 'agents'])
       expect(HOME_CHAT_ORDER, `/${home} is the Home's`).not.toContain(home);

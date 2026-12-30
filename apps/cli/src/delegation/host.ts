@@ -1,3 +1,10 @@
+import {
+  changedReview,
+  reviewLifetime,
+  reviewDestinations,
+  type OperatorRequest,
+  type WorkerReview,
+} from './operator-request.js';
 import { directLaunchHeld } from './review-cost.js';
 import { incident, classified } from '../diagnostics/source.js';
 import { observeStream } from '../diagnostics/stream.js';
@@ -324,7 +331,14 @@ function catalogSourceCurrent(worker: Worker) {
   }
 }
 
+interface QueuedOperatorMessage {
+  readonly admitted: number;
+  readonly expires: number;
+  readonly current: () => boolean;
+}
+
 interface LaunchInput {
+  readonly operatorCurrent?: () => boolean;
   readonly requestedEffort?: ReasoningEffort;
   readonly handoff?: HandoffSource;
   readonly callId: string | undefined;
@@ -397,7 +411,12 @@ interface Worker {
   usageComplete: boolean;
   readonly turnTokens: { input: number; output: number };
   readonly receipts: { input: number; output: number };
-  readonly pending: { text: string; summary: string; additional: boolean }[];
+  readonly pending: {
+    text: string;
+    summary: string;
+    additional: boolean;
+    operator?: QueuedOperatorMessage;
+  }[];
   assistantText: string;
   lastTurn?: TurnDisposition;
   timeout: ReturnType<typeof setTimeout> | undefined;
@@ -1121,6 +1140,125 @@ export class DelegationHost {
         : `No catalog agent has id '${nodeId}'. Available: ${available.slice(0, 12).join(', ')}${suffix}.`,
     );
   }
+  /** Capture a single operator action. Never resolve an existing worker by name. */
+  reviewOperator(request: OperatorRequest, allowed: () => boolean): WorkerReview | string {
+    const { kind, target, text } = request;
+    const options = this.#options;
+    const required = kind === 'spawn' ? 'invoke_agent' : 'delegation_control';
+    if (this.#depth || !options.parentTools.includes(required) || !allowed() || this.#closed)
+      return 'This chat cannot send that worker request.';
+    if (redactSourceExcerpt(text) !== text || looksLikeProviderKey(text))
+      return 'Remove sensitive text before sending a worker request.';
+    const started = options.now();
+    const mode = options.mode();
+    let consumed = false;
+    const permitted = () => {
+      try {
+        return (
+          !this.#closed &&
+          options.mode() === mode &&
+          options.parentTools.includes(required) &&
+          allowed()
+        );
+      } catch {
+        return false;
+      }
+    };
+    const active = () => {
+      const now = options.now();
+      return now >= started && now - started < reviewLifetime && permitted();
+    };
+    const once = (current: () => boolean, run: () => Promise<string>) => async () => {
+      if (consumed) return changedReview;
+      consumed = true;
+      if (!active() || !current()) return changedReview;
+      return run();
+    };
+    if (kind === 'spawn') {
+      const resolve = () => resolveCatalogAgent(target, options);
+      const original = resolve();
+      if (!original) return 'Catalog agent not found. Check /workflows.';
+      const definition = structuredClone(original);
+      const clamped = clampCatalogAgent(
+        definition,
+        options.parentTools,
+        definition.fallback_chain?.length ? DELEGABLE_READ_TOOLS : this.#childAllowedTools(),
+      );
+      const destination = reviewDestinations(options, clamped.agent);
+      if (!destination) return 'Worker connection unavailable. Check Models.';
+      const current = () => destination.current() && isDeepStrictEqual(definition, resolve());
+      const task = normalizeDelegatedTask(text);
+      const input: LaunchInput = {
+        source: 'catalog',
+        name: clamped.agent.name ?? clamped.agent.id,
+        agent: clamped.agent,
+        ...(clamped.agent.reasoning_effort
+          ? { requestedEffort: clamped.agent.reasoning_effort }
+          : {}),
+        callId: undefined,
+        requested: definition.tools ?? [],
+        omitted: clamped.omittedTools,
+        task,
+        operatorCurrent: () => active() && current(),
+      };
+      return {
+        details: ['Start ' + target, ...destination.details, 'Task · ' + text],
+        confirm: once(current, async () => {
+          const launch = await this.#launch(input);
+          return launch.status === 'accepted'
+            ? 'Starting ' + launch.worker.id + ' · /activity'
+            : launch.reason;
+        }),
+      };
+    }
+    const worker = this.#workers.get(target);
+    if (!worker || !this.#visible(worker)) return 'Choose a live direct worker by ID in /activity.';
+    const refusal =
+      this.#followUpRefusal(worker, false) ?? this.#followUpMessage(worker, text, false);
+    if (refusal) return refusal.reason;
+    if (worker.pending.length) return 'Wait for pending follow-ups to settle.';
+    const revision = worker.revision;
+    const running = worker.turnRunning;
+    const destination = reviewDestinations(options, worker.agent);
+    if (!destination) return 'Worker connection unavailable. Check Models.';
+    const current = () =>
+      this.#workers.get(target) === worker &&
+      worker.revision === revision &&
+      this.#visible(worker) &&
+      destination.current();
+    return {
+      details: [
+        (running ? 'Queue for ' : 'Continue ') + target + ' · revision ' + String(revision),
+        'The worker keeps its previous context.',
+        ...destination.details,
+        'Message · ' + text,
+      ],
+      confirm: once(
+        () => current() && worker.turnRunning === running && worker.pending.length === 0,
+        () => {
+          const admitted = options.now();
+          const hold = {
+            current: () => permitted() && current(),
+            expires: admitted + reviewLifetime,
+            admitted,
+          };
+          const result = this.#queueFollowUp(
+            worker,
+            { id: target, action: 'send', message: text, assignmentRevision: revision },
+            false,
+            undefined,
+            hold,
+          );
+          return Promise.resolve(
+            result.status === 'refused'
+              ? result.reason
+              : (running ? 'Queued for ' : 'Sent to ') + target + ' · /activity',
+          );
+        },
+      ),
+    };
+  }
+
   async invokeCatalog(nodeId: string, input: unknown, callId?: string): Promise<DelegationLaunch> {
     try {
       const agent = resolveCatalogAgent(nodeId, {
@@ -1586,6 +1724,8 @@ export class DelegationHost {
     return undefined;
   }
   #followUpMessage(worker: Worker, message: string, renewal: boolean) {
+    if (worker.pending.some((item) => item.operator))
+      return refusal('An operator follow-up is waiting. Check /activity.');
     if (worker.pending.length >= DELEGATION_MAX_PENDING)
       return refusal(
         `This worker already has ${DELEGATION_MAX_PENDING} follow-ups waiting; wait for a turn to finish or stop it.`,
@@ -1659,6 +1799,7 @@ export class DelegationHost {
     control: DelegationControl,
     renewal: boolean,
     read?: PendingToolRead,
+    operator?: QueuedOperatorMessage,
   ): DelegationResult {
     const blocked = this.#followUpRefusal(worker, renewal);
     if (blocked) return blocked;
@@ -1675,6 +1816,7 @@ export class DelegationHost {
       );
     }
     const followUp = {
+      ...(operator ? { operator } : {}),
       text: renderFollowUp(control.message),
       summary: summaryOf(this.#inert(displayText(control.message))),
       additional: control.deliverable === 'additional',
@@ -1777,6 +1919,7 @@ export class DelegationHost {
 
   #checkLaunch(input: LaunchInput, disclosures: Set<string>) {
     this.#options.assertAdmitting();
+    if (input.operatorCurrent?.() === false) return refusal(changedReview);
     const effortHold = this.#liveEffort(input)?.reason;
     if (effortHold) return refusal(effortHold);
     if (
@@ -2044,7 +2187,7 @@ export class DelegationHost {
         if ((worker.handoff || worker.disclosures.size) && !this.#authorized(worker, inspect))
           revoke();
       });
-    worker.run = this.#observeRun(worker, this.#run(worker, input.task));
+    worker.run = this.#observeRun(worker, this.#run(worker, input.task, input.operatorCurrent));
     return {
       status: 'accepted',
       worker: { ...receipt, status: 'starting' },
@@ -2069,7 +2212,11 @@ export class DelegationHost {
     }
   }
 
-  async #run(worker: Worker, task: DelegatedTaskInput): Promise<void> {
+  async #run(
+    worker: Worker,
+    task: DelegatedTaskInput,
+    operatorCurrent?: () => boolean,
+  ): Promise<void> {
     try {
       const prepareChild = () => {
         const childCap =
@@ -2117,6 +2264,7 @@ export class DelegationHost {
         return;
       }
       worker.built = built;
+      if (operatorCurrent?.() === false) throw new CliError('invalid_invocation', changedReview);
       const bindEvidence = () => {
         const limit = this.#liveEffort(worker)?.reason;
         if (limit) throw new CliError('invalid_invocation', limit);
@@ -2293,6 +2441,17 @@ export class DelegationHost {
       return;
     }
     const next = worker.pending.shift();
+    if (next?.operator) {
+      const now = this.#options.now();
+      const expired = now < next.operator.admitted || now >= next.operator.expires;
+      if (expired || !next.operator.current()) {
+        this.#options.onProgress(
+          'Follow-up for ' + worker.id + (expired ? ' expired.' : ' cancelled after a change.'),
+        );
+        await this.#settle(worker);
+        return;
+      }
+    }
     if (next !== undefined && this.#archive(worker, next.additional)) {
       await this.#runTurn(worker, next.text, next.summary);
       return;

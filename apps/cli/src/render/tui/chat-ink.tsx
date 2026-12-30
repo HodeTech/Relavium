@@ -65,7 +65,7 @@ import {
 } from './transcript-acknowledgement.js';
 import type { ChatDriveContext, ChatDriveOutcome, ReseatTarget } from '../../commands/chat.js';
 import { unavailableNotice } from '../../commands/repl-commands.js';
-import { isSlashCommandLine, renameArgument } from '../../commands/slash-line.js';
+import { isSlashCommandLine, renameArgument, workerCommand } from '../../commands/slash-line.js';
 import { EXIT_CODES } from '../../process/exit-codes.js';
 import { detectOutputMode, isCiEnv } from '../../process/output-mode.js';
 import { resolveRenderMode } from '../render-mode.js';
@@ -1474,7 +1474,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     reasoningVisible,
     paletteOpen,
   } = props;
-  const editor = useMemo(() => nameDraftDisplay(props.editor), [props.editor]);
+  const editor = useMemo(() => localCommandDisplay(props.editor), [props.editor]);
   const attachments = props.attachments ?? [];
   const workers = props.workers ?? [];
   const agentsPanel = props.agentsPanel ?? { open: false, selected: 0 };
@@ -2508,23 +2508,24 @@ const noNotificationSnapshot = (): NotificationSnapshot => NO_NOTIFICATION;
  * before the text places it on none. The Home's body takes its composer this way; the chat says the same thing with `ChatView`'s `composerCursor`.
  */
 export function composerEditor(editor: EditorState, drawing: SlotDrawing | undefined): EditorState {
-  const display = nameDraftDisplay(editor);
+  const display = localCommandDisplay(editor);
   return drawing === undefined ? display : { text: display.text, cursor: -1 };
 }
 
 // The live input may include a pasted credential. Project the whole
 // bounded suffix before wrapping, clipping or splitting at the cursor.
-function nameDraftDisplay(editor: EditorState): EditorState {
-  const name = renameArgument(editor.text);
+function localCommandDisplay(editor: EditorState): EditorState {
+  const worker = workerCommand(editor.text);
+  const name = worker?.raw ?? renameArgument(editor.text);
   if (
     name === undefined ||
-    (name.length <= 256 &&
+    (name.length <= (worker ? 1130 : 256) &&
       !looksLikeProviderKey(name) &&
       sanitizeUntrustedInline(name) === name &&
       sanitizeUntrustedInline(name.normalize('NFKC')) === name.normalize('NFKC'))
   )
     return editor;
-  const text = '/rename [name hidden]';
+  const text = worker ? '/' + worker.kind + ' [request hidden]' : '/rename [name hidden]';
   return { text, cursor: editor.cursor < 0 ? -1 : text.length };
 }
 
@@ -4281,6 +4282,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       }
       if (step.kind === 'run') {
         applyPalette(undefined);
+        if (step.command?.name === 'spawn' || step.command?.name === 'tell') {
+          pickEnter.chosen(performance.now());
+          if (
+            !activationReady.current ||
+            turnInFlight(liveTurnFacts()) ||
+            !props.store.workerCommand('/' + step.command.name)
+          )
+            props.store.note('Worker requests need an idle interactive chat.');
+          return;
+        }
         if (
           step.command?.name === 'rename' ||
           (step.command === undefined && renameArgument('/' + paletteNow.state.query) !== undefined)
@@ -4397,6 +4408,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       key.ctrl !== true &&
       key.meta !== true &&
       props.mentionReader !== undefined &&
+      !workerCommand(editorRef.current.text) &&
       renameArgument(editorRef.current.text) === undefined &&
       mentionOpensAt(editorRef.current.text, editorRef.current.cursor)
     ) {
@@ -4531,6 +4543,26 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         // before its first repeat, leaving a paused group on an empty prompt.
         if (pickEnter.holds(performance.now())) return;
         pickEnter.chosen(performance.now());
+        if (workerCommand(action.line)) {
+          if (
+            literalEvidenceIneligible.current ||
+            attachmentsRef.current.length ||
+            props.store.getSnapshot().resultChips
+          )
+            props.store.note('Use a fresh worker command with no attachments.');
+          else if (
+            !activationReady.current ||
+            turnInFlight(liveTurnFacts()) ||
+            !props.store.workerCommand(action.line)
+          )
+            props.store.note('Wait for this chat to be idle, then review the worker request.');
+          else {
+            submitGenRef.current++;
+            historyRef.current = resetHistoryNav(historyRef.current);
+            applyEditor(() => emptyEditor());
+          }
+          return;
+        }
         if (renameArgument(action.line) !== undefined) {
           rename(action.line, true);
           return;

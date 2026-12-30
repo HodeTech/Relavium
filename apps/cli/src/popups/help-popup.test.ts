@@ -220,6 +220,8 @@ const STANDALONE_COMMANDS = [
   'remember',
   'notes',
   'rename',
+  'spawn',
+  'tell',
   'trim',
   'compact',
   'cost',

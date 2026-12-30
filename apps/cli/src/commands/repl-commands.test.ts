@@ -76,6 +76,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       'remember',
       'notes',
       'rename',
+      'spawn',
+      'tell',
       'trim',
       'compact',
       'cost',
@@ -200,6 +202,8 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
       ['remember', 'remember'],
       ['notes', 'showNotes'],
       ['rename', 'help'],
+      ['spawn', 'help'],
+      ['tell', 'help'],
       ['doctor', 'runDoctor'],
       ['mode', 'setMode'],
       ['effort', 'setReasoningEffort'],
@@ -255,7 +259,7 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
 
   it('replCommandList renders the slash hint, formatReplHelp lists every command', () => {
     expect(replCommandList()).toBe(
-      '/models, /mode, /effort, /thinking, /permissions, /settings, /mcp, /context, /remember, /notes, /rename, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /update, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
+      '/models, /mode, /effort, /thinking, /permissions, /settings, /mcp, /context, /remember, /notes, /rename, /spawn, /tell, /trim, /compact, /cost, /details, /undo, /agent, /skills, /workflows, /activity, /doctor, /update, /help, /copy, /copy-last, /export, /create, /author, /library, /edit, /scrollback, /clear, /cancel, /exit',
     );
     const help = formatReplHelp();
     for (const command of REPL_COMMANDS) {
@@ -297,6 +301,8 @@ Manage conversation context
       /remember [--global] <text>
   /notes  Interactive only · Review pending, project and global notes.
   /rename  Interactive only · Edit this chat’s local name. The workflow name stays the same.
+  /spawn  Interactive only · Review a catalog agent and its task before launch.
+  /tell  Interactive only · Review a follow-up to a live worker by ID.
   /trim  Drop older messages without a model call. Default [chat].max_messages.
       /trim [n]
   /compact  Summarise the conversation so far to reclaim context (spends tokens).
@@ -407,6 +413,8 @@ End or start over
       'remember',
       'notes',
       'rename',
+      'spawn',
+      'tell',
       'trim',
       'compact',
       'cost',

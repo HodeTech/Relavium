@@ -327,6 +327,37 @@ describe('createHomeController (2.5.B lifecycle / ADR-0054)', () => {
     expect(c.getSnapshot().input.text).toBe('');
   });
 
+  it.each(['/spawn reader Compare reports', '/tell work-1 Inspect again'])(
+    'keeps %s out of both the parent send and recall',
+    async (line) => {
+      const made = makeSession();
+      const received: string[] = [];
+      made.store.bindWorkerCommand((raw) => received.push(raw));
+      const c = createHomeController({
+        startChat: () => Promise.resolve(made.session),
+        homeStore,
+        onExit: vi.fn(),
+        onError: vi.fn(),
+      });
+      type(c, line);
+      c.handleKey('', ENTER);
+      await flush();
+      expect(c.getSnapshot().mode).not.toBe('chat');
+      expect(c.getSnapshot().input.text).toBe(line);
+      c.handleKey('u', { ctrl: true });
+      type(c, 'first');
+      c.handleKey('', ENTER);
+      await flush();
+      expect(c.getSnapshot().mode).toBe('chat');
+      type(c, line);
+      c.handleKey('', ENTER);
+      await flush();
+      expect(received).toEqual([line]);
+      expect(made.lines).toEqual(['first']);
+      c.handleKey('', { upArrow: true });
+      expect(c.getSnapshot().input.text).toBe('first');
+    },
+  );
   it('the in-Home chat recalls history with Up/Down and reverse-searches with Ctrl+R (2.5.D step 3)', async () => {
     const made = makeSession();
     const c = createHomeController({

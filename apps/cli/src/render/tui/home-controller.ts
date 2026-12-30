@@ -35,7 +35,7 @@ import {
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
 import type { ResultChips } from '../../delegation/report-selection.js';
-import { isSlashCommandLine, renameArgument } from '../../commands/slash-line.js';
+import { isSlashCommandLine, renameArgument, workerCommand } from '../../commands/slash-line.js';
 import { directAuthoringRequest } from '../../authoring/direct-request.js';
 import type { ModelCatalogPort } from '../../engine/model-catalog-port.js';
 import { providerDisplayName } from '../../engine/providers.js';
@@ -4519,6 +4519,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
   const submit = (): void => {
     if (exiting) return;
+    const worker = workerCommand(state.input.text);
+    if (worker) {
+      if (!worker.raw) answerLandingWord('/' + worker.kind, false);
+      else set({ notice: 'Open a chat before sending a worker request.' });
+      return;
+    }
     if (renameArgument(state.input.text) !== undefined) {
       rename(undefined, state.input.text, true);
       return;
@@ -5289,6 +5295,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const step = foldPresentedPaletteKey(input, key, open);
     if (
       step.kind === 'run' &&
+      active &&
+      (step.command?.name === 'spawn' || step.command?.name === 'tell')
+    ) {
+      set({ palette: undefined });
+      pickEnter.chosen(interruptNow());
+      if (
+        turnInFlight(homeTurnFacts(state)) ||
+        !active.store.workerCommand('/' + step.command.name)
+      )
+        active.store.note('Worker requests need an idle interactive chat.');
+      return;
+    }
+    if (
+      step.kind === 'run' &&
       (step.command?.name === 'rename' ||
         (step.command === undefined && renameArgument('/' + open.state.query) !== undefined))
     ) {
@@ -5657,6 +5677,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     input === '@' &&
     key.ctrl !== true &&
     key.meta !== true &&
+    !workerCommand(state.input.text) &&
     renameArgument(state.input.text) === undefined &&
     mentionOpensAt(state.input.text, state.input.cursor);
 
@@ -5782,6 +5803,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // One Enter owns one submission. Even a plain message may settle
     // before its first repeat, leaving a paused group on an empty prompt.
     pickEnter.chosen(interruptNow());
+    if (workerCommand(line)) {
+      if (
+        literalEvidenceIneligible ||
+        state.attachments.length ||
+        active.store.getSnapshot().resultChips
+      )
+        active.store.note('Use a fresh worker command with no attachments.');
+      else if (turnInFlight(homeTurnFacts(state)) || !active.store.workerCommand(line))
+        active.store.note('Wait for this chat to be idle, then review the worker request.');
+      else {
+        submitEpoch++;
+        history = resetHistoryNav(history);
+        set({ input: emptyEditor() });
+      }
+      return;
+    }
     if (renameArgument(line) !== undefined) {
       rename(active, line, true);
       return;

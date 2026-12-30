@@ -4,7 +4,8 @@ import { diagnosticsAccess } from '../diagnostics/entry.js';
 import { savedChatActions } from '../home/saved-chat-actions.js';
 import { freshTitleGeneration, titleOperator } from '../chat/title-operator.js';
 import { liveTitles } from '../chat/title-live.js';
-import { renameArgument, isSlashCommandLine } from './slash-line.js';
+import { runWorkerCommand } from '../delegation/operator-command.js';
+import { workerCommand, renameArgument, isSlashCommandLine } from './slash-line.js';
 import { editChatName, liveRenamePopup } from '../chat/rename.js';
 import { readChatBudget, seedMeter } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -3348,7 +3349,7 @@ export function createChatLineHandler(
   // be waiting for the turn slot, instructions, the journal or a file.
   let userStop = new AbortController();
   let delegatedDeliveryRunning = false;
-  let renameOpen = false;
+  let localCommandOpen = false;
   let workflowLaunchRunning = false;
   const workflowOwner = interactive || deps.surface === 'home-chat' ? built.workflows : undefined;
   const workflowSharing = workflowOwner?.sharing;
@@ -3455,7 +3456,7 @@ export function createChatLineHandler(
       stop ||
       cancelled ||
       delegationHost === undefined ||
-      renameOpen ||
+      localCommandOpen ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
       delegatedDeliveryFailures >= 3 ||
@@ -3465,7 +3466,7 @@ export function createChatLineHandler(
       return;
     delegatedDeliveryTimer = setTimeout(() => {
       delegatedDeliveryTimer = undefined;
-      if (renameOpen) return;
+      if (localCommandOpen) return;
       // Choose the batch only after earlier turns have settled. A waiting turn
       // may have read a worker result, answered its question or paused delivery.
       void withTurnSlot(flushDelegatedResults).catch(() => {
@@ -3540,7 +3541,7 @@ export function createChatLineHandler(
   async function flushDelegatedResults(): Promise<void> {
     // Results and questions stay in the inbox until the editor hands
     // the keyboard back. Closing the editor schedules a fresh check.
-    if (renameOpen) return;
+    if (localCommandOpen) return;
     // A launch view owns the keyboard; a delivery turn behind it would publish cards nothing can answer yet.
     if (workflowLaunchRunning) {
       scheduleDelegatedDelivery(500);
@@ -5264,6 +5265,84 @@ export function createChatLineHandler(
       emitOutput('Undo is still applying file changes.');
       return;
     }
+    const worker = workerCommand(raw);
+    if (worker) {
+      const flow = deps.notesFlow;
+      if (
+        !interactive ||
+        !flow ||
+        !delegationHost ||
+        !isLiteralAuthoringSource(line, display, source, admit)
+      ) {
+        emitOutput('Worker requests require an interactive chat and a literal command.');
+        return;
+      }
+      const required = worker.kind === 'spawn' ? 'invoke_agent' : 'delegation_control';
+      const affordable = () => {
+        const budget = checkBudget(undefined, true);
+        return budget.kind === 'off' || budget.kind === 'available';
+      };
+      const mode = store.getSnapshot().mode;
+      // The prompt owns this turn's stop signal. An already accepted worker
+      // follows the chat lifetime, even when a later parent turn is interrupted.
+      const allowed = () =>
+        !stop &&
+        !cancelled &&
+        !store.isSealed() &&
+        !persister.durabilityFailure &&
+        reportWorkspaceCurrent() &&
+        !built.workOwner?.signal.aborted &&
+        mode === store.getSnapshot().mode &&
+        built.boundToolSupport !== false &&
+        built.wiredTools.includes(required) &&
+        modeAdvertisement(mode, governedToolIds(built.tools), true)?.(required) !== false &&
+        !wiring.sendGuard?.() &&
+        affordable();
+      const idle = () => {
+        const snap = store.getSnapshot();
+        return (
+          !turnInFlight &&
+          reservedTurns === 0 &&
+          !workflowLaunchRunning &&
+          !delegatedDeliveryRunning &&
+          !snap.approval &&
+          !snap.question &&
+          !snap.checkpoint &&
+          !snap.instructionConsent &&
+          !snap.review &&
+          !snap.state.compacting &&
+          snap.state.status !== 'running'
+        );
+      };
+      if (localCommandOpen || !idle()) {
+        emitOutput('Worker requests need an idle chat.');
+        return;
+      }
+      if (!allowed()) {
+        emitOutput('Worker request unavailable. Check the current tools, connection and /cost.');
+        return;
+      }
+      titles?.interrupt();
+      localCommandOpen = true;
+      try {
+        emitOutput(
+          await runWorkerCommand({
+            flow,
+            host: delegationHost,
+            command: worker,
+            current: allowed,
+            idle,
+            stop: signal,
+          }),
+        );
+      } catch {
+        emitOutput('Worker request could not be confirmed. Inspect /activity before trying again.');
+      } finally {
+        localCommandOpen = false;
+        scheduleDelegatedDelivery();
+      }
+      return;
+    }
     const initialName = renameArgument(raw);
     if (initialName !== undefined) {
       const renameChat = async () => {
@@ -5292,14 +5371,14 @@ export function createChatLineHandler(
             (opened.claimSessionWriter !== undefined || opened.db.$client.memory)
           );
         };
-        if (renameOpen || !current()) {
+        if (localCommandOpen || !current()) {
           store.note('Rename is available in an idle saved chat.', 'session');
           return;
         }
         titles?.interrupt();
         const flow = liveRenamePopup(deps.notesFlow);
         const active = flow.begin({ subscribe: store.subscribe, current });
-        renameOpen = true;
+        localCommandOpen = true;
         try {
           const result = await editChatName({
             flow,
@@ -5318,7 +5397,7 @@ export function createChatLineHandler(
           try {
             await flow.end();
           } finally {
-            renameOpen = false;
+            localCommandOpen = false;
             scheduleDelegatedDelivery();
           }
         }
@@ -5424,6 +5503,15 @@ export function createChatLineHandler(
     if (!signal.aborted) await sendUserTurn(line, display, source, undefined, admit, onPause);
   };
 
+  if (interactive && deps.notesFlow)
+    store.bindWorkerCommand((raw) => {
+      if (!workerCommand(raw)) return;
+      const open = () => processLine(raw);
+      void (workOwner ? workOwner.enter(open) : open()).catch((cause: unknown) => {
+        if (!store.isSealed() && !workOwner?.isStoppedFailure(cause))
+          store.note('Worker request interrupted. Check /activity.', 'session');
+      });
+    });
   if (interactive && deps.notesFlow)
     store.bindRenameChat((raw) => {
       if (renameArgument(raw) === undefined) return;

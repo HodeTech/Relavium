@@ -152,3 +152,16 @@ describe('reverse-search (Ctrl+R) over the history (2.5.D step 3)', () => {
     });
   });
 });
+
+it('keeps private worker requests out of prompt recall and its draft cache', () => {
+  const history = recordHistory(EMPTY_HISTORY, 'earlier');
+  for (const command of [
+    ' /spawn reviewer internal message',
+    '/tell work-1 internal message',
+    '/tell\nwork-1',
+  ]) {
+    expect(recordHistory(history, command)).toBe(history);
+    expect(historyPrev(history, command)).toBeNull();
+  }
+  expect(recordHistory(history, '/spawn/sub/file')).not.toBe(history);
+});

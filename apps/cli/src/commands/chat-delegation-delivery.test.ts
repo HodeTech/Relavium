@@ -98,6 +98,7 @@ async function openChat(
   launches?: {
     readonly maxActive?: number;
     readonly adaptive?: boolean;
+    readonly review?: import('../render/tui/native-prompt-channel.js').NativeChordPort['chord'];
     readonly workOwner?: SessionWorkOwner;
     readonly rootTools?: string[];
     readonly inline: boolean;
@@ -214,6 +215,9 @@ async function openChat(
       io: { ...io, stdoutIsTty: true, stdinIsTty: true },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       ...(modelCatalog ? { notesFlow: createNativePromptChannel().flow } : {}),
+      ...(launches?.review
+        ? { notesFlow: { ...createNativePromptChannel().flow, chord: launches.review } }
+        : {}),
       surface: launches?.inline === true ? 'standalone-chat' : 'home-chat',
     },
   );
@@ -2884,4 +2888,77 @@ deliveryBaseline(
     openChat(providers, false, false, { inline, children, maxActive }),
   workerToolRound,
   latch,
+);
+
+it.each([true, false])(
+  'launches and continues only through an addressed operator review (inline %s)',
+  async (inline) => {
+    const dir = join(cwd, '.relavium', 'agents');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'reader.agent.yaml'),
+      [
+        'id: reader',
+        'provider: openai',
+        'model: gpt-6.1-terra',
+        'system_prompt: Check the supplied result.',
+      ].join('\n'),
+    );
+    const turns: LlmRequest[] = [];
+    const reviews: string[] = [];
+    let allow = false;
+    const root = {
+      ...scriptedResolver([textTurn('parent response'), textTurn('second response')], 'openai'),
+      captureConnection: () => () => true,
+    };
+    const children = scriptedResolver(
+      [textTurn('worker response'), textTurn('next response')],
+      'openai',
+      (request) => turns.push(request),
+    );
+    const { handler, persister, built, chat, close } = await openChat(
+      root,
+      false,
+      false,
+      {
+        inline,
+        rootTools: ['invoke_agent', 'delegation_control', 'delegation_status', 'list_agents'],
+        children,
+        review: (question) => {
+          reviews.push(question.details?.join(' ') ?? '');
+          return Promise.resolve(allow ? 'allow' : 'deny');
+        },
+      },
+      true,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const request = '/spawn reader Compare changed files';
+      await handler.processLine(request);
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]).toContain('Compare changed files');
+      expect(reviews[0]).toContain('parent');
+      expect(turns).toHaveLength(0);
+      expect(handler.delegationHost?.list()).toHaveLength(0);
+      allow = true;
+      await handler.processLine(request);
+      await vi.waitFor(() => expect(handler.delegationHost?.list()[0]?.status).toBe('completed'), {
+        timeout: 3000,
+      });
+      const id = handler.delegationHost?.list()[0]?.id;
+      if (!id) throw new Error('Missing worker');
+      await vi.waitFor(() => expect(chat.getSnapshot().state.status).not.toBe('running'));
+      expect(reviews).toHaveLength(2);
+      expect(turns).toHaveLength(1);
+      await handler.processLine('/tell ' + id + ' Check the last row');
+      expect(reviews[2]).toContain(id);
+      await vi.waitFor(() => expect(turns).toHaveLength(2));
+      expect(JSON.stringify(turns[1]?.messages)).toContain('Check the last row');
+      expect(handler.delegationHost?.list()).toHaveLength(1);
+      expect(JSON.stringify(store.loadMessages(built.sessionId))).not.toContain('/spawn reader');
+    } finally {
+      await close();
+    }
+  },
 );

@@ -177,6 +177,8 @@ class FakeChild implements DelegatedChildSession {
 }
 
 function rig(options?: {
+  readonly operator?: () => boolean;
+  readonly parentModel?: string;
   readonly uuid?: () => string;
   readonly failStart?: boolean;
   readonly onBuild?: () => void;
@@ -228,6 +230,7 @@ function rig(options?: {
             keyFor: () => {
               throw new Error('No transport');
             },
+            ...(options.operator ? { captureConnection: () => options.operator } : {}),
             endpointKind: () => options.endpoint ?? 'official',
           },
         }
@@ -237,6 +240,7 @@ function rig(options?: {
       : { parentReasoningEffort: options.parentReasoningEffort }),
     parentDeployment: options?.parentDeployment,
     parentTools: [
+      ...(options?.operator ? ['invoke_agent', 'delegation_control'] : []),
       'read_file',
       'list_directory',
       'git_inspect',
@@ -260,7 +264,7 @@ function rig(options?: {
     ...(options?.workerTimeoutMs === undefined ? {} : { workerTimeoutMs: options.workerTimeoutMs }),
     parentCostMicrocents: () => options?.parentCost ?? 0,
     mode: () => 'ask',
-    route: () => ({ provider: 'anthropic', model: 'claude-test' }),
+    route: () => ({ provider: 'anthropic', model: options?.parentModel ?? 'claude-test' }),
     now:
       options?.now ??
       (() => {
@@ -4766,3 +4770,135 @@ it.each(['pending', 'released'] as const)(
     }
   },
 );
+
+describe('operator worker reviews', () => {
+  it('binds an exact catalog entry, requires a live route and accepts a review at most once', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'relavium-worker-review-'));
+    const projectConfigDir = join(cwd, '.relavium');
+    const dir = join(projectConfigDir, 'agents');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'reader.agent.yaml');
+    const catalog = (task: string) =>
+      writeFileSync(
+        file,
+        [
+          'id: reader',
+          'provider: openai',
+          'model: o3',
+          'system_prompt: ' + task,
+          'tools: [read_file, write_file]',
+        ].join('\n'),
+      );
+    let ready = true;
+    const { host, children, built } = rig({
+      cwd,
+      projectConfigDir,
+      endpoint: 'official',
+      operator: () => ready,
+    });
+    const review = () => {
+      const value = host.reviewOperator(
+        { kind: 'spawn', target: 'reader', text: 'Compare the results' },
+        () => true,
+      );
+      if (typeof value === 'string') throw new Error(value);
+      return value;
+    };
+    try {
+      catalog('Check the results.');
+      const ambiguous = rig({
+        cwd,
+        projectConfigDir,
+        endpoint: 'official',
+        parentModel: 'model\u2028next',
+        operator: () => true,
+      });
+      try {
+        expect(
+          ambiguous.host.reviewOperator(
+            { kind: 'spawn', target: 'reader', text: 'Check' },
+            () => true,
+          ),
+        ).toContain('unavailable');
+        expect(ambiguous.children).toHaveLength(0);
+      } finally {
+        await ambiguous.host.close();
+      }
+      const previous = review();
+      catalog('A changed definition.');
+      expect(await previous.confirm()).toContain('changed');
+      const lost = review();
+      ready = false;
+      expect(await lost.confirm()).toContain('changed');
+      ready = true;
+      expect(children).toHaveLength(0);
+      const current = review();
+      expect(current.details.join(' ')).toContain('read_file');
+      expect(current.details.join(' ')).not.toContain('write_file');
+      expect(await current.confirm()).toContain('Starting work-');
+      expect(await current.confirm()).toContain('changed');
+      expect(built).toHaveLength(1);
+      expect(built[0]?.agent.tools).toEqual(['read_file']);
+      expect(children[0]?.sent[0]).toContain('Compare the results');
+    } finally {
+      await host.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+  it.each(['send', 'expire', 'stop', 'withdraw', 'changed', 'budget', 'unavailable'] as const)(
+    'keeps queued steering on the reviewed assignment (%s)',
+    async (action) => {
+      let now = 1000;
+      let current = true;
+      const { host, children, notices } = rig({
+        endpoint: 'official',
+        operator: () => current,
+        hang: true,
+        now: () => now,
+        workerTimeoutMs: 600_000,
+      });
+      try {
+        const launch = await host.delegateTask({ name: 'reader', task: 'Read the results' });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        const id = launch.worker.id;
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+        const message = { kind: 'tell', target: id, text: 'Check one more line' } as const;
+        expect(typeof host.reviewOperator({ ...message, target: 'reader' }, () => true)).toBe(
+          'string',
+        );
+        let allowed = true;
+        const review = host.reviewOperator(message, () => {
+          if (!allowed && action === 'unavailable') throw new Error('closed');
+          return allowed;
+        });
+        if (typeof review === 'string') throw new Error(review);
+        if (action === 'changed') {
+          children[0]?.release();
+          await host.status([id], 1000);
+          expect(await review.confirm()).toContain('changed');
+          expect(children[0]?.sent).toHaveLength(1);
+          return;
+        }
+        expect(await review.confirm()).toContain('Queued');
+        expect(await review.confirm()).toContain('changed');
+        expect(children[0]?.sent).toHaveLength(1);
+        if (action === 'expire') now += 300_000;
+        if (action === 'withdraw') current = false;
+        if (action === 'budget' || action === 'unavailable') allowed = false;
+        if (action === 'stop') await host.control({ id, action: 'stop' });
+        children[0]?.release();
+        if (action === 'send') {
+          await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+          expect(children[0]?.sent[1]).toContain('Check one more line');
+          children[0]?.release();
+        }
+        await host.status([id], 1000);
+        if (action !== 'send') expect(children[0]?.sent).toHaveLength(1);
+        if (action === 'expire') expect(notices.join(' ')).toContain('expired');
+        if (action === 'withdraw' || !allowed) expect(notices.join(' ')).toContain('cancelled');
+      } finally {
+        await host.close();
+      }
+    },
+  );
+});

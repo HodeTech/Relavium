@@ -6,6 +6,7 @@
  * unlock publishes no frame, so a key at that instant is judged exactly as it would be with no lock at all. The legend parts read it for the
  * popup frame and the card alike, and the popup's row at 80 columns keeps the waiting part before every other key but the ways out.
  */
+import { runWorkerCommand } from '../../delegation/operator-command.js';
 import type { Key } from 'ink';
 import { describe, expect, it } from 'vitest';
 
@@ -582,4 +583,62 @@ describe('the card form of the same prompts', () => {
     expect(promptLegend(card, false, true)).toBe('Esc denies');
     expect(promptLegend(card, false, false)).toBe('Esc denies');
   });
+});
+
+describe('worker review on the real native channel', () => {
+  it.each(['allow', 'hidden', 'deny', 'abort', 'stale', 'typed'] as const)(
+    'applies a live visible answer once (%s)',
+    async (answer) => {
+      const r = rig();
+      const stop = new AbortController();
+      let current = true;
+      let sent = 0;
+      const result = runWorkerCommand({
+        command: { kind: 'spawn', raw: 'reader Compare results' },
+        flow: r.flow,
+        stop: stop.signal,
+        idle: () => true,
+        current: () => current,
+        host: {
+          reviewOperator: (request) => ({
+            details: ['Recipient ' + request.target, request.text],
+            confirm: () => {
+              sent++;
+              return Promise.resolve('started');
+            },
+          }),
+        },
+      });
+      expect(r.ui.getSnapshot()).toMatchObject({
+        kind: 'chord',
+        details: ['Recipient reader', 'Compare results'],
+      });
+      expect(r.ui.getSnapshot().popup).toMatchObject({ title: '/spawn', origin: 'chat' });
+      const layout = (bodyRows: number) =>
+        nativePopupLayout(r.ui.getSnapshot(), {
+          bodyRows,
+          listRows: bodyRows,
+          innerWidth: FLOOR_WIDTH,
+        });
+      expect(layout(14).fits).toBe(true);
+      expect(layout(1).fits).toBe(false);
+      if (answer !== 'hidden') r.ack();
+      r.time.advance(APPROVAL_LOCKOUT_MS);
+      if (answer === 'stale') current = false;
+      if (answer === 'deny') r.ctrlN();
+      else if (answer === 'abort') stop.abort();
+      else if (answer === 'typed') {
+        r.ui.input('y', NONE);
+        r.ui.input('', ENTER);
+      } else r.ctrlY();
+      if (answer === 'hidden' || answer === 'typed') {
+        expect(await settledWith(result)).toBe(PENDING);
+        stop.abort();
+      }
+      if (answer === 'allow') expect(await result).toBe('started');
+      else expect(await result).not.toBe('started');
+      expect(sent).toBe(answer === 'allow' ? 1 : 0);
+      expect(r.ui.getSnapshot().kind).toBe('idle');
+    },
+  );
 });

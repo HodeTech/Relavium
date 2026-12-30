@@ -377,6 +377,8 @@ export interface ChatStoreController extends ChatStore {
   summaryText: () => string;
   /** Set the active chat mode (Shift+Tab / `/mode`) — updates the footer; the caller also re-applies the turn
    *  policy via `applyChatMode`. Flushes immediately (a mode switch feels instant). */
+  bindWorkerCommand: (open: (raw: string) => void) => void;
+  workerCommand: (raw: string) => boolean;
   bindRenameChat: (open: (raw: string) => void) => void;
   renameChat: (raw: string) => boolean;
   bindTitleInput?: (interrupt: () => void) => void;
@@ -562,6 +564,7 @@ export function createChatStore(
   const sheetEnter = createPickEnterLock();
   let reportedSheetEnter = false;
   let chatTitle: ChatStoreSnapshot['chatTitle'];
+  let workerRequest: ((raw: string) => void) | undefined;
   let rename: ((raw: string) => void) | undefined;
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
@@ -905,8 +908,7 @@ export function createChatStore(
     dirty = false;
   };
 
-  const canRename = () =>
-    rename !== undefined &&
+  const canOpenCommand = () =>
     !sealed &&
     !waitingOnPerson() &&
     !review &&
@@ -914,6 +916,7 @@ export function createChatStore(
     state.status !== 'running' &&
     !queue.opening &&
     !queue.release;
+  const canRename = () => rename !== undefined && canOpenCommand();
   const renameChat = (raw: string) => {
     if (!canRename()) return false;
     rename?.(raw);
@@ -2281,6 +2284,14 @@ export function createChatStore(
     },
     flush,
     summaryText: () => formatSessionFooter(state),
+    bindWorkerCommand: (open) => {
+      workerRequest = open;
+    },
+    workerCommand: (raw) => {
+      if (!workerRequest || !canOpenCommand()) return false;
+      workerRequest(raw);
+      return true;
+    },
     bindRenameChat: (open) => {
       rename = open;
     },
