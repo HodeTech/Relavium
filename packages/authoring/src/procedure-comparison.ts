@@ -10,6 +10,8 @@ type Item = ComparisonCases['items'][number];
 export interface ProcedureObservation {
   readonly review: Candidate;
   readonly example: string;
+  /** A second revision needs a full successful run, even for a passing sample. */
+  readonly incomplete?: boolean;
   readonly state: 'passed' | 'failed' | 'untested';
 }
 function position(o: ProcedureObservation) {
@@ -19,7 +21,11 @@ function position(o: ProcedureObservation) {
   const sample = suite.cases.find((c) => c.id === o.example);
   if (!sample) throw new AuthoringError('Choose an example in this review.');
   const values = sample.values;
-  const recorded = sample.expected !== 'missing' && o.state === 'passed';
+  const recorded =
+    !o.incomplete &&
+    !o.review.missing.length &&
+    sample.expected !== 'missing' &&
+    o.state === 'passed';
   const checks = new Map(
     suite.items.map((item, index) => {
       const direction =

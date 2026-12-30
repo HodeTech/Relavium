@@ -105,3 +105,20 @@ it('combines obligation and input changes and respects wider evidence gaps', () 
   expect(unknown.affected.map((step) => step.id)).toEqual(relaxed.review.plan.order);
   expect(compareProcedures(original, original).affected).toEqual([]);
 });
+it('withholds resolution when the second companion omits independence controls', () => {
+  const { suite } = parseWorkflowCases(text, 'comparison');
+  if (suite.objective !== 'compare') throw Error();
+  suite.cases = suite.cases.filter((sample) => sample.id === 'baseline');
+  const minimal = observe('baseline', canonicalJson(suite) + '\n');
+  const change = observe('change-al');
+  expect(minimal.review.missing).toHaveLength(18);
+  for (const diff of [compareProcedures(change, minimal), compareProcedures(minimal, change)]) {
+    expect(diff).toMatchObject({ revised: false, comparable: false });
+    expect(diff.shared[0]).toMatchObject({
+      historical: true,
+      finding: 'unverifiable',
+    });
+    expect(diff.shared[0]?.reasons).toContain('missing evidence');
+    expect(diff.affected.map((step) => step.id)).toEqual(change.review.plan.order);
+  }
+});
