@@ -808,3 +808,21 @@ local retention choices independently disabled by default.
   14,973 tests with 13 skipped. The CLI passed 39,871 with 92
   skipped, including 123 successful release host checks.
   The final seven builds and migration sync passed.
+
+### 2026-12-30 · I–K review of remaining work and notices
+
+- Two fresh agents examined `0c19a9650..9de2ba143`. The package
+  coverage run on that revision passed 14,973 tests with 13 skipped,
+  94.45% lines and 91.29% branches. Two medium findings affected
+  section controls and visibility of a failed storage promise.
+- [Six regression checks](qualification-results.md#ik--section-completion-and-failed-storage)
+  failed before correction. The focused run passed 29 engine tests
+  and eight host tests. Isolation, links, standards, 21 lint, type
+  and formatting tasks, engine dependencies and bundle closure passed.
+  SHA-256 for the diff against `9de2ba143` was
+  `271a873f60cab2d4526b16d7aae00c07f26bccfdf91897ddb2e839aacb3bc128`.
+- `dbfe9c745` and `5ac422e17` contain the corrections.
+  All 14 test and build tasks passed in 14m29.387s. Packages passed
+  14,976 tests with 13 skipped. The CLI passed 39,873 with 92
+  skipped, including 125 successful release host checks.
+  The final seven builds and migration sync passed.

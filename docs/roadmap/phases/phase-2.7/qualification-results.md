@@ -1551,3 +1551,33 @@ remain non-questioning.
 | [Exchange](../../../../apps/cli/src/chat/comparison-host.test.ts) | Both a false check and a thrown lookup could be forgotten before the next use. The reviewed grant now stays withdrawn. |
 | Delayed confirmation | Six cases crossed completion, a gap or a repair generation. Stop now checks the outstanding work and original generation. Discard checks the revision. Both popup origins preserve the new result. |
 | Fast reader | The adapter sent all 40 requests before the queued stop could run. Yielding to the event loop between batches permits the stop before further admission. |
+
+### I–K · Section completion and failed storage
+
+At `9de2ba143` the two [scheduler](../../../../packages/core/src/engine/review-pool.ts)
+references matched all 154,799 decisions in 12,288 pools and 499,325
+decisions in 30,720 pools respectively. They included 36,864 and
+122,880 retained questions, rotating and closed routes, dependencies
+and one to four seats. A separate release reference matched 19,503
+settlements, 206 repairs and 146 partial acceptances in 288 scenarios.
+
+- In the [engine](../../../../packages/core/src/engine/release-review.test.ts)
+  a late pause or stop changed a finished section while its sibling
+  still had work. Both regressions failed on the previous revision.
+  Both actions now leave the revision unchanged. The engine preserves
+  a hold on a possible second independent check and on an approved
+  replacement.
+- In [both popup origins](../../../../apps/cli/src/chat/release-run.test.ts)
+  hold the first section until the other finishes. Delay the second
+  section's stop confirmation. It used to block the first section's
+  repair. After correction both cases preserved 18 verified positions
+  in 38 scripted requests, one missing comparison and the offer for
+  two more starts. The engine check reached 20 verified positions
+  in 42 requests.
+- Two SQLite write controls formerly lost the storage warning when
+  the writer closed. Check before the first request and at capture.
+  The popup and the Activity row now direct the operator to saved
+  results and charges even after live access expires. No readings
+  remain in the notice. The separate chat still completed in 40
+  scripted requests. The failed writer retained zero verified results
+  and the same cost as the chat ledger.
