@@ -172,6 +172,7 @@ export {
   createRunHistoryStore,
   createRunLeasePort,
   createRunHistoryReader,
+  loadComparisonDefinition,
   loadRunSnapshot,
   CorruptRunEventError,
   isCorruptRunEventError,

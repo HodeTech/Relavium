@@ -52,6 +52,7 @@ import {
   type RunCatalogAdmission,
 } from './run-admission.js';
 import {
+  compositionRuns,
   privateRunCustody,
   runAdmissionWrites,
   runCosts,
@@ -2868,4 +2869,33 @@ export function loadRunSnapshot(db: Db, runId: string): RunResumeSnapshot | unde
         privateAuthorityBindingJson: row.privateAuthorityBindingJson,
         ...(row.triggerMetadata === '{}' ? {} : { triggerMetadata: row.triggerMetadata }),
       };
+}
+
+/** ADR-0292. An explicit local comparison may examine the bounded
+ * historical definition in its own project. Never return launch inputs,
+ * trigger data, private authority or a document for another project. */
+export function loadComparisonDefinition(db: Db, runId: string, projectRoot: string) {
+  if (!projectRoot) return;
+  const row = db
+    .select({
+      snapshot: gatedDocument(runs.workflowDefinitionSnapshot),
+    })
+    .from(runs)
+    .leftJoin(privateRunCustody, eq(privateRunCustody.runId, runs.id))
+    .leftJoin(compositionRuns, eq(compositionRuns.runId, runs.id))
+    .where(
+      and(
+        eq(runs.id, runId),
+        eq(runs.projectRoot, projectRoot),
+        eq(runs.executionMode, 'local'),
+        eq(runs.triggerType, 'manual'),
+        isNull(runs.deletedAt),
+        isNull(privateRunCustody.runId),
+        isNull(compositionRuns.runId),
+        isNull(runs.catalogAdmissionVersion),
+        isNull(runs.privateAuthorityBindingJson),
+      ),
+    )
+    .get();
+  return row?.snapshot ?? undefined;
 }
