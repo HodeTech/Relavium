@@ -1,4 +1,5 @@
 import type { LlmRequest } from '@relavium/llm';
+import type { SessionTurnCompletedEvent } from '@relavium/shared';
 import { expect } from 'vitest';
 import { z } from 'zod';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
@@ -52,4 +53,21 @@ export function pairReader(response: string) {
     expect(answer === 'seconds A 5=5 B 21>12 C 0=0').toBe(expected.supported);
   }
   return { providers, check };
+}
+
+type Terminal = Pick<
+  SessionTurnCompletedEvent,
+  'stopReason' | 'error' | 'interruption' | 'deliveryUncertain' | 'toolStop'
+>;
+
+export function finishedOnce(terminals: readonly Terminal[]): boolean {
+  const [end] = terminals;
+  return (
+    terminals.length === 1 &&
+    end?.stopReason === 'stop' &&
+    !end.error &&
+    !end.interruption &&
+    !end.deliveryUncertain &&
+    !end.toolStop?.uncertain
+  );
 }

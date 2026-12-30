@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { SessionTurnCompletedEvent } from '@relavium/shared';
 import type { StreamChunk } from '@relavium/llm';
 import type { AgentDefinition } from '@relavium/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -11,6 +12,7 @@ import { buildChatSession, type DelegatedUsageWriter } from '../chat/session-hos
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
 import {
   comparisonRoute,
+  finishedOnce,
   pairFile,
   pairSource,
   pairCases,
@@ -71,7 +73,8 @@ function checkedRead(
 ) {
   if (!result || result.toolCallId !== callId) throw new Error('Missing read receipt');
   if (missing) {
-    if (result.isError !== true) throw new Error('Expected the missing file');
+    if (result.isError !== true || result.result !== 'tool `read_file` failed')
+      throw new Error('Expected read failure');
     return undefined;
   }
   if (result.isError) throw new Error('Unexpected read error');
@@ -91,7 +94,14 @@ it('2.7.A rejects a marker in an error, another slot or a partial read', () => {
   expect(() => checkedRead({ ...result, isError: true }, 'read-4', body, true)).toThrow(
     'Missing read receipt',
   );
-  expect(() => checkedRead(result, 'read-0', body, true)).toThrow('Expected the missing file');
+  expect(() => checkedRead(result, 'read-0', body, true)).toThrow('Expected read failure');
+  expect(() =>
+    checkedRead({ ...result, isError: true, result: 'Read denied.' }, 'read-0', body, true),
+  ).toThrow('Expected read failure');
+  for (const target of ['read-4-2-0', 'read-9-1-0'])
+    expect(() => checkedRead({ ...result, toolCallId: 'read-4-1-0' }, target, body, false)).toThrow(
+      'Missing read receipt',
+    );
   expect(() => checkedRead(result, 'read-0', body.slice(0, -1), false)).toThrow(
     'Wrong read result',
   );
@@ -156,12 +166,14 @@ it.each([
         errors.push('ambient');
       if (q.tools?.map((t) => t.name).join(',') !== 'read_file') errors.push('tools');
       if (id % 10 === 9 && /RESULT_\d+_\d+_(same|different|gap)_END/.test(msg)) exposures.push(id);
+      const receiptId = (slot: number) =>
+        ['read', id, id === 4 && restored ? 2 : 1, slot].join('-');
       const rounds = turn.get(id) ?? 0;
       turn.set(id, rounds + 1);
       if (rounds === 0) {
         const batch: StreamChunk[] = [];
         for (const [k, path] of files(src).entries()) {
-          const call = 'read-' + k;
+          const call = receiptId(k);
           batch.push(
             { type: 'tool_call_start', id: call, name: 'read_file' },
             {
@@ -187,9 +199,9 @@ it.each([
         errors.push('wrong number of tool results');
       const values: number[] = [];
       for (let k = 0; k < 5; k++) {
-        const result = observations.find((part) => part.toolCallId === 'read-' + k);
+        const result = observations.find((part) => part.toolCallId === receiptId(k));
         const missing = fault && !restored && id === 4 && src === 4 && k === 4;
-        const content = checkedRead(result, 'read-' + k, fact(src, k), missing);
+        const content = checkedRead(result, receiptId(k), fact(src, k), missing);
         if (content === undefined) {
           failedInputs++;
           continue;
@@ -236,6 +248,7 @@ it.each([
     const cleanupNotices: string[] = [];
     // Hold the first cleanup through eviction. A drained job queue cannot
     // prove the disposal chain has joined.
+    let waiting: string | undefined;
     let releaseFirst = () => {};
     const held = new Promise<void>((resolve) => {
       releaseFirst = resolve;
@@ -273,7 +286,11 @@ it.each([
             ...built,
             whenHostSafeToClose: async () => {
               await built.whenHostSafeToClose();
-              if (first) await held;
+              if (first) {
+                waiting = id;
+                await held;
+                waiting = undefined;
+              }
             },
             closeOutputStore: async () => {
               await built.closeOutputStore?.();
@@ -410,7 +427,11 @@ it.each([
         Number(fault),
       ]);
       expect(created.size).toBe(ids.size);
-      expect(closed.size).toBeLessThan(created.size);
+      const first = [...created][0];
+      if (!first) throw new Error('No worker opened');
+      await vi.waitFor(() => expect(waiting).toBe(first), { timeout: 5000 });
+      expect(closed.has(first)).toBe(false);
+      expect(host.list().some(({ id }) => id === [...ids][0])).toBe(false);
     } finally {
       releaseFirst();
       await host.close();
@@ -511,13 +532,20 @@ it.each(pairCases)(
       agent: { ...CHILD, ...comparisonRoute },
       disableMcp: true,
     });
+    const terminals: SessionTurnCompletedEvent[] = [];
     const tokens: string[] = [];
     const detach = built.handle.subscribe((event) => {
       if (event.type === 'agent:token') tokens.push(event.token);
+      if (event.type === 'session:turn_completed') terminals.push(event);
     });
     try {
       built.session.start();
       await built.session.sendMessage('Read docs/file and compare the pairs in seconds.');
+      expect(finishedOnce(terminals)).toBe(true);
+      expect(built.session.trimHistory(2, 'manual')).toEqual({
+        kind: 'nothing_to_trim',
+        messageCount: 2,
+      });
       check(tokens.join(''), row);
     } finally {
       detach();
@@ -528,3 +556,13 @@ it.each(pairCases)(
     }
   },
 );
+
+it('2.7.A rejects incomplete and uncertain turns even with the expected tokens', () => {
+  const end = { stopReason: 'stop' } as const;
+  expect(finishedOnce([end])).toBe(true);
+  expect(finishedOnce([])).toBe(false);
+  expect(finishedOnce([end, end])).toBe(false);
+  expect(finishedOnce([{ stopReason: 'error' }])).toBe(false);
+  expect(finishedOnce([{ ...end, deliveryUncertain: true }])).toBe(false);
+  expect(finishedOnce([{ ...end, toolStop: { uncertain: true } }])).toBe(false);
+});

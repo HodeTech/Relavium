@@ -1,8 +1,10 @@
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import type { SessionTurnCompletedEvent } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
 
 import type { SessionPersister } from '../chat/persister.js';
 import type { BuiltChatSession } from '../chat/session-host.js';
+import { finishedOnce } from '../chat/coordination-pairs.test-support.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import { WorkerInbox } from '../delegation/delivery-batch.js';
 import * as activity from '../chat/session-activity.js';
@@ -20,6 +22,7 @@ type Open = (
   persister: SessionPersister;
   close: () => Promise<void>;
   savedWorkerIds: () => string[];
+  savedAnswers: () => string[];
 }>;
 
 const range = (size: number) => Array.from({ length: size }, (_, index) => index);
@@ -60,6 +63,16 @@ function firstLoss(stages: { stage: string; required: number[]; observed: number
   return undefined;
 }
 
+function matchesLaunch(
+  expected: ReadonlyMap<string, number>,
+  captured: ReadonlyMap<string, number>,
+) {
+  return (
+    expected.size === captured.size &&
+    [...expected].every(([id, position]) => captured.get(id) === position)
+  );
+}
+
 function frameMembers(
   messages: LlmRequest['messages'],
   captured: ReadonlyMap<string, number>,
@@ -98,6 +111,21 @@ function frameMembers(
   return sorted(positions);
 }
 
+// SQLite orders worker rows by start time and a generated row ID.
+// The latter breaks ties independently of stream or admission order.
+function retainsNewest(starts: ReadonlyMap<string, number>, saved: string[], minimum: number) {
+  const actual = new Set(saved);
+  if (actual.size !== saved.length || actual.size < minimum || saved.some((id) => !starts.has(id)))
+    return false;
+  const cutoff = [...starts.values()].sort((a, b) => b - a)[actual.size - 1];
+  if (cutoff === undefined) return false;
+  for (const [id, start] of starts) {
+    if (start > cutoff && !actual.has(id)) return false;
+    if (start < cutoff && actual.has(id)) return false;
+  }
+  return true;
+}
+
 function ordinaryLatency(times: number[]) {
   if (times.length !== 30) throw new Error('Missing trial');
   const ordered = [...times].sort((a, b) => a - b);
@@ -129,6 +157,15 @@ export function deliveryBaseline(
       ['w0', 0],
       ['w1', 1],
     ]);
+    expect(
+      matchesLaunch(
+        captured,
+        new Map([
+          ['w0', 1],
+          ['w1', 0],
+        ]),
+      ),
+    ).toBe(false);
     const frame = (i: number, body: number) =>
       JSON.stringify(
         'Worker: Same (w' + i + ')\nStatus: completed\nTask: Read this\nResult:\n' + reports[body],
@@ -142,6 +179,19 @@ export function deliveryBaseline(
     expect(read(frame(0, 0), frame(1, 1))).toEqual([0, 1]);
     expect(() => read(frame(0, 1), frame(1, 0))).toThrow('does not match');
     expect(() => read(frame(0, 0), frame(0, 0))).toThrow('Duplicate');
+  });
+
+  it('2.7.A permits either tied start only at the saved activity cutoff', () => {
+    const starts = new Map([
+      ['a', 1],
+      ['b', 2],
+      ['c', 2],
+      ['d', 3],
+    ]);
+    expect(retainsNewest(starts, ['b', 'd'], 2)).toBe(true);
+    expect(retainsNewest(starts, ['d', 'c'], 2)).toBe(true);
+    for (const ids of [['b', 'c'], ['d', 'a'], ['d', 'd'], ['d', 'x'], ['d']])
+      expect(retainsNewest(starts, ids, 2)).toBe(false);
   });
 
   it('2.7.A includes missing answers in ordinary latency', () => {
@@ -163,7 +213,7 @@ export function deliveryBaseline(
         'openai',
         (q) => requests.push(q),
       );
-      const { handler, persister, built, close } = await open(
+      const { handler, persister, built, close, savedAnswers } = await open(
         providers,
         scriptedResolver([]),
         inline,
@@ -171,9 +221,11 @@ export function deliveryBaseline(
       );
       const times: number[] = [];
       const answers: string[] = [];
+      const terminals: SessionTurnCompletedEvent[] = [];
       const usage: { input: number; output: number; microcents: number; priced: boolean }[] = [];
       const detach = built.handle.subscribe((event) => {
         if (event.type === 'agent:token') answers.push(event.token);
+        if (event.type === 'session:turn_completed') terminals.push(event);
         if (event.type === 'cost:updated')
           usage.push({
             input: event.inputTokens,
@@ -189,7 +241,8 @@ export function deliveryBaseline(
           const start = performance.now();
           await handler.processLine('Explain item ' + i);
           const elapsed = performance.now() - start;
-          const answered = answers.at(-1) === 'Answer ' + i;
+          const answered =
+            finishedOnce(terminals.splice(0)) && answers.splice(0).join('') === 'Answer ' + i;
           if (i >= 5) times.push(answered ? elapsed : Infinity);
           else expect(answered).toBe(true);
           expect(built.session.completedTurnCount).toBe(i + 1);
@@ -217,6 +270,7 @@ export function deliveryBaseline(
           });
         expect(charge).toBeGreaterThan(0);
         expect(latency.completed).toBe(30);
+        expect(savedAnswers()).toEqual(range(35).map((i) => 'Answer ' + i));
       } finally {
         detach();
         await close();
@@ -232,15 +286,20 @@ export function deliveryBaseline(
     async ({ inline, size, width, reverse, last, next }) => {
       const ids = range(size);
       const reports = ids.map((i) => report(i, size === 200));
-      const children = scriptedResolver(reports.map(textTurn), 'openai');
+      const scripts: StreamChunk[][] = [];
+      const children = scriptedResolver(scripts, 'openai');
       const worker = children.resolveProvider('openai');
       if (!worker) throw new Error('Scripted provider unavailable');
       const gates = range(Math.ceil(size / width)).map(latch);
       const send = worker.stream.bind(worker);
       let started = 0;
       const sent = vi.spyOn(worker, 'stream').mockImplementation((...args) => {
+        const i = Number(/CASE_(\d+)_END/u.exec(JSON.stringify(args[0].messages))?.[1]);
+        const body = reports[i];
+        if (!body) throw new Error('Unbound assignment');
+        scripts.push(textTurn(body));
         const chunks = send(...args);
-        const i = started++;
+        started++;
         const gate = gates[Math.floor((reverse ? size - 1 - i : i) / width)];
         if (!gate) throw new Error('Unexpected worker');
         return (async function* () {
@@ -256,7 +315,7 @@ export function deliveryBaseline(
             .map((i): [string, string, unknown] => [
               'launch-' + i,
               'delegate_task',
-              { name: 'Same', task: 'Read this', tools: [] },
+              { name: 'Same', task: 'Read this', context: 'CASE_' + i + '_END', tools: [] },
             ]),
         ),
       );
@@ -297,11 +356,29 @@ export function deliveryBaseline(
       try {
         persister.start();
         built.session.start();
-        await handler.processLine('review');
-        await vi.waitFor(() => expect(started).toBe(size), { timeout: 30_000 });
         const host = handler.delegationHost;
         if (!host) throw new Error('No worker host');
-        const admitted = new Set(host.list().map((w) => w.id));
+        const assigned = new Map<string, number>();
+        const delegate = host.delegateTask.bind(host);
+        const launchesObserved = vi
+          .spyOn(host, 'delegateTask')
+          .mockImplementation(async (...args) => {
+            const response = await delegate(...args);
+            if (response.status === 'accepted') {
+              const index = Number(/^CASE_(\d+)_END$/u.exec(args[0].context ?? '')?.[1]);
+              assigned.set(response.worker.id, index);
+            }
+            return response;
+          });
+        try {
+          await handler.processLine('review');
+        } finally {
+          launchesObserved.mockRestore();
+        }
+        expect(sorted([...assigned.values()])).toEqual(ids);
+        await vi.waitFor(() => expect(started).toBe(size), { timeout: 30_000 });
+        const starts = new Map(host.list().map((w) => [w.id, w.startedAt]));
+        const admitted = new Set(starts.keys());
         expect(admitted.size).toBe(size);
         expect(requests).toHaveLength(launches.length + 1);
 
@@ -323,6 +400,7 @@ export function deliveryBaseline(
         }
         expect(new Set(terminal().map((entry) => entry.id))).toEqual(admitted);
         expect(new Set(captured.keys())).toEqual(admitted);
+        expect(matchesLaunch(assigned, captured)).toBe(true);
         expect(sorted([...captured.values()])).toEqual(ids);
         const sentIds = terminal()
           .filter((entry) => entry.state === 'sent')
@@ -379,9 +457,9 @@ export function deliveryBaseline(
         await handler.processLine('Summarize the reviews.');
         expect(requests).toHaveLength(before + 1);
         const summary = requests.at(-1)?.messages;
-        const saved = savedWorkerIds().map((id) => captured.get(id) ?? -1);
-        expect(saved.length).toBeGreaterThanOrEqual(32);
-        expect(new Set(saved).size).toBe(saved.length);
+        const savedIds = savedWorkerIds();
+        expect(retainsNewest(starts, savedIds, 32)).toBe(true);
+        const saved = savedIds.map((id) => captured.get(id) ?? -1);
         expect(ids).toEqual(expect.arrayContaining(saved));
         const summaryIds = members(summary ?? [], true);
         expect(retained).toEqual(expect.arrayContaining(summaryIds));
@@ -398,7 +476,6 @@ export function deliveryBaseline(
             { stage: 'delivery', required, observed: union },
             { stage: 'final request', required: expected(last), observed: finalRequest },
             { stage: 'local inspection', required: inspection, observed: retained },
-            { stage: 'saved workers', required: ids.slice(-32), observed: saved },
             { stage: 'summary', required: expected(next), observed: summaryIds },
           ]),
         ).toBeUndefined();

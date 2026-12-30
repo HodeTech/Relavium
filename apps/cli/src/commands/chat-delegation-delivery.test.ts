@@ -225,6 +225,11 @@ async function openChat(
     persister,
     policies,
     handler,
+    savedAnswers: () =>
+      store
+        .loadMessages(built.sessionId)
+        .filter((row) => row.role === 'assistant')
+        .flatMap((row) => row.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))),
     savedWorkerIds: () => loadSessionActivity(client.db, built.sessionId).workers.map((w) => w.id),
     withdraw: () => {
       accepted = undefined;
