@@ -169,6 +169,12 @@ it.each(['home', 'chat'] as const)(
         procedureDraft(companion, second),
       );
       writeFileSync(cases.replace(id + '.relavium', second + '.relavium'), companion);
+      // Keep values, graph and membership fixed. Exercise both directions
+      // across the two real keyboard journeys.
+      const loosen = (text: string) => text.replace('"independent":true', '"independent":false');
+      if (origin === 'home')
+        writeFileSync(cases.replace(id + '.relavium', second + '.relavium'), loosen(companion));
+      else writeFileSync(cases, loosen(suppliedExamples('compare', id)));
       const reopen = run();
       await start('Review a workflow with saved examples');
       expect((await wait('select')).details.join(' ')).toContain('untested');
@@ -185,10 +191,31 @@ it.each(['home', 'chat'] as const)(
       await wait('chord');
       press(ctrl, 'y');
       await choose('baseline');
-      await choose('change-al');
+      await choose('baseline');
       const comparison = (await wait('select')).details.join(' ');
       expect(comparison).toContain(second);
       expect(comparison).toContain(id);
+      const pages: string[] = [];
+      for (let i = 0; i < 120; i++) {
+        const part = await wait('select');
+        pages.push(...part.details);
+        if (!part.options.some((o) => o.label === 'Next page')) break;
+        await choose('Next page');
+      }
+      const report = pages.join('\n');
+      expect(report).toContain('Not comparable.');
+      expect(report).toContain('Same graph and inputs schema.');
+      expect(report).toContain('Changed or unknown, objective');
+      expect(report).not.toContain('U+');
+      expect(report).toContain('a, unverifiable');
+      const changes = report.split('Review these steps')[1] ?? '';
+      expect([...changes.matchAll(/^L\d+ (\w+), /gmu)].map((match) => match[1])).toEqual([
+        'al',
+        'ar',
+        'combine',
+        'check',
+        'answer',
+      ]);
       await choose('Back');
       writeFileSync(cases, 'changed');
       await choose('Rehearse all examples');

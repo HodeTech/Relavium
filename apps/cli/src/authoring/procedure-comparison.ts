@@ -47,7 +47,7 @@ export async function compareExamples(
         .map((r) => ({
           value: r.id,
           label: r.id,
-          hint: r.earlier ? 'earlier · ' + r.state : r.state,
+          hint: r.earlier ? 'earlier - ' + r.state : r.state,
         })),
       escape: 'back',
     });
@@ -79,13 +79,13 @@ export async function compareExamples(
             : 'Second rehearsal incomplete. Check missing controls, failed and untested examples.',
         ]
       : []),
-    (before.result.earlier ? 'Earlier · ' : '') + before.example + ', ' + counts(diff.before),
-    (after.result.earlier ? 'Earlier · ' : '') + after.example + ', ' + counts(diff.after),
+    (before.result.earlier ? 'Earlier - ' : '') + before.example + ', ' + counts(diff.before),
+    (after.result.earlier ? 'Earlier - ' : '') + after.example + ', ' + counts(diff.after),
     ...(!diff.comparable
       ? ['Not comparable. Review historical evidence before claiming a resolution.']
       : []),
-    ...review.missing.map((m) => 'Missing · ' + m),
-    ...(revision?.review.missing.map((m) => 'Second workflow missing · ' + m) ?? []),
+    ...review.missing.map((m) => 'Missing - ' + m),
+    ...(revision?.review.missing.map((m) => 'Second workflow missing - ' + m) ?? []),
     'Shared ' +
       diff.shared.length +
       ', added ' +
@@ -96,9 +96,9 @@ export async function compareExamples(
       ({ item, left, right, direction }) =>
         'Added ' +
         item.id +
-        ' · ' +
+        ' - ' +
         item.unit +
-        ' · ' +
+        ' - ' +
         (left ?? 'missing') +
         ' versus ' +
         (right ?? 'missing') +
@@ -109,7 +109,7 @@ export async function compareExamples(
       ({ item, direction }) =>
         'Removed ' +
         item.id +
-        ' · previous direction ' +
+        ' - previous direction ' +
         (direction ?? 'unverified') +
         '. Removal cannot establish resolution.',
     ),
@@ -126,12 +126,12 @@ export async function compareExamples(
           .map((r) => r.id + ', ' + r.state + (r.issue ? ', ' + r.issue : ''))
       : []),
     ...diff.shared.flatMap((s) => [
-      s.id + ', ' + s.finding + (s.historical ? ' · review earlier evidence' : ''),
+      s.id + ', ' + s.finding + (s.historical ? ' - review earlier evidence' : ''),
       ...[s.before, s.after].map(
         (row, index) =>
-          (index ? 'After · ' : 'Before · ') +
+          (index ? 'After - ' : 'Before - ') +
           row.item.unit +
-          ' · ' +
+          ' - ' +
           row.item.left +
           ' from ' +
           row.item.leftProducer +
@@ -139,7 +139,7 @@ export async function compareExamples(
           row.item.right +
           ' from ' +
           row.item.rightProducer +
-          (row.item.independent ? ', independent · ' : ', independence not required · ') +
+          (row.item.independent ? ', independent - ' : ', independence not required - ') +
           (row.left ?? 'missing') +
           ' versus ' +
           (row.right ?? 'missing') +
@@ -150,10 +150,10 @@ export async function compareExamples(
     ]),
     ...(observed
       ? [
-          'Changed or added outputs · ' + (observed.changed.join(', ') || 'none'),
-          'Removed outputs · ' + (observed.removed.join(', ') || 'none'),
-          'Unpredicted changes · ' + (observed.missed.join(', ') || 'none'),
-          'Conservative extras · ' + (observed.extra.join(', ') || 'none'),
+          'Changed or added outputs - ' + (observed.changed.join(', ') || 'none'),
+          'Removed outputs - ' + (observed.removed.join(', ') || 'none'),
+          'Unpredicted changes - ' + (observed.missed.join(', ') || 'none'),
+          'Conservative extras - ' + (observed.extra.join(', ') || 'none'),
         ]
       : ['Output comparison unavailable. Rehearse two admitted examples.']),
     'Review these steps on a change. A fresh rehearsal still runs the full graph.',
