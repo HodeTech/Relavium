@@ -1056,3 +1056,24 @@ cover six reproduced findings and the additional release check.
   Both runs passed isolation, links, all 21 static tasks, engine
   dependencies and CLI bundle closure. The type search matched three
   comments. All seven builds and migration sync passed.
+
+## 2026-12-30 · L–N · Fourth cumulative review
+
+Three fresh reviewers compared `e83d8c7ee..e6659ae6e`. The
+[fourth cumulative controls](qualification-results.md#ln--fourth-cumulative-controls)
+cover three high and three medium findings. All reproduced locally.
+
+- N · `62477227f` and `10899e2dc` require a confirmed exit or
+  denial and an independent observation of the same command.
+- L · `207899788` protects other held decision keys and preserves
+  the reading offset on withdrawal of a separate permission.
+- M · `cc99c4105` and `0d6851b98` match the writer's project and
+  check authored gate decisions in order. See `20ef373b7` for
+  the contracts.
+- Diff SHA-256
+  `fb3d06ed48353a354a4a0e099872e9a594d434173fcc7abebb81d79afd5bcb62`.
+  Isolation, links, all 21 static tasks, engine dependencies and CLI
+  bundle closure passed. The type search matched three comments.
+  All 14 test and build tasks passed, six cached. Packages passed
+  15,073 with 13 skipped. CLI passed 40,104 with 93 skipped.
+  The repeat build and migration sync passed.

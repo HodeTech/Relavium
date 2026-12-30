@@ -2077,3 +2077,41 @@ The independent reviewer also compared 128 pairs of rehearsal
 results. Both changes to the first independence requirement kept
 all eleven executed steps, flagged exactly five for review and
 left the first pair historical and unverifiable.
+
+### L–N · Fourth cumulative controls
+
+- L · Hold Ctrl+N inside Activity, close it with Escape, then repeat
+  Ctrl+N after 550 ms. Before correction all eight approval and
+  checkpoint combinations lost the card. Repeat with Home and
+  standalone, inline and full screen. All twelve mounted controls,
+  including the question cases, passed. Preserve the unlabelled
+  Escape guard too. With three visible rows, scroll the inspected
+  member `m4` down one line before withdrawing the separate
+  model check. Its offset fell to zero. Replacing the report in
+  place retained one. All 66 comparison tests passed.
+- M · In a [temporary Git tree](../../../../apps/cli/src/authoring/procedure-store.test.ts),
+  publish from a subdirectory, first without a catalog and then
+  with an outer workflow of the same name. Initial reload and
+  duplicate checks failed respectively. Check the exact published
+  file, keep both examples and workflow inside the reviewed project
+  and retire the view when a nearer catalog appears. All 19 passed.
+  In [recorded histories](../../../../apps/cli/src/authoring/run-comparison.test.ts)
+  insert an early, repeated, foreign or missing gate decision. All
+  four contradictions used to admit comparison. Refuse each and
+  keep legacy and current decisions and a pending cancellation.
+- N · Use [registry and SQLite](../../../../apps/cli/src/engine/tool-host/integration-review.test.ts).
+  Refusing release before spawn used to display an uncertain result.
+  Preserve the explicit denial after discard. A failed discard stays
+  uncertain. The first implementation could also label a previous
+  passing observation with the current command despite exit 1.
+  Attach the actual preparation to the trusted test observation.
+  Reject copied claims, explicit foreign evidence and exit 0 when
+  the observed command exited 1. All 32 controls passed.
+
+The M reviewer also checked 4,096 pairs across eight independence
+masks and eight successful examples on each side, 16 conservative
+fallbacks and the empty, one-pair and 20-pair suites. No predicted
+output change was missed. On `e6659ae6e` the author repeated the
+nine scheduling and limit suites (101), procedure comparison and
+effective definition (16) and the CLI rehearsal suite (15). All
+132 passed.
