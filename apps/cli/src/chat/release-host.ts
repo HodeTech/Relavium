@@ -20,6 +20,10 @@ export class ReleaseHost {
   #pending: { source: ReleaseInput; offer: Offer; view: ReleaseView } | undefined;
   #active: ReleaseRun | undefined;
   #expired: string | undefined;
+  #storageFailed = false;
+  get storageFailed() {
+    return this.#active?.storageFailed ?? this.#storageFailed;
+  }
   get expired() {
     return this.#expired;
   }
@@ -145,6 +149,7 @@ export class ReleaseHost {
       const active = this.#active;
       if (active) {
         this.#expired = undefined;
+        this.#storageFailed = false;
         this.#watch = setInterval(() => {
           if (active !== this.#active) return;
           const status = active.inspect();
@@ -173,6 +178,9 @@ export class ReleaseHost {
     clearInterval(this.#watch);
     await active.close();
     if (this.#active !== active) return false;
+    // Keep a content-free reminder after live authorization and the
+    // storage writer are gone. Only a new confirmed review replaces it.
+    this.#storageFailed = active.storageFailed;
     this.#active = undefined;
     this.#publish();
     return true;

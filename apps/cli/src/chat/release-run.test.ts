@@ -24,7 +24,7 @@ import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { releaseAttempt, releaseProgress } from '../popups/release-progress.js';
-import { openRelease } from '../popups/release-session.js';
+import { openRelease, releaseRow } from '../popups/release-session.js';
 import { reportRig } from '../popups/report.test-support.js';
 import { highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
@@ -839,20 +839,36 @@ it.each(['begin', 'capture'])(
     };
     const storage = { db: a.client.db, access };
     const reader = recoveryHistory(a.client.db, access);
-    const offer = reviewRelease({ ...a.context, storage }, a.input);
-    if (!offer?.view.storage) throw Error('Missing storage terms');
+    const host = new ReleaseHost({ ...a.context, storage }, () => a.input);
+    const offer = host.review(true);
+    if (!offer?.storage) throw Error('Missing storage terms');
     a.client.sqlite.exec(
       fault === 'begin'
         ? "CREATE TRIGGER no_space BEFORE INSERT ON session_review_links BEGIN SELECT RAISE(ABORT,'full'); END"
         : "CREATE TRIGGER no_space BEFORE UPDATE ON session_artifacts BEGIN SELECT RAISE(ABORT,'full'); END",
     );
-    const left = offer.confirm(offer.view, offer.view.storage),
+    const left = host.confirm(offer, offer.storage),
       right = b.preview.confirm(b.preview.view);
     if (!left || !right) throw Error('Missing release');
     cleanups.push(
-      () => left.close(),
+      () => host.close(),
       () => right.close(),
     );
+    const r = reportRig();
+    cleanups.push(() => r.host.dispose());
+    if (fault === 'capture') {
+      const parent = r.host.openForUser({
+        id: 'activity',
+        title: 'Activity',
+        origin: 'home',
+        steps: [{ name: 'Release', content: { kind: 'list', rows: [releaseRow(host)] } }],
+      });
+      if (!parent.opened) throw Error();
+      r.show();
+      openRelease(parent.context, 'home', host, () => true);
+      r.show();
+      expect(r.words()).toContain('Inspect progress');
+    }
     await Promise.all([left.done, right.done]);
     expect(right.inspect()).toMatchObject({ complete: true, requests: 40 });
     expect(left.inspect()).toMatchObject({
@@ -874,6 +890,19 @@ it.each(['begin', 'capture'])(
     expect(report.report.supported).toBe(0);
     expect(report.cost).toBe(left.inspect().microcents);
     expect(report.report.results[0]?.state).toBe(fault === 'begin' ? 'unstarted' : 'pending');
+    const notice = 'Storage failed. Check Saved reviews for gaps and /cost for charges.';
+    if (fault === 'capture') {
+      await vi.waitFor(() => expect(r.notifications.getSnapshot().current?.text).toBe(notice), {
+        timeout: 2500,
+      });
+    }
+    await vi.waitFor(() => expect(host.current).toBeUndefined(), { timeout: 3500 });
+    expect(releaseRow(host)).toMatchObject({
+      label: 'Release review · storage failed',
+      detail: 'Check Saved reviews for gaps and /cost for charges.',
+    });
+    host.review();
+    expect(releaseRow(host).label).toContain('storage failed');
   },
 );
 
@@ -1288,6 +1317,7 @@ it.each(
   (['home', 'chat'] as const).flatMap((origin) =>
     [
       'discard during replacement',
+      'stop after section drains',
       'stop after completion',
       'stop after gap',
       'stop during replacement',
@@ -1307,7 +1337,8 @@ it.each(
   async ({ origin, id }) => {
     const discard = id === 'discard during replacement';
     const delayed = discard || id.startsWith('stop ');
-    const target = discard ? 'discard' : delayed ? 'stop' : id;
+    const sectionStop = id === 'stop after section drains';
+    const target = sectionStop ? 'stop/s1' : discard ? 'discard' : delayed ? 'stop' : id;
     const long = ['a', 'b'].map((suffix) => 'section_' + 'x'.repeat(87) + suffix);
     const { context, input, tree } = await rig(
       2,
@@ -1346,6 +1377,7 @@ it.each(
     const offset = () => r.host.getSnapshot().frame?.steps[2]?.offset;
     try {
       await vi.waitFor(() => expect(tree.active).toBe(2));
+      if (sectionStop) expect(active.branch('s0', 'paused')).toBe(true);
       if (discard) {
         resume();
         await active.done;
@@ -1440,6 +1472,24 @@ it.each(
           r.clock.advance(100);
           refresh();
           if (shown !== r.host.getSnapshot()) r.show();
+        }
+        if (sectionStop) {
+          resume();
+          await vi.waitFor(() => expect(active.inspect().checked).toEqual(['s1-c2']), {
+            timeout: 5000,
+          });
+          refresh();
+          r.press('y', { ctrl: true });
+          expect(active.inspect().sections[1]?.state).toBe('active');
+          const content = r.host.getSnapshot().frame?.steps[1]?.content;
+          if (content?.kind !== 'list') throw Error('Missing dashboard');
+          expect(content.rows.map((row) => row.id)).not.toContain('stop/s1');
+          expect(content.rows.map((row) => row.id)).not.toContain('pause/s1');
+          expect(active.branch('s0', 'active')).toBe(true);
+          await active.done;
+          expect(active.inspect()).toMatchObject({ canRepair: true, verified: 18, requests: 38 });
+          expect(active.repair()).toMatchObject({ pending: 2 });
+          return;
         }
         if (delayed) {
           resume();

@@ -24,15 +24,19 @@ const progress = (status: Status) =>
   String(status.running) +
   ' running';
 
+const storageAdvice = 'Check Saved reviews for gaps and /cost for charges.';
+
 export function releaseRow(owner: ReleaseHost): PopupListRow {
   const status = owner.current?.inspect();
   return {
     id: 'release',
-    label: 'Release review',
+    label: owner.storageFailed ? 'Release review · storage failed' : 'Release review',
     enterVerb: 'open',
-    detail: status
-      ? progress(status)
-      : (owner.expired ?? 'Check original readings without saving results'),
+    detail: owner.storageFailed
+      ? storageAdvice
+      : status
+        ? progress(status)
+        : (owner.expired ?? 'Check original readings without saving results'),
   };
 }
 function terms(view: ReleaseView) {
@@ -131,19 +135,23 @@ function dashboard(s: Status): PopupContent {
       },
       { id: 'stop', label: 'Stop remaining work' },
     );
-    for (const [index, { section, state }] of s.sections.entries()) {
+    for (const [index, { section, state, pending }] of s.sections.entries()) {
       const name = sectionName(index, section);
       if (state === 'stopped') continue;
       const paused = state === 'paused';
-      rows.push(
-        {
-          deliberateEnter: true,
-          id: (paused ? 'resume/' : 'pause/') + section,
-          label: (paused ? 'Resume ' : 'Pause ') + name,
-          detail: 'Starts and spending for this section',
-        },
-        { id: 'stop/' + section, label: 'Stop ' + name, detail: 'Other sections can continue' },
-      );
+      if (!pending && !paused) continue;
+      rows.push({
+        deliberateEnter: true,
+        id: (paused ? 'resume/' : 'pause/') + section,
+        label: (paused ? 'Resume ' : 'Pause ') + name,
+        detail: 'Starts and spending for this section',
+      });
+      if (pending)
+        rows.push({
+          id: 'stop/' + section,
+          label: 'Stop ' + name,
+          detail: 'Other sections can continue',
+        });
     }
   } else if (!s.reason && !s.complete && !s.partialAccepted) {
     if (s.canRepair) rows.push({ id: 'repair', label: 'Review one replacement' });
@@ -477,7 +485,11 @@ export function openRelease(
     if (!run) return;
     const status = run.inspect();
     if (run !== owner.current || !status.remainingMs)
-      return child.close('The live evidence is no longer available.');
+      return child.close(
+        status.storageFailed
+          ? 'Storage failed. ' + storageAdvice
+          : 'The live evidence is no longer available.',
+      );
     // Updating a hidden step would restart the visible confirmation's
     // dwell. Refresh progress on return instead.
     if (draw && child.stepIndex() === live) child.setContent(live, dashboard(status));

@@ -318,6 +318,9 @@ export class ReleaseRun {
       return Promise.resolve();
     }
   }
+  get storageFailed() {
+    return this.#storageFailed;
+  }
   get operation() {
     return this.#id;
   }
