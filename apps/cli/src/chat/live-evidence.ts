@@ -58,12 +58,39 @@ export class LiveEvidence implements SessionOriginBinding {
   get dispatchHold() {
     return this.#dispatchHold;
   }
+  #releaseReader:
+    | { readonly current: () => boolean; readonly effort: string | undefined }
+    | undefined;
+  bindReleaseReader(
+    current: () => boolean,
+    effort: string | undefined,
+    hold: () => Promise<void> | undefined,
+  ) {
+    if (
+      this.#releaseReader ||
+      this.#privateAgent ||
+      this.#invocations ||
+      this.#route ||
+      this.#parent ||
+      this.#effort
+    )
+      throw new Error('This session already has an owner.');
+    this.#releaseReader = { current, effort };
+    this.#dispatchHold = hold;
+  }
   bindPrivateAgent(
     current: () => boolean,
     effort?: string,
     dispatchHold?: () => Promise<void> | undefined,
   ) {
-    if (this.#privateAgent || this.#invocations || this.#route || this.#parent || this.#effort)
+    if (
+      this.#releaseReader ||
+      this.#privateAgent ||
+      this.#invocations ||
+      this.#route ||
+      this.#parent ||
+      this.#effort
+    )
       throw new Error('This session already has an owner.');
     this.#dispatchHold = dispatchHold;
     this.#privateAgent = { current, ...(effort ? { effort } : {}) };
@@ -96,6 +123,24 @@ export class LiveEvidence implements SessionOriginBinding {
       tools?: readonly unknown[] | undefined;
     },
   ) {
+    if (this.#releaseReader) {
+      const offer = request?.tools?.[0];
+      return (
+        _purpose === 'turn' &&
+        this.#primary.model === model &&
+        this.#primary.provider === provider &&
+        this.#releaseReader.current() &&
+        (!request ||
+          (this.#invocations < 2 &&
+            request.model === model &&
+            request.reasoningEffort === this.#releaseReader.effort &&
+            request.tools?.length === 1 &&
+            !!offer &&
+            typeof offer === 'object' &&
+            'name' in offer &&
+            offer.name === 'read_file'))
+      );
+    }
     if (this.#privateAgent) {
       return (
         _purpose === 'turn' &&

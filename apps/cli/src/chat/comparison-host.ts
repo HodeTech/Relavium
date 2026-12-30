@@ -23,13 +23,18 @@ import {
 // A fresh foreground approval after all earlier authority has expired
 // may open a new window. Waiting work never clears unknown pressure.
 const windows = new Map<string, { window: ReviewWindow; expires: number }>();
-function sharedWindow(provider: string, reviewed: number, deadline: number) {
+export function sharedWindow(
+  provider: string,
+  reviewed: number,
+  deadline: number,
+  capacity: 2 | 4 = 2,
+) {
   const current = windows.get(provider);
   if (current && (current.window.active || reviewed < current.expires)) {
     current.expires = Math.max(deadline, current.expires);
     return current.window;
   }
-  const window = new ReviewWindow(2);
+  const window = new ReviewWindow(capacity);
   windows.set(provider, { window, expires: deadline });
   return window;
 }
@@ -210,11 +215,14 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
             retain: (work) => (host.workOwner ? host.workOwner.work.retainWork(work) : work()),
           }
         : undefined;
+    const window = sharedWindow(provider, now, start + 300000);
+    // A release pilot cannot enlarge the original shared two-reader limit.
+    if (window.limit > 2) return;
     const port: ComparisonPort = {
       ...(check ? { check } : {}),
       quote: { provider, model, perAttempt, attempts: count + Number(repair), close: 0 },
       tree,
-      window: sharedWindow(provider, now, start + 300000),
+      window,
       reserve,
       residents: view.residents,
       deadline: start + 300000,

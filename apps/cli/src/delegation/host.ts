@@ -2053,6 +2053,11 @@ export class DelegationHost {
   }
   /** A comparison borrows this exact root tree and the inherited route.
    * It has no discovery, model selection or temporary assignment grant. */
+  releasePolicy() {
+    if (!this.#options.parentTools.includes('read_file')) return;
+    return this.comparisonPolicy();
+  }
+
   comparisonPolicy() {
     const options = this.#options;
     if (

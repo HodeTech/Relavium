@@ -1,0 +1,596 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  createClient,
+  createSessionStore,
+  createSessionUsageStore,
+  runMigrations,
+} from '@relavium/db';
+import { priceModel, type LlmProvider, type LlmRequest } from '@relavium/llm';
+import type { ReleaseObservation } from '@relavium/shared';
+import { expect, it, afterEach, vi } from 'vitest';
+import { z } from 'zod';
+import { createSessionPersister } from './persister.js';
+import { buildChatSession } from './session-host.js';
+import { offlineResolution, scriptedProvider, textTurn, stop } from './test-support.js';
+import { resolveConfig } from '../config/resolve.js';
+import { createProviderResolver } from '../engine/providers.js';
+import { noInstructions } from '../instructions/options.js';
+import { DelegationTree } from '../delegation/host.js';
+import { createDelegationsActivityPort } from '../home/hosted-activity.js';
+import { WorkerProjection } from '../delegation/worker-activity.js';
+import { reportRig } from '../popups/report.test-support.js';
+import { highlightedRow } from '../popups/popup-reducer.js';
+import { ReleaseHost } from './release-host.js';
+import { releaseInput } from './release-input.js';
+import { reviewRelease, type ReleaseContext } from './release-run.js';
+
+const cleanups: (() => void | Promise<void>)[] = [];
+let epoch = 0;
+afterEach(async () => {
+  for (const close of cleanups.splice(0).reverse()) await close();
+  epoch += 310000;
+});
+function originals(sections: number, different = (s: number, n: number) => n === 1 + (s % 8)) {
+  const members: ReleaseObservation[] = [];
+  const plan = {
+    operation: 'release',
+    inventory: 'v1',
+    recipient: 'operator',
+    sections: Array.from({ length: sections }, (_, s) => {
+      const id = 's' + s;
+      function row(n: number) {
+        const name = id + '-c' + n;
+        return {
+          id: name,
+          originals: Array.from({ length: 5 }, (_, k) => {
+            const item = {
+              member: name + '-m' + k,
+              version: 'v1',
+              unit: 'ms',
+              value: n > 0 && different(s, n) && k === 1 ? 12 : 21,
+            };
+            members.push(item);
+            return item;
+          }),
+        };
+      }
+      return { id, source: row(0), comparisons: Array.from({ length: 8 }, (_, i) => row(i + 1)) };
+    }),
+  };
+  const items = members.map((item) => ({
+    id: item.member,
+    path: item.member + '.json',
+    version: item.version,
+    text: JSON.stringify(item),
+  }));
+  return { plan, pages: [{ offset: 0, total: items.length, final: true, items }] };
+}
+
+async function rig(
+  sections: number,
+  fail = false,
+  different?: (s: number, n: number) => boolean,
+  late = false,
+) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'release-readers-')));
+  cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const client = createClient(join(cwd, 'release.db'));
+  cleanups.push(() => {
+    client.sqlite.close();
+  });
+  runMigrations(client.db);
+  const store = createSessionStore(client.db);
+  const provider = 'anthropic';
+  const model = 'claude-haiku-4-5';
+  const policy = { enabled: true, cap: 5000000000, connection: true, time: 0, workerTokens: 0 };
+  const requests: LlmRequest[] = [];
+  const receipts: string[] = [];
+  const adapter: LlmProvider = {
+    ...scriptedProvider([]),
+    stream: async function* (request) {
+      await Promise.resolve();
+      requests.push(request);
+      const results = request.messages.flatMap((message) =>
+        message.role === 'tool'
+          ? message.content.filter((part) => part.type === 'tool_result')
+          : [],
+      );
+      if (!results.length) {
+        const part = request.messages.find((message) => message.role === 'user')?.content[0];
+        if (part?.type !== 'text') throw Error('No reader task');
+        const paths = z
+          .object({ paths: z.array(z.string()).length(5) })
+          .parse(JSON.parse(part.text)).paths;
+        for (const [n, path] of paths.entries()) {
+          const id = 'read-' + n;
+          yield { type: 'tool_call_start', id, name: 'read_file' };
+          yield { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path }) };
+          yield { type: 'tool_call_end', id };
+        }
+        yield stop('tool_use');
+        return;
+      }
+      const observations = results.flatMap((part) => {
+        if (part.isError) return [];
+        const payload = z.object({ content: z.string() }).parse(part.result);
+        const item = z
+          .object({ member: z.string(), version: z.string(), value: z.number(), unit: z.string() })
+          .parse(JSON.parse(payload.content));
+        receipts.push(item.member);
+        return [item];
+      });
+      const verdict =
+        observations.length !== 5
+          ? 'incomplete'
+          : observations[0]?.value === observations[1]?.value
+            ? 'equal'
+            : 'different';
+      if (late && observations[0]?.member === 's0-c0-m0')
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      yield* textTurn(JSON.stringify({ observations, verdict }));
+    },
+  };
+  const providers = {
+    ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
+    ...offlineResolution((id) => (id === provider ? adapter : undefined)),
+    captureConnection: () => () => policy.connection,
+    keyFor: () => 'test-key',
+  };
+  const common = {
+    cwd,
+    homeDir: cwd,
+    now: () => Date.now() + epoch + policy.time,
+    uuid: randomUUID,
+    projectConfigDir: undefined,
+    chat: {
+      ...resolveConfig({}).chat,
+      defaultProvider: provider,
+      defaultModel: model,
+      maxCostMicrocents: policy.cap,
+      onExceed: 'fail' as const,
+    },
+    providers,
+  };
+  const root = await buildChatSession({
+    ...common,
+    agentRef: undefined,
+    operatorHomeDir: cwd,
+    requestContext: 'none',
+    instructions: noInstructions,
+    resolvePrice: new Map([[model, priceModel(model)]]),
+  });
+  if (!root.delegatedUsage) throw Error('Missing root usage');
+  const persister = createSessionPersister({
+    usageStore: createSessionUsageStore(client.db),
+    governor: root.governor,
+    mode: 'fresh',
+    attachUsageWriter: root.attachUsageWriter,
+    store,
+    handle: root.handle,
+    attachEffectTurnAllocator: root.attachEffectTurnAllocator,
+    attachDurabilityProbe: root.attachDurabilityProbe,
+    sessionId: root.sessionId,
+    agent: root.agent,
+    context: root.context,
+    now: Date.now,
+    uuid: randomUUID,
+  });
+  cleanups.push(async () => {
+    root.session.cancel();
+    await root.whenHostSafeToClose();
+    await root.closeOutputStore?.();
+    await root.closeMcp?.();
+    persister.close();
+  });
+  persister.start();
+  root.session.start();
+  const tree = new DelegationTree(4);
+  const sessions = new Set<string>();
+  const context: ReleaseContext = {
+    host: {
+      ...common,
+      parentUsage: root.delegatedUsage,
+      buildSession: async (options) => {
+        const fs = options.toolHost?.fs;
+        if (!fs) throw Error('No reading authority');
+        const child = await buildChatSession({
+          ...options,
+          toolHost: {
+            fs: {
+              ...fs,
+              readFile: (path, policy, signal) => {
+                if (fail && path === 's0-c1-m4.json') {
+                  fail = false;
+                  return Promise.reject(Error('Temporary read failure'));
+                }
+                return fs.readFile(path, policy, signal);
+              },
+            },
+          },
+        });
+        sessions.add(child.sessionId);
+        return child;
+      },
+    },
+    delegation: {
+      releasePolicy: () => ({
+        provider,
+        model,
+        tree,
+        sessionId: root.sessionId,
+        rootCap: policy.cap,
+        workers: 4,
+        workerCost: 0,
+        workerTokens: policy.workerTokens,
+        effort: undefined,
+        capture: () => () => true,
+      }),
+    },
+    enabled: () => policy.enabled,
+    publish: () => {},
+  };
+  const { plan, pages } = originals(sections, different);
+  const owner = {
+    project: cwd,
+    selector: 'release',
+    excluded: [],
+    current: () => policy.enabled,
+    canRead: () => true,
+  };
+  const input = releaseInput(plan, owner, {}, pages);
+  if (!input) throw Error('No inventory');
+  const preview = reviewRelease(context, input);
+  if (!preview) throw Error('No review');
+  return {
+    preview,
+    context,
+    policy,
+    input,
+    owner,
+    plan,
+    pages,
+    requests,
+    receipts,
+    sessions,
+    tree,
+    store,
+    root,
+    client,
+  };
+}
+
+it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ sections, fail }))))(
+  'checks $sections release sections with a post-admission fifth-read fault $fail',
+  async ({ sections, fail }) => {
+    const { preview, requests, receipts, sessions, tree, store, root } = await rig(sections, fail);
+    expect(preview.confirm({ ...preview.view })).toBeUndefined();
+    expect(requests).toHaveLength(0);
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    expect(preview.confirm(preview.view)).toBeUndefined();
+    const size = sections * 10;
+    await run.done;
+    if (fail) {
+      expect(run.inspect()).toMatchObject({
+        attempts: size - 1,
+        verified: size - 2,
+        reads: size * 5 - 6,
+        observations: size * 5 - 10,
+        complete: false,
+      });
+      const revision = run.repair();
+      if (!revision) throw Error('Missing repair');
+      expect(run.approve(revision, size)).toBe(false);
+      expect(requests).toHaveLength(2 * (size - 1));
+      expect(run.approve(revision, size + 1)).toBe(true);
+      expect(run.approve(revision, size + 1)).toBe(false);
+      await run.done;
+    }
+    const status = run.inspect();
+    expect(status).toMatchObject({
+      complete: true,
+      attempts: size + Number(fail),
+      observations: size * 5,
+      reads: size * 5 + 4 * Number(fail),
+      requests: 2 * (size + Number(fail)),
+    });
+    expect(requests).toHaveLength(status.requests);
+    expect(sessions.size).toBe(status.attempts);
+    expect(new Set(receipts).size).toBe(45 * sections);
+    expect(receipts.length).toBe(status.reads);
+    expect(tree.active).toBe(0);
+    for (const request of requests)
+      expect(request.tools?.map((tool) => tool.name)).toEqual(['read_file']);
+    expect(status.microcents).toBeGreaterThan(0);
+    expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
+      status.microcents,
+    );
+  },
+  60000,
+);
+
+it('does not substitute workspace files or approve a changed source before launch', async () => {
+  const { preview, owner, plan, pages, requests, policy, sessions } = await rig(2);
+  const first = pages[0]?.items[0];
+  if (!first) throw Error('Missing inventory');
+  first.text = '{"value":0}';
+  expect(releaseInput(plan, owner, {}, pages)).toBeUndefined();
+  pages[0]?.items.pop();
+  expect(releaseInput(plan, owner, {}, pages)).toBeUndefined();
+  policy.connection = false;
+  expect(preview.confirm(preview.view)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+  expect(sessions.size).toBe(0);
+});
+it('keeps prior observations only while authorized and binds the exact partial answer', async () => {
+  const { preview, policy, requests } = await rig(2, true);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing run');
+  cleanups.push(() => run.close());
+  await run.done;
+  const change = run.repair();
+  const partial = run.partial();
+  if (!partial || !change) throw Error('Missing options');
+  expect(partial).toMatchObject({
+    missing: ['s0-c1'],
+    undecided: ['s0'],
+    recipient: 'operator',
+    operation: 'release',
+  });
+  expect(run.approve(change, 21)).toBe(false);
+  expect(run.acceptPartial({ ...partial })).toBe(false);
+  expect(run.acceptPartial(partial)).toBe(true);
+  expect(run.inspect()).toMatchObject({ partialAccepted: true, complete: false, observations: 90 });
+  expect(run.evidence(1)?.lease.originals).toHaveLength(5);
+  expect(run.evidence(change.failed)).toBeUndefined();
+  expect(run.repair()).toBeUndefined();
+  policy.connection = false;
+  expect(run.evidence(1)).toBeUndefined();
+  expect(run.inspect()).toMatchObject({
+    reason: 'withdrawn',
+    verified: 0,
+    checked: [],
+    differences: [],
+  });
+  policy.connection = true;
+  expect(run.evidence(1)).toBeUndefined();
+  expect(requests).toHaveLength(38);
+});
+it.each(['stop', 'withdraw', 'expire', 'resume'] as const)(
+  'holds admission before construction through %s',
+  async (mode) => {
+    const { preview, policy, requests, sessions, tree } = await rig(2);
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing run');
+    cleanups.push(() => run.close());
+    expect(run.hold('starts', true)).toBe(true);
+    expect(run.hold('spending', true)).toBe(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(sessions.size).toBe(0);
+    run.hold('starts', false);
+    if (mode === 'withdraw') policy.enabled = false;
+    if (mode === 'stop') run.stop();
+    if (mode === 'expire') policy.time = 300000;
+    expect(requests).toHaveLength(0);
+    if (mode === 'resume') run.hold('spending', false);
+    await run.done;
+    expect(run.inspect().complete).toBe(mode === 'resume');
+    expect(requests).toHaveLength(mode === 'resume' ? 40 : 0);
+    expect(tree.active).toBe(0);
+  },
+);
+
+it.each(
+  (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+    (['approve', 'decline', 'revoke', 'partial', 'escape'] as const).map((mode) => ({
+      surface,
+      mode,
+    })),
+  ),
+)(
+  'requires fresh operator review for each change · $surface $mode',
+  async ({ surface, mode }) => {
+    const { context, input, requests, policy } = await rig(2, true);
+    const release = new ReleaseHost(context, () => input);
+    cleanups.push(() => release.close());
+    const operator = { ...new WorkerProjection().operator, release };
+    const activity = createDelegationsActivityPort({
+      operator,
+      list: () => [],
+      stop: () => false,
+      result: operator.result,
+    });
+    const r = reportRig();
+    r.host.bindPageRows(() => 9);
+    const show = () => {
+      r.show();
+      r.clock.advance(2300);
+    };
+    const enter = () => {
+      show();
+      r.press('', { return: true });
+      show();
+    };
+    const select = (id: string) => {
+      r.press('', { home: true });
+      for (let i = 0; i < 40; i++) {
+        const frame = r.host.getSnapshot().frame;
+        if (frame && highlightedRow(frame)?.id === id) return enter();
+        r.press('', { downArrow: true });
+      }
+      throw Error('Missing ' + id + ' in ' + r.words());
+    };
+    const arm = () => {
+      const page = r.content();
+      if (page.kind !== 'report') throw Error('Missing report in ' + r.words());
+      for (let i = 0; i < page.lines.length; i++) {
+        show();
+        r.press('', { downArrow: true });
+      }
+      enter();
+    };
+    try {
+      r.open({ surface, activity }, { kind: 'activity' });
+      show();
+      select('release');
+      expect(r.words()).toContain('90 supplied originals');
+      if (mode === 'escape') {
+        r.press('', { escape: true });
+        show();
+        expect(r.words()).not.toContain('90 supplied originals');
+        expect(release.current).toBeUndefined();
+        expect(requests).toHaveLength(0);
+        return;
+      }
+      enter();
+      expect(requests).toHaveLength(0);
+      arm();
+      if (mode === 'revoke') policy.connection = false;
+      r.press(mode === 'decline' ? 'n' : 'y', { ctrl: true });
+      show();
+      if (mode === 'decline' || mode === 'revoke') {
+        expect(requests).toHaveLength(0);
+        expect(release.current).toBeUndefined();
+        return;
+      }
+      const active = release.current;
+      if (!active) throw Error('No reviewed run ' + r.words());
+      select('starts');
+      expect(active.inspect().startsHeld).toBe(true);
+      expect(requests).toHaveLength(0);
+      select('resume-starts');
+      await active.done;
+      expect(requests).toHaveLength(38);
+      await vi.waitFor(() => expect(r.words()).toContain('Review one replacement'));
+      select(mode === 'approve' ? 'repair' : 'partial');
+      arm();
+      expect(requests).toHaveLength(38);
+      r.press('y', { ctrl: true });
+      show();
+      await active.done;
+      expect(active.inspect()).toMatchObject({
+        complete: mode === 'approve',
+        partialAccepted: mode === 'partial',
+      });
+      expect(requests).toHaveLength(mode === 'approve' ? 42 : 38);
+    } finally {
+      r.host.dispose();
+    }
+  },
+  20000,
+);
+
+it.each(['time', 'permission'])(
+  'retires a stale local result after losing %s without requiring an open popup',
+  async (why) => {
+    const { context, owner, plan, pages, policy, requests } = await rig(2, false);
+    const host = new ReleaseHost(context, () => releaseInput(plan, owner, {}, pages));
+    cleanups.push(() => host.close());
+    const review = host.review();
+    if (!review) throw Error('Missing review');
+    expect(Object.isFrozen(review.plan.sections[0]?.source.originals[0])).toBe(true);
+    const active = host.confirm(review);
+    if (!active) throw Error('Missing launch');
+    await active.done;
+    expect(active.evidence(1)).toBeDefined();
+    if (why === 'time') policy.time += 300000;
+    else policy.connection = false;
+    expect(active.evidence(1)).toBeUndefined();
+    await vi.waitFor(() => expect(host.current).toBeUndefined(), { timeout: 3000 });
+    expect(requests).toHaveLength(40);
+    policy.connection = true;
+    expect(host.review()).toBeDefined();
+  },
+);
+
+it.each(['active', 'stopped'] as const)(
+  'lets an unrelated section finish during a branch hold and then sets it %s',
+  async (state) => {
+    const { preview, requests, tree } = await rig(2, false);
+    const active = preview.confirm(preview.view);
+    if (!active) throw Error('Missing readers');
+    cleanups.push(() => active.close());
+    expect(active.branch('s1', 'paused')).toBe(true);
+    await vi.waitFor(() => expect(active.inspect().verified).toBe(10), { timeout: 3000 });
+    expect(requests).toHaveLength(20);
+    expect(active.branch('s1', state)).toBe(true);
+    await active.done;
+    expect(requests).toHaveLength(state === 'active' ? 40 : 20);
+    expect(tree.active).toBe(0);
+    expect(active.inspect().complete).toBe(state === 'active');
+  },
+);
+
+it.each(
+  [10, 20].flatMap((sections) =>
+    [...new Set([0, sections, sections + 1, 20, 21])].flatMap((count) =>
+      [true, false].map((clustered) => ({ sections, count, clustered })),
+    ),
+  ),
+)(
+  'collects $count differences in $sections sections · clustered $clustered',
+  async ({ sections, count, clustered }) => {
+    const { preview, requests, sessions, receipts, plan } = await rig(
+      sections,
+      false,
+      (s, c) => (clustered ? s * 8 + c - 1 : (c - 1) * sections + s) < count,
+      clustered,
+    );
+    const groups = plan.sections.map((s) =>
+      s.comparisons
+        .filter((row) => row.originals[0]?.value !== row.originals[1]?.value)
+        .map((row) => row.id),
+    );
+    const expected = [
+      ...groups.flatMap((group) => group.slice(0, 1)),
+      ...groups.flatMap((group) => group.slice(1)),
+    ].slice(0, sections);
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    await run.done;
+    const status = run.inspect();
+    const attempts = sections * 9 + Math.min(count, sections);
+    const uncovered = groups.flat().filter((id) => !expected.includes(id));
+    expect(status).toMatchObject({
+      differences: groups.flat(),
+      selected: expected,
+      uncovered,
+      complete: count <= sections,
+      attempts,
+      observations: attempts * 5,
+    });
+    expect(status.checked.slice().sort()).toEqual(expected.slice().sort());
+    expect(receipts).toHaveLength(attempts * 5);
+    expect(new Set(receipts).size).toBe(sections * 45);
+    expect(sessions.size).toBe(attempts);
+    expect(requests).toHaveLength(2 * attempts);
+    if (count > sections) {
+      expect(run.repair()).toBeUndefined();
+      expect(run.partial()?.unchecked).toEqual(uncovered);
+    }
+  },
+  60000,
+);
+it.each([1200000, 1800000])(
+  'separates the %i ms spent reading the offer from the five-minute group clock',
+  async (delay) => {
+    const { preview, requests, policy } = await rig(20);
+    policy.time += delay;
+    expect(preview.current()).toBe(delay < 1800000);
+    const run = preview.confirm(preview.view);
+    if (delay === 1800000) expect(run).toBeUndefined();
+    else {
+      if (!run) throw Error('Missing release');
+      expect(run.inspect().remainingMs).toBeGreaterThan(295000);
+      run.stop();
+      await run.close();
+    }
+    expect(requests).toHaveLength(0);
+  },
+);

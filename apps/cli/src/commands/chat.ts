@@ -72,6 +72,7 @@ import {
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
 import { PrivateExitReport } from '../authoring/private-delivery.js';
+import { ReleaseHost, type ReleasePilot } from '../chat/release-host.js';
 import { ComparisonHost } from '../chat/comparison-host.js';
 import type { PrivateWorkOptions } from '../authoring/private-work.js';
 import { resumeHint, visibleResumeTarget } from '../chat/resume-hint.js';
@@ -811,6 +812,7 @@ export interface ChatCommandDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
   readonly comparisonRootCheck?: true;
+  readonly releasePilot?: ReleasePilot;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -862,6 +864,7 @@ export interface ChatResumeCommandDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
   readonly comparisonRootCheck?: true;
+  readonly releasePilot?: ReleasePilot;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -903,6 +906,7 @@ interface ChatReplDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
   readonly comparisonRootCheck?: true;
+  readonly releasePilot?: ReleasePilot;
   readonly privateExits?: PrivateExitReport;
   readonly hostedBusy?: () => boolean;
   readonly retainStore?: () => void;
@@ -5703,6 +5707,22 @@ export function createChatLineHandler(
   }
 
   const foreground = privateOptions();
+  const pilot = deps.releasePilot;
+  const release =
+    pilot && foreground && delegationHost
+      ? new ReleaseHost(
+          {
+            host: foreground.host,
+            delegation: delegationHost,
+            enabled: (provider, model, positions) =>
+              deps.releasePilot === pilot &&
+              pilot.enabled(provider, model, positions) &&
+              foreground.canRun() &&
+              foreground.canDispatch?.() === true,
+          },
+          pilot.capture,
+        )
+      : undefined;
   const comparison =
     foreground && delegationHost
       ? new ComparisonHost({
@@ -5878,10 +5898,11 @@ export function createChatLineHandler(
         ? undefined
         : {
             operator:
-              reports || comparison
+              reports || comparison || release
                 ? Object.freeze({
                     ...delegationHost.operator,
                     ...(comparison ? { comparison } : {}),
+                    ...(release ? { release } : {}),
                     ...(reports ? { attachment: reports } : {}),
                     ...(workerChoices ? { choices: workerChoices.actions } : {}),
                   })
@@ -5958,6 +5979,7 @@ export function createChatLineHandler(
                   undefined,
                 );
             })(),
+            (async () => release?.close())(),
             (async () => authoring?.work?.close())(),
             (async () => delegationHost?.close())(),
           ]);

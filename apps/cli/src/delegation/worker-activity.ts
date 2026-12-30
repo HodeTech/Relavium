@@ -124,6 +124,7 @@ export interface WorkerAttempt {
   revision?: number;
 }
 export interface WorkerActivity {
+  readonly release?: import('../chat/release-host.js').ReleaseHost;
   readonly comparison?: Pick<
     import('../chat/comparison-host.js').ComparisonHost,
     'review' | 'confirm' | 'decide' | 'current' | 'dismiss' | 'discard' | 'subscribe' | 'maxReaders'

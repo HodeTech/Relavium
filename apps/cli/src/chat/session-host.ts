@@ -4205,6 +4205,7 @@ export interface SessionConservativeCommitment {
 export interface GovernorWiring {
   /** Only the originating host may reserve a complete foreground review. */
   readonly reserveReview?: BudgetGovernor['reserveReview'];
+  readonly reserveRelease?: BudgetGovernor['reserveRelease'];
   readonly exposureMicrocents?: number;
   readonly preEgress: NonNullable<SessionDeps['preEgress']>;
   readonly updateCost: NonNullable<SessionDeps['updateCost']>;
@@ -4333,6 +4334,7 @@ export function buildGovernorWiring(
   return {
     preEgress: (info) => governor.checkPreEgress(info),
     reserveReview: (quote) => governor.reserveReview(quote),
+    reserveRelease: (quote) => governor.reserveRelease(quote),
     get exposureMicrocents() {
       return governor.exposureMicrocents;
     },
