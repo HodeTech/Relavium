@@ -745,6 +745,17 @@ export class ReleaseRun {
         };
       }
       this.#book.settle(lease, receipt, now);
+      if (lease.role === 'comparison') {
+        const state = this.#book.inspect(now);
+        // The current grant can start at any attempt after a repair.
+        // Retire only its unused tail. Issued tickets belong to their
+        // readers through settlement, including simultaneous rechecks.
+        const keep = this.#index + state.ceiling - state.attempts;
+        for (const ticket of this.#funds.assignments.slice(keep)) {
+          ticket.read.release();
+          ticket.answer.release();
+        }
+      }
       if (!this.#fenced && registered && this.#port.storage) {
         const verdict = this.#book.disposition(lease);
         let committed = false;

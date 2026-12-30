@@ -368,9 +368,7 @@ export function openRelease(
             ' further starts, including any remaining checks · ' +
             formatUsdExact(run.perReader * repair.pending) +
             '.',
-          'Increase the allowance by ' +
-            (repair.required - state.ceiling) +
-            ' reader. This includes one replacement. Other checks still depend on the results.',
+          'Add one replacement to the current allowance. Earlier charges remain.',
           'Approve ' + repair.required + ' total starts instead of ' + state.ceiling + '?',
         ]);
       }

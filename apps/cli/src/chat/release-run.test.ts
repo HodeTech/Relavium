@@ -906,6 +906,43 @@ it.each(['begin', 'capture'])(
   },
 );
 
+it('retires unused check reservations and renews only the selected check at sixteen seconds', async () => {
+  const { preview, policy, requests, root, store } = await rig(
+    2,
+    false,
+    (s, c) => s === 0 && c === 1,
+  );
+  policy.failRecheck = true;
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error();
+  cleanups.push(() => run.close());
+  await run.done;
+  const status = run.inspect();
+  expect(status).toMatchObject({
+    attempts: 19,
+    verified: 18,
+    remainingExposure: 0,
+    unassigned: 0,
+    canRepair: true,
+  });
+  expect(releaseProgress(status)).toMatchObject({ needed: 1, spare: 0 });
+  const offer = run.repair();
+  if (!offer) throw Error();
+  expect(offer).toMatchObject({ pending: 1, required: 20, occurrence: 2 });
+  policy.time += status.remainingMs - 16000;
+  expect(run.approve(offer, offer.required)).toBe(true);
+  await run.done;
+  expect(requests).toHaveLength(40);
+  expect(run.inspect()).toMatchObject({
+    complete: true,
+    attempts: 20,
+    verified: 19,
+    remainingExposure: 0,
+  });
+  expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
+    run.inspect().microcents,
+  );
+});
 it('refuses a serial replacement and recheck with only sixteen seconds left', async () => {
   const { preview, policy, requests } = await rig(2, true);
   const run = preview.confirm(preview.view);

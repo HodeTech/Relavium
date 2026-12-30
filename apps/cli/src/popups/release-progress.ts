@@ -20,7 +20,7 @@ export function releaseProgress(s: ReleaseStatus) {
   const gaps = ordered.filter(gap);
   const critical = ordered.find(finding);
   const spare = s.ceiling - s.attempts;
-  const needed = s.primary + s.conditional + 1 - s.attempts;
+  const needed = spare + 1;
   const failedReads = first?.settlement?.missing ?? [];
   const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
   const next = s.storageFailed
