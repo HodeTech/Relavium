@@ -1763,7 +1763,8 @@ In either chat open **Activity → Agents → Release review**.
 Check the original values, destination, price, maximum readers
 and [selection rule](../contracts/delegation-io.md#release-selection).
 Each reader compares the first two integers and accounts for all
-five original values. A difference needs an independent recheck.
+five original values. The source pair must agree before launch.
+A difference in a comparison needs an independent recheck.
 
 Read all pages. Press Enter and then Ctrl+Y to confirm, or Esc
 to leave. The offer lasts up to 30 minutes. The five-minute
@@ -1782,11 +1783,16 @@ Open the same row to inspect individual readings or see the gaps.
   limit. Review a partial answer to see the exact omissions.
   Accepting those omissions ends this review with gaps.
 
-**Local history.** Without a storage offer, the evidence expires
-with the live review. If the offer includes storage, confirming
-also saves original values, version references and results in
-unencrypted local session history for at most 24 hours. Decline
-before starting if you do not want this. An interruption can leave
+**Local history.** Choose **Release review** to keep readings
+only for the live review. If available, **Release review with
+local history** also lets you keep original values, versions,
+readers, results and gaps in unencrypted local session history.
+Read the storage terms. Press Enter and Ctrl+Y to allow storage,
+then read the launch summary and press Enter and Ctrl+Y again
+to start work. Esc before launch cancels both decisions.
+
+Saved results expire within 24 hours. Cleanup can wait until the
+next writable open if the app is closed. An interruption can leave
 pending or missing results. Only committed eligible results count.
 
 In an enabled host reopen the original chat and choose

@@ -934,6 +934,34 @@ temporary serialization buffers, active contexts, provider streams,
 histories and native allocations. Measure those in the packaged runs
 before choosing a memory limit.
 
+#### Mixed-route capacity under question pressure
+
+Under [ADR-0281](../../../decisions/0281-reserve-read-only-work-through-verification.md)
+a question retains its resident until teardown. Reserve the last
+free resident when an independent ready position has a route in
+the current window. Skip an unavailable route without changing the
+position's destination, service order or ready time. If no such
+independent position can run, serve the first eligible questioner
+in normal rotation. Reconsider eligibility on every claim.
+
+Against `d2f7caff7` the five new [pool controls](../../../../packages/core/src/engine/review-pool.test.ts)
+failed and the eleven earlier controls passed. With one resident,
+A open and B closed, a questioner on A and independent work on B
+left the pool idle. The same problem occurred with a retained
+question occupying one of two residents. A single pass over ready
+work now grants A in both cases. When B reopens the eligible
+independent job receives the last free seat. The tests cover shared
+and distinct sections, overlapping independent routes and newly
+released dependencies. The [comparison pilot](../../../../apps/cli/src/chat/comparison-run.ts)
+sets `mayAsk: false` on every position. It cannot reproduce the
+mixed workload by itself.
+
+The focused run passed 99 tests in nine files, including all 16
+pool tests, admission, provider window, route, audit, reservations,
+delivery, coverage and engine limits. The pool tests cover the
+200-position question controls, stop, expiry and ordering. No
+resident, request or question ceiling changed.
+
 ### E–H · First independent review checks
 
 Use the corrected local group receipts and [composition exercise](../../../../apps/cli/src/run-core/composition-run.test.ts).
@@ -1296,3 +1324,62 @@ and preserved the second section. Refusing removal preserved all
 positions. None of the offline controls sent a message. These
 checks use a scripted provider and keyboard fixture. They do not
 qualify production retention or human accessibility.
+
+### I–K · First independent review checks
+
+Also run the [mixed-route pool controls](#mixed-route-capacity-under-question-pressure).
+The first review identified gaps at the boundary between local
+allocation, physical work and saved evidence. Six new [reproductions](../../../../apps/cli/src/chat/release-run.test.ts)
+failed against the reviewed code. All six passed after correction.
+The two chat origins use the same keyboard fixture. This does not
+establish a human accessibility result.
+
+- With 16 seconds left, refuse a replacement that still needs a
+  subsequent conditional check. With one second left, resuming
+  cannot dispatch the first of 40 held requests. Keep the original
+  reservation while a person considers a repair. A renewed reservation
+  must match its owner and price. A refused operation has no power
+  to renew the live window. Honor the smaller limit during overlap.
+- Finish four source positions and claim four dependent comparisons.
+  Lose the fifth read on one. Show eight starts, four supported,
+  three active and one gap. Name the missing member, affected checks,
+  attempt and section without claiming any further work. Rotate
+  sections after service. A spare promoted to primary needs a fresh
+  tentative binding. The source itself has no recheck slot. Reject
+  unequal source pairs before commitment.
+- Retire a clarification grant and its dependent answers and checks.
+  Free the queue positions. Count peer disclosure at dispatch. A
+  connection refusal before invocation gives no disclosure receipt.
+  Inspect the final reply after the read. Text from an earlier
+  request cannot fill it.
+- Stop a branch before child association. Its siblings continue.
+  Reverse association order and reopen. Attempt order follows the
+  original claims. Withhold live evidence after another connection
+  removes a held or completed operation. Removing unrelated work
+  at position 4 or 12 preserves independent rechecks. Keep the
+  close wait bounded and retain the underlying teardown owner.
+- Choose a live-only launch or separately approve local retention,
+  then launch. Recheck authority on display and input, including
+  resize. Isolate damaged headers during paging. Repeating an
+  already applied withdrawal leaves the current revision unchanged.
+  [Reopen](../../../../apps/cli/src/db/open.test.ts) with multiple expired
+  batches and one fresh review. Check the next live expiry and
+  preserve the usage links.
+
+In [six abrupt exits](../../../../apps/cli/src/chat/review-retention.e2e.test.ts)
+stop a writer using a temporary database at the indicated boundary.
+Each of two reopens produced the same result. The worker fixture
+does not settle charges. Each existing usage owner remains uncertain.
+
+| Exit | Supported | Unstarted | Usage owners |
+|---|---:|---:|---:|
+| Admitted | 0 | 200 | 0 |
+| Pending | 185 | 14 | 186 |
+| During promotion | 185 | 14 | 186 |
+| Committed | 186 | 14 | 186 |
+| Acknowledged | 186 | 14 | 186 |
+| Removed | 185 | 14 | 186 |
+
+The pending position remained pending after an interrupted promotion.
+The removed position remained withdrawn. Reopening made no model call.
+No interruption established full coverage.

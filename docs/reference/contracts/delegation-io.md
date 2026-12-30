@@ -615,7 +615,11 @@ governs the isolated exercise. An admitted position waits for all
 prerequisites. Each live attempt has one owner. A question holds its
 resident until release. Return capacity and request capacity are
 separate. Hold new paid work while still accepting earlier receipts.
-A stop retains physical occupancy through teardown.
+A stop retains physical occupancy through teardown. When one
+resident remains free, prefer independent ready work whose route
+is open in this window. Otherwise admit the first eligible reader
+in rotation, including one that may ask a question. Rotate only
+on admission. Recheck the routes at each claim.
 
 Local inspection, capture, transfer, model use and verified coverage
 are separate facts. A repair needs a fresh start for the approved
@@ -793,7 +797,11 @@ Use a dedicated read-only assignment with a verified tool offer for the
 five pinned originals. Require independent physical observations and
 worker receipts. Give each eligible reader its actual model and effort,
 and only the required read procedure. In the controlled profile use four
-physical slots. Reserve two requests per assignment for a batch of five
+physical slots. Share the request window with concurrent comparisons
+and honor their tighter concurrency limit while active. Rotate ready
+sections at admission. Include the serial source, comparison and
+recheck path in the time forecast. Recheck the remaining path at
+approval, claim and dispatch. Reserve two requests per assignment for a batch of five
 reads and the checked answer. Price every physical call under the original
 governor including a separately admitted known-safe retry, planning,
 checks and close. Reforecast atomically on changes. Enforce the
@@ -804,7 +812,9 @@ and attach an eligibility reference to its original identity. Never
 rewrite its generation.
 
 For each of one through twenty sections check the source and eight
-dependent comparisons. Each uses five original observations. Reserve one
+dependent comparisons. The source pair must agree before admission.
+Only comparisons are recheck candidates. Each reading uses five
+original observations. Reserve one
 independent recheck per section. Each recheck uses the same five original
 members as its selected comparison in a fresh session. A missing input
 before admission refuses the release. A gap after claim preserves actual
@@ -948,8 +958,10 @@ Under
 [ADR-0290](../../decisions/0290-reopen-a-local-review-without-resuming-work.md)
 the host discloses the recovery level before committing a proposal. In
 either host require a fresh Ctrl+Y after the complete storage decision has
-been displayed. Only level 2 stores a bounded result set for later
-inspection. Use the originating chat's [artifact
+been displayed. Offer live-only review independently. A storage
+decision authorizes no work. Require a second confirmation to launch
+and create the saved review. Only level 2 stores a bounded result set
+for later inspection. Use the originating chat's [artifact
 store](../../../packages/db/src/session-artifacts.ts) and
 [reader](../../../apps/cli/src/chat/review-artifacts.ts). Keep the
 [retention
@@ -960,7 +972,10 @@ Authenticate record ownership by the original session, operation, scope,
 recipient and execution. A content digest alone cannot establish
 ownership. Reject an unsupported record. Show a damaged position as a gap.
 A failed ownership or visibility check withholds the affected view. Retire
-its cached projections.
+its cached projections. Expiry ends visibility immediately. Collect
+expired artifacts in bounded batches during use and on the next
+writable open. Preserve usage records independently. These rules
+give no guarantee of physical erasure while the app is closed.
 
 | Material | Owner and readers | Lifetime and failure |
 |---|---|---|

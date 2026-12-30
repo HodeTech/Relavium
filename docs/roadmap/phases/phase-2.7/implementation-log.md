@@ -657,3 +657,39 @@ local retention choices independently disabled by default.
 - Both independent review rounds cover the whole step starting at
   `0c19a9650`. The controlled checks alone cannot enable a wider
   audience, human acceptance or general availability.
+
+## 2026-12-30 · I–K · First integrated review
+
+- Three independent reviewers covered `0c19a9650..d2f7caff7`.
+  Changes requested. The [reproductions](qualification-results.md#ik--first-independent-review-checks)
+  and the separate [pool regression](qualification-results.md#mixed-route-capacity-under-question-pressure)
+  describe the corrected cases. Keep the latter in both the next
+  independent review and the fresh cumulative round.
+- The reviewed code exposed a reservation, progress and time
+  forecast gap. The operator could not retain just the live
+  result when storage was available. Late cleanup, expiry,
+  independent withdrawal, exposure receipts and recovery needed
+  separate checks. The six new release reproductions failed
+  against the reviewed revision. The interrupted SQLite writer
+  control passed at six distinct exits.
+- The application and package diff against `d2f7caff7` had SHA-256
+  `4d856a305878bbddaf468f2fa446c32e9531216a36a118e3f84ce588b5fc0d24`.
+  Test isolation, standards, links, formatting, lint, types,
+  package dependencies, bundle closure and builds passed. The six
+  packages passed 14,946 tests with 13 skipped. In the first full
+  CLI pass, 39,810 tests passed, 92 were skipped and the unchanged
+  [cold wrap control](../../../../apps/cli/src/render/tui/chat-projection.test.ts)
+  measured 13.219 against a threshold below 13 with six workers.
+  The complete file passed three consecutive times in isolation
+  with one worker, 150 tests each. No change to code, thresholds
+  or test selection in the full repeat.
+  The repeat took 12m25.471s. All 14 tasks passed with 12 cache
+  hits. All 39,811 CLI tests passed with 92 skipped. The final
+  seven builds and seven link checks passed.
+- `02c37c7e6` corrects the mixed-route reservation. `d3273694f`,
+  `2a7f32bbd` and `b6fe526fb` correct the shared definition,
+  engine and database. Two independent design reviews and a
+  recheck preceded [ADR-0291](../../../decisions/0291-bind-job-controls-to-the-displayed-operation.md)
+  in `0c9517cd6`. Record it here because `b93b06bf0` already
+  applies the shared progress and control rules in both hosts.
+  L retains the wider interaction and qualification checks.
