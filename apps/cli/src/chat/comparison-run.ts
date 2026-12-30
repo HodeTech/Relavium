@@ -27,6 +27,8 @@ export interface ComparisonCall {
   readonly lease: ReviewLease;
   readonly operation: string;
   readonly current: () => boolean;
+  /** The same reserved attempt must wait at every physical send boundary. */
+  readonly dispatchHold: () => Promise<void> | undefined;
   readonly pressure: () => void;
   readonly uncertain: () => void;
   readonly preEgress: PreEgressHook;
@@ -148,10 +150,12 @@ export class ComparisonRun {
         }),
       });
       if (admitted.state !== 'eligible' || !host.current()) return;
+      const ordered = source.readAll();
+      if (!ordered || ordered.length !== admitted.plan.positions.length) return;
       const lanes = [];
-      for (const job of admitted.plan.positions) {
-        const row = source.read(job.id);
-        if (!row) return;
+      for (const [index, job] of admitted.plan.positions.entries()) {
+        const row = ordered[index];
+        if (row?.member !== job.id) return;
         lanes.push({ id: job.id, branch: row.section, route: quote.provider, mayAsk: false });
       }
       const pool = new ReviewPool(admitted, lanes);
@@ -363,6 +367,8 @@ export class ComparisonRun {
       if (!value) for (const wake of this.#resumeSpend) wake();
     }
     this.#pool.hold(this.#paused || this.#held);
+    this.#reason = this.#held ? 'spending paused' : this.#paused ? 'new agents paused' : undefined;
+    this.#publish();
     this.wake();
     return true;
   }
@@ -404,6 +410,9 @@ export class ComparisonRun {
   }
   #finish() {
     if (this.#finished) return;
+    // Settling the last outstanding call never lifts an operator hold
+    // for a new paid check. The original result stays inspectable.
+    if (this.#held || this.#paused) this.check?.close();
     this.#finished = true;
     this.#held = false;
     this.#paused = false;
@@ -561,7 +570,6 @@ export class ComparisonRun {
     let outcome: 'success' | 'cancelled' | 'uncertain' = 'cancelled';
     const current = () =>
       !this.#stopped &&
-      (!admitted || !this.#held) &&
       !control.signal.aborted &&
       this.#eligible() &&
       this.#last < expires &&
@@ -577,6 +585,7 @@ export class ComparisonRun {
         row,
         operation: this.operation,
         current,
+        dispatchHold: () => (this.#held ? this.#awaitSpending(control.signal) : undefined),
         signal: control.signal,
         pressure: () => host.window.throttle(host.now()),
         uncertain: () => {

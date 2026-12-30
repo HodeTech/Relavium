@@ -8,6 +8,7 @@ import { createDelegationSessionFactory, type DelegationSessionFactoryOptions } 
 
 interface ReviewedTextCall {
   readonly onUncertain?: () => void;
+  readonly dispatchHold?: () => Promise<void> | undefined;
   readonly operationId: string;
   readonly workerId: string;
   readonly inputs: Readonly<Record<string, string>>;
@@ -101,7 +102,7 @@ export async function runReviewedTextSession(
         'invalid_invocation',
         'The private agent could not establish its original allowance and empty grant.',
       );
-    child.liveEvidence.bindPrivateAgent(current, agent.reasoning_effort);
+    child.liveEvidence.bindPrivateAgent(current, agent.reasoning_effort, review.dispatchHold);
     signal.addEventListener('abort', stop, { once: true });
     signal.throwIfAborted();
     child.session.start();

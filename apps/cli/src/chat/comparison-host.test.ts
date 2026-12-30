@@ -21,10 +21,14 @@ import { DelegationTree } from '../delegation/host.js';
 import { ComparisonHost } from './comparison-host.js';
 import { ComparisonRun } from './comparison-run.js';
 
+// A provider hold spans all chats within a trial. Start the next independent
+// trial beyond that review window even when the cases are shuffled.
+let trialStart = 0;
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
   vi.restoreAllMocks();
+  trialStart += 310000;
 });
 const table = Array.from(
   { length: 6 },
@@ -34,6 +38,8 @@ async function fixture(
   failure?: 'pressure' | 'missing',
   cleanup?: Promise<void>,
   native?: LlmProvider,
+  onLookup?: () => void,
+  authoredOutput?: number,
 ) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'comparison-chat-')));
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
@@ -50,6 +56,19 @@ async function fixture(
   let missing = true;
   const adapter: LlmProvider = {
     ...scriptedProvider([]),
+    generate: (request) => {
+      if (!authoredOutput) throw Error('Unexpected root request');
+      requests.push(request);
+      const part = request.messages[0]?.content[0];
+      const id = /"id":"([0-9a-f-]+)"/u.exec(part?.type === 'text' ? part.text : '')?.[1];
+      if (!id) throw Error('Missing checked selection');
+      return Promise.resolve({
+        content: [{ type: 'text', text: id + '\nmember0 v2 different' }],
+        stopReason: 'stop',
+        raw: undefined,
+        usage: { kind: 'complete', usage: { inputTokens: 30, outputTokens: 20 } },
+      });
+    },
     stream: async function* (request) {
       await Promise.resolve();
       requests.push(request);
@@ -90,13 +109,16 @@ async function fixture(
     ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
     ...offlineResolution((id) => (id === provider ? (native ?? adapter) : undefined)),
     captureConnection: () => () => policy.connection,
-    keyFor: () => 'test-key',
+    keyFor: () => {
+      onLookup?.();
+      return 'test-key';
+    },
   };
   const pricing = new Map([[model, priceModel(model)]]);
   const common = {
     cwd,
     homeDir: cwd,
-    now: () => Date.now() + policy.time,
+    now: () => Date.now() + trialStart + policy.time,
     uuid: randomUUID,
     projectConfigDir: undefined,
     chat: {
@@ -110,6 +132,18 @@ async function fixture(
   };
   const root = await buildChatSession({
     ...common,
+    ...(authoredOutput
+      ? {
+          agent: {
+            id: 'root',
+            provider,
+            model,
+            system_prompt: 'Check the reviewed selection.',
+            max_tokens: authoredOutput,
+            tools: ['delegate_task'],
+          },
+        }
+      : {}),
     agentRef: undefined,
     operatorHomeDir: cwd,
     requestContext: 'none',
@@ -150,6 +184,15 @@ async function fixture(
     },
     enabled: () => policy.enabled,
     maximum: 6,
+    ...(authoredOutput
+      ? {
+          consumer: {
+            enabled: () => policy.enabled,
+            output: root.session.comparisonOutputLimit,
+            execute: (input) => root.session.checkComparison(input),
+          },
+        }
+      : {}),
     delegation: {
       comparisonPolicy: () => ({
         capture: () => () => true,
@@ -478,7 +521,6 @@ it.each([429, 529])('holds the other chat after a native HTTP %i response', asyn
   );
   const a = await fixture(undefined, undefined, createAnthropicAdapter({ fetch: send }));
   const b = await fixture();
-  a.policy.time = b.policy.time = status === 429 ? 310000 : 620000;
   const first = start(a.host, 's member0 v2 ms 7 4');
   await first.done;
   expect(send).toHaveBeenCalledTimes(1);
@@ -486,4 +528,59 @@ it.each([429, 529])('holds the other chat after a native HTTP %i response', asyn
   await vi.waitFor(() => expect(second.inspect().reason).toBe('provider review'));
   expect(b.requests).toHaveLength(0);
   second.stop();
+});
+
+it.each(['resume', 'stop', 'expire'])(
+  'retains a reserved reader paused inside credential resolution through %s',
+  async (mode) => {
+    const lookup = vi.fn(() => {
+      if (!run.hold('spending', true)) throw new Error('No active comparison');
+    });
+    const { host, requests, policy, tree } = await fixture(undefined, undefined, undefined, lookup);
+    const run = start(host, 's member0 v2 ms 7 4');
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+    expect(run.inspect()).toMatchObject({
+      held: true,
+      active: 1,
+      attempts: 1,
+      finished: false,
+      uncertain: false,
+    });
+    expect(requests).toHaveLength(0);
+    if (mode === 'resume') expect(run.hold('spending', false)).toBe(true);
+    if (mode === 'stop') expect(run.stop()).toBe(true);
+    if (mode === 'expire') {
+      policy.time = 300000;
+      expect(run.inspect().reason).toBe('expired');
+    }
+    await run.done;
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(requests).toHaveLength(mode === 'resume' ? 1 : 0);
+    expect(tree.active).toBe(0);
+    expect(run.inspect()).toMatchObject({
+      attempts: 1,
+      finished: true,
+      supported: mode === 'resume' ? 1 : 0,
+    });
+  },
+);
+
+it.each([32, 512])('quotes only the effective root output ceiling of %i tokens', async (cap) => {
+  const { host, requests } = await fixture(undefined, undefined, undefined, undefined, cap);
+  const run = start(host, 's member0 v2 ms 7 4');
+  await run.done;
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.maxTokens).toBe(1024);
+  const view = run.check?.preview();
+  if (cap === 32) {
+    expect(view).toMatch(/exceeds/u);
+    return;
+  }
+  if (!view || typeof view === 'string' || !run.check) throw Error('No root selection');
+  expect(view.output).toBe(cap);
+  expect(run.check.confirm(view)).toBe(true);
+  await run.check.done;
+  expect(requests).toHaveLength(2);
+  expect(requests[1]?.maxTokens).toBe(cap);
+  expect(run.check.inspect()).toMatchObject({ state: 'agrees' });
 });

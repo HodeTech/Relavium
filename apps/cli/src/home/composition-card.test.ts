@@ -71,3 +71,59 @@ it('a cancelled child waiting for input leaves the active flow alone', async () 
   await flow.end();
   ui.dispose();
 });
+
+it.each(['answer', 'cancel'])(
+  'pages a long input gate before allowing a field · %s',
+  async (mode) => {
+    let now = 12000;
+    const { flow, ui } = createNativePromptChannel({ now: () => now });
+    ui.bindVisibility((s) => s === ui.getSnapshot());
+    const signal = new AbortController();
+    const message = 'Bir değer girin '.repeat(150).slice(0, 2395) + 'bitti';
+    expect(message.length).toBe(2400);
+    const answer = homeComposition(flow, ui).prompter.prompt(
+      { ...request, gateType: 'input', message },
+      undefined,
+      signal.signal,
+    );
+    const seen: string[] = [];
+    try {
+      await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(true), { interval: 5 });
+      for (let index = 0; index < 12; index++) {
+        const page = ui.getSnapshot();
+        expect(page.note.length).toBeLessThan(700);
+        ui.shown(page);
+        now += 2500;
+        if (page.kind === 'text') {
+          expect(index).toBeGreaterThan(1);
+          expect(mode).toBe('answer');
+          expect(seen.join('') + page.note).toContain(message);
+          ui.input('4', none);
+          ui.input('', { ...none, return: true });
+          expect(await answer).toMatchObject({ decision: 'input_provided', payload: '4' });
+          expect(ui.getSnapshot().active).toBe(false);
+          return;
+        }
+        expect(page.kind).toBe('select');
+        expect(page.details.length).toBeLessThanOrEqual(10);
+        seen.push(...page.details);
+        if (index === 1 && mode === 'cancel') {
+          signal.abort();
+          expect(await answer).toBeNull();
+          expect(ui.getSnapshot().active).toBe(false);
+          return;
+        }
+        ui.input('', { ...none, return: true });
+        await vi.waitFor(() => expect(ui.getSnapshot().message).not.toBe(page.message), {
+          interval: 5,
+        });
+      }
+      throw Error('Missing input prompt');
+    } finally {
+      signal.abort();
+      await answer;
+      ui.dispose();
+    }
+  },
+  6000,
+);

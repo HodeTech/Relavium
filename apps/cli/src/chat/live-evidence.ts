@@ -54,9 +54,18 @@ export class LiveEvidence implements SessionOriginBinding {
   get requiresPrivateReservation() {
     return this.#privateAgent !== undefined;
   }
-  bindPrivateAgent(current: () => boolean, effort?: string) {
+  #dispatchHold: (() => Promise<void> | undefined) | undefined;
+  get dispatchHold() {
+    return this.#dispatchHold;
+  }
+  bindPrivateAgent(
+    current: () => boolean,
+    effort?: string,
+    dispatchHold?: () => Promise<void> | undefined,
+  ) {
     if (this.#privateAgent || this.#invocations || this.#route || this.#parent || this.#effort)
       throw new Error('This session already has an owner.');
+    this.#dispatchHold = dispatchHold;
     this.#privateAgent = { current, ...(effort ? { effort } : {}) };
   }
   #revision: (() => number) | undefined;

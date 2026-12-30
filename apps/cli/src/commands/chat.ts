@@ -2516,7 +2516,6 @@ interface ReplWiring {
     readonly maxDepth?: number | undefined;
     readonly childMaxCostMicrocents?: number | undefined;
     readonly childMaxTotalTokens?: number | undefined;
-    readonly childTurns?: ReturnType<typeof delegationLimits>['childTurns'];
   };
   /** The assembled `/doctor` probes (2.5.C S5) — the replCtx's `runDoctor` runs them over the notice channel. */
   readonly doctorProbes: DoctorProbes;
@@ -3728,7 +3727,6 @@ export function createChatLineHandler(
           parentReasoningEffort: () => built.session.reasoningEffort,
           parentDeployment: built.context.modelDeployment,
           parentTools: built.wiredTools,
-          childTurns: wiring.delegation.childTurns,
           ...(wiring.delegation.maxActive === undefined
             ? {}
             : { maxActive: wiring.delegation.maxActive }),
@@ -5714,6 +5712,7 @@ export function createChatLineHandler(
           ...(deps.comparisonRootCheck
             ? {
                 consumer: {
+                  output: built.session.comparisonOutputLimit,
                   enabled: () =>
                     deps.comparisonRootCheck === true &&
                     !!deps.comparisonPilot &&

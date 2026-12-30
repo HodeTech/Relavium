@@ -19,6 +19,8 @@ type Purpose = 'turn' | 'summary';
  * its result. Losing permission must not clear the scope of an active item. */
 export interface LiveEvidence {
   current(): Scope | undefined;
+  /** A live spending hold waits without transferring the reviewed attempt. */
+  readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
   /** Recheck source witnesses on each attempt, including retries after a budget wait. */
   verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
   /** A bound child must keep its receiver even before it has seen reports. */
@@ -216,6 +218,9 @@ export class EvidenceProjection {
     this.archive.host.invoked?.(this.purpose, effort, model, provider);
   }
 
+  get dispatchHold() {
+    return this.archive.host.dispatchHold;
+  }
   verifySources(signal: AbortSignalLike) {
     return this.archive.host.verifySources?.(signal);
   }

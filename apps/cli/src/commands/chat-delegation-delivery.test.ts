@@ -25,7 +25,8 @@ import {
   type DbClient,
   type SessionStore,
 } from '@relavium/db';
-import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import { checkReviewLimit } from '@relavium/core';
+import { priceModel, type LlmRequest, type StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildOutbound, withSubmittedFileTouches } from '../render/tui/attachments.js';
@@ -103,6 +104,8 @@ async function openChat(
     readonly rootTools?: string[];
     readonly inline: boolean;
     readonly cap?: number;
+    readonly spending?: number;
+    readonly shortChat?: boolean;
     readonly compact?: 'off' | 'low';
     readonly children: ReturnType<typeof scriptedResolver>;
   },
@@ -129,6 +132,8 @@ async function openChat(
     instructions: noInstructions,
     chat: {
       ...resolveConfig({}).chat,
+      ...(launches?.shortChat ? { maxTurns: 1, maxToolTurns: 1 } : {}),
+      ...(launches?.spending === undefined ? {} : { maxCostMicrocents: launches.spending }),
       defaultProvider: 'openai',
       defaultModel: 'gpt-6.1-terra',
       reasoningEffort: launches?.compact ?? 'max',
@@ -199,6 +204,7 @@ async function openChat(
           providers: launches?.children ?? providers,
           chat: {
             ...resolveConfig({}).chat,
+            ...(launches?.shortChat ? { maxTurns: 1, maxToolTurns: 1 } : {}),
             ...(launches?.compact ? { autoCompact: true, compactThreshold: 0.001 } : {}),
           },
           now: Date.now,
@@ -207,7 +213,7 @@ async function openChat(
         projectConfigDir: launches ? join(cwd, '.relavium') : undefined,
         homeDir: home,
         providers,
-        parentMaxCostMicrocents: undefined,
+        parentMaxCostMicrocents: launches?.spending,
         ...(launches?.cap === undefined ? {} : { childMaxTotalTokens: launches.cap }),
       },
     },
@@ -216,7 +222,21 @@ async function openChat(
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       ...(modelCatalog ? { notesFlow: createNativePromptChannel().flow } : {}),
       ...(launches?.review
-        ? { notesFlow: { ...createNativePromptChannel().flow, chord: launches.review } }
+        ? {
+            notesFlow: {
+              ...createNativePromptChannel().flow,
+              chord: launches.review,
+              select: async (input) => {
+                await launches.review?.({
+                  message: input.message,
+                  details: input.details ?? [],
+                  allow: 'next',
+                  deny: 'cancel',
+                });
+                return 'next';
+              },
+            },
+          }
         : {}),
       surface: launches?.inline === true ? 'standalone-chat' : 'home-chat',
     },
@@ -2959,17 +2979,25 @@ it.each([true, false])(
         'provider: openai',
         'model: gpt-6.1-terra',
         'system_prompt: Check the supplied result.',
+        'tools: [list_agents]',
+        'limits: {max_turns: 6, max_tool_turns: 4}',
       ].join('\n'),
     );
     const turns: LlmRequest[] = [];
     const reviews: string[] = [];
     let allow = false;
+    let prior: string[] = [];
     const root = {
       ...scriptedResolver([textTurn('parent response'), textTurn('second response')], 'openai'),
       captureConnection: () => () => true,
     };
     const children = scriptedResolver(
-      [textTurn('worker response'), textTurn('next response')],
+      [
+        workerToolRound(['one', 'list_agents', {}]),
+        workerToolRound(['two', 'list_agents', {}]),
+        textTurn('worker response'),
+        textTurn('next response'),
+      ],
       'openai',
       (request) => turns.push(request),
     );
@@ -2979,10 +3007,14 @@ it.each([true, false])(
       false,
       {
         inline,
+        shortChat: true,
         rootTools: ['invoke_agent', 'delegation_control', 'delegation_status', 'list_agents'],
         children,
         review: (question) => {
-          reviews.push(question.details?.join(' ') ?? '');
+          prior.push(...(question.details ?? []));
+          if (question.allow === 'next') return Promise.resolve('allow');
+          reviews.push(prior.join(' '));
+          prior = [];
           return Promise.resolve(allow ? 'allow' : 'deny');
         },
       },
@@ -3007,15 +3039,200 @@ it.each([true, false])(
       if (!id) throw new Error('Missing worker');
       await vi.waitFor(() => expect(chat.getSnapshot().state.status).not.toBe('running'));
       expect(reviews).toHaveLength(2);
-      expect(turns).toHaveLength(1);
+      expect(reviews[1]).toMatch(/Turns 6 . Tool rounds per turn 4/u);
+      expect(turns).toHaveLength(3);
       await handler.processLine('/tell ' + id + ' Check the last row');
       expect(reviews[2]).toContain(id);
-      await vi.waitFor(() => expect(turns).toHaveLength(2));
-      expect(JSON.stringify(turns[1]?.messages)).toContain('Check the last row');
+      expect(reviews[2]).toMatch(/Turns 6 . Tool rounds per turn 4/u);
+      await vi.waitFor(() => expect(turns).toHaveLength(4));
+      expect(JSON.stringify(turns[3]?.messages)).toContain('Check the last row');
       expect(handler.delegationHost?.list()).toHaveLength(1);
       expect(JSON.stringify(store.loadMessages(built.sessionId))).not.toContain('/spawn reader');
     } finally {
       await close();
     }
   },
+);
+
+it.each(
+  [true, false].flatMap((inline) => [true, false].map((corrected) => ({ inline, corrected }))),
+)(
+  'compares local verification with a single high-effort task choice (inline $inline, corrected $corrected)',
+  async ({ inline, corrected }) => {
+    const model = 'gpt-5.4';
+    const excluded = 'gpt-5.4-mini';
+    const cap = 1_000_000_000;
+    const premise = {
+      member: 'rules',
+      version: 'v1',
+      profile: 'local',
+      subject: 'duration',
+      unit: 's',
+      clause: 'local duration < 10 s',
+    };
+    const { clause: span, ...fields } = premise;
+    const wrong = { ...fields, span, operator: '<=', threshold: 10, passes: true };
+    const expected = { ...fields, span, operator: '<', threshold: 10, passes: false };
+    const packet = JSON.stringify({ premise, probe: 10, disputed: wrong });
+    const workers: LlmRequest[] = [];
+    const parents: LlmRequest[] = [];
+    const inquire = (id: string) =>
+      workerToolRound([
+        id,
+        'delegation_status',
+        {
+          view: 'models',
+          inquiry: { purpose: 'worker', tools: false, effort: 'high', review: true },
+        },
+      ]);
+    const scripts = [inquire('discover'), inquire('select')];
+    const parent = scriptedResolver(scripts, 'openai', (request) => {
+      parents.push(request);
+      if (parents.length !== 3) return;
+      const item = toolOutput(request, 'select');
+      const result = item?.type === 'tool_result' ? item.result : undefined;
+      const models: unknown[] =
+        result && typeof result === 'object' && 'models' in result && Array.isArray(result.models)
+          ? result.models
+          : [];
+      expect(models).toEqual([expect.objectContaining({ model })]);
+      const option = models[0];
+      if (!option || typeof option !== 'object' || !('choice' in option))
+        throw new Error('No approved reviewer');
+      scripts.push(
+        workerToolRound([
+          'check',
+          'delegate_task',
+          {
+            name: 'Boundary',
+            task: packet,
+            tools: [],
+            choice: { key: option.choice, effort: 'high' },
+          },
+        ]),
+        textTurn('Started'),
+        textTurn('Reviewed'),
+      );
+    });
+    const refresh = vi.fn(() => Promise.reject(new Error('Unexpected network access')));
+    const { built, chat, handler, close, persister } = await openChat(
+      parent,
+      false,
+      true,
+      {
+        inline,
+        spending: cap,
+        children: scriptedResolver(
+          [textTurn(JSON.stringify(corrected ? expected : wrong))],
+          'openai',
+          (request) => workers.push(request),
+        ),
+      },
+      true,
+      {
+        boundModel: 'gpt-6.1-terra',
+        refresh,
+        refreshIfStale: refresh,
+        refreshNative: refresh,
+        load: () => ({
+          entries: [model, excluded].map((modelId) => ({
+            provider: 'openai',
+            modelId,
+            displayName: modelId,
+            available: true,
+            effortTiers: ['high'],
+            priceKnown: true,
+            pricingSource: 'catalog',
+            pricing: priceModel(modelId),
+            deprecated: false,
+          })),
+          refreshedAt: undefined,
+        }),
+        changePreference: () => 'invalid',
+        captureConnection: () => () => true,
+      },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const costs = () => store.loadSessionCostBreakdown(built.sessionId);
+      // A host-side check needs neither an independent reader nor a new grant.
+      expect(checkReviewLimit(premise, 10, wrong)).toEqual({ state: 'contradicted' });
+      expect(checkReviewLimit(premise, 10, expected)).toMatchObject({
+        state: 'verified',
+        passes: false,
+      });
+      expect(costs().totalCostMicrocents).toBe(0);
+      expect(workers).toHaveLength(0);
+      expect(parents).toHaveLength(0);
+      expect(priceModel(excluded).inputPerMtokMicrocents).toBeLessThan(
+        priceModel(model).inputPerMtokMicrocents,
+      );
+      const consent = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
+        const review = request.modelReview;
+        if (!review) throw new Error('Missing review');
+        const selected = review.options.findIndex((option) => option.title === model);
+        expect(selected).toBeGreaterThanOrEqual(0);
+        expect(review.options.some((option) => option.title === excluded)).toBe(true);
+        review.decision([selected], parents.length === 1 ? 'discover' : 'task', 'high');
+        return Promise.resolve('approve');
+      });
+      await handler.processLine('Check the local duration rule independently. ' + packet);
+      expect(consent).toHaveBeenCalledTimes(2);
+      expect(workers).toHaveLength(1);
+      expect(workers[0]).toMatchObject({ model, reasoningEffort: 'high' });
+      expect(JSON.stringify(workers[0]?.messages)).toContain('local duration < 10 s');
+      expect(refresh).not.toHaveBeenCalled();
+      const reader = handler.delegationHost?.list()[0];
+      const tree = handler.reports?.activity?.delegations?.operator;
+      if (!tree || !reader) throw new Error('Missing reviewer');
+      await vi.waitFor(() => expect(tree.delivery?.(reader.id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      expect(tree.attempts?.(reader.id)).toMatchObject([
+        { effort: 'high', model, provider: 'openai', revision: 1 },
+      ]);
+      expect(tree.choices?.inspect()).toHaveLength(0);
+      expect(tree.attachment?.preview(reader.id, 1, 'handoff')).toHaveProperty('reason');
+      const report = tree.result(reader.id);
+      if (report.status !== 'ok' || !report.result || report.truncated)
+        throw new Error('Incomplete reviewer response');
+      const actual: unknown = JSON.parse(report.result);
+      expect(checkReviewLimit(premise, 10, actual)).toEqual(
+        corrected
+          ? { state: 'verified', operator: '<', threshold: 10, passes: false }
+          : { state: 'contradicted' },
+      );
+      // The scripted requests each return ten input and five output tokens.
+      const expectedCost = (id: string) => {
+        const rate = priceModel(id);
+        return Math.round(
+          (rate.inputPerMtokMicrocents * 10 + rate.outputPerMtokMicrocents * 5) / 1_000_000,
+        );
+      };
+      expect(parents).toHaveLength(5);
+      const ledger = costs();
+      expect(ledger.rows).toHaveLength(2);
+      expect(ledger.rows.find((row) => row.model === model)).toMatchObject({
+        callCount: 1,
+        costMicrocents: expectedCost(model),
+      });
+      expect(ledger.rows.find((row) => row.model === 'gpt-6.1-terra')).toMatchObject({
+        callCount: 5,
+        costMicrocents: 5 * expectedCost('gpt-6.1-terra'),
+      });
+      expect(ledger.totalCostMicrocents).toEqual(
+        expectedCost(model) + 5 * expectedCost('gpt-6.1-terra'),
+      );
+      expect(ledger.totalCostMicrocents).toBeLessThanOrEqual(cap);
+      expect(ledger.coverage).toMatchObject({
+        unverified: false,
+        pendingInvocations: 0,
+        unknownCalls: 0,
+      });
+    } finally {
+      await close();
+    }
+  },
+  12000,
 );

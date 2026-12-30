@@ -2468,6 +2468,11 @@ export class AgentSession {
     }
   }
 
+  /** Pin the same effective limit for the review, reservation and send. */
+  get comparisonOutputLimit(): number {
+    return Math.min(this.#agent.max_tokens ?? 1024, 1024);
+  }
+
   /** ADR-0287. A root check never adds a message, title or user turn. */
   async checkComparison(input: RootComparisonCheck): Promise<RootComparisonResult> {
     const check = Object.freeze({ ...input });
@@ -2484,8 +2489,7 @@ export class AgentSession {
       this.#comparisonClaims.has(reservation) ||
       !Number.isSafeInteger(input.maxOutputTokens) ||
       input.maxOutputTokens <= 0 ||
-      input.maxOutputTokens > (this.#agent.max_tokens ?? 1024) ||
-      input.maxOutputTokens > 1024 ||
+      input.maxOutputTokens > this.comparisonOutputLimit ||
       !check.user ||
       check.user.length > 16384
     )

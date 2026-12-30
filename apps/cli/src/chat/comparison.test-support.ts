@@ -164,9 +164,9 @@ export async function exerciseComparison(
       show();
       expect(r.host.getSnapshot().depth).toBe(1);
       select('comparison');
-      select('starts');
+      select('resume-starts');
       expect(run.inspect()).toMatchObject({ paused: false, held: true });
-      select('spending');
+      select('resume-spending');
       expect(run.inspect()).toMatchObject({ paused: false, held: false });
       expect(calls).toHaveLength(before + rows);
       for (let i = 0; i < 10; i++) run.wake();

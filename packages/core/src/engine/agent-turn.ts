@@ -315,6 +315,7 @@ export interface AgentTurnParams {
   readonly evidence?: {
     readonly protected: boolean;
     verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
+    readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
     check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>): boolean;
     invoked?(effort: LlmRequest['reasoningEffort'], model: string, provider: string): void;
   };
@@ -3423,9 +3424,8 @@ async function driveAgentTurn(
     checkRecipient();
   };
   const attemptGuard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
-  const recheckHeldDispatch = async () => {
-    throwIfAborted(params.signal);
-    await attemptGuard?.ready?.();
+  const recheckHeldDispatch = async (pending: Promise<void>) => {
+    await pending;
     throwIfAborted(params.signal);
     const verification = params.evidence?.verifySources?.(params.signal);
     if (verification) await verifySources(verification);
@@ -3434,9 +3434,15 @@ async function driveAgentTurn(
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
-    ...(attemptGuard?.needsRecheck && attemptGuard.ready
+    ...(params.evidence?.dispatchHold || (attemptGuard?.needsRecheck && attemptGuard.ready)
       ? {
-          dispatchHold: () => (attemptGuard.needsRecheck?.() ? recheckHeldDispatch() : undefined),
+          dispatchHold: () => {
+            throwIfAborted(params.signal);
+            const hold =
+              params.evidence?.dispatchHold?.() ??
+              (attemptGuard?.needsRecheck?.() ? attemptGuard.ready?.() : undefined);
+            return hold ? recheckHeldDispatch(hold) : undefined;
+          },
         }
       : {}),
     ...(params.networkRecipientsCurrent === undefined && !params.evidence

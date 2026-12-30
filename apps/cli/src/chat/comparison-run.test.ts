@@ -630,3 +630,51 @@ it('reconciles the held foreground group on the clock alone when both returns lo
   run.close();
   await run.done;
 });
+
+it.each(['starts', 'spending'] as const)(
+  'publishes the last reader hold immediately and finishes locally under %s',
+  async (mode) => {
+    const execute = vi.fn<RootCheckPort['execute']>();
+    const rig = setup({ check: consumer(execute) });
+    const run = rig.begin();
+    await vi.advanceTimersByTimeAsync(25);
+    expect(rig.requests).toHaveLength(6);
+    expect(run.inspect().active).toBe(1);
+    const changed = vi.fn();
+    run.subscribe(changed);
+    expect(run.hold(mode, true)).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(100);
+    await run.done;
+    expect(run.inspect()).toMatchObject({ complete: true, finished: true, check: undefined });
+    expect(typeof run.check?.preview()).toBe('string');
+    expect(run.inspectRow('m0')?.report).toBeDefined();
+    expect(execute).not.toHaveBeenCalled();
+    run.close();
+  },
+);
+it('does one ordered inventory read for all twenty lanes before yielding', async () => {
+  const current = vi.fn(() => true);
+  const rig = setup({ current });
+  const count = 20;
+  const root = new BudgetGovernor({
+    budget: { max_cost_microcents: seat * 30, on_exceed: 'fail' },
+    emit: () => Promise.resolve(),
+  });
+  const data = Array.from({ length: count }, (_, i) => 's m' + i + ' v1 ms 1 1').join('\n');
+  const run = ComparisonRun.start(
+    {
+      ...rig.host,
+      current,
+      attemptMs: 14000,
+      quote: { ...rig.host.quote, attempts: count },
+      reserve: root.reserveReview.bind(root),
+    },
+    data,
+  );
+  if (!run) throw new Error('Missing comparison');
+  expect(current.mock.calls.length).toBeLessThanOrEqual(16);
+  expect(rig.requests).toHaveLength(0);
+  run.close();
+  await run.done;
+});

@@ -223,13 +223,13 @@ function progress(status: Status): PopupContent {
   if (!status.finished && !status.stopped) {
     rows.push(
       {
-        id: 'starts',
+        id: status.paused ? 'resume-starts' : 'starts',
         deliberateEnter: true,
         label: status.paused ? 'Resume new readers' : 'Pause new readers',
         detail: 'Started readers may still send.',
       },
       {
-        id: 'spending',
+        id: status.held ? 'resume-spending' : 'spending',
         deliberateEnter: true,
         label: status.held ? 'Resume spending' : 'Pause spending',
         detail: 'Block unsent calls. Sent calls may still settle.',
@@ -491,9 +491,17 @@ export function openComparison(
       if (step === live && run && owner.current === run) {
         const status = run.inspect();
         const id = row?.id;
-        if (id === 'starts' || id === 'spending') {
-          if (!run.hold(id, id === 'starts' ? !status.paused : !status.held))
-            child.notify('The comparison has ended.');
+        if (
+          id === 'starts' ||
+          id === 'spending' ||
+          id === 'resume-starts' ||
+          id === 'resume-spending'
+        ) {
+          const mode = id === 'starts' || id === 'resume-starts' ? 'starts' : 'spending';
+          const pause = id === mode;
+          if ((mode === 'starts' ? status.paused : status.held) === pause)
+            return child.notify('The hold changed. Review the current action.');
+          if (!run.hold(mode, pause)) child.notify('The comparison has ended.');
           return;
         }
         if (id === 'check' && run.check) {

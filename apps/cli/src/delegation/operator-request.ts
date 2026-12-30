@@ -1,9 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import {
-  tighterTurnLimit,
-  DELEGATION_DEFAULT_MAX_ACTIVE,
-  DELEGATION_WORKER_TIMEOUT_MS,
-} from '@relavium/shared';
+import { DELEGATION_DEFAULT_MAX_ACTIVE, DELEGATION_WORKER_TIMEOUT_MS } from '@relavium/shared';
 import type { AgentDefinition } from '@relavium/core';
 import type { DelegationHostOptions } from './host.js';
 import { formatUsdExact } from '../render/notation.js';
@@ -97,7 +93,6 @@ export function reviewDestinations(options: DelegationHostOptions, agent: AgentD
   }
   const mode = options.mode();
   const limits = () => [
-    options.childTurns,
     options.childMaxCostMicrocents,
     options.childMaxTotalTokens,
     options.parentMaxCostMicrocents,
@@ -110,14 +105,14 @@ export function reviewDestinations(options: DelegationHostOptions, agent: AgentD
   ];
   const captured = structuredClone(limits());
   const cost = (amount?: number) => (amount ? formatUsdExact(amount) : 'off');
+  // The one-shot child factory does not install the parent chat's
+  // conversation limits. Only the catalog definition supplies these caps.
   const details = [
     'Worker · ' + destinations.slice(1).join(' → '),
     'Turns ' +
-      String(tighterTurnLimit(options.childTurns?.max, agent.limits?.max_turns) ?? 'unlimited') +
+      String(agent.limits?.max_turns ?? 'unlimited') +
       ' · Tool rounds per turn ' +
-      String(
-        tighterTurnLimit(options.childTurns?.tools, agent.limits?.max_tool_turns) ?? 'unlimited',
-      ),
+      String(agent.limits?.max_tool_turns ?? 'unlimited'),
     'Output tokens per request · ' +
       String(agent.max_tokens ?? 'provider default') +
       ' · Effort ' +

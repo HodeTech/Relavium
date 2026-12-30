@@ -1,3 +1,4 @@
+import { reviewInput, reviewPages } from '../render/tui/review-pages.js';
 import { approvalDecision, inputDecision, rejectionDecision } from '../gate/decision.js';
 import { budgetApprovalDecision, budgetPromptDetails, budgetPromptLabel } from '../gate/budget.js';
 import type {
@@ -41,12 +42,16 @@ export function homeComposition(
     },
     async review(card, signal) {
       if (signal.aborted || !ui.getSnapshot().active) return false;
-      const answer = await flow.chord({
-        ...card,
-        allow: card.action ?? 'Run once',
-        deny: 'Cancel',
-        signal,
-      });
+      const answer = await reviewPages(
+        flow,
+        {
+          ...card,
+          allow: card.action ?? 'Run once',
+          deny: 'Cancel',
+          signal,
+        },
+        () => flow.cancel(),
+      );
       return !signal.aborted && answer === 'allow';
     },
     prompter: {
@@ -73,8 +78,9 @@ export function homeComposition(
               : []),
           ];
           if (event.gateType === 'input' && !budget) {
-            flow.note(details.join('\n'), 'Workflow question');
-            const value = await flow.text({
+            const value = await reviewInput(flow, {
+              details,
+              signal,
               message: 'Enter a value for ' + authorLine(event.nodeId),
             });
             return own.aborted || signal.aborted || typeof value !== 'string'
@@ -82,17 +88,21 @@ export function homeComposition(
               : inputDecision(value);
           }
           const blocked = budget?.kind === 'reject_only';
-          const answer = await flow.chord({
-            message: blocked
-              ? 'Reject this unpriced request?'
-              : budget
-                ? 'Approve this dispatch for every listed budget?'
-                : 'Approve this workflow step?',
-            details,
-            allow: blocked ? 'Reject' : 'Approve',
-            deny: blocked ? 'Cancel run' : 'Reject',
-            signal,
-          });
+          const answer = await reviewPages(
+            flow,
+            {
+              message: blocked
+                ? 'Reject this unpriced request?'
+                : budget
+                  ? 'Approve this dispatch for every listed budget?'
+                  : 'Approve this workflow step?',
+              details,
+              allow: blocked ? 'Reject' : 'Approve',
+              deny: blocked ? 'Cancel run' : 'Reject',
+              signal,
+            },
+            stop,
+          );
           if (signal.aborted || own.aborted || typeof answer !== 'string') return null;
           if (blocked) return answer === 'allow' ? rejectionDecision() : null;
           if (answer !== 'allow') return rejectionDecision();

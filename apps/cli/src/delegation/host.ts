@@ -171,9 +171,6 @@ export interface DelegationHostOptions {
   readonly childMaxCostMicrocents?: number;
   /** The per-worker token cap, checked before each turn after the first. Absent/0 ⇒ none. */
   readonly childMaxTotalTokens?: number;
-  readonly childTurns?:
-    | { readonly max: number | undefined; readonly tools: number | undefined }
-    | undefined;
   readonly parentMaxCostMicrocents: number | undefined;
   readonly parentCostWarn?: boolean;
   /** The root chat's realized spend now, read by the root's launch gate. */

@@ -40,7 +40,7 @@ export interface ComparisonContext {
   /** Only the explicitly enabled foreground control. No repository setting. */
   readonly enabled: () => boolean;
   readonly maximum: 6 | 20;
-  readonly consumer?: Pick<RootCheckPort, 'enabled' | 'execute'>;
+  readonly consumer?: Pick<RootCheckPort, 'enabled' | 'execute' | 'output'>;
   readonly notify?: (line: string) => void;
 }
 
@@ -185,9 +185,17 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
     };
     const consumer = ctx.consumer;
     const limit = 8192;
-    const extra = consumer
-      ? estimateResolvedRequestCost(model, limit, outputTokens, [], parent.resolvePrice, true)
-      : undefined;
+    const output = Math.min(outputTokens, consumer?.output ?? 0);
+    const extra = (() => {
+      if (!Number.isSafeInteger(output) || output <= 0) return;
+      try {
+        assertPrivateEffort(provider, model, effort, output);
+        return estimateResolvedRequestCost(model, limit, output, [], parent.resolvePrice, true);
+      } catch {
+        // The optional root check cannot narrow the independent reader.
+        return;
+      }
+    })();
     const check: RootCheckPort | undefined =
       consumer &&
       extra?.kind === 'priced' &&
@@ -197,7 +205,7 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
             ...consumer,
             ceiling: extra.microcents,
             inputBound: limit,
-            output: outputTokens,
+            output,
             effort,
             retain: (work) => (host.workOwner ? host.workOwner.work.retainWork(work) : work()),
           }
@@ -240,6 +248,7 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
           agent,
           {
             onUncertain: call.uncertain,
+            dispatchHold: call.dispatchHold,
             workerId,
             operationId,
             inputs: {},

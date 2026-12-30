@@ -48,7 +48,6 @@ export function delegationLimits(chat: ResolvedChatConfig, loaded?: LoadedConfig
     strictCostCap: chat.strictCostCap,
     parentCostWarn: chat.onExceed === 'warn',
     maxTotalTokens: chat.maxTotalTokens,
-    childTurns: { max: chat.maxTurns, tools: chat.maxToolTurns },
     maxActive: chat.delegationMaxActive,
     maxDepth: chat.delegationMaxDepth,
     childMaxCostMicrocents: chat.delegationChildMaxCostMicrocents,

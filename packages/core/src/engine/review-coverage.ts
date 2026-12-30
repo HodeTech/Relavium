@@ -353,7 +353,20 @@ export class ReviewCoverage {
       this.#attempts.has(source.attempt)
     )
       return;
-    const origin = Object.freeze({ ...source });
+    // Pin the issued fields but consult the live owner's current state.
+    const origin: Origin = Object.freeze({
+      operation: source.operation,
+      generation: source.generation,
+      position: source.position,
+      occurrence: source.occurrence,
+      reader: source.reader,
+      contributor: source.contributor,
+      assignment: source.assignment,
+      attempt: source.attempt,
+      revision: source.revision,
+      expires: source.expires,
+      current: source.current.bind(source),
+    });
     const handle = Object.freeze({});
     this.#attempts.add(origin.attempt);
     this.#issued.set(handle, { position, revision: position.revision, origin });

@@ -287,3 +287,43 @@ it('refuses a self-review, a substitute decision token and a stale recheck', () 
   live = false;
   expect(h.inspect().disputes).toEqual(['100']);
 });
+
+it.each(['method', 'prototype'])(
+  'retains the original live receiver for a %s eligibility check',
+  (kind) => {
+    const h = control('incremental', 1);
+    class Binding {
+      eligible = true;
+      current() {
+        return this.eligible;
+      }
+      reader = h.reader;
+      contributor = {};
+      operation = 'release';
+      position = '1';
+      generation = 1;
+      assignment = 1;
+      attempt = 1;
+      revision = 1;
+      occurrence = 1;
+      expires = 100;
+    }
+    const origin =
+      kind === 'prototype'
+        ? new Binding()
+        : {
+            ...new Binding(),
+            current() {
+              return this.eligible;
+            },
+          };
+    const handle = h.group.bind('1', origin, 1);
+    if (!handle) throw new Error('Missing handle');
+    expect(h.group.receive(handle, h.facts(1), 1)).toBe(true);
+    expect(h.inspect().supported).toBe(1);
+    const offer = h.offer();
+    origin.eligible = false;
+    expect(h.group.accept(h.reader, offer, false, 1)).toBe(false);
+    expect(h.inspect().supported).toBe(0);
+  },
+);

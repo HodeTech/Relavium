@@ -1,4 +1,5 @@
 import type { NativeChordPort, NativePromptFlow } from '../render/tui/native-prompt-channel.js';
+import { reviewPages } from '../render/tui/review-pages.js';
 import { framedFlow } from '../home/framed-flow.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import type { DelegationHost } from './host.js';
@@ -50,14 +51,18 @@ export async function runWorkerCommand(action: OperatorAction): Promise<string> 
     const timer = setTimeout(close, reviewLifetime);
     timer.unref?.();
     try {
-      const answer = await frame.at(command.raw ? 0 : 1).chord({
-        message: launch ? 'Start this catalog worker?' : 'Send this follow-up?',
-        details: review.details,
-        allow: launch ? 'start' : 'send',
-        deny: 'cancel',
-        signal,
-        escape: 'cancel',
-      });
+      const answer = await reviewPages(
+        frame.at(command.raw ? 0 : 1),
+        {
+          message: launch ? 'Start this catalog worker?' : 'Send this follow-up?',
+          details: review.details,
+          allow: launch ? 'start' : 'send',
+          deny: 'cancel',
+          signal,
+          escape: 'cancel',
+        },
+        close,
+      );
       if (answer !== 'allow') return 'Worker request cancelled.';
       if (!active()) return changedReview;
       return await review.confirm();
