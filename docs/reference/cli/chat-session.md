@@ -1710,7 +1710,74 @@ The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
 
+### Review and rehearse a workflow
+
+Open [Agents & budgets](settings.md#agents--budgets) in Settings. Enable
+**Workflow examples**. To test locally, also enable **Rehearse workflow
+examples**. To compare results, enable **Compare workflow runs**.
+The switches are independent of model access and file approvals.
+Reopen `/create` or `/author` after changing them.
+
+1. Choose **Review and rehearse a workflow**. With rehearsal disabled
+   the label is **Review a workflow**. Compare three pairs of supplied
+   counts or require two approvals. Give the new workflow a short ID.
+   You can also open a project workflow by ID to inspect its graph.
+2. Read the outcome and exclusions. For the count example, A is 5
+   against 5, B is 21 against 12 and C is 0 against 0. B is the only
+   difference. The check needs all six inputs, including zeros.
+   The result describes the supplied data alone.
+3. Inspect the graph, YAML and synthetic examples. Choose one example
+   or all and explicitly confirm rehearsal. A local test uses controlled
+   inputs, a temporary engine and simulated decisions. It makes no
+   model or tool call. A passing subset leaves untested cases open.
+4. Review the destination and content. Confirm **Save workflow**.
+   To keep the tests as well, review and confirm **Save examples**.
+   Neither choice overwrites a file or launches a run. A refused or
+   failed second save leaves the first file in place. Check both
+   destinations before retrying an interrupted save.
+5. Choose **Review a workflow with saved examples** to reopen both.
+   Only the [portable profiles](../contracts/workflow-cases.md) support
+   these tests. Rehearse again after an edit. Use **Compare two examples**
+   to check `baseline` against `change-bl`. B now compares 12 with 12.
+   In `omit-cl` a missing input should prevent a start. For a revision
+   choose **Compare another saved workflow** after a full pass.
+   An added or removed check changes the obligations.
+6. Launch the saved definition separately through [Run](home.md#running-a-workflow-run-mvp-8-step-3-increment-5a-2026-11-23).
+   Supply new inputs. For the example use `al`, `ar`, `bl`, `br`, `cl`
+   and `cr`. Running never imports the example file. A real approval
+   belongs to its own pending run and gate.
+
+**Starting from a completed review.** In a chat with an eligible live
+review, choose **Narrow the completed release review** or **Narrow the
+completed comparison**. Review what will be left out. Only the question
+can travel. Discovery, independent readers and the selection of new
+checks stay in the original review. Accept **Use three new pairs** to
+start with the same public examples as above. Declining leaves the
+original review intact. This is separate from exporting a conversation.
+
+**Other starters.** Choose **Create a comparison with human review**
+for a regular workflow that pauses once if any of the three pairs
+differ. A rejection can still finish the run. Read the actual decision
+in the result. **Create a read-only CI check** compares two supplied
+public status codes for one platform. It cannot collect logs or fix
+a build. Both starters use the ordinary review and launch path.
+
+**Comparing past runs.** Choose **Compare two finished project runs**.
+With only comparison enabled choose **Compare workflow history**.
+Paste two full IDs from History. The first version reads ordinary local
+1.0 histories of the same workflow in this project. It excludes marked,
+private, composed, exported and incomplete histories. The display
+compares recorded definitions and attempts. It does not show stored
+inputs or infer why a result changed. See the [eligibility checks](../contracts/workflow-cases.md#historical-comparison).
+
 ## Compare supplied values
+
+In either chat, press **Ctrl+Down** to inspect Activity without
+submitting a draft or answering a decision. Use a fresh press.
+An open popup or another foreground choice can hold focus. Close it
+and try again. If the terminal intercepts this key, use `/activity`
+between turns. Return to the original card to review its current
+choices. A withdrawn card cannot answer another worker's question.
 
 In a foreground chat with worker controls, open `/activity`,
 choose **Agents** and then **Compare supplied values**. This
@@ -1774,8 +1841,15 @@ Open the same row to inspect individual readings or see the gaps.
 
 - Pause new readers to let active readers finish. Pause new
   spending to hold further requests too. Sent requests can
-  still incur charges.
+  still incur charges. Known charges can appear before the
+  reader closes. Deliberate pre-dispatch waiting pauses the
+  reader's active work timer. The original deadline still applies.
 - Pause or stop a single section to leave its siblings working.
+  Match the number beside the action to the section in the reviewed
+  inventory. It stays the same even if titles look alike or a stopped
+  section leaves the action list. Once the section has no remaining
+  work its stop action disappears. A late confirmation cannot
+  stop completed work or a replacement in a new generation.
   A missing comparison can delay the distribution of spare
   rechecks. Stop remaining work to cancel the entire release.
 - Review a replacement only for an eligible unresolved reading.
@@ -1794,6 +1868,9 @@ to start work. Esc before launch cancels both decisions.
 Saved results expire within 24 hours. Cleanup can wait until the
 next writable open if the app is closed. An interruption can leave
 pending or missing results. Only committed eligible results count.
+If a write fails during the review, Activity keeps a storage warning
+after the live view closes. Check Saved reviews for gaps and
+`/cost` for outstanding charges before attempting another review.
 
 In an enabled host reopen the original chat and choose
 **Activity → Agents → Saved reviews**. Inspect coverage, individual

@@ -16,6 +16,7 @@ Only measured profiles can be promoted. Keep the blank sections below each recor
 | What does the agent propose to change and how will it be evaluated? | [Implementation plan](implementation-plan.md) |
 | What actually changed and what remains open? | [Implementation log](implementation-log.md) |
 | What do the measurements establish for each configuration? | [Qualification results](qualification-results.md) |
+| How do we test unaided use with people? | [Operator study](operator-study.md) |
 
 ## Instructions for the implementing agent
 

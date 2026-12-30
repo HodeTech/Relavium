@@ -110,3 +110,19 @@ requires a separately reviewed versioned manifest for group inspection
 under the existing retention ceiling. Preserve original child accounting,
 the old reader and the explicit two-read continuation. Do not resume group
 work from the inspection view.
+
+### Job controls, portable cases and integration
+
+[ADR-0291](../../../decisions/0291-bind-job-controls-to-the-displayed-operation.md)
+binds displayed choices to the exact owner and its live revision. Block
+new spending at send time. Keep inspection and cancellation available
+without new spending. Preserve in-flight settlement.
+
+[ADR-0292](../../../decisions/0292-rehearse-portable-workflow-cases-without-launch-authority.md)
+keeps the [optional cases](../../../reference/contracts/workflow-cases.md)
+outside the ordinary workflow. Rehearse with the actual core under a
+separate bounded admission. Keep both writes and actual use independent.
+
+[ADR-0293](../../../decisions/0293-bind-integration-evidence-to-one-reviewed-candidate.md)
+keeps one authorized editor and requires evidence for the actual tests on
+the integrated candidate. Never pass uncertain work to another agent.

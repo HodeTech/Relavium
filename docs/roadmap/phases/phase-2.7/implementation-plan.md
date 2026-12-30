@@ -358,3 +358,64 @@ disabled. Report actual starts separately from simulated choices. Keep the
 rules](../phase-2.7-agent-workflow-coordination.md#promotion-criteria) and
 each open qualification visible. No approval or branch of this step
 enables publication or group checkpoint resumption.
+
+## L–N · Operate, rehearse and integrate a change
+
+Use the [decision
+register](decision-register.md#job-controls-portable-cases-and-integration)
+and one shared CLI path for Home and standalone chat. Carry the same
+release inventory through the review, repair, authoring and next release.
+Follow [M1 to M6](../phase-2.7-agent-workflow-coordination.md#p27-m) in
+order. Keep the work under one independent review cycle. Use independent
+predeclared checks at each transition.
+
+### Operator decisions
+
+Connect [L](../phase-2.7-agent-workflow-coordination.md#p27-l) to the
+actual execution owner. Derive the first status from verified positions,
+pending decisions and held allowances. Carry stable selection and draft
+through replacement, withdrawal, overlays and resize. Reconcile local
+control acknowledgement against physical sends and final settlement.
+Exercise both control scopes, simultaneous questions and reordering. Test
+80 × 24 with long English and Turkish text, no color, both renderers, an
+incomplete page, retained input, an open approval and a changed quote.
+Keep the [operator study](operator-study.md) separate from simulated
+input. Measure release of the critical finding first, at 100 and last with
+one unrelated hold. Preserve the machine contract on identical commands.
+
+### Procedure and evidence
+
+| Order | Implementation | Independent check |
+|---|---|---|
+| M1 | Explicit objective, inputs, recipients, obligations, allowed omissions and changes from each entry path | Decline implicit context, dynamic selection and new recipients. Inspect actual materialized bytes and outbound requests. |
+| M2 | Effective graph over real parsing, reference policy and plan. Display known dependencies, routes, dynamic unknowns, cost and limits. | Reorder completion and declaration separately. Check first, overwrite, concat, a skipped producer, shifted position, wrong unit, stale external reference and implicit expansion. |
+| M3 | Deliberate in-memory test using [portable examples](../../../reference/contracts/workflow-cases.md). Separate selection, rehearsal, no-clobber writes and reload. | Use A's six inputs, each omission, counterexamples and twelve approval cases. Mutate the decision four ways. Exercise the [regression table](../phase-2.7-agent-workflow-coordination.md#workflow-regression-tests). Compare stored bytes and profile after interruption. |
+| M4 | Revalidate at use and observe the admitted engine. Reuse the launch profile, catalog sharing decision and current run display. | Compare actual stream requests and attempts with the review. Exercise both limits, active profiles, all operator directions, spans, refusal, fallback, late usage, slow readers and concurrency. Preserve ordinary automation. |
+| M5 | Resolve selected gates and inspect the original checkpoint through Home and shell owners. | Repeat all choices and orders on actual parked runs, including deadline, stale choice, loss of lease, changed file, unreadable checkpoint, cancellation and concurrent answers. Match source of decision and original effects. |
+| M6 | Compare stable identities across runs and propose only inspected changes. | Vary one version, consumer, route, grant, reference or input at a time, then combine changes. Require a full rerun over reserved examples. Compare known and predicted affected sets and report conservative extras. |
+
+Apply the same preview to ordinary 1.0 and supported 1.1 composition. Keep
+generated, inline and marked workflows behind their separate admissions.
+Reuse the real model and tool seams for isolated scripted controls.
+Account for omitted, unknown and substituted behavior. Keep [real-model
+qualification](../phase-2.7-agent-workflow-coordination.md#p27-o)
+separate.
+
+### One editing owner
+
+For [N](../phase-2.7-agent-workflow-coordination.md#p27-n) pair each
+[scenario](../phase-2.7-agent-workflow-coordination.md#coding-scenarios)
+with a passing control, a planted defect and an independent held-out test
+on the same initial tree. Compare solo and parallel readers under matched
+permissions, budgets and user edits. Keep the worker-limit truth table
+independent of the implementation. Reproduce each failure before editing.
+Use native writes, conflict checks, journal reconciliation, applicable
+command grants and isolation. Compare a known wrong test filter, no
+selection and actual execution. Reapply a fault to a separate isolated
+copy to validate the check. Preserve a per-file outcome, affected
+consumers and actual test identities. Exercise uncertain effects, metadata
+refusal, overlapping edits and unsupported platforms without losing user
+work. Measure escaped defects, unnecessary edits, time, total spend and
+operator interventions. Retain only explicit read-only inputs and approved
+checks for the repeatable CI diagnosis. Rerun with new logs and platform
+before claiming portability.

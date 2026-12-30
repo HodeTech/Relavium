@@ -514,6 +514,33 @@ reading and writing. Settings use the existing atomic global-config
 publication and visible rewrite disclosure.
 A model switch also rebuilds the driver with reloaded settings.
 
+### Local workflow review
+
+[ADR-0292](../../decisions/0292-rehearse-portable-workflow-cases-without-launch-authority.md)
+adds three optional boolean keys to the selected operator
+`[preferences]`. All default to `false`. The repository and workspace
+have no equivalent. An explicit `--config` inside a repository remains
+an operator file under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md).
+Read the validated layers through the pinned invocation reader on
+opening `/create` or `/author`. Keep that set of choices through the
+review. Surface a failed read and disable optional actions. Live
+startup-mode revocation and budget observations still apply.
+
+| Key | When enabled |
+|---|---|
+| `workflow_examples` | Review a project graph, design a comparison or a two-approval procedure, or prepare the gated comparison and read-only CI examples. Each file needs separate approval. |
+| `workflow_rehearsal` | With examples enabled, offer a deliberate isolated rehearsal. No live recipients, tools or real approvals. |
+| `workflow_comparison` | Compare two finished runs in this project. With examples and rehearsal enabled, also compare freshly rehearsed checks. |
+
+Use [Agents & budgets](../cli/settings.md#agents--budgets) to edit them.
+Before [rollback](../../roadmap/phases/phase-2.7-agent-workflow-coordination.md#rollout-and-rollback),
+remove each present row with `d`, including saved `false` values.
+Check that the selected file no longer contains these keys. Keep a
+compatible history reader when the store cannot be downgraded safely.
+The [case file](workflow-cases.md) cannot change execution.
+Saved workflow YAML stays subject to the original admission and
+fresh launch review.
+
 ### Delegation and budgets — Phase 2.6.N
 
 [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) makes delegation limits and

@@ -160,6 +160,19 @@ Other chat limits, request reviews and service limits still apply.
 
 ## Agents & budgets
 
+The three [local workflow controls](../contracts/config-spec.md#local-workflow-review)
+start off. Enable **Workflow examples** to design a comparison or
+two approvals in `/author`, or prepare a separate human review of
+differences. Enable **Rehearse workflow examples**
+to test a selected procedure without launching it. Enable **Compare
+workflow runs** to inspect two finished runs in the current project.
+Reopen the authoring action after changing a setting. These preferences
+give no approval to read a project file, write one or launch a run.
+Before using an older CLI, press `d` on each saved row, including
+a saved off value. Verify removal in the selected operator file,
+including one selected by `--config`. Keep a compatible reader for
+history that an older version cannot safely open.
+
 Open `/settings delegation`. The first four rows are independent and
 start Off. You can set a token budget even when the model price is unknown.
 A USD limit can still require a verified price.

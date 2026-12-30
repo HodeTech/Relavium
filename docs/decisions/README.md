@@ -344,6 +344,8 @@ four days after ADR-0220 was recorded.
 | 0289 | [Deliver one reviewed fact to named readers](0289-deliver-one-reviewed-fact-to-named-readers.md) | Accepted | 2026-12-30 |
 | 0290 | [Reopen a local review without resuming work](0290-reopen-a-local-review-without-resuming-work.md) | Accepted | 2026-12-30 |
 | 0291 | [Bind job controls to the displayed operation](0291-bind-job-controls-to-the-displayed-operation.md) | Accepted | 2026-12-30 |
+| 0292 | [Rehearse portable workflow cases without launch authority](0292-rehearse-portable-workflow-cases-without-launch-authority.md) | Accepted | 2026-12-30 |
+| 0293 | [Bind integration evidence to one reviewed candidate](0293-bind-integration-evidence-to-one-reviewed-candidate.md) | Accepted | 2026-12-30 |
 
 ## Creating a new ADR
 
