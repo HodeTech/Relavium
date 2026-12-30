@@ -526,8 +526,10 @@ member names and literal paths. Refuse aliasing, exclusions and incomplete
 pages. A retained read belongs to the exact reader. Coalescing requires
 a host decision that scope, purpose, grant, operation and method agree.
 Omit that decision for independent checks. Each consumer has a separate
-receipt that expires on withdrawal. A successful tool call alone cannot
-verify a conclusion.
+receipt that expires on withdrawal. Count distinct observations and
+reserve receipt storage separately. Repeating one authorized assignment
+can require another receipt for every member of that assignment. A
+successful tool call alone cannot verify a conclusion.
 
 [Comparison verification](../../../packages/core/src/engine/review-verification.ts)
 checks the expected producer, member, version, unit and value on each

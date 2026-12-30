@@ -347,3 +347,26 @@ These checks do not qualify a new delivery path. The recipient profile
 exercise does not switch on guidance in ordinary children. Independent
 human diagnosis, held-out model effectiveness, downstream recipient
 enforcement and physical transfer still need their own evidence.
+
+### B–D · First review retest
+
+At the first candidate, an object spread lost the recipient's live method
+and the system confused capacity for evidence with the number of distinct
+observations. The corrected [receipt trial](../../../../apps/cli/src/chat/review-reads.test.ts)
+admitted 200 positions, five obligations each, and one possible replacement.
+It allowed up to 1,005 receipts. The trial collected 999 initial and five
+replacement receipts, covering 1,000 distinct members. A pool without the
+extra allowance refused the 1,001st receipt. Both an object method and a
+prototype method detected withdrawal. No worker was launched by admission.
+
+The [recipient controls](../../../../apps/cli/src/chat/review-guidance.test.ts)
+now run four foreground requests for each exception placement and reader
+profile. Each language gets the correct and reversed answer separately.
+A fifth request after the premise changed did not reach the provider.
+In a separate tool-round test, an expired capture, a different model and
+changes to the recipient, scope or source before dispatch each produced
+zero sends. Withdrawal after the read produced one send. An eligible
+reader reached two. This test uses AgentSession with the built-in read
+definition, a controlled registry result, a private context port and the
+existing live evidence check. The five real-registry role cases now
+compare every offered parameter schema at the provider boundary.

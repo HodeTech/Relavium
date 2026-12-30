@@ -171,3 +171,18 @@ link checks and the test isolation guard passed. No timeout was widened.
 Review the cumulative change from `20892485d` before assessing M2.7-1.
 Keep the static proposal, scripted answers, actual tool dispatch and
 human evidence separate. Ordinary children still load no instructions.
+
+## 2026-12-30 · B–D · First review
+
+Three reviewers covered admission and settings, source and tool evidence,
+and guidance and private records across `20892485d..6462d7e52`. Nine
+regressions failed before correction. Rechecked empty scopes, exact counts,
+operator choices, quoted and Turkish input, changed recipients, complete
+overrides, included guidance and reopened checks. A replacement needs new
+receipts even when the required facts stay the same. The [retest](qualification-results.md#bd--first-review-retest)
+also checks refusal before a physical send.
+
+The focused Turbo selection passed one shared, 110 core and 192 CLI tests.
+Test isolation passed. The first lint pass caught a loss of type information
+when copying exclusions. The validation now keeps the typed input intact.
+The corrected lint and typecheck run passed 20 tasks. Build passed seven.
