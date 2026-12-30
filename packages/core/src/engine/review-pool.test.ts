@@ -1,0 +1,206 @@
+import { expect, it } from 'vitest';
+import { assessReview } from './review-admission.js';
+import { ReviewPool, type ReviewLease } from './review-pool.js';
+
+function create(
+  count = 6,
+  seats = 2,
+  replacement: string | undefined = 'p3',
+  chain = false,
+  asks = 0,
+  spread = false,
+) {
+  const members = Array.from({ length: count }, (_, i) => 'p' + i);
+  const estimate = { requests: 2, questions: 0, microcents: 10, evidenceBytes: 10, durationMs: 1 };
+  const admitted = assessReview(
+    {
+      generation: 1,
+      operation: 'job',
+      source: 'inventory',
+      recipient: 'root',
+      purpose: 'inspect',
+      objective: 'compare',
+      replacement,
+      positions: members.map((id, i) => ({
+        id,
+        subject: id,
+        occurrence: 1,
+        predicate: 'check',
+        role: 'reader',
+        members: [id],
+        method: 'independent',
+        choice: { key: 'inherit' },
+        after: chain && i > 0 ? ['p0'] : [],
+      })),
+    },
+    {
+      inventory: {
+        id: 'inventory',
+        members,
+        bytes: count,
+        sizes: members.map(() => 1),
+        current: () => true,
+      },
+      allowance: {
+        attempts: count + 1,
+        residents: seats,
+        microcents: 5000,
+        evidenceBytes: 5000,
+        deadline: 5000,
+        questions: asks,
+        requests: 500,
+      },
+      preparationMicrocents: 0,
+      now: 0,
+      close: estimate,
+      reviewed: () => true,
+      quote: (job, repair) => ({
+        permission: {},
+        scope: 'chat',
+        validThrough: 5000,
+        estimate: { ...estimate, questions: !repair && members.indexOf(job.id) < asks ? 1 : 0 },
+      }),
+    },
+  );
+  if (admitted.state !== 'eligible') throw new Error('Expected eligible work');
+  return new ReviewPool(
+    admitted,
+    members.map((id, i) => ({
+      id,
+      branch: 'section' + (!spread && asks ? i : Math.floor(i / 2)),
+      mayAsk: i < asks,
+      route: i % 2 ? 'b' : 'a',
+    })),
+  );
+}
+const open = { now: 1, routes: new Set(['a', 'b']), authorized: true };
+function take(pool: ReviewPool, now = 1) {
+  const lease = pool.claim({ ...open, now });
+  if (!lease) throw new Error('No eligible work');
+  return lease;
+}
+it.each([true, false])(
+  'counts every required check once before a single replacement (consent %s)',
+  (consent) => {
+    const pool = create();
+    const actual: ReviewLease[] = [];
+    for (let i = 0; i < 3; i++) {
+      const a = take(pool),
+        b = take(pool);
+      actual.push(a, b);
+      expect(pool.claim(open)).toBeUndefined();
+      for (const lease of [b, a]) {
+        expect(pool.settle(lease, lease.position === 'p3' ? 'missing' : 'equal', 1)).toBe(true);
+        expect(pool.settle(lease, 'different', 1)).toBe(false);
+      }
+    }
+    expect(new Set(actual.map((x) => x.position)).size).toBe(6);
+    const first = pool.inspect(1);
+    expect(first).toMatchObject({ supported: 5, attempts: 6, residents: 0, gaps: ['p3'] });
+    expect(pool.inspect(1)).toEqual(first);
+    const repair = pool.repair({ ...open, authorized: consent });
+    expect(pool.repair({ ...open, authorized: consent })).toBeUndefined();
+    if (consent) {
+      if (!repair) throw new Error('Missing repair');
+      const old = actual.find((x) => x.position === 'p3');
+      if (!old) throw new Error('Missing first attempt');
+      expect(pool.settle(old, 'different', 1)).toBe(false);
+      expect(pool.settle(repair, 'equal', 1)).toBe(true);
+      expect(pool.inspect(1)).toMatchObject({ supported: 6, attempts: 7, residents: 0, gaps: [] });
+    } else expect(pool.inspect(1)).toEqual(first);
+  },
+);
+it('repairs an unmet prerequisite before its dependants can start', () => {
+  const pool = create(3, 1, 'p0', true);
+  const first = take(pool);
+  pool.settle(first, 'missing', 1);
+  expect(pool.claim(open)).toBeUndefined();
+  const repair = pool.repair(open);
+  if (!repair) throw new Error('Missing replacement');
+  pool.settle(repair, 'equal', 1);
+  for (let n = 0; n < 2; n++) pool.settle(take(pool), 'equal', 1);
+  expect(pool.inspect(1)).toMatchObject({ supported: 3, attempts: 4 });
+});
+it('rotates ready sections across wakes and skips a saturated route', () => {
+  const pool = create(10, 1);
+  for (let n = 0; n < 5; n++) {
+    const lease = take(pool, n + 1);
+    expect(lease.position).toBe('p' + n * 2);
+    pool.settle(lease, 'different', n + 1);
+  }
+  const blocked = pool.claim({ ...open, now: 8, routes: new Set(['a']) });
+  expect(blocked).toBeUndefined();
+  expect(pool.inspect(8)).toMatchObject({ oldestReadyMs: 8, residents: 0 });
+  expect(take(pool, 9).position).toBe('p1');
+});
+it('retains physical owners through stop and never reissues a cancelled attempt', () => {
+  const pool = create();
+  const lease = take(pool);
+  pool.stop();
+  expect(pool.inspect(2)).toMatchObject({ residents: 1, attempts: 1, supported: 0 });
+  expect(pool.claim(open)).toBeUndefined();
+  expect(pool.settle(lease, 'equal', 2)).toBe(false);
+  expect(pool.inspect(2)).toMatchObject({ residents: 0, attempts: 1, supported: 0 });
+});
+it('rotates past a questioner before it can take the last resident slot', () => {
+  const pool = create(200, 20, undefined, false, 20);
+  const leases = Array.from({ length: 20 }, () => take(pool));
+  const independent = leases.find((x) => !x.mayAsk);
+  if (!independent) throw new Error('Starved independent work');
+  for (const claim of leases) if (claim.mayAsk) expect(pool.question(claim, 1, 10)).toBe(true);
+  expect(pool.inspect(1)).toMatchObject({ waiting: 19, residents: 20 });
+  pool.settle(independent, 'equal', 2);
+  expect(take(pool, 2).mayAsk).toBe(false);
+  expect(pool.expire(10)).toHaveLength(19);
+  for (const claim of leases) expect(pool.answer(claim, 10)).toBe(false);
+  expect(pool.inspect(10)).toMatchObject({ waiting: 0, residents: 20 });
+});
+
+it('distinguishes dispersed questions from a fully occupied relay', () => {
+  for (const all of [false, true]) {
+    const pool = create(200, 20, undefined, false, all ? 200 : 20, true);
+    const live = Array.from({ length: 20 }, () => take(pool));
+    for (const lease of live) if (lease.mayAsk) expect(pool.question(lease, 1, 10)).toBe(true);
+    expect(pool.inspect(1)).toMatchObject({ waiting: all ? 20 : 10, residents: 20, attempts: 20 });
+    expect(pool.inspect(1).positions.filter((p) => p.state === 'ready')).toHaveLength(180);
+    expect(pool.claim(open)).toBeUndefined();
+    const first = live[0];
+    if (!first) throw new Error('Missing worker');
+    expect(pool.answer(first, 2)).toBe(true);
+    expect(pool.answer(first, 3)).toBe(false);
+    expect(pool.question(first, 4, 10)).toBe(false);
+    expect(pool.settle(first, 'equal', 5)).toBe(true);
+    expect(take(pool, 5).attempt).toBe(21);
+  }
+});
+it('pauses starts without losing returns or reviving an expired claim', () => {
+  const pool = create();
+  const lease = take(pool);
+  pool.hold(true);
+  expect(pool.claim(open)).toBeUndefined();
+  expect(pool.settle({ ...lease }, 'equal', 1)).toBe(false);
+  expect(pool.settle(lease, 'equal', 1)).toBe(true);
+  pool.hold(false);
+  expect(pool.claim({ ...open, authorized: false })).toBeUndefined();
+  const next = take(pool, 2);
+  expect(pool.expire(5000)).toEqual([next]);
+  expect(pool.settle(next, 'equal', 5000)).toBe(false);
+  expect(pool.claim({ ...open, now: 5001 })).toBeUndefined();
+  expect(pool.inspect(5001)).toMatchObject({ residents: 0, supported: 1, attempts: 2 });
+});
+it('lets the available route progress without claiming the entire queue', () => {
+  const pool = create(200, 4);
+  const b = { ...open, routes: new Set(['b']) };
+  for (let round = 0; round < 25; round++) {
+    const live = Array.from({ length: 4 }, () => pool.claim(b));
+    expect(pool.claim(b)).toBeUndefined();
+    for (const lease of live.reverse()) {
+      if (!lease) throw new Error('Lost a ready position');
+      expect(lease.route).toBe('b');
+      expect(pool.settle(lease, 'equal', 1)).toBe(true);
+    }
+  }
+  expect(pool.claim(b)).toBeUndefined();
+  expect(pool.inspect(1)).toMatchObject({ residents: 0, attempts: 100, supported: 100 });
+  expect(take(pool).route).toBe('a');
+});

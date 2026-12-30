@@ -192,6 +192,7 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   const permissions = new Map<object, 'chat' | 'task' | 'inherited'>();
   let { requests, questions, microcents, durationMs, evidenceBytes } = close;
   microcents += preparationMicrocents;
+  const reservations: ReviewEstimate[] = [];
   let readBytes = 0;
   let expires = allowance.deadline;
   for (const [index, job] of jobs.entries()) {
@@ -208,6 +209,15 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
     // actual usage, but losing a shared receipt cannot erase the promise.
     const required = job.members.reduce((sum, id) => sum + (graph.sizes.get(id) ?? 0), 0);
     if (required > e.evidenceBytes) return hold('capacity');
+    reservations.push(
+      Object.freeze({
+        requests: e.requests,
+        questions: e.questions,
+        evidenceBytes: e.evidenceBytes,
+        durationMs: e.durationMs,
+        microcents: e.microcents,
+      }),
+    );
     readBytes += required;
     requests += e.requests;
     questions += e.questions;
@@ -229,7 +239,10 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   return {
     state: 'eligible',
     plan,
-    summary: {
+    start: now,
+    expires,
+    reservations: Object.freeze(reservations),
+    summary: Object.freeze({
       positions: plan.positions.length,
       attempts: jobs.length,
       residents: Math.min(plan.positions.length, allowance.residents),
@@ -244,6 +257,6 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
       receiptCapacity: graph.observations + (graph.replacement?.members.length ?? 0),
       edges: graph.edges,
       depth: graph.depth,
-    },
+    }),
   } as const;
 }
