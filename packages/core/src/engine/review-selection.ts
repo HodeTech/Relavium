@@ -1,7 +1,7 @@
 import { REVIEW_LIMITS } from '@relavium/shared';
 
 type Observation = 'equal' | 'different' | 'missing' | 'disputed';
-interface Entry {
+export interface Entry {
   readonly member: string;
   readonly section: string;
   revision: number;
@@ -12,7 +12,7 @@ interface Section {
   differences: Entry[];
   unresolved: Entry[];
 }
-interface Target {
+export interface Target {
   readonly member: string;
   readonly revision: number;
   readonly section: string;

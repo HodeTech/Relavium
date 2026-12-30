@@ -1,4 +1,4 @@
-import { ReviewFunds, type ReviewQuote } from './review-funds.js';
+import { ReviewFunds, type ReviewQuote, type ReleaseQuote } from './review-funds.js';
 import { RelaviumError } from '@relavium/shared';
 
 import {
@@ -679,19 +679,54 @@ export class BudgetGovernor {
     );
   }
 
-  reserveReview(quote: ReviewQuote) {
-    const plan = new ReviewFunds(quote);
-    if (
+  #canReserveReview() {
+    return !(
       this.#review ||
       this.#budget.on_exceed === 'warn' ||
       this.#commitmentFailure ||
       this.#legacyMediaJobNodes.size ||
       this.#pendingCommitments
-    )
-      return;
+    );
+  }
+  reserveReview(quote: ReviewQuote) {
+    const plan = new ReviewFunds(quote);
+    if (!this.#canReserveReview()) return;
     const allocation = plan.open(this.#usdCap, this.exposureMicrocents);
     if (!allocation) return;
     this.#review = plan;
+    const { ticket, ...controls } = this.#reviewControls(plan);
+    return Object.freeze({
+      starts: Object.freeze(allocation.starts.map(ticket)),
+      close: allocation.close ? ticket(allocation.close) : undefined,
+      ...controls,
+    });
+  }
+
+  reserveRelease(quote: ReleaseQuote) {
+    const plan = new ReviewFunds({
+      provider: quote.provider,
+      model: quote.model,
+      attempts: quote.assignments,
+      perAttempt: quote.perRequest,
+      close: 0,
+    });
+    const retry = quote.retry;
+    if (!this.#canReserveReview()) return;
+    const allocation = plan.pair(this.#usdCap, this.exposureMicrocents, retry);
+    if (!allocation) return;
+    this.#review = plan;
+    const { ticket, ...controls } = this.#reviewControls(plan);
+    return Object.freeze({
+      assignments: Object.freeze(
+        allocation.pairs.map(({ read, answer }) =>
+          Object.freeze({ read: ticket(read), answer: ticket(answer) }),
+        ),
+      ),
+      retry: allocation.extra ? ticket(allocation.extra) : undefined,
+      ...controls,
+    });
+  }
+  #reviewControls(plan: ReviewFunds) {
     const ticket = (key: object) => {
       let used = false;
       return Object.freeze({
@@ -719,8 +754,7 @@ export class BudgetGovernor {
       });
     };
     return Object.freeze({
-      starts: Object.freeze(allocation.starts.map(ticket)),
-      close: allocation.close ? ticket(allocation.close) : undefined,
+      ticket,
       remaining: () => (this.#review === plan ? plan.remaining : 0),
       current: () => this.#review === plan && plan.fits(this.#usdCap, this.exposureMicrocents),
       hold: (held: boolean) => plan.hold(held),
@@ -1095,7 +1129,7 @@ export class BudgetGovernor {
     }
     // The physical reservation is in the same ledger. No callback or
     // await may observe both the hold and its admitted replacement.
-    if (key && admission) this.#review?.retire(key);
+    if (key && admission) this.#review?.admitted(key);
     // Freeze a refused call's quote before advisory callbacks can change pricing/routing inputs.
     const pauseQuote =
       result.kind === 'pause' && !overridesCap ? this.#freezeQuote(info) : undefined;

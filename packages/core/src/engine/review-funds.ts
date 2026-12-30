@@ -10,6 +10,16 @@ export interface ReviewQuote {
   readonly close: number;
 }
 
+/** A release always reserves a read and an answer per assignment.
+ * Only a pre-reviewed, known-safe retry can use the separate extra call. */
+export interface ReleaseQuote {
+  readonly provider: string;
+  readonly model: string;
+  readonly assignments: number;
+  readonly perRequest: number;
+  readonly retry: boolean;
+}
+
 function amount(n: number) {
   return Number.isSafeInteger(n) && n >= 0;
 }
@@ -20,6 +30,9 @@ function amount(n: number) {
 export class ReviewFunds {
   readonly #quote: ReviewQuote;
   readonly #starts = new Set<object>();
+  readonly #answers = new Map<object, object>();
+  readonly #waiting = new Map<object, object>();
+  #paired = false;
   #close: object | undefined;
   #held = false;
   constructor(quote: ReviewQuote) {
@@ -43,13 +56,45 @@ export class ReviewFunds {
     if (!this.fits(cap, exposure)) return;
     return { starts: [...this.#starts], close: this.#close };
   }
+  pair(cap: number, exposure: number, retry: boolean) {
+    const allocation = this.open(cap, exposure);
+    if (!allocation || !allocation.starts.length || allocation.close || typeof retry !== 'boolean')
+      return;
+    this.#paired = true;
+    const pairs = allocation.starts.map((read) => {
+      const answer = Object.freeze({});
+      this.#starts.add(answer);
+      this.#answers.set(read, answer);
+      this.#waiting.set(answer, read);
+      return { read, answer };
+    });
+    const extra = retry ? Object.freeze({}) : undefined;
+    if (extra) this.#starts.add(extra);
+    if (!this.fits(cap, exposure)) return;
+    return { pairs, extra };
+  }
   hold(held: boolean) {
     this.#held = held;
   }
   get remaining() {
     return this.#starts.size * this.#quote.perAttempt + (this.#close ? this.#quote.close : 0);
   }
+  admitted(key: object) {
+    const next = this.#answers.get(key);
+    if (next) this.#waiting.delete(next);
+    this.retire(key);
+  }
   retire(key: object) {
+    // A released or refused answer cannot leave a spendable first half.
+    const read = this.#waiting.get(key);
+    if (read) {
+      this.#waiting.delete(key);
+      this.#answers.delete(read);
+      this.#starts.delete(read);
+    }
+    const next = this.#answers.get(key);
+    this.#answers.delete(key);
+    if (next && this.#waiting.delete(next)) this.#starts.delete(next);
     if (key === this.#close) this.#close = undefined;
     else this.#starts.delete(key);
   }
@@ -59,6 +104,7 @@ export class ReviewFunds {
   accepts(key: object, info: PreEgressInfo, estimate: number) {
     return (
       !this.#held &&
+      !this.#waiting.has(key) &&
       info.route === 'text' &&
       info.endpoint === 'official' &&
       info.provider === this.#quote.provider &&
@@ -82,6 +128,14 @@ export class ReviewFunds {
       exposure > cap - this.remaining
     )
       return false;
+    if (this.#paired) {
+      // Only a new assignment consumes a launch. Preserve every other
+      // physical hold including outstanding answers and a possible retry.
+      return (
+        !this.#answers.size ||
+        exposure + this.remaining - 2 * this.#quote.perAttempt < cap - Math.floor(cap / 10)
+      );
+    }
     // Exclude the last launch's own reservation and the later close.
     // Equality at the direct-launch threshold already blocks that start.
     return (

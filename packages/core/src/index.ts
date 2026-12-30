@@ -120,6 +120,7 @@ export {
   type AdaptiveDecision,
   type AdaptiveSettlement,
 } from './engine/adaptive-run.js';
+export { ReviewGrouping } from './engine/review-grouping.js';
 export {
   assessReview,
   type ReviewInventory,
@@ -127,6 +128,14 @@ export {
   type ReviewEstimate,
   type ReviewAllowance,
 } from './engine/review-admission.js';
+export {
+  ReleaseBook,
+  type ReleaseLimit,
+  type ReleaseRepair,
+  type ReleasePartial,
+  type ReleaseLease,
+  type ReleaseReceipt,
+} from './engine/release-review.js';
 export { ReviewPool, type ReviewLease } from './engine/review-pool.js';
 export {
   ReviewDelivery,
@@ -136,7 +145,7 @@ export {
 export { comparisonInstruction } from './engine/root-comparison.js';
 export type { RootComparisonCheck, RootComparisonResult } from './engine/root-comparison.js';
 export { ReviewWindow, type ReviewSend } from './engine/review-window.js';
-export type { ReviewQuote } from './engine/review-funds.js';
+export type { ReviewQuote, ReleaseQuote } from './engine/review-funds.js';
 export {
   chooseReviewRoute,
   type ReviewRequirements,

@@ -1,0 +1,464 @@
+import {
+  REVIEW_LIMITS,
+  ReleaseReviewSchema,
+  ReleaseReturnSchema,
+  type ReleaseObservation,
+  type ReleaseRow,
+} from '@relavium/shared';
+import { z } from 'zod';
+import { ReleaseAssignments } from './release-assignments.js';
+import { compareObservations, readingSchema } from './review-coverage.js';
+import { serialisedByteLength } from './size-bounds.js';
+
+type Role = 'source' | 'comparison' | 'recheck';
+type Disposition = 'equal' | 'different' | 'missing' | 'disputed' | 'uncertain' | 'stopped';
+type Allocation = ReturnType<ReleaseAssignments['inspect']>['targets'][number];
+interface Work {
+  readonly section: string;
+  readonly row: ReleaseRow;
+  readonly role: Role;
+  readonly after?: string;
+  readonly target?: Allocation;
+}
+export interface ReleaseLease {
+  readonly assignment: number;
+  readonly operation: string;
+  readonly generation: number;
+  readonly role: Role;
+  readonly section: string;
+  readonly subject: string;
+  readonly occurrence: 1 | 2;
+  readonly originals: readonly Readonly<ReleaseObservation>[];
+  readonly expires: number;
+}
+interface Entry {
+  readonly work: Work;
+  readonly lease: ReleaseLease;
+  readonly activation: ReturnType<ReleaseAssignments['claim']>;
+  state: Disposition | 'running';
+  revision: number;
+}
+export interface ReleaseReceipt {
+  /** Verified by the host on this session and assignment before settlement. */
+  readonly reads: readonly Readonly<ReleaseObservation>[];
+  readonly answer: unknown;
+  readonly uncertain: boolean;
+  readonly requests: number;
+  readonly microcents: number;
+}
+export interface ReleasePartial {
+  readonly operation: string;
+  readonly revision: number;
+  readonly inventory: string;
+  readonly recipient: string;
+  readonly generation: number;
+  readonly missing: readonly string[];
+  readonly unchecked: readonly string[];
+  readonly undecided: readonly string[];
+}
+export interface ReleaseRepair {
+  readonly operation: string;
+  readonly revision: number;
+  readonly failed: number;
+  readonly required: number;
+  readonly pending: number;
+  readonly subject: string;
+  readonly occurrence: 1 | 2;
+  readonly expires: number;
+}
+export interface ReleaseLimit {
+  readonly now: number;
+  readonly expires: number;
+  readonly residents: number;
+  readonly attempts: number;
+}
+const supported = (state: Entry['state'] | undefined) => state === 'equal' || state === 'different';
+const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
+const measure = (actual: unknown, limit: number) =>
+  (serialisedByteLength(actual) ?? Infinity) <= limit;
+const readings = z.array(readingSchema).max(5);
+function key(work: Work) {
+  return work.role === 'recheck' ? 'check/' + work.row.id : work.row.id;
+}
+function verify(row: ReleaseRow, receipt: ReleaseReceipt) {
+  const { originals } = row;
+  const baseline = originals[0]?.value;
+  if (baseline === undefined) throw Error('Missing comparison baseline');
+  const expected = originals.map((item, i) => ({
+    ...item,
+    baseline: i === 1 ? baseline : item.value,
+  }));
+  const observed = readings.safeParse(receipt.reads);
+  const seen = compareObservations(expected, observed.success ? observed.data : []);
+  const reads = seen.verified.size;
+  const report = ReleaseReturnSchema.safeParse(receipt.answer);
+  const decide = (): Disposition => {
+    if (receipt.uncertain) return 'uncertain';
+    if (!observed.success || seen.repeated || seen.foreign.length || seen.conflicts.length)
+      return 'disputed';
+    if (reads !== 5 || !report.success || report.data.verdict === 'incomplete') return 'missing';
+    const claim = compareObservations(expected, report.data.observations);
+    if (claim.missing.length || claim.conflicts.length || claim.foreign.length || claim.repeated)
+      return 'disputed';
+    const verdict = claim.differences.length ? 'different' : 'equal';
+    return verdict === report.data.verdict ? verdict : 'disputed';
+  };
+  return { reads, result: decide() };
+}
+
+/** ADR-0288. Synchronous transitions. The foreground host owns the
+ * reviewed terms, read authority, ledger and transport. This book
+ * cannot launch work, confer a grant or refund a physical attempt. */
+export class ReleaseBook {
+  readonly #base = new Map<string, Work>();
+  readonly #current = new Map<string, Entry>();
+  readonly #history: Entry[] = [];
+  readonly #allocations: ReleaseAssignments;
+  readonly #residents: number;
+  readonly #expires: number;
+  readonly #operation: string;
+  readonly #capacity: number;
+  #now: number;
+  #ceiling: number;
+  #generation = 1;
+  #revision = 1;
+  readonly #inventory: string;
+  readonly #recipient: string;
+  #partial: ReleasePartial | undefined;
+  #accepted = false;
+  #repair: ReleaseRepair | undefined;
+  #replacement: Work | undefined;
+  readonly #sections = new Map<string, 'active' | 'paused' | 'stopped'>();
+  #running = 0;
+  #requests = 0;
+  #microcents = 0;
+  #reads = 0;
+  #hold = false;
+  #stop: 'uncertain' | 'expired' | 'stopped' | 'withdrawn' | undefined;
+  constructor(input: unknown, limit: ReleaseLimit) {
+    if (!measure(input, REVIEW_LIMITS.proposalBytes))
+      throw Error('Release inventory is too large.');
+    const plan = ReleaseReviewSchema.parse(input);
+    const { now, expires, attempts, residents } = limit;
+    this.#capacity = plan.sections.length * 10;
+    if (
+      !count(now) ||
+      !count(expires) ||
+      expires <= now ||
+      !count(residents) ||
+      residents < 1 ||
+      residents > 4 ||
+      attempts !== this.#capacity
+    )
+      throw Error('The release cannot fit the initial allowance.');
+    this.#operation = plan.operation;
+    this.#inventory = plan.inventory;
+    this.#recipient = plan.recipient;
+    this.#now = now;
+    this.#expires = expires;
+    this.#ceiling = attempts;
+    this.#residents = residents;
+    const sections = plan.sections.map(({ id, source, comparisons }) => {
+      this.#sections.set(id, 'active');
+      this.#base.set(source.id, { section: id, row: source, role: 'source' });
+      for (const row of comparisons)
+        this.#base.set(row.id, { section: id, row, role: 'comparison', after: source.id });
+      return { section: id, members: comparisons.map((row) => row.id) };
+    });
+    this.#allocations = new ReleaseAssignments(sections);
+  }
+  #change() {
+    this.#revision++;
+    this.#repair = undefined;
+    this.#partial = undefined;
+  }
+  #advance(now: number) {
+    if (!count(now) || now < this.#now || now >= this.#expires) {
+      this.stop('expired');
+      return false;
+    }
+    this.#now = now;
+    return !this.#stop && !this.#accepted;
+  }
+  stop(reason: 'uncertain' | 'expired' | 'stopped' | 'withdrawn' = 'stopped') {
+    if (
+      this.#stop === 'withdrawn' ||
+      this.#stop === 'expired' ||
+      (this.#stop && reason !== 'expired' && reason !== 'withdrawn')
+    )
+      return;
+    this.#stop = reason;
+    this.#change();
+  }
+  hold(state: boolean) {
+    if (this.#stop || this.#accepted || state === this.#hold) return false;
+    this.#hold = state;
+    this.#change();
+    return true;
+  }
+  branch(section: string, state: 'active' | 'paused' | 'stopped', now: number) {
+    const previous = this.#sections.get(section);
+    if (!this.#advance(now) || !previous || previous === 'stopped' || previous === state)
+      return false;
+    this.#sections.set(section, state);
+    if (state === 'stopped' && this.#replacement?.section === section)
+      this.#replacement = undefined;
+    this.#change();
+    return true;
+  }
+  #ready(): Work | undefined {
+    if (this.#replacement && this.#sections.get(this.#replacement.section) === 'active')
+      return this.#replacement;
+    for (const work of this.#base.values()) {
+      if (this.#current.has(work.row.id) || this.#sections.get(work.section) !== 'active') continue;
+      if (!work.after || supported(this.#current.get(work.after)?.state)) return work;
+    }
+    for (const target of this.#allocations.inspect().due) {
+      const base = this.#base.get(target.member);
+      if (base && this.#sections.get(base.section) === 'active')
+        return { row: base.row, section: base.section, role: 'recheck', target };
+    }
+    return;
+  }
+  claim(now: number) {
+    if (
+      !this.#advance(now) ||
+      this.#hold ||
+      this.#running >= this.#residents ||
+      this.#history.length >= this.#ceiling
+    )
+      return;
+    const work = this.#ready();
+    if (!work) return;
+    const replacement = work === this.#replacement;
+    const activation = work.target
+      ? this.#allocations.claim(work.target, this.#ceiling - this.#base.size, replacement)
+      : undefined;
+    if (work.target && !activation) return;
+    const lease: ReleaseLease = Object.freeze({
+      operation: this.#operation,
+      assignment: this.#history.length + 1,
+      generation: this.#generation,
+      subject: work.row.id,
+      role: work.role,
+      section: work.section,
+      occurrence: work.role === 'recheck' ? 2 : 1,
+      originals: Object.freeze(work.row.originals.map((item) => Object.freeze({ ...item }))),
+      expires: this.#expires,
+    });
+    const entry: Entry = {
+      work,
+      lease,
+      activation,
+      state: 'running',
+      revision: (this.#current.get(key(work))?.revision ?? 0) + 1,
+    };
+    this.#running++;
+    this.#replacement = undefined;
+    this.#current.set(key(work), entry);
+    this.#history.push(entry);
+    this.#change();
+    return lease;
+  }
+  current(lease: ReleaseLease, now: number) {
+    const entry = this.#history[lease.assignment - 1];
+    return (
+      this.#advance(now) &&
+      entry?.lease === lease &&
+      entry.state === 'running' &&
+      this.#sections.get(lease.section) !== 'stopped'
+    );
+  }
+  /** Called once after joining the physical requests and the reader's teardown.
+   * A late settlement contributes usage but can never support a withdrawn answer. */
+  settle(lease: ReleaseLease, receipt: ReleaseReceipt, now: number) {
+    const entry = this.#history[lease.assignment - 1];
+    if (entry?.lease !== lease || entry.state !== 'running') return false;
+    const { work, activation } = entry;
+    const live = this.#advance(now) && this.#sections.get(lease.section) !== 'stopped';
+    this.#running--;
+    this.#change();
+    const { requests, microcents } = receipt;
+    const reliable =
+      typeof receipt.uncertain === 'boolean' &&
+      count(requests) &&
+      requests <= 3 &&
+      count(microcents) &&
+      count(this.#microcents + microcents) &&
+      this.#requests + requests <= REVIEW_LIMITS.physicalRequests;
+    if (reliable) {
+      this.#requests += requests;
+      this.#microcents += microcents;
+    }
+    const { reads, result } =
+      measure(receipt.reads, 16384) && measure(receipt.answer, 32768)
+        ? verify(work.row, receipt)
+        : { reads: 0, result: 'disputed' as const };
+    this.#reads += reads;
+    const status =
+      !reliable || result === 'uncertain'
+        ? 'uncertain'
+        : !live
+          ? 'stopped'
+          : supported(result) && requests < 2
+            ? 'disputed'
+            : result;
+    entry.state = status;
+    if (status === 'uncertain') this.stop('uncertain');
+    if (activation) this.#allocations.settle(activation, supported(status));
+    if (work.role === 'comparison') {
+      const observation = status === 'uncertain' || status === 'stopped' ? 'missing' : status;
+      if (!this.#allocations.record(work.row.id, entry.revision, observation))
+        throw Error('Invalid comparison revision.');
+    }
+    return true;
+  }
+  /** The host must display the entire change and reserve the remaining
+   * assignment costs before committing this exact view. */
+  repair(now: number) {
+    if (
+      !this.#advance(now) ||
+      this.#hold ||
+      this.#running ||
+      this.#ready() ||
+      [...this.#sections.values()].some((s) => s !== 'active') ||
+      this.#generation !== 1
+    )
+      return;
+    const gaps = [...this.#current.values()].filter((e) => e.state === 'missing');
+    const [gap] = gaps;
+    if (
+      !gap ||
+      gaps.length !== 1 ||
+      [...this.#current.values()].some((e) => e.state === 'disputed')
+    )
+      return;
+    const count = this.#history.length;
+    const required = this.#capacity + 1;
+    const { subject, assignment, occurrence } = gap.lease;
+    this.#partial = undefined;
+    this.#repair = Object.freeze({
+      operation: this.#operation,
+      revision: this.#revision,
+      failed: assignment,
+      subject,
+      occurrence,
+      required,
+      pending: required - count,
+      expires: this.#expires,
+    });
+    return this.#repair;
+  }
+  approve(view: ReleaseRepair, attempts: number, now: number) {
+    if (
+      !this.#advance(now) ||
+      view !== this.#repair ||
+      view.revision !== this.#revision ||
+      this.#generation !== 1 ||
+      attempts !== view.required ||
+      attempts > REVIEW_LIMITS.attempts
+    )
+      return false;
+    const gap = this.#history[view.failed - 1];
+    if (gap?.state !== 'missing' || this.#current.get(key(gap.work)) !== gap) return false;
+    this.#replacement = gap.work;
+    this.#generation++;
+    this.#ceiling = attempts;
+    this.#change();
+    return true;
+  }
+  evidence(assignment: number, now: number) {
+    this.#advance(now);
+    if (this.#stop === 'withdrawn' || this.#stop === 'expired' || !count(assignment)) return;
+    const entry = this.#history[assignment - 1];
+    if (!entry || !supported(entry.state) || this.#current.get(key(entry.work)) !== entry) return;
+    return Object.freeze({ lease: entry.lease, verdict: entry.state });
+  }
+  partial(now: number) {
+    if (
+      !this.#advance(now) ||
+      this.#running ||
+      this.#hold ||
+      [...this.#sections.values()].includes('paused') ||
+      this.#ready()
+    )
+      return;
+    const status = this.inspect(now);
+    if (status.complete || !status.verified) return;
+    const missing = [...this.#base.keys()].filter((id) => !supported(this.#current.get(id)?.state));
+    this.#repair = undefined;
+    this.#partial = Object.freeze({
+      operation: this.#operation,
+      inventory: this.#inventory,
+      recipient: this.#recipient,
+      generation: this.#generation,
+      revision: this.#revision,
+      missing: Object.freeze(missing),
+      unchecked: Object.freeze(status.uncovered),
+      undecided: Object.freeze(status.waiting),
+    });
+    return this.#partial;
+  }
+  acceptPartial(view: ReleasePartial, now: number) {
+    if (!this.#advance(now) || !view || view !== this.#partial || view.revision !== this.#revision)
+      return false;
+    this.#change();
+    this.#accepted = true;
+    return true;
+  }
+  inspect(now: number) {
+    this.#advance(now);
+    const visible = this.#stop !== 'expired' && this.#stop !== 'withdrawn';
+    const entries = [...this.#current.values()];
+    const selection = this.#allocations.inspect();
+    const verified = visible ? entries.filter((e) => supported(e.state)).length : 0;
+    const missing = entries
+      .filter((e) => e.state === 'missing' || e.state === 'disputed')
+      .map((e) => e.lease.assignment);
+    const required = this.#base.size + selection.differences.length;
+    return {
+      operation: this.#operation,
+      revision: this.#revision,
+      generation: this.#generation,
+      attempts: this.#history.length,
+      ceiling: this.#ceiling,
+      requests: this.#requests,
+      running: this.#running,
+      sections: visible ? [...this.#sections].map(([section, state]) => ({ section, state })) : [],
+      blocked: visible
+        ? [...this.#base.values()]
+            .filter(
+              (work) =>
+                !this.#current.has(work.row.id) &&
+                (this.#sections.get(work.section) === 'stopped' ||
+                  (work.after && !supported(this.#current.get(work.after)?.state))),
+            )
+            .map((work) => work.row.id)
+        : [],
+      held: this.#hold,
+      reason: this.#stop,
+      remainingMs: visible ? this.#expires - this.#now : 0,
+      microcents: this.#microcents,
+      reads: this.#reads,
+      verified,
+      observations: verified * 5,
+      partialAccepted: visible && this.#accepted,
+      required: visible ? required : 0,
+      missing: visible ? missing : [],
+      waiting: visible ? selection.waiting : [],
+      differences: visible ? selection.differences : [],
+      selected: visible ? selection.targets.map((item) => item.member) : [],
+      checked: visible ? selection.checked : [],
+      uncovered: visible ? selection.uncovered : [],
+      unassigned:
+        visible && (!selection.settled || selection.uncovered.length) ? selection.unassigned : 0,
+      ready: !this.#stop && !this.#accepted && !this.#hold && !!this.#ready(),
+      complete:
+        !this.#stop &&
+        !this.#running &&
+        selection.settled &&
+        !selection.uncovered.length &&
+        verified === required,
+    };
+  }
+}

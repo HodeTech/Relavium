@@ -200,3 +200,64 @@ it('keeps a root review reservation opaque, non-transferable and single-use thro
   expect(a.conservativeCostMicrocents).toBe(unit * 10);
   expect(b.exposureMicrocents).toBe(0);
 });
+
+it.each([false, true])(
+  'reserves two physical calls for every release reader, extra known retry %s',
+  async (retry) => {
+    const unit = await price();
+    const root = governor(unit * 500);
+    const terms = { ...route, assignments: 201, perRequest: unit, retry };
+    const plan = root.reserveRelease(terms);
+    if (!plan) throw Error('Missing release');
+    expect(plan.remaining()).toBe(unit * (402 + Number(retry)));
+    expect(root.reserveReview(quote)).toBeUndefined();
+    expect(root.reserveRelease(terms)).toBeUndefined();
+    for (const assignment of plan.assignments) {
+      for (const call of [assignment.read, assignment.answer]) {
+        const admission = await call.preEgress(request());
+        expect(admission?.reservedMicrocents).toBe(unit);
+        admission?.settle(unit);
+        await expect(call.preEgress(request())).rejects.toThrow(BudgetExceededError);
+      }
+    }
+    if (retry) (await plan.retry?.preEgress(request()))?.settle(unit);
+    expect(plan.remaining()).toBe(0);
+    expect(root.exposureMicrocents).toBe((402 + Number(retry)) * unit);
+    plan.release();
+  },
+);
+it.each(['read', 'answer'] as const)('retiring a pending %s revokes both seats', async (key) => {
+  const unit = await price();
+  const root = governor(unit * 4);
+  const terms = { ...route, assignments: 1, perRequest: unit, retry: false };
+  const plan = root.reserveRelease(terms);
+  const pair = plan?.assignments[0];
+  if (!plan || !pair) throw Error('Missing release');
+  pair[key].release();
+  expect(plan.remaining()).toBe(0);
+  await expect(pair.read.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  await expect(pair.answer.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  expect(root.exposureMicrocents).toBe(0);
+});
+it('applies the direct launch threshold once per release assignment and charges both calls', async () => {
+  const unit = await price();
+  const terms = { ...route, assignments: 10, perRequest: unit, retry: false };
+  expect(governor(20 * unit).reserveRelease(terms)).toBeUndefined();
+  expect(
+    governor(20 * unit + 1)
+      .reserveRelease(terms)
+      ?.remaining(),
+  ).toBe(20 * unit);
+  expect(governor(20 * unit + 1).reserveRelease({ ...terms, retry: true })).toBeUndefined();
+  const root = governor(500 * unit);
+  for (const assignments of [0, -1, 1.5, 202])
+    expect(root.reserveRelease({ ...terms, assignments })).toBeUndefined();
+  const plan = root.reserveRelease(terms);
+  const seat = plan?.assignments[0];
+  if (!plan || !seat) throw Error('Missing release');
+  await expect(seat.answer.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  await expect(seat.read.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  expect(plan.remaining()).toBe(18 * unit);
+  plan.release();
+  await expect(plan.assignments[1]?.read.preEgress(request())).rejects.toThrow(BudgetExceededError);
+});
