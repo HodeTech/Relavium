@@ -551,3 +551,46 @@ reviewers' probe notes remain local under the review convention.
   The packages passed 14,861 with 13 skipped. The combined test
   command took 12m56.945s with at most six workers per package.
   The second review covers the full step from `584fe3d72`.
+
+## 2026-12-30 · E–H · Second integrated review and cumulative checks
+
+Three fresh reviewers examined `584fe3d72..693484722` across the
+entire step. All twelve verified findings have corrections. Two
+additional reviewers examined the combined changes and found three
+further issues. The [repeat controls](qualification-results.md#eh--second-independent-review-checks)
+record the observed failures and outcomes.
+
+- `f219f5fdf` binds the worker display, approval, pause and
+  comparison actions to current terms. It also pages input questions
+  and checks the optional root output allowance.
+- `4b3b913a5` preserves the tree and original timeout during
+  composition and private agent waits. `b984fb4d4` exercises two
+  routes and bounded collection across 200 separate readers.
+- The first full repeat stopped after 13 of 14 tasks when one Home
+  HTTP approval timed out at 60 seconds. The binary diff against
+  `693484722` had SHA-256
+  `b13aceded33e72cfdc8a4610872c20fb25da4654c76929a6f383268ac5921ada`.
+  The amended control waits for the displayed review. All four
+  variants passed on repeat.
+- An independent cumulative review from `584fe3d72` and a separate
+  defensive review found no remaining issue on diff
+  `b99050d3b94dac2dc513cac8e96919088adb602337389ec7dc34bbe8db1df15c`.
+  The second run stopped after 13 tasks when the 257-round replay
+  exceeded 15 seconds. It took 15.073 seconds, close to an earlier
+  15.069 seconds. Isolated repeats took 8.753 and 13.339 seconds.
+- `f3bd3a9a3` carries both test corrections. The only change since
+  the two clean checks was a 30-second timeout in
+  [the replay test](../../../../apps/cli/src/commands/chat.test.ts).
+  A separate comparison verified the file set. All 257 turns, real
+  storage, receipts and exclusions remain. The final run took
+  12.901 seconds for that case. There is no 15-second guarantee.
+- The final diff against `693484722` had SHA-256
+  `a6c33afe1779c6db197607fa6f04e66b7255c5d87ffcaf9773631f9a50b6a808`.
+  Standards, test isolation, seven link checks, 21 lint, type and
+  format tasks, engine dependencies, bundle closure, seven builds
+  and 14 test tasks passed. The six packages passed 14,865 tests
+  with 13 skipped. The CLI passed 39,728 with 92 skipped.
+  The test command took 15m25.929s with at most six workers per package.
+  Twelve of fourteen tasks used matching cached results.
+  Coverage on `f3bd3a9a3` ran all 562 package test files in 106.63s.
+  It measured 94.37% lines and 91.33% branches.

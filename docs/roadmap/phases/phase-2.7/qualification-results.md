@@ -1013,3 +1013,108 @@ later inventory entries. Its p95 last branch start changed from
 Rotation across branches remains unchanged. All eight pressure
 cases reproduced their send counts, settlement and virtual times.
 The additional memory sample reproduced the two serialized sizes.
+
+### E–H · Second independent review checks
+
+2026-12-30. Repeat the [SQLite controls](../../../../apps/cli/src/run-core/composition-run.test.ts)
+on a real project tree and disposable history. With two serial calls,
+authority changed while the first child was asking. Before correction
+the parent started its sibling. After correction both waits remained
+recoverable. Restoring and reviewing the files reopened the original
+question. Each child advanced once. A rejection on a stale ordinary
+gate also advanced the workflow before correction. Both answers now
+require the reviewed tree. Advance the clock six seconds on a five-second
+agent timeout. The earlier code committed the stale allowance. The repeat
+kept only the pause and sent nothing. A reader waiting for a single
+parent slot lost authority after the first call began. The repeat
+retained the original unsent attempt. Restoring it produced two
+physical calls, two start records and two costs across both runs.
+
+At 80 × 24, display two and three real serial calls in Home. At 80 × 24
+and 160 × 60 display 1,000 Turkish characters with a long destination
+for [both worker commands](../../../../apps/cli/src/render/tui/native-prompt-lock.test.ts).
+Each page fit the measured popup. The joined rows matched the
+sanitized source. Only the painted final chord could authorize.
+Both hosts reached the catalog worker's actual multi-turn limit
+path with a one-turn parent, including a follow-up. These are
+controlled keyboard and layout checks. Human studies remain separate.
+
+Hold spending while the worker resolves its destination. The
+[three outcomes](../../../../apps/cli/src/chat/comparison-host.test.ts)
+kept one attempted reader apiece. Resume sent once. Stop and expiry
+sent nothing. The first combined repeat carried provider pressure
+from a previous test into these cases. Give each independent trial
+a later clock while preserving the shared window within each trial.
+All 20 cases passed in shuffled order with seed 451. Revoke a
+class-based source and a plain object after delivery. Both withdrew
+their former support. Starting the twenty-row comparison required
+at most sixteen synchronous authority probes.
+
+### E · Two routes, four readers and slow collection
+
+The [scripted control](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+holds the first route for 25 waves. Only leases on the other route
+constructed sessions. Each worker made one scripted turn for five
+supplied observations. Eight accepted reports filled the collection
+window. A further claim failed until the reader consumed the reports.
+The run completed 200 distinct sessions, 100 per model, and verified
+1,000 observations with a single difference. It held at most four
+concurrent sessions. With two clock units per wave and three per
+collection, the first verified result arrived at 2, oldest ready age
+at claim reached 170 and the final collection ended at 175. These
+are controlled clock values. This test covers scheduling under a
+host hold. It does not measure network latency or the release workload
+with independent physical reads.
+
+### F · One disputed boundary and one chosen reviewer
+
+Repeat the [delegation control](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+with `-t 'local verification'`. The same synthetic task, active
+local profile, 10-second probe and USD 10 root ceiling apply on
+both surfaces. The supplied rule requires less than ten seconds.
+The disputed answer treated equality as a pass. An extra
+[local check](../../../../packages/core/src/engine/review-verification.ts)
+rejected the unsupported operator and verified the strict result
+with zero model requests or cost.
+
+For the independent route, offer `gpt-5.4` and the lower-priced
+`gpt-5.4-mini`. Select only the former with high effort for one task.
+Review discovery and dispatch separately. Both the actual request
+and operator record matched the approved model and effort. The
+cheaper recipient received no request. The task choice ended and
+could not authorize a later handoff. Five scripted root calls cost
+17,500 microcents and one worker call cost 10,000 under the tested
+catalog. The ledger recorded all six once and no pending, unknown
+or unverified usage. In one trial per host the scripted reviewer
+corrected the operator. In a second it repeated the error. Grading
+the delivered result against the original rule rejected both bad
+answers despite successful delivery. No provider traffic occurred.
+This measures the cost and permission paths of a higher-effort
+choice. It gives no model a quality ranking.
+
+### E–H · Cumulative checks
+
+The additional round found three cases beyond the earlier regression
+controls. Each failed before its correction. A 2,400-character input
+question produced a 2,490-character note. Home now pages it before
+opening the field. Reconstruct the question without changing internal
+spaces. Answer on the last page and cancel during review in a second
+trial. Advance the private v2 agent clock six seconds under a five-second
+deadline. The result was a timeout with one start, zero sends and no
+approved allowance. The same guard now applies to both active admission
+profiles.
+
+For a one-row group the earlier root offer requested 1,024 tokens on
+both an authored 512 and a 32 token session. The corrected offer
+preserved the independent reading's 1,024 token limit. The optional
+check used the actual session's 512-token limit for disclosure, price
+and dispatch. The session accepted the exact partition. The 32-token
+session could not fit that partition and offered no approval. Across
+the private budget, tree, channel, Home and comparison host repeats
+216 cases passed.
+
+The combined run timed out on one 100 × 30 Home HTTP approval.
+The test sent its affirmative key after observing the legend, which
+can precede Ink's flush. Wait for the actual current review to be
+acknowledged before sending that key once. The repeat passed all
+four variants. No change to the runtime protection or timeout.
