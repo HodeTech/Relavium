@@ -108,9 +108,11 @@ export {
 export {
   RunAdmissionContractError,
   type RunCatalogAdmission,
+  type PrivateRunOwner,
   type RunPrivateAuthorityBinding,
   type RunAuthorityPathIdentity,
 } from './run-admission.js';
+export { createPrivateRunCustody, type PrivateRunReceipt } from './private-run-custody.js';
 
 // Session persistence (1.X) — the directly-stored, append-only transcript layer over the
 // agent_sessions + session_messages tables. The domain ↔ row mappers double as the validation

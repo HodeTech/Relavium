@@ -16,6 +16,19 @@ const EVENT_PAGE_SIZE = 64;
 /** Eligibility checks for an entire page. Only indexed owner and effect
  * keys are needed here, never retained arguments, outputs or replay data. */
 export function unsettledRuns(on: Db | TxDb, ids: readonly string[]): Set<string> {
+  const blocked = unsettledRunSpend(on, ids);
+  for (let offset = 0; offset < ids.length; offset += OWNER_BATCH_SIZE) {
+    const batch = ids.slice(offset, offset + OWNER_BATCH_SIZE);
+    for (const row of on.all<{ id: string }>(
+      sql`SELECT run_id AS id FROM private_run_custody WHERE run_id IN ${batch}`,
+    ))
+      blocked.add(row.id);
+  }
+  return blocked;
+}
+
+/** Private result delivery itself needs the spend check without its own retention hold. */
+export function unsettledRunSpend(on: Db | TxDb, ids: readonly string[]): Set<string> {
   const blocked = new Set<string>();
   for (let offset = 0; offset < ids.length; offset += OWNER_BATCH_SIZE) {
     const values = ids.slice(offset, offset + OWNER_BATCH_SIZE).map((id) => {

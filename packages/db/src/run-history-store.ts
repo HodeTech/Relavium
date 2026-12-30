@@ -47,10 +47,12 @@ import type { Db, TxDb } from './client.js';
 import { withBusyRetry, withBusyRetryAsync } from './retry.js';
 import {
   encodePrivateAuthorityBinding,
+  privateInvocationDigest,
   RunAdmissionContractError,
   type RunCatalogAdmission,
 } from './run-admission.js';
 import {
+  privateRunCustody,
   runAdmissionWrites,
   runCosts,
   runEvents,
@@ -1394,6 +1396,7 @@ export function createRunHistoryStore(
   const reader = createRunHistoryReader(db);
   const composition = deps.composition ? structuredClone(deps.composition) : undefined;
   interface ArmedAdmission {
+    readonly privateOwner?: RunCatalogAdmission['privateOwner'];
     readonly version: CatalogAdmissionVersion;
     readonly definitionJson: string;
     readonly privateAuthorityBindingJson: string | null;
@@ -1421,6 +1424,8 @@ export function createRunHistoryStore(
       creationAttempted ||
       armedAdmission !== undefined ||
       !isWritableCatalogAdmissionVersion(admission.version) ||
+      (admission.privateOwner !== undefined &&
+        admission.version !== CATALOG_ADMISSION_VERSIONS.textData) ||
       (admission.version === CATALOG_ADMISSION_VERSIONS.composition) !==
         (composition !== undefined) ||
       (composition && (admission.privateAuthority !== undefined || !deps.projectRoot)) ||
@@ -1444,6 +1449,7 @@ export function createRunHistoryStore(
         );
     }
     armedAdmission = {
+      privateOwner: admission.privateOwner && { ...admission.privateOwner },
       version: admission.version,
       definitionJson: admission.definitionJson,
       projectRoot: deps.projectRoot ?? null,
@@ -1606,6 +1612,45 @@ export function createRunHistoryStore(
           updatedAt: ts,
         };
         tx.insert(runs).values(row).run();
+        const owner = admission?.privateOwner;
+        if (owner) {
+          const authority = admission.privateAuthorityBindingJson;
+          if (
+            !authority ||
+            owner.runId !== runId ||
+            tx
+              .update(privateRunCustody)
+              .set({ enteredRunId: runId })
+              .where(
+                and(
+                  eq(privateRunCustody.runId, runId),
+                  eq(privateRunCustody.artifactId, owner.artifactId),
+                  eq(privateRunCustody.ownerSessionId, owner.ownerSessionId),
+                  eq(
+                    privateRunCustody.invocationDigest,
+                    privateInvocationDigest(authority, event.inputs),
+                  ),
+                  isNull(privateRunCustody.enteredRunId),
+                  eq(privateRunCustody.retiring, false),
+                ),
+              )
+              .run().changes !== 1
+          )
+            throw new RunAdmissionContractError(
+              'The private invocation no longer matches its review.',
+            );
+        } else if (
+          admission?.version === CATALOG_ADMISSION_VERSIONS.textData &&
+          tx
+            .select({ id: privateRunCustody.runId })
+            .from(privateRunCustody)
+            .where(eq(privateRunCustody.runId, runId))
+            .get()
+        ) {
+          throw new RunAdmissionContractError(
+            'The private invocation needs its original chat review.',
+          );
+        }
         return;
       }
       case 'node:started': {

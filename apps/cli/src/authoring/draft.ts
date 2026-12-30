@@ -86,6 +86,8 @@ export interface ArtifactDraft {
   readonly generated: boolean;
   /** Private preview cannot enter publication or launch until managed provenance is implemented. */
   readonly reviewOnly?: true;
+  /** Set only by the attended host. Missing legacy provenance stays review-only. */
+  readonly privateOrigin?: 'generated' | 'pasted' | 'library';
   readonly tools: readonly string[];
   readonly routes: readonly string[];
   readonly notices: readonly string[];

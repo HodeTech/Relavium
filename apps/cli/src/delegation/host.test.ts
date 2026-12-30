@@ -3350,6 +3350,56 @@ describe('bounded delegation tool reads', () => {
     }
   });
 
+  it('joins distinct selected assignments in request order and consumes only complete replies', async () => {
+    const { host, port, reads, children } = rig({ hang: true, maxActive: 6 });
+    try {
+      const start = async (name: string) => {
+        const launch = await host.delegateTask({ name, task: 'check queue' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        return launch.worker.id;
+      };
+      const fast = await start('fast');
+      const failed = await start('partial');
+      const stopped = await start('stopped');
+      const slow = await start('slow');
+      const unrelated = await start('separate');
+      const selected = vi.spyOn(port.delegates, 'delegationStatus');
+      const settled = vi.fn();
+      const waiting = toolRead(port.delegates, 'delegation_status', {
+        ids: [slow, 'missing', failed, stopped, fast, slow, 'missing'],
+        wait_ms: 3000,
+      }).then((response) => {
+        settled();
+        return response;
+      });
+      await vi.waitFor(() => expect(selected).toHaveBeenCalledOnce());
+      children[0]?.release();
+      children[1]?.emit({
+        ...base('agent:token', 'child-2'),
+        nodeId: 'worker',
+        model: 'claude-test',
+        token: 'partial observation',
+      });
+      children[1]?.release('failed');
+      await host.control({ action: 'stop', id: stopped });
+      await host.status([fast, failed, stopped], 1000);
+      expect(settled).not.toHaveBeenCalled();
+      expect(reads).not.toHaveBeenCalled();
+      children[3]?.release();
+      expect((await waiting).part.result).toMatchObject([
+        { worker: { id: slow, status: 'completed' }, result: 'found 3 issues' },
+        { status: 'refused' },
+        { worker: { id: failed, status: 'failed' }, result: 'partial observation' },
+        { worker: { id: stopped, status: 'stopped', resultAvailable: false } },
+        { worker: { id: fast, status: 'completed' }, result: 'found 3 issues' },
+      ]);
+      expect(reads.mock.calls.map(([item]) => item.workerId)).toEqual([slow, fast]);
+      expect(host.result(unrelated)).toMatchObject({ worker: { status: 'running' } });
+    } finally {
+      await host.close();
+    }
+  });
+
   it('does not retarget a waiting batch when an earlier assignment changes', async () => {
     const { host, port, children, reads } = rig({ hang: true });
     try {

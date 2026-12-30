@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -14,6 +15,7 @@ import { join } from 'node:path';
 
 import { detectAndParse, serializeAuthored } from '@relavium/authoring';
 import { AUTHORING_EXAMPLE } from '@relavium/core';
+import { createClient, createPrivateRunCustody, runMigrations } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createProviderResolver, type ProviderResolver } from '../engine/providers.js';
@@ -35,6 +37,7 @@ const receipt = (content = canonical(AUTHORING_EXAMPLE)): PrivateDraftReceipt =>
     content,
     kind: 'workflow',
     slug: 'report',
+    privateOrigin: 'pasted',
     generated: true,
     reviewOnly: true,
     tools: [],
@@ -53,7 +56,7 @@ describe('private temporary workflow source custody', () => {
     throw new Error('No key access allowed during review or custody.');
   });
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'relavium-private-source-'));
+    home = realpathSync.native(mkdtempSync(join(tmpdir(), 'relavium-private-source-')));
     workspace = join(home, 'workspace');
     mkdirSync(workspace);
     current = receipt();
@@ -94,6 +97,38 @@ describe('private temporary workflow source custody', () => {
       assertAdmitting: () => undefined,
       providers: () => providers,
     });
+
+  it('keeps library and legacy definitions review-only through private storage', () => {
+    const owner = store();
+    const kept = () =>
+      new PrivateDraftStore({
+        home,
+        ownerSessionId: 'owner-a',
+        assertAdmitting: () => undefined,
+        canKeep: () => true,
+      });
+    for (const origin of ['library', undefined] as const) {
+      const { privateOrigin, ...draft } = receipt().draft;
+      expect(privateOrigin).toBe('pasted');
+      current = { ...receipt(), draft: { ...draft, ...(origin ? { privateOrigin: origin } : {}) } };
+      expect(() => owner.review(current)).toThrow();
+      kept().keep(current);
+      const row = kept()
+        .list()
+        .find((r) => r.id === current.id);
+      if (!row) throw new Error('missing kept receipt');
+      expect(row.origin).toBe(origin);
+      current = {
+        ...current,
+        draft: { ...draft, ...(row.origin ? { privateOrigin: row.origin } : {}) },
+      };
+      expect(() => owner.review(current)).toThrow();
+      expect(() =>
+        kept().keep({ ...current, draft: { ...current.draft, privateOrigin: 'generated' } }),
+      ).toThrow();
+    }
+    expect(keyFor).not.toHaveBeenCalled();
+  });
 
   it('prepares a checked owner-only source only after one exact confirmation', () => {
     const owner = store();
@@ -220,6 +255,75 @@ describe('private temporary workflow source custody', () => {
     expect(keyFor).not.toHaveBeenCalled();
   });
 
+  it.each(['reserved', 'associated', 'moved', 'removed'] as const)(
+    'finishes only the original cancelled start across interruption at %s',
+    async (point) => {
+      const path = join(home, 'history.db');
+      const first = createClient(path);
+      const owner = store();
+      const runId = randomUUID();
+      const source = owner.confirm({ kind: 'run-temporarily', review: owner.review(current) });
+      const artifactId = source.artifactId;
+      const parent = join(folder(), 'temporary-runs');
+      const artifact = join(parent, artifactId);
+      const intent = join(parent, `.retire-${artifactId}.json`);
+      try {
+        runMigrations(first.db);
+        first.sqlite
+          .prepare(
+            "INSERT INTO agent_sessions (id, agent_slug, working_dir, created_at, updated_at) VALUES (?, 'default', ?, 1, 1)",
+          )
+          .run('owner-a', workspace);
+        const custody = createPrivateRunCustody(first.db);
+        if (point === 'reserved') {
+          custody.reserve(
+            { artifactId, ownerSessionId: 'owner-a', runId },
+            source.binding,
+            source.definitionJson,
+            {},
+          );
+        } else {
+          owner.reserve(first.db, source, runId, {});
+        }
+        const [pending] = custody.pending('owner-a');
+        if (!pending) throw new Error('missing receipt');
+        await expect(store('owner-b').settle(first.db, pending, 'cancel-start')).rejects.toThrow();
+        await expect(
+          owner.settle(first.db, { ...pending, runId: randomUUID() }, 'cancel-start'),
+        ).rejects.toThrow();
+        expect(existsSync(source.binding.source.path)).toBe(true);
+        if (point === 'moved' || point === 'removed') {
+          await custody.retire(pending, 'cancel-start', () => undefined);
+          renameSync(join(artifact, 'receipt.json'), intent);
+          if (point === 'removed') {
+            rmSync(artifact, { recursive: true });
+            rmSync(intent);
+          }
+        }
+      } finally {
+        first.sqlite.close();
+      }
+      const reopened = createClient(path);
+      try {
+        providers = { ...providers, endpointKind: () => 'custom' };
+        const custody = createPrivateRunCustody(reopened.db);
+        const [entry] = custody.pending('owner-a');
+        if (!entry) throw new Error('lost receipt');
+        await store().settle(
+          reopened.db,
+          entry,
+          entry.state === 'retiring' ? 'finish-retirement' : 'cancel-start',
+        );
+        expect(custody.pending('owner-a')).toEqual([]);
+        expect(existsSync(intent)).toBe(false);
+        expect(existsSync(artifact)).toBe(false);
+        expect(keyFor).not.toHaveBeenCalled();
+      } finally {
+        reopened.sqlite.close();
+      }
+    },
+  );
+
   it('does not treat an incomplete association stage as a committed association', () => {
     const owner = store();
     const source = owner.confirm({ kind: 'run-temporarily', review: owner.review(current) });
@@ -246,6 +350,80 @@ describe('private temporary workflow source custody', () => {
     });
     expect(existsSync(artifact)).toBe(false);
     expect(existsSync(join(parent, `.retire-${source.artifactId}.json`))).toBe(false);
+  });
+
+  it('inspects in Plan without creating the claim and isolates a damaged sibling', () => {
+    const client = createClient(':memory:');
+    try {
+      runMigrations(client.db);
+      const owner = store();
+      const first = owner.confirm({ kind: 'run-temporarily', review: owner.review(current) });
+      const other = store('owner-b');
+      const broken = other.confirm({ kind: 'run-temporarily', review: other.review(current) });
+      writeFileSync(join(folder(), 'temporary-runs', broken.artifactId, 'receipt.json'), '{');
+      const path = join(folder(), '.claim');
+      rmSync(path, { force: true });
+      canPrepare = false;
+      const incomplete = vi.fn();
+      expect(owner.unlaunched(client.db, incomplete)).toEqual([
+        { artifactId: first.artifactId, digest: first.digest },
+      ]);
+      expect(incomplete).toHaveBeenCalledTimes(1);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      client.sqlite.close();
+    }
+  });
+
+  it('recovers an interrupted stage and finds only owned unlaunched publications', () => {
+    const client = createClient(join(home, 'db.sqlite'));
+    try {
+      runMigrations(client.db);
+      client.sqlite
+        .prepare(
+          "INSERT INTO agent_sessions (id, agent_slug, working_dir, created_at, updated_at) VALUES (?, 'default', ?, 1, 1)",
+        )
+        .run('owner-a', workspace);
+      const owner = store();
+      const publish = () =>
+        owner.confirm({ kind: 'run-temporarily', review: owner.review(current) });
+      const first = publish();
+      const parent = join(folder(), 'temporary-runs');
+      const stage = join(parent, '.private-source.stage');
+      mkdirSync(stage, { mode: 0o700 });
+      writeFileSync(join(stage, 'workflow.relavium.yaml'), 'partial', { mode: 0o600 });
+      const second = publish();
+      expect(existsSync(stage)).toBe(false);
+      expect(store('other').unlaunched(client.db)).toEqual([]);
+      const loose = owner.unlaunched(client.db);
+      expect(loose).toHaveLength(2);
+      const saved = loose.find((v) => v.artifactId === second.artifactId);
+      if (!saved) throw new Error('missing loose artifact');
+      const runId = randomUUID();
+      owner.reserve(client.db, second, runId, { text: 'review' });
+      expect(() =>
+        owner.discardUnlaunched({ kind: 'discard-unlaunched', db: client.db, ...saved }),
+      ).toThrow();
+      expect(owner.unlaunched(client.db)).toEqual([
+        { artifactId: first.artifactId, digest: first.digest },
+      ]);
+      renameSync(
+        join(parent, first.artifactId, 'receipt.json'),
+        join(parent, '.retire-' + first.artifactId + '.json'),
+      );
+      expect(owner.unlaunched(client.db)).toEqual([
+        { artifactId: first.artifactId, digest: first.digest },
+      ]);
+      owner.discardUnlaunched({
+        kind: 'discard-unlaunched',
+        db: client.db,
+        artifactId: first.artifactId,
+        digest: first.digest,
+      });
+      expect(owner.unlaunched(client.db)).toEqual([]);
+    } finally {
+      client.sqlite.close();
+    }
   });
 
   it('enforces the shared operator-wide quota in both temporary and kept custody', () => {

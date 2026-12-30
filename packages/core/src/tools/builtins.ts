@@ -1715,13 +1715,15 @@ const delegationStatusTool = defineBuiltin({
           minLength: 1,
           description: 'One worker id from its launch receipt.',
         },
-        description: 'Optional worker ids; omitted lists every worker this chat started.',
+        description:
+          'Optional direct worker ids. One row per distinct id in first occurrence order, including refusals. Omit for all visible workers.',
       },
       wait_ms: {
         type: 'integer',
         minimum: 0,
         maximum: 30_000,
-        description: 'Wait up to this many milliseconds for the listed workers to settle.',
+        description:
+          'Wait up to this many milliseconds for all selected workers to settle. Check each status. A timeout leaves work running.',
       },
     },
     additionalProperties: false,

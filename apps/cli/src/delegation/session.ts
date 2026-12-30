@@ -19,6 +19,8 @@ type BindWorkerUsage = NonNullable<import('./host.js').DelegatedChildSession['bi
 export interface DelegationSessionFactoryOptions {
   readonly buildSession: typeof buildChatSession;
   readonly parentUsage?: DelegatedUsageWriter | undefined;
+  readonly reviewedPricing?: DelegatedUsageWriter['resolvePrice'];
+  readonly invocationInputs?: Readonly<Record<string, string>>;
   readonly cwd: string;
   readonly projectConfigDir: string | undefined;
   readonly homeDir: string;
@@ -56,10 +58,13 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       throw new Error('Durable usage for the delegated request is unavailable.');
     const built = await options.buildSession({
       delegationParent: parent,
+      ...(options.invocationInputs ? { invocationInputs: options.invocationInputs } : {}),
       ...(parent.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: parent.maxTokensEstimate }),
-      ...(parent.resolvePrice === undefined ? {} : { resolvePrice: parent.resolvePrice }),
+      ...((options.reviewedPricing ?? parent.resolvePrice) === undefined
+        ? {}
+        : { resolvePrice: options.reviewedPricing ?? parent.resolvePrice }),
       requestContext: 'none',
       instructions: noInstructions,
       oneShot: true,

@@ -37,6 +37,8 @@ import {
   createEffectJournalStore,
   createEffectResumePort,
   createRunLeasePort,
+  createPrivateRunCustody,
+  type Db,
 } from '@relavium/db';
 import {
   CATALOG_ADMISSION_VERSIONS,
@@ -480,7 +482,7 @@ function assertPrivatePreparationContext(
     );
 }
 
-function assertPrivateDefinition(
+export function assertPrivateDefinition(
   privateSource: PrivateTemporaryRunSource,
   authored: WorkflowDefinition,
   resolver: ProviderResolver | undefined,
@@ -563,30 +565,55 @@ function resolvePreparationSource(
   return { privateSource, source, authored, def };
 }
 
-function privateDispatchAdmission(
+export function privateAdmissionChecks(
   privateText: PrivateTextRunPreparation,
   providers: ProviderResolver,
-): NonNullable<BuildEngineOptions['checkDispatchAdmission']> {
-  return (_nodeId, agentConfig, candidate) => {
+  db: Db | undefined,
+): Required<Pick<BuildEngineOptions, 'checkPrivateContinuation' | 'checkDispatchAdmission'>> {
+  const current = (runId: string) => {
     try {
-      refreshPrivateText(privateText);
-      const agent = agentConfig.resolvedAgent;
-      if (
-        agent === undefined ||
-        (agent.tools?.length ?? 0) !== 0 ||
-        (agentConfig.node.tools?.length ?? 0) !== 0
-      )
-        return 'authority_changed';
-      const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
-      const provider = candidate?.provider ?? agent.provider;
-      const route = verifiedOfficialTextRoute(providers, provider, model);
-      return route !== undefined &&
-        privateText.source.binding.routes.some((approved) => isDeepStrictEqual(approved, route))
-        ? true
-        : 'route_changed';
+      if (!db || privateText.runId !== runId) return false;
+      assertFreshPrivateLaunch(privateText);
+      const source = refreshPrivateText(privateText);
+      createPrivateRunCustody(db).assertEntered(
+        {
+          runId,
+          ownerSessionId: privateText.store.options.ownerSessionId,
+          artifactId: source.artifactId,
+        },
+        source.binding,
+        source.definitionJson,
+      );
+      return source.binding.routes.every((route) =>
+        isDeepStrictEqual(verifiedOfficialTextRoute(providers, route.provider, route.model), route),
+      );
     } catch {
-      return 'authority_changed';
+      return false;
     }
+  };
+  return {
+    checkPrivateContinuation: current,
+    checkDispatchAdmission: (_nodeId, agentConfig, candidate) => {
+      try {
+        if (!current(privateText.runId)) return 'authority_changed';
+        const agent = agentConfig.resolvedAgent;
+        if (
+          agent === undefined ||
+          (agent.tools?.length ?? 0) !== 0 ||
+          (agentConfig.node.tools?.length ?? 0) !== 0
+        )
+          return 'authority_changed';
+        const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
+        const provider = candidate?.provider ?? agent.provider;
+        const route = verifiedOfficialTextRoute(providers, provider, model);
+        return route !== undefined &&
+          privateText.source.binding.routes.some((approved) => isDeepStrictEqual(approved, route))
+          ? true
+          : 'route_changed';
+      } catch {
+        return 'authority_changed';
+      }
+    },
   };
 }
 
@@ -957,9 +984,7 @@ export async function prepareRun(
     providers,
     ...(privateText === undefined
       ? { toolEnv }
-      : {
-          checkDispatchAdmission: privateDispatchAdmission(privateText, providers),
-        }),
+      : privateAdmissionChecks(privateText, providers, opened?.db)),
     onEffortWithheld,
     noticeSurface: deps.noticeSurface,
     onUnpriced,
@@ -1038,6 +1063,11 @@ export async function prepareRun(
           version: CATALOG_ADMISSION_VERSIONS.textData,
           definitionJson: current.definitionJson,
           privateAuthority: current.binding,
+          privateOwner: {
+            ownerSessionId: privateText.store.options.ownerSessionId,
+            artifactId: current.artifactId,
+            runId: privateText.runId,
+          },
         });
       }
       ports.commit?.();

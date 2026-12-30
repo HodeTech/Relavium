@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
+import { mkdirSync, opendirSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { serializeAuthored } from '@relavium/authoring';
-import type { RunPrivateAuthorityBinding } from '@relavium/db';
+import {
+  createPrivateRunCustody,
+  type Db,
+  type PrivateRunReceipt,
+  type RunPrivateAuthorityBinding,
+} from '@relavium/db';
 import { scrubSecrets } from '@relavium/llm';
 import { z } from 'zod';
 
@@ -37,6 +42,7 @@ import {
   PRIVATE_ASSOCIATION_BYTES,
   TEMPORARY_ASSOCIATION,
   TEMPORARY_ASSOCIATION_STAGE,
+  TEMPORARY_STAGE,
   TEMPORARY_NAMESPACE,
   TEMPORARY_RECEIPT,
   TEMPORARY_YAML,
@@ -173,6 +179,25 @@ function removeCheckedFile(folder: InstructionStateDirectory, name: string): voi
     unlinkSync(file.path);
   });
 }
+// Only the final UUID directory can be associated. Before publication
+// there is no durable owner to recover and no eligible provider call.
+function discardUnpublished(folder: InstructionStateDirectory): void {
+  const store = instructionStateChild(folder, TEMPORARY_NAMESPACE, false);
+  if (!store) return;
+  const stage = instructionStateChild(store, TEMPORARY_STAGE, false);
+  if (!stage) return;
+  measureTemporaryArtifact(stage);
+  for (const reserved of [TEMPORARY_ASSOCIATION, TEMPORARY_ASSOCIATION_STAGE]) {
+    if (readFile(stage, reserved, MAX_METADATA_BYTES) !== undefined) unavailable();
+  }
+  removeCheckedFile(stage, TEMPORARY_RECEIPT);
+  removeCheckedFile(stage, TEMPORARY_YAML);
+  syncStateDirectory(stage);
+  assertStateDirectory(stage);
+  assertStateDirectory(store);
+  rmdirSync(stage.path);
+  syncStateDirectory(store);
+}
 function retirementName(artifactId: string): string {
   return `.retire-${ID.parse(artifactId)}.json`;
 }
@@ -247,6 +272,7 @@ export class PrivateRunSourceStore {
       refuse('The reviewed workspace or route changed. Review the draft again.');
     return this.#access(true, (folder) => {
       if (folder === undefined) unavailable();
+      discardUnpublished(folder);
       const kept = measureKeptPrivateDrafts(folder);
       const temporary = measureTemporaryArtifacts(folder);
       // Reserve bounded metadata space including the later association record before publication.
@@ -274,8 +300,9 @@ export class PrivateRunSourceStore {
       // Exclusive directory creates a stage; an incomplete stage remains reserved and inspectable,
       // never exposed as a valid source or silently deleted after ambiguous completion.
       assertStateDirectory(store);
-      mkdirSync(join(store.path, artifactId), { mode: 0o700 });
-      const artifact = instructionStateChild(store, artifactId, false);
+      const target = join(store.path, artifactId);
+      mkdirSync(join(store.path, TEMPORARY_STAGE), { mode: 0o700 });
+      const artifact = instructionStateChild(store, TEMPORARY_STAGE, false);
       if (artifact === undefined) unavailable();
       syncStateDirectory(store);
       writeFile(artifact, TEMPORARY_YAML, content);
@@ -288,14 +315,22 @@ export class PrivateRunSourceStore {
         definitionDigest: workflowSourceDigest(inspected.definitionJson),
         workspace: review.workspace,
         storeRoot: frozenIdentity(store.path, 'directory'),
-        directory: frozenIdentity(artifact.path, 'directory'),
-        source: frozenIdentity(join(artifact.path, TEMPORARY_YAML), 'file'),
+        directory: { ...frozenIdentity(artifact.path, 'directory'), path: target },
+        source: {
+          ...frozenIdentity(join(artifact.path, TEMPORARY_YAML), 'file'),
+          path: join(target, TEMPORARY_YAML),
+        },
         routes: review.routes,
       });
       const metadata = JSON.stringify(stored);
       if (Buffer.byteLength(metadata) > MAX_METADATA_BYTES) unavailable();
       writeFile(artifact, TEMPORARY_RECEIPT, metadata);
       syncStateDirectory(artifact);
+      this.#assertWrite();
+      assertStateDirectory(store);
+      assertStateDirectory(artifact);
+      if (instructionStateChild(store, artifactId, false)) unavailable();
+      renameSync(artifact.path, target);
       syncStateDirectory(store);
       return this.#open(folder, artifactId, review.digest, true).source;
     });
@@ -307,7 +342,40 @@ export class PrivateRunSourceStore {
   }
 
   /** Before eventual admission, reserve the source for exactly one run. No new execution is authorized. */
+  /** Register before the file association becomes usable, while holding
+   * the private store claim. A crash in between leaves a cancellable row. */
+  reserve(
+    db: Db,
+    source: PrivateTemporaryRunSource,
+    runId: string,
+    inputs: Readonly<Record<string, unknown>>,
+  ): PrivateTemporaryRunSource {
+    return this.#associate(source.artifactId, source.digest, runId, (opened) => {
+      if (opened.definitionJson !== source.definitionJson || opened.content !== source.content)
+        unavailable();
+      createPrivateRunCustody(db).reserve(
+        {
+          ownerSessionId: this.#owner,
+          artifactId: opened.artifactId,
+          runId,
+        },
+        opened.binding,
+        opened.definitionJson,
+        inputs,
+      );
+    });
+  }
+
   associate(artifactId: string, digest: string, runId: string): PrivateTemporaryRunSource {
+    return this.#associate(artifactId, digest, runId);
+  }
+
+  #associate(
+    artifactId: string,
+    digest: string,
+    runId: string,
+    reserve?: (source: PrivateTemporaryRunSource) => void,
+  ): PrivateTemporaryRunSource {
     this.#assertWrite();
     const association = Association.parse({ version: 1, runId });
     return this.#access(false, (folder) => {
@@ -326,6 +394,7 @@ export class PrivateRunSourceStore {
       });
       // Only the final name constitutes an association. A discarded stage
       // cannot authorize a run; its checked bytes can be replaced under the claim.
+      reserve?.(opened.source);
       removeCheckedFile(opened.artifact, TEMPORARY_ASSOCIATION_STAGE);
       const staged = writeFile(opened.artifact, TEMPORARY_ASSOCIATION_STAGE, metadata);
       syncStateDirectory(opened.artifact);
@@ -354,24 +423,130 @@ export class PrivateRunSourceStore {
     });
   }
 
+  /** An interruption can leave a published receipt before the DB claim.
+   * Return only verified sources belonging to this session. The same claim
+   * serializes discovery, association and an eventual rechecked discard. */
+  unlaunched(db: Db, incomplete?: () => void): readonly { artifactId: string; digest: string }[] {
+    return this.#access(
+      false,
+      (folder) => {
+        if (!folder) return [];
+        const store = instructionStateChild(folder, TEMPORARY_NAMESPACE, false);
+        if (!store) return [];
+        const linked = new Set(
+          createPrivateRunCustody(db)
+            .pending(this.#owner)
+            .map((row) => row.artifactId),
+        );
+        const found = new Map<string, { artifactId: string; digest: string }>();
+        const dir = opendirSync(store.path);
+        try {
+          let entries = 0;
+          for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+            if (++entries > 257) unavailable();
+            const intent = entry.name.startsWith('.retire-') && entry.name.endsWith('.json');
+            const id = intent ? entry.name.slice(8, -5) : entry.name;
+            if (!ID.safeParse(id).success || linked.has(id)) continue;
+            try {
+              const artifact = instructionStateChild(store, id, false);
+              const metadata = intent
+                ? readFile(store, retirementName(id), MAX_METADATA_BYTES)
+                : artifact
+                  ? readFile(artifact, TEMPORARY_RECEIPT, MAX_METADATA_BYTES)
+                  : undefined;
+              if (!metadata) continue;
+              const row = Receipt.parse(JSON.parse(metadata.text));
+              if (row.owner !== this.#owner || row.artifactId !== id) continue;
+              if (intent) {
+                if (artifact && readFile(artifact, TEMPORARY_ASSOCIATION, MAX_METADATA_BYTES))
+                  continue;
+              } else if (this.#open(folder, id, row.digest, false).association) continue;
+              found.set(id, { artifactId: id, digest: row.digest });
+            } catch {
+              // One unreadable publication cannot hide a different owner's checked records.
+              // Expose neither its contents nor its name. Discard takes a fresh exclusive claim.
+              incomplete?.();
+            }
+          }
+        } finally {
+          dir.closeSync();
+        }
+        assertStateDirectory(store);
+        return [...found.values()];
+      },
+      !this.options.canPrepare(),
+    );
+  }
+
   /** Explicit discard of a never-associated source only. Associated sources await a later durable-terminal/custody gate. */
   discardUnlaunched(answer: {
     readonly kind: 'discard-unlaunched';
+    readonly db?: Db;
     readonly artifactId: string;
     readonly digest: string;
   }): void {
     this.#assertWrite();
     if (answer.kind !== 'discard-unlaunched') unavailable();
+    this.#retire(answer, undefined, answer.db);
+  }
+
+  /** Resume a checked retirement after interruption, including loss of
+   * the original route or workspace. No new model access is needed. */
+  async settle(
+    db: Db,
+    selection: PrivateRunReceipt,
+    reason: 'cancel-start' | 'delivered' | 'discard-result' | 'finish-retirement',
+  ): Promise<void> {
+    this.#assertWrite();
+    const custody = createPrivateRunCustody(db);
+    const current = custody.pending(this.#owner).find((row) => row.runId === selection.runId);
+    if (
+      !current ||
+      current.ownerSessionId !== selection.ownerSessionId ||
+      current.artifactId !== selection.artifactId ||
+      current.sourceDigest !== selection.sourceDigest ||
+      current.invocationDigest !== selection.invocationDigest ||
+      current.state !== selection.state
+    )
+      unavailable();
+    const retiring =
+      reason === 'finish-retirement'
+        ? current
+        : await custody.retire(current, reason, () => this.#assertWrite());
+    if (retiring.state !== 'retiring') unavailable();
+    this.#assertWrite();
+    this.#retire(
+      { artifactId: retiring.artifactId, digest: retiring.sourceDigest },
+      retiring.runId,
+    );
+    custody.finish(retiring);
+  }
+
+  #retire(
+    answer: { readonly artifactId: string; readonly digest: string },
+    runId?: string,
+    db?: Db,
+  ): void {
     this.#access(false, (folder) => {
       if (folder === undefined) unavailable();
       const store = instructionStateChild(folder, TEMPORARY_NAMESPACE, false);
       if (store === undefined) unavailable();
+      if (
+        db &&
+        createPrivateRunCustody(db)
+          .pending(this.#owner)
+          .some((row) => row.artifactId === answer.artifactId)
+      )
+        unavailable();
       const name = retirementName(answer.artifactId);
       if (readFile(store, name, MAX_METADATA_BYTES) === undefined) {
+        // The previous transaction may have finished the checked removal
+        // immediately before the final database acknowledgement.
+        if (runId && !instructionStateChild(store, answer.artifactId, false)) return;
         const opened = this.#open(folder, answer.artifactId, answer.digest, false);
         // Only the exact owner-checked target may acquire a retirement intent.
         measureTemporaryArtifact(opened.artifact);
-        if (opened.association !== undefined)
+        if (opened.association !== undefined && opened.association.runId !== runId)
           refuse('The private source is associated with a run. Keep it until durable settlement.');
         const metadataPath = join(opened.artifact.path, TEMPORARY_RECEIPT);
         if (
@@ -388,7 +563,7 @@ export class PrivateRunSourceStore {
         syncStateDirectory(store);
         syncStateDirectory(opened.artifact);
       }
-      this.#finishRetirement(store, answer.artifactId, answer.digest, name);
+      this.#finishRetirement(store, answer.artifactId, answer.digest, name, runId);
     });
   }
 
@@ -397,6 +572,7 @@ export class PrivateRunSourceStore {
     artifactId: string,
     digest: string,
     name: string,
+    runId?: string,
   ): void {
     const intent = readFile(store, name, MAX_METADATA_BYTES);
     if (intent === undefined) unavailable();
@@ -416,10 +592,9 @@ export class PrivateRunSourceStore {
       if (!samePathIdentity(frozenIdentity(artifact.path, 'directory'), receipt.directory))
         unavailable();
       measureTemporaryArtifact(artifact);
-      if (
-        readFile(artifact, TEMPORARY_RECEIPT, MAX_METADATA_BYTES) !== undefined ||
-        readFile(artifact, TEMPORARY_ASSOCIATION, MAX_METADATA_BYTES) !== undefined
-      )
+      if (readFile(artifact, TEMPORARY_RECEIPT, MAX_METADATA_BYTES) !== undefined) unavailable();
+      const association = readFile(artifact, TEMPORARY_ASSOCIATION, MAX_METADATA_BYTES);
+      if (association && Association.parse(JSON.parse(association.text)).runId !== runId)
         unavailable();
       syncStateDirectory(artifact);
       const yaml = readFile(artifact, TEMPORARY_YAML, MAX_YAML_BYTES);
@@ -429,6 +604,17 @@ export class PrivateRunSourceStore {
           workflowSourceDigest(yaml.text) !== digest ||
           !samePathIdentity(frozenIdentity(path, 'file'), receipt.source) ||
           !sameStateFileSnapshot(yaml.stat, assertStateFilePath(artifact, path, yaml.stat))
+        )
+          unavailable();
+        unlinkSync(path);
+      }
+      if (association) {
+        const path = join(artifact.path, TEMPORARY_ASSOCIATION);
+        if (
+          !sameStateFileSnapshot(
+            association.stat,
+            assertStateFilePath(artifact, path, association.stat),
+          )
         )
           unavailable();
         unlinkSync(path);
@@ -482,6 +668,7 @@ export class PrivateRunSourceStore {
       current.digest !== receipt.digest ||
       current.draft.content !== receipt.draft.content ||
       !current.draft.generated ||
+      (current.draft.privateOrigin !== 'pasted' && current.draft.privateOrigin !== 'generated') ||
       current.draft.reviewOnly !== true ||
       current.draft.kind !== 'workflow' ||
       workflowSourceDigest(current.draft.content) !== receipt.digest
@@ -501,7 +688,11 @@ export class PrivateRunSourceStore {
     }
   }
 
-  #access<T>(create: boolean, action: (folder: InstructionStateDirectory | undefined) => T): T {
+  #access<T>(
+    create: boolean,
+    action: (folder: InstructionStateDirectory | undefined) => T,
+    inspectOnly = false,
+  ): T {
     this.options.assertAdmitting();
     try {
       const owner = instructionStateDirectory(this.options.home, create);
@@ -509,6 +700,7 @@ export class PrivateRunSourceStore {
         owner === undefined ? undefined : instructionStateChild(owner, 'artifacts-v1', create);
       if (folder === undefined) return action(undefined);
       if (create && owner !== undefined) syncStateDirectory(owner);
+      if (inspectOnly && !create) return action(folder);
       return withOwnedStateClaim(folder, '.claim', () => action(folder));
     } catch (error) {
       if (error instanceof CliError) throw error;

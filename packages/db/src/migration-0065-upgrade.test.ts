@@ -83,13 +83,6 @@ it('upgrades 0064 atomically without rewriting titles or granting title coverage
     const malformed = sessions.listSessions().find((row) => row.id === 'legacy-model');
     expect(malformed).toBeDefined();
     expect(malformed?.title).toBeUndefined();
-    const maintenance = createChatHistoryStore(db, '/work', {
-      uuid: () => 'unused',
-      now: () => 3,
-      heldSessions: () => new Set(),
-      writerHeld: () => false,
-    });
-    expect(() => maintenance.list('move')).toThrow(HistoryArchiveError);
     for (const id of ['prior', 'damaged-generation']) {
       expect(
         sessions.loadSessionCostBreakdown(id, { includeTitles: true }).titles?.fromCreation,
@@ -113,6 +106,18 @@ it('upgrades 0064 atomically without rewriting titles or granting title coverage
       sqlite.exec("UPDATE route_unpriced_grants SET parent_session_scope_sha256='bad'"),
     ).toThrow('invalid_route_unpriced_grants_shape');
     expect(() => assertSessionUsageColumnInventory(sqlite)).not.toThrow();
+    // Verify the 0065 boundary above, then open the current maintenance
+    // reader against the full schema, including pending private deliveries.
+    sqlite.transaction(() => {
+      for (let i = 66; i < migrations.length; i++) apply(i);
+    })();
+    const maintenance = createChatHistoryStore(db, '/work', {
+      uuid: () => 'unused',
+      now: () => 3,
+      heldSessions: () => new Set(),
+      writerHeld: () => false,
+    });
+    expect(() => maintenance.list('move')).toThrow(HistoryArchiveError);
     expect(sqlite.pragma('foreign_key_check')).toEqual([]);
   } finally {
     sqlite.close();

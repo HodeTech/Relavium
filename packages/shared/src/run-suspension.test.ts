@@ -1000,42 +1000,91 @@ it('replays an ordinary retry of a transform in a marked history', () => {
   expect(reducer.pendingDispatchHold(RUN)).toBeUndefined();
 });
 
-it('accepts one final late disposition for the original v3 request and keeps the run terminal', () => {
-  const { start, cancelled } = markedDispatchRows();
-  const request = {
-    nodeId: 'writer',
-    model: 'offline',
-    invocation: { producerId: 'first', ordinal: 1, dispatchId: 'work', round: 0, chainAttempt: 1 },
-  };
-  const disposition = { kind: 'incomplete', evidence: { kind: 'missing', reason: 'interrupted' } };
-  const prefix = [
+it.each([2, 3])('re-enters exactly once after a matching v%s budget decision pair', (version) => {
+  const { start } = markedDispatchRows();
+  const marker = row({ type: 'run:admission_contract', version, sequenceNumber: 1 });
+  const begin = row({
+    type: 'node:started',
+    nodeType: 'agent',
+    nodeId: 'agent',
+    sequenceNumber: 2,
+  });
+  const before = [
     start,
-    row({ type: 'run:admission_contract', version: 3, sequenceNumber: 1 }),
-    row({ ...request, type: 'cost:usage_pending', sequenceNumber: 2 }),
-    row({
-      ...request,
-      type: 'cost:usage_disposition',
-      disposition,
-      receiptPending: true,
-      sequenceNumber: 3,
-    }),
-    cancelled,
+    marker,
+    begin,
+    { ...paused(), sequenceNumber: 3 },
+    { ...decided(), sequenceNumber: 4 },
   ];
-  const last = row({ ...request, type: 'cost:usage_disposition', disposition, sequenceNumber: 5 });
-  expect(fold([...prefix, last]).isResumable(RUN)).toBe(false);
+  const companion = { ...resume(), sequenceNumber: 5 };
+  const again = { ...begin, sequenceNumber: 6 };
+  corruption([...before, again], 'dispatch_hold_conflict');
+  expect(fold([...before, companion, again]).pendingGates(RUN)).toEqual([]);
   corruption(
     [
-      ...prefix,
-      row({
-        ...request,
-        type: 'cost:usage_disposition',
-        model: 'another',
-        disposition,
-        sequenceNumber: 5,
-      }),
+      ...before,
+      companion,
+      again,
+      { ...companion, sequenceNumber: 7 },
+      { ...again, sequenceNumber: 8 },
     ],
     'dispatch_hold_conflict',
   );
-  corruption([...prefix, last, { ...last, sequenceNumber: 6 }], 'dispatch_hold_conflict');
-  corruption([...prefix, last, { ...completed(), sequenceNumber: 6 }], 'dispatch_hold_conflict');
 });
+
+it.each([2, 3])(
+  'accepts one final late disposition for the original v%s request and keeps the run terminal',
+  (version) => {
+    const { start, cancelled } = markedDispatchRows();
+    const request = {
+      nodeId: 'writer',
+      model: 'offline',
+      invocation: {
+        producerId: 'first',
+        ordinal: 1,
+        dispatchId: 'work',
+        round: 0,
+        chainAttempt: 1,
+      },
+    };
+    const disposition = {
+      kind: 'incomplete',
+      evidence: { kind: 'missing', reason: 'interrupted' },
+    };
+    const prefix = [
+      start,
+      row({ type: 'run:admission_contract', version, sequenceNumber: 1 }),
+      row({ ...request, type: 'cost:usage_pending', sequenceNumber: 2 }),
+      row({
+        ...request,
+        type: 'cost:usage_disposition',
+        disposition,
+        receiptPending: true,
+        sequenceNumber: 3,
+      }),
+      cancelled,
+    ];
+    const last = row({
+      ...request,
+      type: 'cost:usage_disposition',
+      disposition,
+      sequenceNumber: 5,
+    });
+    expect(fold([...prefix, last]).isResumable(RUN)).toBe(false);
+    corruption(
+      [
+        ...prefix,
+        row({
+          ...request,
+          type: 'cost:usage_disposition',
+          model: 'another',
+          disposition,
+          sequenceNumber: 5,
+        }),
+      ],
+      'dispatch_hold_conflict',
+    );
+    corruption([...prefix, last, { ...last, sequenceNumber: 6 }], 'dispatch_hold_conflict');
+    corruption([...prefix, last, { ...completed(), sequenceNumber: 6 }], 'dispatch_hold_conflict');
+  },
+);

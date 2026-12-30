@@ -9,6 +9,7 @@ import { CliError } from '../process/errors.js';
 
 export const PRIVATE_ARTIFACT_MAX_RECORDS = 128;
 export const PRIVATE_ARTIFACT_MAX_BYTES = 64 * 1024 * 1024;
+export const TEMPORARY_STAGE = '.private-source.stage';
 export const TEMPORARY_NAMESPACE = 'temporary-runs';
 export const TEMPORARY_YAML = 'workflow.relavium.yaml';
 export const TEMPORARY_RECEIPT = 'receipt.json';
@@ -79,7 +80,10 @@ export function measureTemporaryArtifacts(folder: InstructionStateDirectory): Pr
     for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) {
       records++;
       assertPrivateArtifactQuota({ records, bytes });
-      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(entry.name))
+      if (
+        entry.name !== TEMPORARY_STAGE &&
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(entry.name)
+      )
         throw new Error('Private artifact recovery is pending.');
       const artifact = instructionStateChild(temporary, entry.name, false);
       if (artifact === undefined) throw new Error('Private artifact recovery is pending.');

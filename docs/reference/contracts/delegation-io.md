@@ -100,8 +100,18 @@ its list.
 | { status: 'refused'; reason: string }
 ```
 
-`wait_ms` is bounded to 30,000 ms and the id list to `DELEGATION_STATUS_MAX_IDS`. Cancelling
-the caller ends its wait without reading the result or stopping that worker.
+The [sibling wait](../../decisions/0284-review-generated-work-and-join-independent-children.md#waiting-for-siblings)
+checks the `DELEGATION_STATUS_MAX_IDS` limit before removing duplicates.
+Each distinct requested id keeps its first position. A missing, unavailable
+or changed assignment returns a refusal at that position. Omitting `ids`
+selects the visible direct workers at admission. A changed selection
+before admission can require a fresh lookup.
+
+A positive `wait_ms` joins the selected assignments for up to 30,000 ms.
+Failed and stopped workers settle independently. Questions remain
+pending. At timeout, inspect each status and partial report. Unfinished
+work continues. Cancelling the caller ends its wait without reading
+the result or stopping that worker.
 A model read of a completed result marks it **consumed**: the host will not deliver the same result again as a new parent turn. An operator
 reading it in `/activity` or the agents dock does not consume it. A live worker's snapshot carries a bounded
 `question` while it waits on an answer. A read of that text

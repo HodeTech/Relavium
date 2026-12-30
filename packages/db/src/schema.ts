@@ -1239,6 +1239,28 @@ export const compositionRuns = sqliteTable(
   ],
 );
 
+// ADR-0284. A receipt can precede run creation. Keep the original run
+// pinned through delivery and interrupted scratch cleanup.
+export const privateRunCustody = sqliteTable(
+  'private_run_custody',
+  {
+    runId: text('run_id').primaryKey(),
+    artifactId: text('artifact_id').notNull(),
+    ownerSessionId: text('owner_session_id').notNull(),
+    sourceDigest: text('source_digest').notNull(),
+    invocationDigest: text('invocation_digest').notNull(),
+    enteredRunId: text('entered_run_id').references(() => runs.id),
+    retiring: integer('retiring', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex('idx_private_run_artifact').on(t.artifactId),
+    index('idx_private_run_owner').on(t.ownerSessionId, t.runId),
+    index('idx_private_run_entered').on(t.enteredRunId),
+    check('private_run_identity', sql`${t.enteredRunId} IS NULL OR ${t.enteredRunId} = ${t.runId}`),
+    check('private_run_retiring', sql`${t.retiring} IN (0, 1)`),
+  ],
+);
+
 // --- 9. run_costs (-> runs CASCADE, model_catalog) ---
 
 export const runCosts = sqliteTable(

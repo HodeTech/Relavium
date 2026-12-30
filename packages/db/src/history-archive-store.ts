@@ -279,7 +279,8 @@ export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<st
   const rows = on.all<{ id: string }>(sql`
   WITH candidates(id,first_scope,after_scope,owner) AS (VALUES ${sql.join(values, sql`, `)})
   SELECT c.id FROM candidates c WHERE
-   EXISTS (SELECT 1 FROM session_usage_invocations u WHERE u.session_id=c.id)
+   EXISTS (SELECT 1 FROM private_run_custody p WHERE p.owner_session_id=c.id)
+   OR EXISTS (SELECT 1 FROM session_usage_invocations u WHERE u.session_id=c.id)
    OR EXISTS (SELECT 1 FROM session_model_attempts m WHERE m.session_id=c.id AND m.state='pending')
    OR EXISTS (SELECT 1 FROM run_effects e WHERE e.scope>=c.first_scope AND e.scope<c.after_scope AND e.state<>'committed')
    OR EXISTS (SELECT 1 FROM route_unpriced_grants g

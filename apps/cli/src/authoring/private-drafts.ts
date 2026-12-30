@@ -1,3 +1,4 @@
+import { PRIVATE_WORKFLOW_GUIDE } from './private-workflow-guide.js';
 import { classified, propagateFailure } from '../diagnostics/source.js';
 import {
   AuthoringError,
@@ -31,6 +32,7 @@ export interface PrivateDraftOptions extends Pick<
   /** Trusted host facts, not a request/model argument. */
   readonly parentGrants: () => ReadonlySet<string>;
   readonly assertAdmitting: () => void;
+  readonly privateOrigin?: ArtifactDraft['privateOrigin'];
   readonly beforeRequest?: (attempt: number) => void;
 }
 export interface PrivateDraft {
@@ -311,6 +313,7 @@ export function preparePrivateDraft(
       kind,
       slug: parsed.slug,
       content: prepared.content,
+      ...(options.privateOrigin ? { privateOrigin: options.privateOrigin } : {}),
       generated: true,
       reviewOnly: true,
       tools: Object.freeze(
@@ -406,6 +409,9 @@ export async function generatePrivateDraft(
         provider: route.provider,
         model: route.model,
         allowedTools: [],
+        ...(kind === 'workflow' && !projectWorkflow
+          ? { workflowGuide: PRIVATE_WORKFLOW_GUIDE }
+          : {}),
         ...(projectWorkflow && kind === 'workflow'
           ? { routePolicy: 'Use only explicitly requested verified project routes.' }
           : {}),
@@ -445,7 +451,7 @@ export async function generatePrivateDraft(
           .trim()
           .replace(/^\x60{3}(?:yaml|yml)?\s*\n/u, '')
           .replace(/\n\x60{3}$/u, ''),
-        { ...options, parentGrants: () => new Set<string>() },
+        { ...options, privateOrigin: 'generated', parentGrants: () => new Set<string>() },
         projectWorkflow && kind === 'workflow' ? undefined : route,
         admitted === undefined && !projectWorkflow
           ? undefined

@@ -588,6 +588,165 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
     },
   );
 
+  it.each(['gate', 'run', 'during final authority proof'] as const)(
+    'settles an expired private checkpoint at the original %s deadline',
+    async (kind) => {
+      const definition = workflow(
+        AGENT.replace('  agents:', kind === 'run' ? '  timeout_ms: 1000\n  agents:' : '  agents:')
+          .replace(
+            '    - { id: work,',
+            '    - { id: approval, type: human_gate, gate_type: approval }\n    - { id: work,',
+          )
+          .replace(
+            'from: start, to: work',
+            'from: start, to: approval }\n    - { from: approval, to: work',
+          ),
+      );
+      let now = Date.parse('2026-01-01T00:00:00Z');
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const host = {
+        ...createInMemoryHost({ store }),
+        clock: { now: () => new Date(now).toISOString() },
+      };
+      const sent = vi.fn();
+      let proofs = 0;
+      const build = () =>
+        engineWith(
+          {
+            approval: () => ({
+              kind: 'paused',
+              gate: {
+                gateType: 'approval',
+                message: 'review',
+                timeoutMs: kind === 'run' ? 5000 : 1000,
+                timeoutAction: 'reject',
+              },
+            }),
+            work: () => {
+              sent();
+              return { kind: 'completed', output: 'unexpected' };
+            },
+          },
+          host,
+          {
+            checkDispatchAdmission: () => true,
+            checkPrivateContinuation: () => {
+              if (kind === 'during final authority proof' && ++proofs === 3) now += 1000;
+              return true;
+            },
+          },
+        );
+      const handle = build().start({ workflow: definition, catalogAdmissionVersion: 2 });
+      const { runId } = handle;
+      let gateId: string | undefined;
+      for await (const event of handle.events) {
+        if (event.type === 'run:paused') {
+          gateId = event.gateIds?.[0];
+          await handle.depart();
+          break;
+        }
+      }
+      if (!gateId) throw new Error('No gate');
+      proofs = 0;
+      if (kind !== 'during final authority proof') now += 1000;
+      const resumed = await build().resumeFromCheckpoint({
+        runId,
+        workflow: definition,
+        gateId,
+        decision: { decision: 'approved', decidedBy: 'operator' },
+      });
+      await drain(resumed);
+      expect(store.eventsFor(runId).at(-1)).toMatchObject({
+        type: 'run:failed',
+        error: { code: 'run_timeout' },
+      });
+      expect(store.eventsFor(runId).filter((e) => e.type === 'human_gate:resumed')).toHaveLength(0);
+      expect(sent).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['live', 'restart'] as const)(
+    'only commits an attended private decision with current authority (%s)',
+    async (mode) => {
+      const definition = workflow(
+        AGENT.replace(
+          '    - { id: work,',
+          '    - { id: approval, type: human_gate, gate_type: approval }\n    - { id: work,',
+        ).replace(
+          'from: start, to: work',
+          'from: start, to: approval }\n    - { from: approval, to: work',
+        ),
+      );
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const host = createInMemoryHost({ store });
+      let authorized = false;
+      let approvedChecks = 0;
+      let allowance = 0;
+      const sent = vi.fn();
+      const build = () =>
+        engineWith(
+          {
+            approval: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+            work: () => {
+              sent();
+              return { kind: 'completed', output: 'done' };
+            },
+          },
+          host,
+          {
+            checkDispatchAdmission: () => (authorized ? true : 'authority_changed'),
+            checkPrivateContinuation: () => authorized && ++approvedChecks <= allowance,
+          },
+        );
+      const first = build();
+      const handle = first.start({ workflow: definition, catalogAdmissionVersion: 2 });
+      const runId = handle.runId;
+      const reader = handle.events[Symbol.asyncIterator]();
+      const gate = async () => {
+        for (;;) {
+          const step = await reader.next();
+          if (step.done) break;
+          const event = step.value;
+          if (event.type === 'run:paused') {
+            const id = event.gateIds?.[0];
+            if (id) return id;
+          }
+          if (TERMINALS.has(event.type)) break;
+        }
+        throw new Error('missing private gate');
+      };
+      const gateId = await gate();
+      const decision = { decision: 'approved', decidedBy: 'operator' } as const;
+      if (mode === 'restart') await handle.depart();
+      const resume = async () => {
+        if (mode === 'restart')
+          return build().resumeFromCheckpoint({ runId, workflow: definition, gateId, decision });
+        await first.resume(runId, gateId, decision);
+        return handle;
+      };
+      await expect(resume()).rejects.toMatchObject({
+        code: mode === 'restart' ? 'admission_record_unreadable' : 'invalid_decision',
+      });
+      authorized = true;
+      allowance = mode === 'restart' ? 2 : 1;
+      await expect(resume()).rejects.toMatchObject({ code: 'invalid_decision' });
+      expect(sent).not.toHaveBeenCalled();
+      expect(store.eventsFor(runId).filter((e) => e.type === 'human_gate:resumed')).toHaveLength(0);
+      allowance = 100;
+      const next = await resume();
+      if (next === handle) {
+        while (!(await reader.next()).done) {
+          /* keep the primary reader through settlement */
+        }
+      } else {
+        await drain(next);
+      }
+      expect(store.eventsFor(runId).at(-1)?.type).toBe('run:completed');
+      expect(sent).toHaveBeenCalledOnce();
+      expect(store.eventsFor(runId).filter((e) => e.type === 'human_gate:resumed')).toHaveLength(1);
+    },
+  );
+
   it('retains non-dispatching budget rejection for a strictly replayed unfamiliar marker', async () => {
     const definition = workflow(
       AGENT + '\n  budget:\n    max_cost_microcents: 1000\n    on_exceed: pause_for_approval',

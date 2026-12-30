@@ -2722,3 +2722,35 @@ membership, log heads, outstanding requests and leases, then settles
 leaves first under one immediate transaction. Cancellation of an aged
 starter never adds the missing admission event. Moving or restoring
 history requires a terminal tree without a live writer.
+
+## Temporary workflow custody
+
+[Migration 0071](../../../packages/db/drizzle/0071_private_run_custody.sql)
+adds `private_run_custody` for [private text runs](../../decisions/0284-review-generated-work-and-join-independent-children.md).
+An empty table preserves old runs. A receipt identifies the owning chat
+and a unique private artifact. It records a source digest and an
+invocation digest covering the encoded authority and admitted inputs.
+The existing run snapshot and input columns retain their data. The
+receipt supplies no permission to use a model.
+
+| State | Transition and recovery |
+|---|---|
+| Pending | Reserve the run id before publishing the source association. The run row does not yet exist. A cancellation and the first history append take the same write lock. |
+| Entered | The first run event binds `entered_run_id` to the identical run id in its transaction. Dispatch and resume check the receipt, frozen definition, version 2 binding and exact invocation. |
+| Retiring | Set `retiring` before removing checked temporary files. An unentered run cannot start. An entered run needs a terminal history, no live lease, settled usage and delivery or explicit discard. Resume interrupted retirement by identity. |
+
+Keep both history owners while the receipt exists. Delete only the
+matching retiring receipt after the file operation succeeds. The run,
+its charges and any separately kept definition have independent
+retention. A missing source, an expired lease and a lost confirmation
+are each insufficient to start another attempt. One-shot agents use
+the originating chat's usage ledger and have no workflow row.
+
+[Migration 0072](../../../packages/db/drizzle/0072_guard_private_history.sql)
+prevents an already open earlier reader from hiding, renaming or
+deleting either history owner while delivery is pending. Reservation
+requires the visible chat in the reviewed workspace. Retirement pins
+one database revision across charge and event inspection through the
+immediate write transaction. It checks the definition snapshot, source
+digest and admission barrier, allowing a failure or cancellation
+directly after the starter when no node could have run.

@@ -1,3 +1,4 @@
+import { PRIVATE_WORKFLOW_GUIDE } from '../authoring/private-workflow-guide.js';
 import { AUTO_RISKS_VERSION } from '@relavium/shared';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -177,6 +178,7 @@ it('prepares a private draft directly from original literal text; opens review o
                 provider: 'anthropic',
                 model: DEFAULT_CHAT_MODEL,
                 allowedTools: [],
+                workflowGuide: PRIVATE_WORKFLOW_GUIDE,
                 correction: '',
               }),
             },

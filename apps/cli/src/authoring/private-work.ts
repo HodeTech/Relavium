@@ -1,0 +1,436 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { ArtifactDraft } from './draft.js';
+import { preparePrivateDraft } from './private-drafts.js';
+import { workflowSourceDigest } from '../run-core/source-digest.js';
+import { parseWorkflow, resolveAndValidateWorkflowInputs, serializeWorkflow } from '@relavium/core';
+import {
+  createPrivateRunCustody,
+  createRunHistoryReader,
+  type PrivateRunReceipt,
+} from '@relavium/db';
+import { resolveInputs } from '../commands/inputs.js';
+import {
+  RunHost,
+  type HostedLaunch,
+  type HostedResumeRequest,
+  type RunHostOptions,
+} from '../home/run-host.js';
+import { readRunGates } from '../home/run-gates.js';
+import { projectRootOf } from '../history/project-root.js';
+import { CliError } from '../process/errors.js';
+import { namesCredential, scrubLeaves } from '../render/output-masking.js';
+import { redactSourceExcerpt } from '../render/sanitize.js';
+import { abandonProtectedDispatch } from '../run-core/abandon-dispatch.js';
+import {
+  PrivateAgentHost,
+  type PrivateAgentContext,
+  type PrivateAgentReview,
+} from './private-agent.js';
+import { PrivateRunSourceStore, type PrivateRunReview } from './private-run-source.js';
+import { privateDisplay, type KeptPrivateResult } from './private-results.js';
+import type { PrivateDraftStore } from './private-drafts-store.js';
+
+export interface PrivateWorkOptions extends PrivateAgentContext {
+  readonly run: Pick<RunHostOptions, 'invocation' | 'db' | 'global' | 'io'>;
+  readonly kept: PrivateDraftStore;
+  readonly announce: (message: string) => void;
+}
+
+interface WorkflowReview {
+  readonly source: PrivateRunReview;
+  readonly ceilingMicrocents: number;
+  readonly pauseForApproval: boolean;
+  readonly raw: Readonly<Record<string, string>>;
+  readonly inputs: Readonly<Record<string, unknown>>;
+  readonly content: string;
+}
+
+export type TemporaryReview =
+  | { readonly kind: 'agent'; readonly review: PrivateAgentReview }
+  | { readonly kind: 'workflow'; readonly review: WorkflowReview };
+interface Operation {
+  readonly kind: TemporaryReview['kind'];
+  readonly id: string;
+  readonly controller: AbortController;
+  readonly done: Promise<void>;
+}
+function refuse(message: string): never {
+  throw new CliError('invalid_invocation', message);
+}
+
+function workflowInputs(content: string, entries: readonly (readonly [string, string])[]) {
+  const definition = parseWorkflow(content);
+  const raw = Object.freeze(Object.fromEntries(entries));
+  if (
+    entries.length !== Object.keys(raw).length ||
+    entries.some(
+      ([key, value]) =>
+        namesCredential(key) || value.length > 48000 || redactSourceExcerpt(value) !== value,
+    )
+  )
+    return refuse('Provide distinct plaintext inputs without credentials.');
+  const admitted = resolveAndValidateWorkflowInputs(definition, resolveInputs(definition, raw));
+  if (!admitted.ok)
+    return refuse('Check the input names, required fields and types in the workflow.');
+  const inputs = admitted.inputs;
+  let masked = false;
+  scrubLeaves(
+    inputs,
+    (value) => {
+      masked ||= redactSourceExcerpt(value) !== value;
+      return value;
+    },
+    () => {
+      masked = true;
+    },
+    new Set(),
+  );
+  if (masked || JSON.stringify(inputs).length > 48000)
+    return refuse('Use up to 48,000 characters of ordinary input data without credentials.');
+  return { raw, inputs };
+}
+
+/** One live session owns a single attended launch. The view can return to
+ * the composer while the original host retains the operation and its drain. */
+export class PrivateWork {
+  readonly #ctx: PrivateWorkOptions;
+  readonly #agent: PrivateAgentHost;
+  readonly #store: PrivateRunSourceStore;
+  readonly #owner: string;
+  #selection: TemporaryReview | undefined;
+  #launchSource: PrivateRunSourceStore | undefined;
+  #running: Operation | undefined;
+  #last: KeptPrivateResult | undefined;
+  #closed = false;
+
+  constructor(ctx: PrivateWorkOptions) {
+    const { host } = ctx;
+    if (
+      !host.parentUsage ||
+      ctx.kept.options.ownerSessionId !== host.parentUsage.sessionId ||
+      ctx.kept.options.home !== host.homeDir ||
+      ctx.run.global.cwd !== host.cwd
+    )
+      refuse('Private execution needs one current chat and workspace.');
+    this.#owner = host.parentUsage.sessionId;
+    this.#ctx = ctx;
+    this.#agent = new PrivateAgentHost(ctx);
+    this.#store = new PrivateRunSourceStore({
+      ownerSessionId: this.#owner,
+      home: host.homeDir,
+      workspaceDir: () => host.cwd,
+      currentDraft: ctx.currentDraft,
+      assertAdmitting: ctx.assertAdmitting,
+      canPrepare: () => !this.#closed && ctx.canRun(),
+      providers: () => host.providers,
+    });
+  }
+  maximum(draft: ArtifactDraft) {
+    const parent = this.#ctx.host.parentUsage?.usdMaximum;
+    const authored =
+      draft.kind === 'workflow'
+        ? parseWorkflow(draft.content).workflow.budget?.max_cost_microcents
+        : undefined;
+    if (parent === undefined) return authored;
+    return authored === undefined ? parent : Math.min(parent, authored);
+  }
+  get active() {
+    const op = this.#running;
+    return op ? { id: op.id, kind: op.kind, stopping: op.controller.signal.aborted } : undefined;
+  }
+  get result() {
+    return this.#last;
+  }
+  get kept() {
+    return this.#ctx.kept;
+  }
+  get db() {
+    return this.#ctx.run.db;
+  }
+  #check() {
+    this.#ctx.assertAdmitting();
+    if (this.#closed || !this.#ctx.canRun())
+      refuse('Review this action in an active chat outside Plan.');
+  }
+  #idle() {
+    this.#check();
+    if (this.#running) refuse('Finish or stop the active temporary run first.');
+  }
+  clearReview() {
+    this.#selection = undefined;
+    this.#launchSource = undefined;
+    if (this.#running?.kind !== 'agent') this.#agent.clearReview();
+  }
+  reviewAgent(
+    task: string,
+    entries: readonly (readonly [string, string])[],
+    ceiling: number,
+  ): TemporaryReview {
+    this.#selection = undefined;
+    this.#idle();
+    if (this.#last)
+      refuse('Keep or discard the last live answer before starting another private agent.');
+    return (this.#selection = Object.freeze({
+      kind: 'agent',
+      review: this.#agent.review(task, entries, ceiling),
+    }));
+  }
+  reviewWorkflow(
+    entries: readonly (readonly [string, string])[],
+    ceilingMicrocents: number,
+  ): TemporaryReview {
+    this.#selection = undefined;
+    this.#idle();
+    const receipt = this.#ctx.currentDraft();
+    if (
+      !receipt ||
+      receipt.draft.kind !== 'workflow' ||
+      !receipt.draft.reviewOnly ||
+      !receipt.draft.generated ||
+      (receipt.draft.privateOrigin !== 'pasted' && receipt.draft.privateOrigin !== 'generated') ||
+      receipt.draft.catalogBindings ||
+      workflowSourceDigest(receipt.draft.content) !== receipt.digest
+    )
+      return refuse('Select a current private workflow on verified official text routes.');
+    const original = parseWorkflow(receipt.draft.content);
+    const authored = original.workflow.budget;
+    const maximum = () =>
+      Math.min(
+        authored?.max_cost_microcents ?? Number.MAX_SAFE_INTEGER,
+        this.#ctx.host.parentUsage?.usdMaximum ?? Number.MAX_SAFE_INTEGER,
+      );
+    if (
+      !Number.isSafeInteger(ceilingMicrocents) ||
+      ceilingMicrocents <= 0 ||
+      ceilingMicrocents > maximum()
+    )
+      return refuse('Set a positive amount within the authored and current chat limits.');
+    const pauseForApproval = authored?.on_exceed === 'pause_for_approval';
+    const contentOverride = serializeWorkflow({
+      ...original,
+      workflow: {
+        ...original.workflow,
+        budget: {
+          ...authored,
+          max_cost_microcents: ceilingMicrocents,
+          strict_cost_cap: true,
+          on_exceed: pauseForApproval ? 'pause_for_approval' : 'fail',
+        },
+      },
+    });
+    const ctx = this.#ctx;
+    const effective = {
+      ...preparePrivateDraft('workflow', contentOverride, {
+        privateOrigin: receipt.draft.privateOrigin,
+        home: ctx.host.homeDir,
+        providers: ctx.host.providers,
+        assertAdmitting: ctx.assertAdmitting,
+        parentGrants: () => new Set(),
+      }),
+      id: ctx.host.uuid(),
+    };
+    const content = effective.draft.content;
+    const store = new PrivateRunSourceStore({
+      ...this.#store.options,
+      canPrepare: () => this.#store.options.canPrepare() && ceilingMicrocents <= maximum(),
+      currentDraft: () => {
+        const current = ctx.currentDraft();
+        return current?.id === receipt.id &&
+          current.digest === receipt.digest &&
+          current.draft.privateOrigin === receipt.draft.privateOrigin &&
+          current.draft.content === receipt.draft.content
+          ? effective
+          : undefined;
+      },
+    });
+    const source = store.review(effective);
+    const review = Object.freeze({
+      source,
+      content,
+      ceilingMicrocents,
+      pauseForApproval,
+      ...workflowInputs(content, entries),
+    });
+    this.#launchSource = store;
+    return (this.#selection = Object.freeze({ kind: 'workflow', review }));
+  }
+  launch(choice: TemporaryReview): void {
+    const expected = this.#selection;
+    const store = this.#launchSource;
+    this.#launchSource = undefined;
+    this.#selection = undefined;
+    this.#idle();
+    if (expected !== choice) return refuse('Review this exact invocation before starting.');
+    if (choice.kind === 'agent') {
+      const review = choice.review;
+      this.#begin('agent', review.operationId, async (signal) => {
+        const result = await this.#agent.run(review, signal);
+        if (result.notSent)
+          return 'Private request not sent. Check the selected route and spending limit.';
+        if (!this.#closed) this.#last = privateDisplay(review, result);
+        return 'Private agent ' + result.status + '. Inspect the answer and cost in /author.';
+      });
+      return;
+    }
+    const { source, raw, inputs, content } = choice.review;
+    const admitted = workflowInputs(content, Object.entries(raw));
+    if (!isDeepStrictEqual(inputs, admitted.inputs))
+      return refuse('Review the effective inputs again.');
+    const runId = this.#ctx.host.uuid();
+    if (!store) return refuse('Review this workflow again.');
+    const scratch = store.confirm({ review: source, kind: 'run-temporarily' });
+    const bound = store.reserve(this.db, scratch, runId, admitted.inputs);
+    this.#workflow(runId, (host, signal) =>
+      host.startPrivate({ source: bound, runId, store }, raw, signal),
+    );
+  }
+
+  pending() {
+    return createPrivateRunCustody(this.db).pending(this.#owner);
+  }
+  unlaunched() {
+    let incomplete = false;
+    const items = this.#store.unlaunched(this.db, () => {
+      incomplete = true;
+    });
+    return { items, incomplete };
+  }
+  discardUnlaunched(row: { artifactId: string; digest: string }) {
+    this.#idle();
+    this.#store.discardUnlaunched({
+      kind: 'discard-unlaunched',
+      db: this.db,
+      artifactId: row.artifactId,
+      digest: row.digest,
+    });
+  }
+  #current(receipt: PrivateRunReceipt) {
+    const current = this.pending().find((row) => row.runId === receipt.runId);
+    if (!current || !isDeepStrictEqual(current, receipt))
+      return refuse('This private run changed. Open it again.');
+    return current;
+  }
+  inspect(receipt: PrivateRunReceipt) {
+    this.#ctx.assertAdmitting();
+    return this.db.transaction(() => {
+      const current = this.#current(receipt);
+      const reader = createRunHistoryReader(this.db);
+      const { runId } = current;
+      const detail = current.state === 'entered' ? reader.loadRunDetail(runId) : undefined;
+      if (current.state === 'entered' && !detail)
+        return refuse('The original private history is unavailable.');
+      const parked =
+        detail?.status === 'paused'
+          ? readRunGates(reader, projectRootOf(this.#ctx.host.cwd), runId)
+          : undefined;
+      let lastSequenceNumber: number | undefined;
+      if (parked)
+        reader.visitRunEventsForReplay(
+          runId,
+          (event) => {
+            lastSequenceNumber = event.sequenceNumber;
+          },
+          { streamingIncluded: true },
+        );
+      return { receipt: current, detail, parked, lastSequenceNumber };
+    });
+  }
+  resume(
+    row: PrivateRunReceipt,
+    sequence: number,
+    answer:
+      | Omit<HostedResumeRequest, 'runId' | 'signal' | 'secrets'>
+      | { kind: 'private-dispatch' },
+  ) {
+    this.#idle();
+    const receipt = this.#current(row);
+    const { runId } = receipt;
+    const review = { store: this.#store, receipt, lastSequenceNumber: sequence };
+    this.#workflow(runId, (host, signal) =>
+      host.resumePrivate({ ...answer, runId, signal }, review),
+    );
+  }
+  async abandon(row: PrivateRunReceipt, sequence: number, signal: AbortSignal) {
+    this.#idle();
+    const { runId } = this.#current(row);
+    await abandonProtectedDispatch(this.db, { runId, reviewedBlockedSequence: sequence }, signal);
+  }
+  async finish(row: PrivateRunReceipt, reason: Parameters<PrivateRunSourceStore['settle']>[2]) {
+    this.#idle();
+    await this.#store.settle(this.db, row, reason);
+  }
+  releaseAgent(expected: KeptPrivateResult, keep: boolean) {
+    this.#check();
+    if (!this.#last || this.#last !== expected) return refuse('Reopen the private result.');
+    if (keep) this.kept.keepResult(expected);
+    this.#last = undefined;
+  }
+  stop(id: string) {
+    if (!this.#running || this.#running.id !== id) return refuse('This operation has ended.');
+    this.#running.controller.abort();
+  }
+  async close() {
+    this.#closed = true;
+    this.clearReview();
+    this.#last = undefined;
+    const op = this.#running;
+    op?.controller.abort();
+    await op?.done;
+  }
+  #workflow(id: string, launch: (host: RunHost, signal: AbortSignal) => Promise<HostedLaunch>) {
+    this.#begin('workflow', id, async (signal) => {
+      const ctx = this.#ctx;
+      const host = new RunHost({
+        ...ctx.run,
+        homeDir: ctx.host.homeDir,
+        providers: ctx.host.providers,
+      });
+      const cancel = () => host.cancel();
+      try {
+        const result = await launch(host, signal);
+        if (result.kind !== 'started')
+          return 'The workflow did not start. Check private work in /author.';
+        if (result.runId !== id) throw new Error('Unexpected private run.');
+        signal.addEventListener('abort', cancel, { once: true });
+        if (signal.aborted) cancel();
+        const end = await result.ended;
+        return end.handedOff
+          ? 'Private workflow paused. Review it in /author.'
+          : 'Private workflow stopped running. Inspect status and costs in /author.';
+      } finally {
+        signal.removeEventListener('abort', cancel);
+        await host.close();
+        if (host.abandoned)
+          ctx.host.workOwner?.cleanupUncertain(
+            new Error('Private workflow cleanup is unconfirmed.'),
+          );
+      }
+    });
+  }
+  #begin(
+    kind: Operation['kind'],
+    id: string,
+    invoke: (signal: AbortSignal) => Promise<string>,
+  ): void {
+    const work = this.#ctx.host.workOwner;
+    const controller = new AbortController();
+    const signal = work ? AbortSignal.any([controller.signal, work.signal]) : controller.signal;
+    const run = async () => {
+      let notice = 'Private work interrupted. Check /author and /cost before starting again.';
+      try {
+        signal.throwIfAborted();
+        this.#check();
+        notice = await invoke(signal);
+      } catch (error) {
+        if (!signal.aborted && !(error instanceof CliError)) work?.failure(error);
+      } finally {
+        if (kind === 'agent') this.#agent.clearReview();
+        if (this.#running?.id === id) this.#running = undefined;
+        if (!this.#closed && !work?.signal.aborted) this.#ctx.announce(notice);
+      }
+    };
+    const begin = () => Promise.resolve().then(run);
+    const done = work ? work.enter(begin) : begin();
+    this.#running = { id, controller, kind, done };
+  }
+}

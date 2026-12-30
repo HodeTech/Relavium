@@ -1533,46 +1533,29 @@ export class DelegationHost {
     read?: PendingToolRead,
   ): Promise<readonly DelegationResult[]> {
     if (this.#staleRead(read)) return [refusal('Worker session unavailable.')];
-    const changedSelection = () => {
-      if (
-        read?.observed &&
-        (ids === undefined
-          ? !read.observed.all?.()
-          : ids.some((id) => this.#workers.has(id) && read.observed?.(id) === undefined))
-      )
-        return [refusal('The assignment changed. Refresh delegation_status with view contexts.')];
-      return undefined;
-    };
-    const stale = changedSelection();
-    if (stale) return stale;
+    if (ids === undefined && read?.observed && !read.observed.all?.())
+      return [refusal('The assignment changed. Refresh delegation_status with view contexts.')];
     const inspect = inspectRoutes();
-    const selection = () => {
-      const selected =
-        ids === undefined
-          ? [...this.#workers.values()].filter((worker) => !read || this.#visible(worker, inspect))
-          : ids
-              .map((id) => this.#workers.get(id))
-              .filter((w): w is Worker => !!w && (!read || this.#visible(w, inspect)));
-      // A waiting call names the assignments it selected. A worker can reopen under the
-      // same id while another worker in the batch is still running.
-      const selectedRevisions = selected.map((worker) => worker.revision);
-      const missing =
-        ids === undefined
-          ? []
-          : ids.filter(
-              (id) =>
-                !this.#workers.has(id) ||
-                (!!read && !this.#visible(this.#workers.get(id), inspect)),
-            );
-      return { selected, selectedRevisions, missing };
-    };
-    const { selected, selectedRevisions, missing } = selection();
+    // Keep gaps in their requested positions. Only the original assignment can
+    // contribute, even when a later assignment uses the same worker id.
+    const slots = (ids === undefined ? [...this.#workers.keys()] : [...new Set(ids)]).flatMap<
+      { worker: Worker; revision: number } | { gap: DelegationResult }
+    >((id) => {
+      const worker = this.#workers.get(id);
+      if (!worker || (read && !this.#visible(worker, inspect)))
+        return ids === undefined ? [] : [{ gap: refusal('No matching worker is available.') }];
+      if (read?.observed && read.observed(id) !== worker.revision)
+        return [
+          { gap: refusal('The assignment changed. Refresh delegation_status with view contexts.') },
+        ];
+      return [{ worker, revision: worker.revision }];
+    });
     let after = inspect;
-    if (waitMs !== undefined && waitMs > 0 && selected.length > 0) {
-      const pending = selected.filter((worker) => !worker.settledOnce);
+    if (waitMs !== undefined && waitMs > 0) {
+      const pending = slots.flatMap((slot) =>
+        'worker' in slot && !slot.worker.settledOnce ? [slot.worker] : [],
+      );
       if (pending.length > 0) {
-        // A worker can outlive many individual reads. Detach each
-        // observer immediately on cancellation, settlement or timeout.
         const waitForWorkers = async () => {
           const waiting = new Set(pending);
           const signal = read?.signal;
@@ -1598,14 +1581,17 @@ export class DelegationHost {
       }
     }
     if (this.#staleRead(read)) return [refusal('Worker session unavailable.')];
-    return [
-      ...selected.map((worker, index) =>
-        read && (worker.revision !== selectedRevisions[index] || !this.#visible(worker, after))
-          ? refusal('The assignment changed. Check the current worker status.')
-          : this.#read(worker, true, read),
-      ),
-      ...missing.map((id) => refusal(`No delegated worker has id '${id}'.`)),
-    ];
+    return slots.map((slot) => {
+      if ('gap' in slot) return slot.gap;
+      const { worker, revision } = slot;
+      if (
+        this.#workers.get(worker.id) !== worker ||
+        worker.revision !== revision ||
+        (read && !this.#visible(worker, after))
+      )
+        return refusal('The assignment changed. Check the current worker status.');
+      return this.#read(worker, true, read);
+    });
   }
 
   #previousReport(

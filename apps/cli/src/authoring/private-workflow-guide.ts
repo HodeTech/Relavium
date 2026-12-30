@@ -1,0 +1,53 @@
+/** Static grammar examples for isolated text workflows. No chat or
+ * workspace data. The parser and generated policy still decide admission. */
+export const PRIVATE_WORKFLOW_GUIDE = {
+  inputs:
+    'Use every requested field name verbatim in inputs and references. Replace the example field text with the actual input name. Declare required: true for required strings. Use input values only in prompt_template.',
+  sequence:
+    'Use separate agent nodes for ordered tasks. To use a previous result write {{run.outputs["step"]}} where step is the previous node id. Use simple ASCII kebab-case ids. Quote all template strings.',
+  approval:
+    'Only when approval is requested, insert this node before the output. Connect the previous step to it, and it to the output. Use the actual previous id in the message.',
+  approvalNode: {
+    id: 'review',
+    type: 'human_gate',
+    gate_type: 'approval',
+    message_template: 'Approve {{run.outputs["step"]}}?',
+  },
+  parallel:
+    'For parallel work (paralel) copy this graph exactly. Adapt only input names and prompts. Use one writer in agents with tools: [] and the chosen provider and model. Leave parallel_of in place without adding split edges. For sequential work omit split and join.',
+  parallelGraph: {
+    nodes: [
+      { id: 'start', type: 'input' },
+      { id: 'split', type: 'parallel', parallel_of: ['first', 'second'] },
+      {
+        id: 'first',
+        type: 'agent',
+        agent_ref: 'writer',
+        prompt_template: 'Find dates in {{inputs.text}}',
+      },
+      {
+        id: 'second',
+        type: 'agent',
+        agent_ref: 'writer',
+        prompt_template: 'Find places in {{inputs.text}}',
+      },
+      { id: 'join', type: 'merge', merge_strategy: 'concat' },
+      {
+        id: 'report',
+        type: 'agent',
+        agent_ref: 'writer',
+        prompt_template: 'Combine {{run.outputs["first"]}} and {{run.outputs["second"]}}',
+      },
+      { id: 'result', type: 'output' },
+    ],
+    edges: [
+      { from: 'start', to: 'split' },
+      { from: 'first', to: 'join' },
+      { from: 'second', to: 'join' },
+      { from: 'join', to: 'report' },
+      { from: 'report', to: 'result' },
+    ],
+  },
+  response:
+    'Return one compact YAML document like the workflow example. Use English ASCII ids and the requested language for prompts. Put any report format in the final agent prompt. Use single quotes for all prompts.',
+};

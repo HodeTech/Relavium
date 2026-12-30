@@ -627,6 +627,9 @@ function restoredRetryClock(
 
 /** Construction dependencies for the engine — the injected host and node-executor seams. */
 export interface WorkflowEngineDeps {
+  /** An attended text/data host proves current custody, workspace and
+   * all reviewed recipients. A per-send check alone cannot admit a gate. */
+  readonly checkPrivateContinuation?: (runId: string) => boolean;
   /**
    * Local-only ADR-0196 pre-dispatch admission observation for a resolved agent.
    * Must be synchronous, contain no provider/tool effects, and grant no new
@@ -869,6 +872,7 @@ class RunExecution {
   readonly #treeAllowances = new Map<number, TreeAllowance>();
   readonly #composition: CompositionBinding | undefined;
   readonly #markedBudgetRejectionOnly: boolean;
+  readonly #checkPrivateContinuation: WorkflowEngineDeps['checkPrivateContinuation'];
   readonly #checkDispatchAdmission: WorkflowEngineDeps['checkDispatchAdmission'];
   readonly #eventConsumption: EventConsumption;
   readonly #host: ExecutionHost;
@@ -1135,6 +1139,7 @@ class RunExecution {
     executionMode: ExecutionMode;
     catalogAdmissionVersion?: CatalogAdmissionVersion;
     composition?: CompositionBinding;
+    checkPrivateContinuation?: WorkflowEngineDeps['checkPrivateContinuation'];
     checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
     eventConsumption: EventConsumption;
     host: ExecutionHost;
@@ -1183,6 +1188,7 @@ class RunExecution {
     this.#markedBudgetRejectionOnly =
       params.checkpoint?.catalogAdmissionVersion !== undefined &&
       params.catalogAdmissionVersion === undefined;
+    this.#checkPrivateContinuation = params.checkPrivateContinuation;
     this.#checkDispatchAdmission = params.checkDispatchAdmission;
     this.#eventConsumption = params.eventConsumption;
     this.#host = params.host;
@@ -2510,7 +2516,63 @@ class RunExecution {
   #requiresBudgetRejectionOnly(): boolean {
     return (
       this.#markedBudgetRejectionOnly ||
-      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData
+      (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+        (!this.#checkPrivateContinuation || !this.#checkDispatchAdmission))
+    );
+  }
+
+  #assertPrivateDecision(
+    gateId: string,
+    gate: PendingGate,
+    decision: GateDecision,
+    claimed = false,
+  ): Promise<void> | undefined {
+    if (
+      this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+      (gate.isBudgetGate && decision.decision === 'rejected')
+    )
+      return;
+    let authorized = false;
+    try {
+      authorized =
+        this.#executionMode === 'local' &&
+        this.#checkDispatchAdmission !== undefined &&
+        this.#checkPrivateContinuation?.(this.runId) === true;
+    } catch {
+      // A lost authority proof never authorizes the answer.
+    }
+    // Synchronous route and source validation can itself cross a deadline.
+    // A restored selected gate has no armed timer. Deliver the same expiry
+    // as the live owner instead of abandoning the lease on an invalid answer.
+    const timeout = this.#plan.timeoutMs;
+    if (timeout !== undefined && this.#elapsedMs() >= timeout) {
+      if (claimed) this.#resolvedGates.delete(gateId);
+      return this.#onRunTimeout(timeout);
+    }
+    if (
+      gate.expiresAt &&
+      !this.#timingOutGates.has(gateId) &&
+      Date.parse(this.#host.clock.now()) >= Date.parse(gate.expiresAt)
+    ) {
+      if (claimed) this.#resolvedGates.delete(gateId);
+      return this.#onGateTimeout(gateId, gate.vertexId, gate.timeoutAction ?? 'reject');
+    }
+    if (authorized) return;
+    if (claimed) {
+      this.#resolvedGates.delete(gateId);
+      this.#pauseEpisode = false;
+      this.#reArmGateDeadline({
+        gateId,
+        nodeId: gate.vertexId,
+        isBudgetGate: gate.isBudgetGate,
+        ...this.#gateDeadline(gate),
+      });
+      this.#schedule();
+    }
+    throw new EngineStateError(
+      'invalid_decision',
+      'The private workspace, route or decision deadline changed. Inspect the parked run.',
+      { runId: this.runId, gateId },
     );
   }
 
@@ -2555,6 +2617,8 @@ class RunExecution {
         'the text/data admission contract does not yet support committing new gate work',
         { runId: this.runId, gateId },
       );
+    const expired = this.#assertPrivateDecision(gateId, gate, decision);
+    if (expired) return expired;
     if (
       this.#composition &&
       decision.decision !== 'rejected' &&
@@ -2642,6 +2706,8 @@ class RunExecution {
     ) {
       return;
     }
+    const expiredWhilePinning = this.#assertPrivateDecision(gateId, gate, decision, true);
+    if (expiredWhilePinning) return expiredWhilePinning;
     if (!this.#canCommitTreeDecision(gate, decision)) {
       this.#schedule();
       return;
@@ -2845,6 +2911,11 @@ class RunExecution {
     this.#disarmTimer(gateId);
     try {
       if (this.#ownership === 'parked' && !(await this.#reclaim('resume'))) return;
+      const expired = this.#assertPrivateDecision(gateId, gate, decision, true);
+      if (expired) {
+        await expired;
+        return;
+      }
       if (!this.#canCommitTreeDecision(gate, decision)) return;
       const authorization = BudgetAuthorizationStateSchema.parse({
         state: 'decided',
@@ -2897,7 +2968,7 @@ class RunExecution {
         if (state !== undefined) state.status = 'pending';
       }
     } finally {
-      this.#pendingGates.delete(gateId);
+      if (this.#resolvedGates.has(gateId)) this.#pendingGates.delete(gateId);
       this.#pauseEpisode = false;
       this.#schedule();
     }
@@ -7162,6 +7233,7 @@ export class WorkflowEngine {
   readonly #resolverCapabilities: ResolverCapabilities;
   readonly #maxTokensEstimate: number;
   readonly #resolvePrice: PricingOverlay | undefined;
+  readonly #checkPrivateContinuation: WorkflowEngineDeps['checkPrivateContinuation'];
   readonly #checkDispatchAdmission: WorkflowEngineDeps['checkDispatchAdmission'];
   // Stored + forwarded to every RunExecution, exactly like #resolvePrice. They reached this class through
   // WorkflowEngineDeps and then died here — the constructor never read them, so `start()`/`resumeFromCheckpoint()`
@@ -7221,6 +7293,7 @@ export class WorkflowEngine {
     this.#resolverCapabilities = deps.resolverCapabilities ?? {};
     this.#maxTokensEstimate = deps.maxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
     this.#resolvePrice = deps.resolvePrice;
+    this.#checkPrivateContinuation = deps.checkPrivateContinuation;
     this.#checkDispatchAdmission = deps.checkDispatchAdmission;
     this.#resolveEndpoint = deps.resolveEndpoint;
     this.#onUnpriced = deps.onUnpriced;
@@ -7327,6 +7400,7 @@ export class WorkflowEngine {
       executionMode: input.executionMode ?? 'local',
       ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
       ...(input.composition ? { composition: input.composition } : {}),
+      checkPrivateContinuation: this.#checkPrivateContinuation,
       ...(this.#checkDispatchAdmission === undefined
         ? {}
         : { checkDispatchAdmission: this.#checkDispatchAdmission }),
@@ -7564,9 +7638,28 @@ export class WorkflowEngine {
       checkpoint.pendingDispatchHold === undefined &&
       input.decision?.decision === 'rejected' &&
       checkpoint.pendingGates.some((gate) => gate.gateId === input.gateId && gate.isBudgetGate);
+    const privateDecision =
+      checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      isGateResume &&
+      !rejectsPendingBudget &&
+      checkpoint.executionMode === 'local' &&
+      checkpoint.runStatus === 'paused' &&
+      !checkpoint.pendingDispatchHold &&
+      checkpoint.pendingMediaJobs.length === 0 &&
+      !checkpoint.budgetRejections.length &&
+      checkpoint.pendingGates.some((gate) => gate.gateId === input.gateId) &&
+      !input.workflow.workflow.context?.length &&
+      !input.workflow.workflow.inputs?.some((field) => field.type === 'secret') &&
+      this.#checkDispatchAdmission !== undefined &&
+      (await this.#releaseFenceOnThrow(
+        input.runId,
+        fence,
+        () => this.#checkPrivateContinuation?.(input.runId) === true,
+      ));
     if (
       checkpoint.catalogAdmissionVersion !== undefined &&
       held === undefined &&
+      !privateDecision &&
       !composed &&
       !rejectsPendingBudget
     ) {
@@ -7585,7 +7678,7 @@ export class WorkflowEngine {
     const frozenWorkflow = await this.#releaseFenceOnThrow(input.runId, fence, () =>
       this.#host.store.readWorkflowSnapshot(input.runId),
     );
-    if ((composed || held !== undefined) && frozenWorkflow === undefined) {
+    if ((composed || privateDecision || held !== undefined) && frozenWorkflow === undefined) {
       await this.#releaseReconcileClaim(input.runId, fence);
       throw new EngineStateError(
         'admission_record_unreadable',
@@ -7708,10 +7801,12 @@ export class WorkflowEngine {
                 catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.composition,
                 composition: input.composition,
               }
-            : held === undefined
+            : held === undefined && !privateDecision
               ? {}
               : { catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.textData }),
-          ...((!composed && held === undefined) || this.#checkDispatchAdmission === undefined
+          checkPrivateContinuation: this.#checkPrivateContinuation,
+          ...((!composed && !privateDecision && held === undefined) ||
+          this.#checkDispatchAdmission === undefined
             ? {}
             : { checkDispatchAdmission: this.#checkDispatchAdmission }),
           eventConsumption,

@@ -1,3 +1,10 @@
+import {
+  restorePrivateReview,
+  verifyPrivateOwner,
+  type PrivateResumeReview,
+  type PrivateDispatchRequest,
+} from './private-resume.js';
+import { privateAdmissionChecks, type PrivateTextRunPreparation } from './prepare-run.js';
 import { tryReconcile } from '../history/reconcile-warning.js';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -269,6 +276,8 @@ export interface ResumeRunHost {
  * ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §1, §2).
  */
 export interface ResumeRunPorts {
+  /** Only a live, attended chat owner can supply this review. */
+  readonly privateReview?: PrivateResumeReview;
   /** Open the history database. The host's `captureClose` custody applies, exactly as for any native resource. */
   readonly openDb: (captureClose: (close: () => void) => void) => {
     readonly db: Db;
@@ -360,7 +369,7 @@ type ResumeKeys = ReturnType<NonNullable<ResumeRunDeps['resolveKeys']>>;
  * what it acquires is registered in `resources` for the host to release.
  */
 export async function resumeRun(
-  request: ResumeRunRequest,
+  request: ResumeRunRequest | PrivateDispatchRequest,
   deps: ResumeRunDeps,
   host: ResumeRunHost,
   ports: ResumeRunPorts,
@@ -377,7 +386,10 @@ export async function resumeRun(
     resources,
     nativeProcesses: nativeProcessesForInvocation(lifetime.invocation),
   };
-  const reviewed = request.kind === 'media' ? undefined : request.reviewedGate;
+  const reviewed =
+    request.kind === 'media' || request.kind === 'private-dispatch'
+      ? undefined
+      : request.reviewedGate;
   const checkReviewedGate = () => {
     if (
       reviewed &&
@@ -394,7 +406,23 @@ export async function resumeRun(
   await yieldImmediate();
   const parked = loadParkedRun(ctx, reviewed);
   const { db, workflow, snapshot } = parked;
-  const disposition = decideResume(parked, request, ctx);
+  const hold =
+    request.kind === 'private-dispatch' ? parked.checkpoint.pendingDispatchHold : undefined;
+  if (
+    request.kind === 'private-dispatch' &&
+    (!hold ||
+      !ports.privateReview ||
+      parked.liveLease ||
+      hold.sequenceNumber !== ports.privateReview.lastSequenceNumber)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'Inspect the current private suspension before continuing.',
+    );
+  const disposition: ResumeDisposition =
+    request.kind === 'private-dispatch'
+      ? { kind: 'proceed', answer: undefined }
+      : decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
 
   // Unmarked CLI history identifies the job, but cannot prove the account.
@@ -417,21 +445,23 @@ export async function resumeRun(
   // This build can read the new contract, but has not qualified the dispatch
   // path (original authority, route custody and scheduler-time admission).
   // Do not silently fall back to legacy execution for an attested history.
-  if (!rejectsBudget && admission === 'candidate-aware')
+  const privateText = ports.privateReview
+    ? restorePrivateReview(ctx, parked, ports.privateReview, request, rejectsBudget)
+    : undefined;
+  if (!rejectsBudget && admission === 'candidate-aware' && !privateText)
     throw new CliError(
       'invalid_invocation',
       'This run requires a build with verified admission continuation. The run remains parked.',
     );
-  const inputs = await resolveSecretInputs(
-    parseInputs(snapshot.inputJson, runId),
-    request,
-    ports,
-    resumeInvocation,
-  );
+  const frozenInputs = parseInputs(snapshot.inputJson, runId);
+  const inputs =
+    ports.privateReview || request.kind === 'private-dispatch'
+      ? frozenInputs
+      : await resolveSecretInputs(frozenInputs, request, ports, resumeInvocation);
   lifetime.checkpoint();
   // A budget rejection is fatal and dispatches no agent: it needs no provider key and no tool server. A media continue DOES dispatch
   // (it polls the job's provider and runs what follows), so it resolves exactly what a gate answer resolves.
-  const keys = rejectsBudget ? undefined : deps.resolveKeys?.(db);
+  const keys = rejectsBudget || privateText ? undefined : deps.resolveKeys?.(db);
   lifetime.checkpoint();
   const resolver = retainModelPlans(
     deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env),
@@ -480,7 +510,7 @@ export async function resumeRun(
   const skipAgents =
     unavailable === undefined ? undefined : unavailableWorkflowAgents(workflow, unavailable);
   const mcpRuntime =
-    skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
+    !privateText && skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
       ? await connectResumeMcp(ctx, {
           workflow,
           saveToRoot,
@@ -491,6 +521,7 @@ export async function resumeRun(
       : undefined;
 
   const engine = await buildResumeEngine(ctx, {
+    privateText,
     parked,
     saveToRoot,
     wiring,
@@ -514,6 +545,7 @@ export async function resumeRun(
     eventConsumption: 'iterated',
     workflow,
     inputs,
+    ...(hold === undefined ? {} : { dispatchHoldSequenceNumber: hold.sequenceNumber }),
     // A media continue names neither: the engine then re-attaches the parked jobs and refuses a run that also waits on a gate.
     ...(answer === undefined ? {} : { gateId: answer.gateId, decision: answer.request.decision }),
   });
@@ -577,6 +609,8 @@ function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): ParkedRun {
       );
     // Even an unknown-version budget rejection must prove row/event agreement.
     verifyResumeCatalogContract(row, current, true);
+    if (ports.privateReview)
+      verifyPrivateOwner(opened.db, ports.privateReview, id, current.lastSequenceNumber);
     // The first read selects the leg; the engine subsequently loads under its
     // lease. A changed checkpoint can change a budget rejection into ordinary
     // continuation. A marked leg cannot switch to fresh dispatch.
@@ -836,6 +870,7 @@ async function connectResumeMcp(
 async function buildResumeEngine(
   ctx: ResumeContext,
   input: {
+    readonly privateText: PrivateTextRunPreparation | undefined;
     readonly parked: ParkedRun;
     readonly saveToRoot: string;
     readonly wiring: MediaEngineWiring;
@@ -907,14 +942,18 @@ async function buildResumeEngine(
     // on this machine, else the resumer's cwd, exactly like the `save_to` root) at the resolved `fs_scope`. So a
     // tool-using agent node on the FAR side of a human gate reads/writes the ORIGINAL project context
     // (checkpoint/resume parity), not the gate caller's directory, and not `tool_unavailable`.
-    toolEnv: {
-      operatorHomeDir: host.homeDir,
-      workspaceDir: saveToRoot,
-      commandIsolation: host.config.chat.commandIsolation,
-      extraInstructionPaths: host.config.instructions.extraFiles,
-      fsScopeTier: host.config.fsScope ?? 'sandboxed',
-      ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-    },
+    ...(input.privateText
+      ? privateAdmissionChecks(input.privateText, providers, db)
+      : {
+          toolEnv: {
+            operatorHomeDir: host.homeDir,
+            workspaceDir: saveToRoot,
+            commandIsolation: host.config.chat.commandIsolation,
+            extraInstructionPaths: host.config.instructions.extraFiles,
+            fsScopeTier: host.config.fsScope ?? 'sandboxed',
+            ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+          },
+        }),
     host: createCliHost(store, {
       operatorHomeDir: host.homeDir,
       checkpointer,

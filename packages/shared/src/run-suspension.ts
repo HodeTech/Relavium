@@ -342,11 +342,11 @@ export class RunSuspensionReducer {
       return undefined;
     }
     if (history.authorityDecision !== undefined) {
-      // A v3 budget approval re-enters the agent at attempt one. Consume
+      // A held-contract budget approval re-enters the agent at attempt one. Consume
       // the old dispatch exactly once, after both durable records agree.
       // A duplicate companion cannot reset a later dispatch.
       if (
-        this.#contractVersions.get(event.runId) === CATALOG_ADMISSION_VERSIONS.composition &&
+        supportsHolds(this.#contractVersions.get(event.runId)) &&
         history.budget &&
         event.decision === 'approved' &&
         history.authorityDecision.approvedAmountMicrocents !== undefined
@@ -396,7 +396,7 @@ export class RunSuspensionReducer {
     // Only the exact outstanding invocation can retire its pending receipt.
     let lateDisposition = false;
     if (
-      version === CATALOG_ADMISSION_VERSIONS.composition &&
+      supportsHolds(version) &&
       (event.type === 'cost:usage_pending' ||
         event.type === 'cost:attempt_settled' ||
         event.type === 'cost:usage_disposition') &&

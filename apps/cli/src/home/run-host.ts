@@ -1,3 +1,5 @@
+import type { PrivateTextRunPreparation } from '../run-core/prepare-run.js';
+import type { PrivateDispatchRequest, PrivateResumeReview } from '../run-core/private-resume.js';
 import type { ReviewedGate } from '../engine/checkpointer.js';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -102,6 +104,8 @@ export interface HostedStartRequest {
    */
   readonly signal?: AbortSignal | undefined;
 }
+
+type HostedPrivateDispatch = PrivateDispatchRequest & { readonly signal: AbortSignal };
 
 /** Answer a parked run: the next leg, on a fresh engine, through the one resume core. */
 export interface HostedResumeRequest {
@@ -526,7 +530,13 @@ export class RunHost {
   readonly #view = new HostedRunView();
   readonly #settleBoundMs: number;
   readonly #schedule: (callback: () => void, delayMs: number) => () => void;
-  #launching: { readonly kind: LegKind; readonly promise: Promise<HostedLaunch> } | undefined;
+  #launching:
+    | {
+        readonly privateLeg: boolean;
+        readonly kind: LegKind;
+        readonly promise: Promise<HostedLaunch>;
+      }
+    | undefined;
   #active: ActiveLeg | undefined;
   #generation = 0;
   readonly #listeners = new Set<() => void>();
@@ -682,7 +692,8 @@ export class RunHost {
    * start: the second returns the first's promise.
    */
   start(request: HostedStartRequest): Promise<HostedLaunch> {
-    if (this.#launching?.kind === 'start') return this.#launching.promise;
+    if (this.#launching?.kind === 'start' && !this.#launching.privateLeg)
+      return this.#launching.promise;
     const turnedAway = this.#admission() ?? this.#directoryChanged();
     if (turnedAway !== undefined) return turnedAway;
     return this.#launch('start', (context) => this.#acquireStart(request, context), request.signal);
@@ -694,6 +705,41 @@ export class RunHost {
    * re-anchors its workspace.
    */
   resume(request: HostedResumeRequest | HostedMediaResumeRequest): Promise<HostedLaunch> {
+    return this.#resume(request);
+  }
+
+  /** Private starts must never coalesce with a concurrent project launch. */
+  startPrivate(
+    privateText: PrivateTextRunPreparation,
+    rawInputs: Readonly<Record<string, string>>,
+    signal: AbortSignal,
+  ): Promise<HostedLaunch> {
+    const turnedAway = this.#admission() ?? this.#directoryChanged();
+    if (turnedAway !== undefined) return turnedAway;
+    return this.#launch(
+      'start',
+      (context) =>
+        this.#acquireStart(
+          { workflow: 'reviewed private workflow', rawInputs, expectedFsScope: 'sandboxed' },
+          context,
+          privateText,
+        ),
+      signal,
+      true,
+    );
+  }
+
+  resumePrivate(
+    request: HostedResumeRequest | HostedPrivateDispatch,
+    review: PrivateResumeReview,
+  ): Promise<HostedLaunch> {
+    return this.#resume(request, review);
+  }
+
+  #resume(
+    request: HostedResumeRequest | HostedMediaResumeRequest | HostedPrivateDispatch,
+    review?: PrivateResumeReview,
+  ): Promise<HostedLaunch> {
     const turnedAway = this.#admission();
     if (turnedAway !== undefined) return turnedAway;
     const otherProject = this.#otherProjectRefusal(request.runId);
@@ -702,8 +748,9 @@ export class RunHost {
     if (moved !== undefined) return moved;
     return this.#launch(
       'resume',
-      (context) => this.#acquireResume(request, context),
+      (context) => this.#acquireResume(request, context, review),
       request.signal,
+      review !== undefined,
     );
   }
 
@@ -875,6 +922,7 @@ export class RunHost {
     kind: LegKind,
     acquire: (context: LegContext) => Promise<Acquisition>,
     signal: AbortSignal | undefined,
+    privateLeg = false,
   ): Promise<HostedLaunch> {
     const promise: Promise<HostedLaunch> = this.#hostLeg(kind, acquire, signal).finally(() => {
       if (this.#launching?.promise === promise) {
@@ -882,7 +930,7 @@ export class RunHost {
         this.#changed();
       }
     });
-    this.#launching = { kind, promise };
+    this.#launching = { kind, promise, privateLeg };
     this.#generation++;
     this.#changed();
     return promise;
@@ -1253,7 +1301,11 @@ export class RunHost {
     });
   }
 
-  async #acquireStart(request: HostedStartRequest, context: LegContext): Promise<Acquisition> {
+  async #acquireStart(
+    request: HostedStartRequest,
+    context: LegContext,
+    privateText?: PrivateTextRunPreparation,
+  ): Promise<Acquisition> {
     const { lifetime, resources, io } = context;
     // The root the run core records the run under: `projectRootOf` of this leg's cwd as it resolved when the history was opened, after the
     // leg's awaits (the secret port, the MCP consent card and connect).
@@ -1298,6 +1350,7 @@ export class RunHost {
       },
       lifetime,
       resources,
+      privateText,
     );
     // Asked again once the preparation is done, with no await before the engine starts (round 2 sitting #3, finding 5): the check in
     // `start()` ran before the leg's awaits, and a link in this spelling repointed while they waited would record the run under the other
@@ -1321,8 +1374,9 @@ export class RunHost {
   }
 
   async #acquireResume(
-    request: HostedResumeRequest | HostedMediaResumeRequest,
+    request: HostedResumeRequest | HostedMediaResumeRequest | HostedPrivateDispatch,
     context: LegContext,
+    review?: PrivateResumeReview,
   ): Promise<Acquisition> {
     const { lifetime, resources, io } = context;
     const host = loadResolvedConfig({
@@ -1333,19 +1387,22 @@ export class RunHost {
     // The Home may offer a secret port for every answer, because it cannot know what the run holds: it is asked only for a run
     // whose record carries a masked slot, and a run with none is resumed as the shell resumes it, with nothing to re-supply.
     const secretStdin =
+      request.kind !== 'private-dispatch' &&
       request.secrets !== undefined &&
       carriesMaskedSlots(loadRunSnapshot(this.#db, request.runId)?.inputJson ?? '');
     const resumed = await resumeRun(
-      request.kind === 'media'
-        ? { runId: request.runId, secretStdin, kind: 'media' }
-        : {
-            runId: request.runId,
-            gate: request.gate,
-            reviewedGate: request.reviewedGate,
-            secretStdin,
-            kind: request.kind,
-            decision: request.decision,
-          },
+      request.kind === 'private-dispatch'
+        ? { runId: request.runId, kind: request.kind }
+        : request.kind === 'media'
+          ? { runId: request.runId, secretStdin, kind: 'media' }
+          : {
+              runId: request.runId,
+              gate: request.gate,
+              reviewedGate: request.reviewedGate,
+              secretStdin,
+              kind: request.kind,
+              decision: request.decision,
+            },
       {
         io,
         noticeSurface: noticeSurfaceOf('home'),
@@ -1354,8 +1411,13 @@ export class RunHost {
       },
       { config: host.config, homeDir: host.homeDir },
       {
+        ...(review ? { privateReview: review } : {}),
         openDb: () => ({ db: this.#db, close: () => undefined }),
-        secretInputs: ({ maskedSlots }) => refuseBlankSecrets(request.secrets, maskedSlots),
+        secretInputs: ({ maskedSlots }) =>
+          refuseBlankSecrets(
+            request.kind === 'private-dispatch' ? undefined : request.secrets,
+            maskedSlots,
+          ),
         consentGate: (homeDir) => this.#consentGate(context, homeDir),
         commit: () => {
           context.protectHistory(request.runId);

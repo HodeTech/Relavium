@@ -40,6 +40,25 @@ export class LiveEvidence implements SessionOriginBinding {
   readonly work = new WorkMandate();
   #route: import('../delegation/worker-choices.js').WorkerRoute | undefined;
   #invocations = 0;
+  #privateAgent: { readonly current: () => boolean; readonly effort?: string } | undefined;
+  /** A reviewed private use authorizes exactly one tool-free handoff. */
+  #privateReserved = false;
+  get privateReserved() {
+    return this.#privateReserved;
+  }
+  confirmPrivateReservation() {
+    if (!this.#privateAgent || this.#privateReserved)
+      throw new Error('A temporary agent can reserve only one call.');
+    this.#privateReserved = true;
+  }
+  get requiresPrivateReservation() {
+    return this.#privateAgent !== undefined;
+  }
+  bindPrivateAgent(current: () => boolean, effort?: string) {
+    if (this.#privateAgent || this.#invocations || this.#route || this.#parent || this.#effort)
+      throw new Error('This session already has an owner.');
+    this.#privateAgent = { current, ...(effort ? { effort } : {}) };
+  }
   #revision: (() => number) | undefined;
   #effort: AssignmentEffort | undefined;
   bindAssignment(revision: () => number, effort: AssignmentEffort) {
@@ -62,8 +81,25 @@ export class LiveEvidence implements SessionOriginBinding {
     _purpose: 'turn' | 'summary',
     model: string,
     provider: string,
-    request?: { model: string; reasoningEffort?: string | undefined },
+    request?: {
+      model: string;
+      reasoningEffort?: string | undefined;
+      tools?: readonly unknown[] | undefined;
+    },
   ) {
+    if (this.#privateAgent) {
+      return (
+        _purpose === 'turn' &&
+        this.#privateAgent.current() &&
+        this.#primary.model === model &&
+        this.#primary.provider === provider &&
+        (!request ||
+          (this.#invocations === 0 &&
+            request.model === model &&
+            request.reasoningEffort === this.#privateAgent.effort &&
+            !request.tools?.length))
+      );
+    }
     const route = this.#route;
     if (this.#parent && !this.#parent()) return false;
     // An inherited session can predate a chat restriction. Recheck on

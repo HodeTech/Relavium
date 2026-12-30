@@ -2228,8 +2228,24 @@ function buildSessionRuntime(
         // The message names the state without echoing the store's own text, which can carry a path.
         throw new Error(SESSION_DURABILITY_FAILURE, { cause: failure });
       }
-      if (parent?.governor === undefined) return governor?.preEgress(info);
-      return admitNestedAttempt(parent.governor.preEgress, governor?.preEgress, info);
+      const reserve = liveEvidence.requiresPrivateReservation
+        ? async (attempt: typeof info) => {
+            const reservation = await governor?.preEgress(attempt);
+            if (!reservation || (reservation.reservedMicrocents ?? 0) <= 0) {
+              reservation?.release();
+              throw new Error('A temporary agent requires a positive reservation.');
+            }
+            try {
+              liveEvidence.confirmPrivateReservation();
+            } catch (error) {
+              reservation.release();
+              throw error;
+            }
+            return reservation;
+          }
+        : governor?.preEgress;
+      if (parent?.governor === undefined) return reserve?.(info);
+      return admitNestedAttempt(parent.governor.preEgress, reserve, info);
     },
     ...(governor === undefined
       ? {}

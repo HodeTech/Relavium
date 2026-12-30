@@ -60,6 +60,7 @@ interface BuildEngineBaseOptions {
    */
   readonly toolProfile?: ToolEnvProfile | undefined;
   /** Local-only v2 admission observation; never grants additional authority. */
+  readonly checkPrivateContinuation?: NonNullable<WorkflowEngineDeps['checkPrivateContinuation']>;
   readonly checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
   /**
    * The durable effect journal factory (ADR-0080) — built per node from the run correlation the engine
@@ -332,6 +333,9 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
                 preEgress: (info) => admitNestedAttempt(parent, context.preEgress, info),
               }),
           },
+    ...(options.checkPrivateContinuation === undefined
+      ? {}
+      : { checkPrivateContinuation: options.checkPrivateContinuation }),
     ...(options.checkDispatchAdmission === undefined
       ? {}
       : { checkDispatchAdmission: options.checkDispatchAdmission }),

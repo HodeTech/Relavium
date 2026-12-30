@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AUTHORING_EXAMPLE, parseWorkflow } from '@relavium/core';
+import { PRIVATE_WORKFLOW_GUIDE } from './private-workflow-guide.js';
 import { DbOpenError } from '@relavium/db';
 import Database from 'better-sqlite3';
 import { DrizzleError } from 'drizzle-orm';
@@ -71,6 +73,73 @@ describe('private draft preview', () => {
     expect(existsSync(join(home, '.relavium'))).toBe(false);
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
   });
+
+  it('accepts both guide patterns through the real parser and private policy', () => {
+    const { workflow } = parseWorkflow(AUTHORING_EXAMPLE);
+    const guide = PRIVATE_WORKFLOW_GUIDE;
+    const approval = {
+      nodes: [
+        { id: 'start', type: 'input' },
+        { id: 'step', type: 'agent', agent_ref: 'writer', prompt_template: '{{inputs.text}}' },
+        guide.approvalNode,
+        { id: 'result', type: 'output' },
+      ],
+      edges: [
+        { from: 'start', to: 'step' },
+        { from: 'step', to: 'review' },
+        { from: 'review', to: 'result' },
+      ],
+    };
+    for (const graph of [guide.parallelGraph, approval]) {
+      const text = JSON.stringify({ schema_version: '1.0', workflow: { ...workflow, ...graph } });
+      const candidate = preparePrivateDraft('workflow', text, options());
+      expect(
+        parseWorkflow(candidate.draft.content).workflow.nodes.map((node) => node.type),
+      ).toEqual(graph.nodes.map((node) => node.type));
+      expect(candidate.draft.tools).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['bad syntax', 'workflow', 'workflow: ['],
+    [
+      'missing reference',
+      'workflow',
+      AUTHORING_EXAMPLE.replace('agent_ref: writer', 'agent_ref: missing'),
+    ],
+    ['effectful tool', 'workflow', AUTHORING_EXAMPLE.replace('tools: []', 'tools: [write_file]')],
+    ['secret input', 'workflow', AUTHORING_EXAMPLE.replace('type: string', 'type: secret')],
+    ['unknown route', 'agent', agent.replace('claude-sonnet-4-6', 'unknown-model')],
+    ['wider grant', 'agent', agent.replace('tools: []', 'tools: [read_file]')],
+    ['unknown tool', 'agent', agent.replace('tools: []', 'tools: [unknown_tool]')],
+  ] as const)(
+    'never issues a candidate for %s after the correction',
+    async (_label, kind, text) => {
+      const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
+        kind: 'completed',
+        stopReason: 'stop',
+        text,
+        usage: { input: 100, output: 45 },
+        content: [],
+      });
+      const start = vi.fn();
+      await expect(
+        generatePrivateDraft(
+          kind,
+          'Review the supplied text',
+          {
+            ...options(),
+            generate,
+            route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+          },
+          new AbortController().signal,
+        ).then(start),
+      ).rejects.toThrow(/two attempts/);
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(start).not.toHaveBeenCalled();
+      expect(existsSync(join(home, '.relavium'))).toBe(false);
+    },
+  );
 
   it('screens recognized credentials in the definition itself before local validation', () => {
     const source = agent.replace(
