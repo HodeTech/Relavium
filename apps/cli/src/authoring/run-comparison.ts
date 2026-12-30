@@ -32,13 +32,45 @@ type RecordedSteps = ReturnType<ReturnType<typeof createRunHistoryReader>['listS
 function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps) {
   type Life = {
     ordinal: number;
-    state: 'running' | 'retrying' | 'skipped' | 'completed' | 'failed';
+    state: 'running' | 'retrying' | 'skipped' | 'completed' | 'failed' | 'paused' | 'decided';
+    gate?: string;
   };
   const last = new Map<string, Life>();
   const counts = new Map<string, { running: number; completed: number; failed: number }>();
   const key = (node: string, ordinal: number) => JSON.stringify([node, ordinal]);
   let starts = 0;
   function observe(event: RunEvent) {
+    // The writer keeps an authored gate's step running on resume.
+    // A decision completes that gate only after its own durable pause.
+    // Budget pauses on agents have a different continuation protocol.
+    if (event.type === 'human_gate:paused' || event.type === 'human_gate:resumed') {
+      const type = types.get(event.nodeId);
+      if (!type) return false;
+      if (type !== 'human_in_the_loop') return true;
+      const attempt = last.get(event.nodeId);
+      if (!attempt) return false;
+      if (event.type === 'human_gate:paused') {
+        if (attempt.state !== 'running') return false;
+        attempt.gate = event.gateId;
+        attempt.state = 'paused';
+      } else {
+        if (
+          attempt.state !== 'paused' ||
+          (event.gateId !== undefined && event.gateId !== attempt.gate)
+        )
+          return false;
+        attempt.state = 'decided';
+      }
+      return true;
+    }
+    if (event.type === 'run:completed') {
+      for (const [id, attempt] of last)
+        if (
+          types.get(id) === 'human_in_the_loop' &&
+          (attempt.state === 'paused' || attempt.state === 'running')
+        )
+          return false;
+    }
     if (
       event.type !== 'node:started' &&
       event.type !== 'node:completed' &&
@@ -101,7 +133,8 @@ function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps
   function status(row: NodeRow): NodeRow['status'] {
     const state = last.get(row.nodeId)?.state;
     if (state === 'retrying') return 'failed';
-    if (state === 'running') return row.nodeType === 'human_in_the_loop' ? row.status : 'stopped';
+    if (state === 'running' || state === 'paused') return 'stopped';
+    if (state === 'decided') return 'completed';
     return state ?? row.status;
   }
   return { observe, matches, status };
