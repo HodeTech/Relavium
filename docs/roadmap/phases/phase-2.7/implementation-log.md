@@ -266,3 +266,21 @@ for activity identifiers and a separate time limit for queued messages.
 Exercise the keyboard, budget withdrawal, pending capture, two reopens
 and cancellation before any recovery claim. Keep the formal Step 3
 review rounds open through integration.
+
+## 2026-12-30 · E–H · Operator control and retained observations
+
+The [operator and private-result checks](qualification-results.md#eh--operator-requests-and-private-results)
+cover the live commands, historical tree and separately admitted
+read-only records. Preserve explicit storage consent and distinct
+approval for any second assignment. The [two-read contract](../../../reference/contracts/delegation-io.md#two-read-continuation)
+states the scope of the isolated recovery exercise. Group execution,
+operator access to durable recovery and the formal Step 3 rounds
+remain open.
+
+Commits `17fbbc73c`, `d90255c17`, `394cde869`, `385f2f4e0`,
+`796a4aba6` and `a2393226e` include the contracts and migrations.
+The workspace retest passed 14 tasks in 13 minutes 28 seconds with
+four cached. CLI passed 39,400 with 92 skipped. After replacing an
+untyped throw in the screen fixture, all 36 affected cases passed
+again. Lint and type checks passed 20 tasks. Build passed seven.
+Test isolation, seven link checks and committed schema sync passed.

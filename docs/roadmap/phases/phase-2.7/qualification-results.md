@@ -538,3 +538,45 @@ integration separate from the direct writer fixtures. It exercises
 the chat host and the immediate parent of a nested worker. The local
 provider checks use scripted or offline responses. This check grants
 no live workflow composition, new provider or approval authority.
+
+### E–H · Operator requests and private results
+
+Local synthetic checks on 2026-12-30 used the same host as the child
+accounting run. The first workspace pass through the new commands had
+18 CLI failures. The Home treated two chat-only words incorrectly.
+Command, help, palette and screen fixtures still described the old
+command set. Fix the Home dispatch, check search order and require
+a mounted screen for every new placement.
+
+- The [operator host](../../../../apps/cli/src/delegation/host.test.ts)
+  and both chat drivers exercise real catalog selection, tool narrowing,
+  a changed definition or connection, duplicate confirmation and expiry.
+  Keep a running follow-up tied to the reviewed assignment until delivery.
+  Check withdrawn authority, changed revision, stop and budget refusal.
+  The five-file confirmation run passed 509 checks. The palette, help,
+  registry and placement retest passed 102.
+- Both commands ran on both chat hosts in all nine screen variants.
+  The first fixture sent Enter before Ink committed the text and missed
+  all 36 reviews. Use the existing settled input driver. All 36 passed,
+  including the small-terminal refusal. The screen fixture refuses any
+  launch. Separate chat tests use a scripted provider. The historical
+  tree, inspector and related Activity retest passed 88 checks.
+- The [database exercise](../../../../packages/db/src/session-artifacts.test.ts)
+  preserved 186 synthetic captures with five observations each and 14
+  unstarted positions across two closes and reopens. Check the last byte
+  at 8 MiB including index reservations, interrupted admission, stale
+  revisions, withdrawal, hidden history and expiry. This exercise
+  measures storage only.
+- The [CLI exercise](../../../../apps/cli/src/chat/review-artifacts.test.ts)
+  uses fresh reader connections around the same live writer. It checks
+  96, then 97, then 95 supported results, including propagation of a
+  withdrawal. An independent fixture adopts the root after reopening.
+  Two approved readers race for a single link. The winner starts a
+  fresh tool-free assignment with just the second supplied input.
+  A lost dispatch response leaves the link spent. Retain both debits.
+  All 23 checks passed using local fixtures.
+
+The ordinary worker profile has no restart authority. The isolated
+two-read fixture does not qualify a group, a real provider or a public
+continuation command. Human keyboard and screen-reader evidence,
+qualification under load and the cumulative review remain open.
