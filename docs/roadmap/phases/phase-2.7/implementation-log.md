@@ -204,3 +204,22 @@ covers these controls, repeated reads and serialized offers. The focused
 selection passed 1 shared, 112 core and 209 CLI tests. All six sizing
 and withdrawal tests passed with the larger fixture. Test isolation passed.
 The corrected lint and type checks passed 20 tasks. Build passed seven.
+
+## 2026-12-30 · B–D · Cumulative recheck
+
+The second corrections landed in `5642aae44` and `ee757ad76` with
+[measurement evidence](qualification-results.md#bd--local-language-and-context-experiment)
+at `8229ad950`. An additional cumulative review caught changed costs
+during estimation, revival after observed source withdrawal and a
+suggestion after an unsuccessful intervening read. Three new controls
+failed first. The corrected `2a2f66cb4` passed the seven direct controls,
+324 focused tests, 20 lint and type tasks, seven build tasks, independent
+recheck and a separate defensive review. A wider workspace run started
+before the last corrections. Record it separately.
+
+Proceed with the isolated group exercises. The first milestone retains
+the open checks on [B](../phase-2.7-agent-workflow-coordination.md#p27-b),
+[C](../phase-2.7-agent-workflow-coordination.md#p27-c) and
+[D](../phase-2.7-agent-workflow-coordination.md#p27-d). No automatic method,
+production group, fixed Git snapshot, protected cross-session return or
+operator study is qualified by these controls.
