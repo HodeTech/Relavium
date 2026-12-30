@@ -241,7 +241,9 @@ Use the latest observed state for the step, regardless of ordinal.
 An authored gate needs its own start, pause and decision in that
 order. Match the gate ID when the decision records one. The original
 1.0 decision can omit it. A pending gate can remain stopped after
-cancellation. A completed run cannot leave the gate waiting.
+cancellation. A gate deadline can instead record a non-retryable
+`run_timeout` failure without a decision. A later decision conflicts
+with that failure. A completed run cannot leave the gate waiting.
 An interruption can leave a durable step without a terminal event. Conflicting evidence or failure to read either history leaves
 the comparison unavailable.
 
