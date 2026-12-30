@@ -2595,3 +2595,71 @@ had p95 of 207, 319, 2,642, 129, 2,895 and 445 ms respectively.
 No prediction or stop latency is inferred from these runs. The
 [responsiveness and human checks](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
 are separate. No improvement claim against the accelerated runs.
+
+### O · Rechecked driver results
+
+Build `72bfce78a` as above. SHA-256 of the tarball was
+`1d19d5acc1a951c371a11e97463b89490cc417074b41f24fe49e9c5435259abc`.
+All ten consumer smoke cases and the 421-file inventory passed.
+In forked processes the twelve [release cases](#o--installed-release-drivers)
+matched the earlier table in every non-time column. The following
+times in milliseconds use the same rounding and include the
+scripted repair where applicable.
+
+| Driver | Positions | Arm | Time |
+|---|---:|---|---:|
+| Standalone | 20 | Clean | 2679 |
+| Home | 20 | Clean | 3709 |
+| Standalone | 20 | Repair | 2855 |
+| Home | 20 | Repair | 3632 |
+| Standalone | 100 | Clean | 13517 |
+| Home | 100 | Clean | 17706 |
+| Standalone | 100 | Repair | 13235 |
+| Home | 100 | Repair | 17184 |
+| Standalone | 200 | Clean | 25843 |
+| Home | 200 | Clean | 33857 |
+| Standalone | 200 | Repair | 26026 |
+| Home | 200 | Repair | 33745 |
+
+The six-reader control again matched all four rows including
+the two distinct approval outcomes and 20,600 synthetic microcents.
+The new root and model checks passed on all 16 trials. The exact
+receipt multiplicities, differences, selected and checked targets
+and both reopened sets matched the release fixture. No pending,
+unknown or unpriced calls. Keep these results specific to this
+installation and the controlled hosts.
+
+### O · Visible partial progress
+
+Repeat the [host frame control](#o--host-frame-limit) with the
+same elapsed time columns, sampling and ordering. Require at least
+ten verified and fewer than the displayed total. Zero running readers
+can occur between batches. Require the first warning no earlier than
+the first confirmed difference. Diff SHA-256 for `apps/cli/src`
+from `72bfce78a` was
+`920a0edef52fc9fd2e7d38c8600cfdf0d0019cf49e46b32a0370a107b47e1109`.
+
+| Host | Positions | Arm | Launch | Key | First | Ten | Checked difference | Lag | Verified total | Inspect twice |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Home | 20 | Clean | 89 | 256 | 457 | 576 | 680 | 21 | 712 | 17 |
+| Standalone | 20 | Clean | 10 | 5 | 116 | 180 | 268 | 21 | 300 | 19 |
+| Home | 20 | Repair | 87 | 5 | 179 | 336 | 382 | 33 | 418 | 14 |
+| Standalone | 20 | Repair | 10 | 4 | 110 | 210 | 255 | 27 | 298 | 13 |
+| Home | 100 | Clean | 99 | 6 | 195 | 308 | 1276 | 103 | 1341 | 127 |
+| Standalone | 100 | Clean | 20 | 4 | 113 | 214 | 1216 | 105 | 1267 | 132 |
+| Home | 100 | Repair | 98 | 6 | 193 | 302 | 1272 | 94 | 1347 | 124 |
+| Standalone | 100 | Repair | 20 | 4 | 119 | 213 | 1154 | 90 | 1279 | 129 |
+| Home | 200 | Clean | 112 | 7 | 212 | 327 | 2711 | 132 | 2897 | 443 |
+| Standalone | 200 | Clean | 34 | 4 | 133 | 232 | 2582 | 130 | 2772 | 479 |
+| Home | 200 | Repair | 111 | 7 | 213 | 327 | 2706 | 133 | 2976 | 450 |
+| Standalone | 200 | Repair | 34 | 4 | 123 | 234 | 2591 | 132 | 2805 | 455 |
+
+All 60 trials passed the stronger assertions. The same 30 initial
+faults, 30 repairs, 6,430 attempts, 12,860 requests, 32,120 reads
+and 45,010,000 synthetic microcents reconciled. Pooled p95 was
+111 ms for launch, 6 ms for Activity, 211 ms to first result,
+327 ms to ten, 2,679 ms to checked difference, 131 ms for warning
+lag, 2,897 ms to full result and 450 ms to inspect twice. All ten
+200-position Home launches took at least 100 ms. One Activity key
+took 256 ms. Keep the launch target open. This repeats the same
+fixtures. No independent holdout or change in supported capacity.

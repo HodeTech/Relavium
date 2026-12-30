@@ -1219,3 +1219,50 @@ with changing windows, all question masks and flat or chained jobs,
 independent jobs and 24,658 for questioners with no such job available.
 No resident remained. These isolated controls cover a condition
 absent from the ordinary comparison pilot.
+
+### Full coverage and first review retest
+
+On `9dfa28da6` run `pnpm coverage --maxWorkers=6 --minWorkers=1`
+with a fresh report directory. Vitest ran 2,100 files with 13
+skipped and 55,206 tests passed with 123 skipped. Using the package
+paths in the LCOV report gives these line and branch totals.
+
+| Package | Lines | Branches |
+|---|---:|---:|
+| Core | 34,103/35,775 (95.33%) | 15,244/16,594 (91.86%) |
+| LLM | 17,817/18,400 (96.83%) | 6,767/7,304 (92.65%) |
+| MCP | 2,748/2,822 (97.38%) | 1,224/1,315 (93.08%) |
+
+The subsequent corrections in `3b2a0a137`, `37d4c5182`,
+`edd9f8521` and `72bfce78a` left these package sources unchanged.
+Their 18-file diff SHA-256 was
+`3502fae4a6811874701b51badc7c9acca1f07aa6920e4f60c1cf6e202d7d6d5f`.
+All 21 static tasks, isolation, standards, links, engine and CLI
+checks, 152 focused CLI tests, seven builds and migration sync
+passed. The 16 opt-in installed cases run separately. The two
+manuals, installer checks, TypeScript browser checks and website
+smoke passed including mobile navigation, search and all templates.
+
+## 2026-12-30 · O · Second independent review
+
+Three new reviewers examined `9d9823b07..72bfce78a`. No blocker,
+high or medium finding. The renderer reviewer passed five targeted
+controls, including all 576 schedules and 64 comparisons. All 16
+additional mounted trials showed a partial result with remaining
+work. Eight used no forced navigation flush. Every trial used four
+seats at peak and none at settlement. The package reviewer confirmed
+isolation, pricing and recovered identities. The evidence reviewer
+checked the trial totals, both manuals and the generated site.
+
+Four low findings were verified.
+
+1. A completed display can still say zero running. Require the
+   displayed numerator to reach ten and stay below its denominator.
+   Also reject a difference warning ahead of a checked result.
+2. Checking for a gate ID anywhere in the list allowed duplicates
+   or a wrong associated node. Require one row with exact run, node,
+   gate and approval type after removing the three preferences.
+3. Register the test connection cleanup before migration so a failed
+   migration cannot leave the handle open for the rest of the process.
+4. Limit the older-reader reset instruction in both languages to
+   the three saved workflow switches. Other preferences remain intact.
