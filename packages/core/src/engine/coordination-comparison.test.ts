@@ -88,6 +88,8 @@ function verify(inputs: Partial<Inputs>, direction: number[], output: unknown) {
   for (const label of labels) if (inputs[label] === undefined) return { missing: label };
   const parsed = report.safeParse(output);
   if (!parsed.success) return { invalid: true };
+  if (parsed.data.sources.some((source, i) => source.label !== labels[i]))
+    return { invalidLabels: true };
   for (const [i, label] of labels.entries()) {
     const item = parsed.data.sources[i];
     if (item?.label !== label || item.value !== inputs[label]) {
@@ -276,12 +278,27 @@ it.each([
     const wrong = await execute(faulty, inputs);
     const claim = await investigate(inputs, script({ ...inputs, [producer]: observed }));
     const failure = { producer, expected: inputs[producer], observed };
-    for (const output of [wrong, claim])
+    const faultyValues = producer === 'bl' ? [5, 5, 12, 12, 0, 0] : [5, 5, 21, 12, 0, 0];
+    for (const output of [wrong, claim]) {
+      expect(output).toEqual({
+        unit: 'seconds',
+        sources: labels.map((label, i) => ({ label, value: faultyValues[i] })),
+        direction: producer === 'bl' ? [0, 0, 0] : [0, 1, 0],
+      });
       expect(verify(inputs, [...direction], output)).toEqual(failure);
+    }
     for (const output of [await execute(yaml, inputs), await investigate(inputs, script(inputs))])
       expect(verify(inputs, [...direction], output)).toEqual({ supported: true });
   },
 );
+
+it('checks every label before diagnosing a value mismatch', () => {
+  const data = script(original);
+  data.sources[2] = { label: 'br', value: 21 };
+  expect(verify(original, [0, 1, 0], data)).toEqual({ invalidLabels: true });
+  data.sources[0] = { label: 'al', value: 12 };
+  expect(verify(original, [0, 1, 0], data)).toEqual({ invalidLabels: true });
+});
 
 it('rejects an incorrect unit even when every number matches', async () => {
   const answer = await investigate(original, { ...script(original), unit: 'ms' });

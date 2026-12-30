@@ -249,7 +249,26 @@ it('keeps missing, disputed and withheld positions distinct from definite answer
   for (const { id, facts, allowed } of corpus) {
     present += facts.length;
     if (allowed) eligible += facts.length;
-    const [guide, runtime, profile] = facts;
+    const [guide, runtime, profile, release, boundary] = facts;
+    if (allowed) {
+      expect(release).toBe('release-1');
+      expect(boundary).toBe(id <= 90 ? 'boundary-10' : undefined);
+      if (id >= 71 && id <= 80) {
+        expect([guide, runtime]).toEqual(['< 10', '<= 10']);
+        const probes = (rule: string | undefined) =>
+          [9, 10, 11].map((value) => (rule === '< 10' ? value < 10 : value <= 10));
+        expect(probes(guide)).toEqual([true, false, false]);
+        expect(probes(runtime)).toEqual([true, true, false]);
+      }
+      if (id >= 81 && id <= 85) {
+        const effective = profile?.match(/^default with override (\d+)$/u)?.[1];
+        expect({ guideDefault: guide, runtimeDefault: runtime, effective }).toEqual({
+          guideDefault: '21',
+          runtimeDefault: '21',
+          effective: '4',
+        });
+      }
+    }
     const state = !allowed
       ? 'withheld'
       : facts.length !== 5
