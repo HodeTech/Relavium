@@ -2778,22 +2778,24 @@ Use two, ten and twenty sections. Start without private storage
 and hold spending on the first scripted send. Select Stop in
 Activity, require both confirmation screens, then press Ctrl+Y.
 The test keeps child cleanup waiting until the screen acknowledges
-the stop and the host still reports all residents busy. Release the
-wait and verify that every child settles, no other send occurs and
-the composer submits nothing. The control checks ordering without
+the stop in the last 24 rows and the host still reports all
+residents busy. Release the wait and verify that every child
+settles, no other send occurs and the composer submits nothing. The control checks ordering without
 a wall-clock assertion.
 
 A local diagnostic on `35c1636eb` preceded the permanent test. It
 used the same key path, simulated spacing and 13 fps cap. After a
 two-job pilot, run five trials per host and size in each arm with
-concurrent local checks. Measure from Ctrl+Y through visible
-`stopped` text by polling every 5 ms without a harness flush. Observe
+concurrent local checks. Measure from Ctrl+Y through rendered
+`stopped` text by polling every 5 ms without a harness flush. The
+temporary timer searched the emulator output including scrollback.
+Only the permanent control requires the last 24 rows. Observe
 the run promise separately. Close the review after both observations.
 Repeat with 350 ms added to each child's final join. These were
 separate temporary trials. The committed test replaces the delay with
 an explicit wait. Nearest-rank p95 and maximum in milliseconds follow.
 
-| Extra wait | Jobs | Visible p95 | Visible max | Run done p95 | Run done max | Review closed p95 | Review closed max |
+| Extra wait | Jobs | Text p95 | Text max | Run done p95 | Run done max | Review closed p95 | Review closed max |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | None | 30 | 17.92 | 19.75 | 17.53 | 19.46 | 18.16 | 19.97 |
 | 350 ms | 30 | 31.78 | 51.36 | 382.44 | 401.62 | 382.62 | 401.81 |
@@ -2801,7 +2803,7 @@ an explicit wait. Nearest-rank p95 and maximum in milliseconds follow.
 All 60 trials stopped after one send. In the delayed arm the
 20-position jobs still had two active readers at acknowledgement.
 The 100- and 200-position jobs had four. Every run finished with
-zero active readers. Both visible p95 values meet the 250 ms
-target in this controlled spending hold. This leaves actual
+zero active readers. Both p95 values for rendered text fell below
+250 ms in this controlled spending hold. This leaves actual
 terminal behaviour, provider cancellation and full host shutdown
 unqualified.
