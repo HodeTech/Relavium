@@ -843,3 +843,79 @@ it('pages every exact agent identity before confirming a full idle tree', async 
   r.press('', { return: true });
   expect(forget).toHaveBeenCalledOnce();
 });
+
+function historyTree() {
+  const { projection, owner, rig } = arrange();
+  function saved(id: string, rootId: string, depth: number, parentId?: string) {
+    return {
+      ...worker(id, depth),
+      rootId,
+      status: 'completed' as const,
+      name: 'Recorded ' + id,
+      ...(parentId ? { parentId } : {}),
+      descendants: countWorkers([]),
+    };
+  }
+  const earlier = [
+    saved('leaf', 'root', 3, 'child'),
+    saved('child', 'root', 2, 'root'),
+    saved('unrelated', 'other', 2, 'root'),
+    saved('root', 'root', 1),
+  ];
+  const workers = new Set(earlier.map((row) => row.id));
+  const activity = createDelegationsActivityPort(
+    {
+      operator: projection.operator,
+      list: () => earlier,
+      stop: owner.stop,
+      result: owner.result,
+    },
+    undefined,
+    {
+      workers,
+      inline: new Set(),
+      earlier,
+      workerEvidence: new Map(earlier.map((row) => [row.id, { activity: row }])),
+    },
+  );
+  return { activity, rig, owner, workers, projection };
+}
+it('navigates a restored branch and refuses to fold a mismatched child or stop a historical parent', async () => {
+  const { rig: r, activity, owner } = historyTree();
+  r.open({ activity }, { kind: 'activity' });
+  await painted(r);
+  expect(r.words()).toContain('L3 Recorded leaf');
+  expect(r.words()).toContain('L2 Recorded unrelated');
+  // The detached branch keeps its position. The recorded child belongs under its actual parent.
+  expect(select(r)).toBe('delegate:unrelated');
+  r.press('', { downArrow: true });
+  expect(select(r)).toBe('delegate:root');
+  r.press(' ');
+  expect(r.words()).not.toContain('Recorded child');
+  expect(r.words()).not.toContain('Recorded leaf');
+  expect(r.words()).toContain('Recorded unrelated');
+  r.press('r');
+  await painted(r);
+  expect(select(r)).toBe('delegate:root');
+  expect(r.words()).not.toContain('Recorded child');
+  r.press('s');
+  expect(owner.stop).not.toHaveBeenCalled();
+  r.press(' ');
+  r.press('', { downArrow: true });
+  expect(select(r)).toBe('delegate:child');
+});
+it('leaves surviving descendants readable after removal or a live identifier collision', async () => {
+  const { rig: r, activity, workers, projection, owner } = historyTree();
+  workers.delete('root');
+  r.open({ activity }, { kind: 'activity' });
+  await painted(r);
+  expect(r.words()).not.toContain('Recorded root');
+  expect(r.words()).toContain('L2 Recorded child');
+  expect(r.words()).toContain('L3 Recorded leaf');
+  projection.register({ ...worker('child'), name: 'Live' }, undefined, owner);
+  await painted(r);
+  r.press('r');
+  await painted(r);
+  expect(r.words()).toContain('L3 Recorded leaf');
+  expect(r.words()).not.toContain('Recorded child');
+});

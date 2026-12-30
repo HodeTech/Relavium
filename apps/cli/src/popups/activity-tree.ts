@@ -37,6 +37,30 @@ export function workerParent(op: WorkerActivity | undefined, worker: ActivityWor
   return parent ? flowLine(parent.name) + ' · ' + flowLine(parent.id) : 'Parent unavailable';
 }
 
+// A historical relationship needs two independently visible, consistent
+// summaries. Never infer an edge from a name, ordering or a live row.
+export function recordedParent(port: HostedActivityPort, worker: ActivityWorker) {
+  const { history, delegations } = port;
+  const id = worker.parentId;
+  if (
+    !id ||
+    !history?.workers.has(id) ||
+    !history.workers.has(worker.id) ||
+    delegations?.operator?.worker(id) ||
+    delegations?.operator?.worker(worker.id)
+  )
+    return;
+  const parent = history.workerEvidence?.get(id)?.activity;
+  if (
+    parent &&
+    parent.id === id &&
+    parent.depth + 1 === worker.depth &&
+    parent.rootId === worker.rootId
+  )
+    return parent;
+  return undefined;
+}
+
 function attention(worker: ActivityWorker): boolean {
   return (
     workerStatus(worker) === 'waiting' ||
@@ -73,6 +97,7 @@ export class ActivityTree {
   readonly #operator: WorkerActivity | undefined;
   readonly #roots: ((offset: number) => WorkerPage) | undefined;
   readonly #folded = new Set<string>();
+  readonly #earlierFolded = new Set<string>();
   readonly #path: PageFrame[] = [];
   #cursor: Cursor = { offset: 0 };
   #order: string[] = [];
@@ -245,7 +270,53 @@ export class ActivityTree {
     return this.first();
   }
 
+  /** The journal itself is bounded to 32 rows. Fold by stable reference,
+   * independently of live branches, keeping detached entries inspectable. */
+  earlierRows(render: (row: DelegationSnapshot) => PopupListRow): PopupListRow[] {
+    const port = this.#port;
+    const history = port.history;
+    const known = new Set(this.earlier.map((row) => row.id));
+    const branches = new Map<string, DelegationSnapshot[]>();
+    const roots: DelegationSnapshot[] = [];
+    const evidence = (row: DelegationSnapshot) => history?.workerEvidence?.get(row.id)?.activity;
+    for (const row of this.earlier) {
+      const item = evidence(row);
+      const parent = item && recordedParent(port, item);
+      if (!parent || !known.has(parent.id)) roots.push(row);
+      else {
+        const children = branches.get(parent.id) ?? [];
+        children.push(row);
+        branches.set(parent.id, children);
+      }
+    }
+    const result: PopupListRow[] = [];
+    const append = (row: DelegationSnapshot) => {
+      const children = branches.get(row.id);
+      const original = render(row);
+      const item = evidence(row);
+      const folded = this.#earlierFolded.has(row.id);
+      const prefix = children ? (folded ? '+ ' : '- ') : '';
+      result.push({
+        ...original,
+        label:
+          item && (item.depth > 1 || children)
+            ? prefix + 'L' + String(item.depth) + ' ' + original.label
+            : original.label,
+        ...(children
+          ? { controls: [refreshControl, { key: ' ', verb: folded ? 'expand' : 'fold' }] }
+          : {}),
+      });
+      if (!folded) children?.forEach(append);
+    };
+    roots.forEach(append);
+    return result;
+  }
   toggle(id: string): string | undefined {
+    if (this.earlier.some((row) => row.id === id)) {
+      if (!this.#earlierFolded.delete(id)) this.#earlierFolded.add(id);
+      this.refresh();
+      return 'delegate:' + id;
+    }
     if (this.#expanded.has(id)) this.#folded.add(id);
     else if (!this.#folded.delete(id)) return this.children(id);
     this.refresh();

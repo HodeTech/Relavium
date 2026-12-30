@@ -882,7 +882,7 @@ export function openHostedActivityPopup(
           'agents-history',
           'Earlier in this session · ' + String(tree.earlier.length) + ' recorded',
         ),
-        ...tree.earlier.map(earlierAgentRow),
+        ...tree.earlierRows(earlierAgentRow),
       );
     if (rows.length === 0)
       rows.push(

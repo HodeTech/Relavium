@@ -19,6 +19,7 @@ import {
   attachmentReview,
 } from './attachment-review.js';
 import {
+  recordedParent,
   liveWorkerElapsed,
   refreshControl,
   stopControl,
@@ -171,10 +172,7 @@ export function inspectWorker(
     const parentName = () => {
       if (evidence === undefined) return 'Parent unavailable';
       if (historical && evidence.parentId !== undefined)
-        return (
-          port.history?.workerEvidence?.get(evidence.parentId)?.activity?.name ??
-          'Parent unavailable'
-        );
+        return recordedParent(port, evidence)?.name ?? 'Parent unavailable';
       return workerParent(op, evidence);
     };
     const parent = parentName();
