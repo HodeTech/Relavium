@@ -159,6 +159,7 @@ export type NodeOutcome =
       readonly selected: readonly string[];
       readonly tokensUsed?: TokensUsed;
     }
+  | { readonly kind: 'waiting_child'; readonly runId: string }
   | { readonly kind: 'paused'; readonly gate: GateRequest }
   | { readonly kind: 'media_job'; readonly job: MediaJobSubmission };
 

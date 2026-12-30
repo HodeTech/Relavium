@@ -8,6 +8,9 @@ import type {
 } from '@relavium/core';
 import { resolveAndValidateWorkflowInputs } from '@relavium/core';
 import {
+  createEffectJournalPort,
+  createEffectJournalStore,
+  createEffectResumePort,
   compositionDescendants,
   compositionInvocationDigest,
   createRunHistoryStore,
@@ -29,6 +32,7 @@ import type { ProviderResolver } from '../engine/providers.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
 import { buildEngine, type BuildEngineOptions } from '../engine/build-engine.js';
 import { createHistoryCheckpointer, readHistoryCheckpoint } from '../engine/checkpointer.js';
+import { compositionOutboxPath, readHeldTerminalRunIds } from '../engine/terminal-outbox.js';
 import { createCliHost } from '../engine/host.js';
 import { CliError } from '../process/errors.js';
 import type { ReviewedComposition } from '../workflows/composition-files.js';
@@ -36,22 +40,39 @@ import type { ReviewedComposition } from '../workflows/composition-files.js';
 export function compositionRoute(
   providers: ProviderResolver,
   route: CompositionPlan['routes'][number]['route'],
+  prices?: BuildEngineOptions['resolvePrice'],
 ) {
   const { provider, model } = route;
   const verified = verifiedOfficialTextRoute(providers, provider, model);
-  const price = catalogModel(model, provider);
+  const price = prices?.get(model) ?? catalogModel(model, provider);
+  if (price?.provider !== provider) return;
   return verified && price ? canonicalJson({ verified, price }) : undefined;
 }
-function routesCurrent(plan: CompositionPlan, providers?: ProviderResolver): boolean {
+function routesCurrent(
+  plan: CompositionPlan,
+  providers?: ProviderResolver,
+  prices?: BuildEngineOptions['resolvePrice'],
+): boolean {
   return (
     plan.routes.every(
-      (entry) => providers && compositionRoute(providers, entry.route) === entry.approval,
-    ) && plan.calls.every(({ child }) => routesCurrent(child, providers))
+      (entry) => providers && compositionRoute(providers, entry.route, prices) === entry.approval,
+    ) && plan.calls.every(({ child }) => routesCurrent(child, providers, prices))
   );
 }
 
+export interface ChildProgress {
+  readonly runId: string;
+  readonly status: 'active' | 'waiting' | 'completed' | 'cancelled' | 'failed';
+  readonly paid?: number;
+  readonly warning?: boolean;
+}
 interface TreeRun {
+  readonly report?: (item: ChildProgress) => void;
   readonly providers?: ProviderResolver;
+  readonly prices?: BuildEngineOptions['resolvePrice'];
+  readonly maxTokensEstimate?: number | undefined;
+  readonly notify?: Pick<BuildEngineOptions, 'onUnpriced' | 'onEffortWithheld' | 'noticeSurface'>;
+  readonly protect?: (id: string) => void;
   readonly db: Db;
   readonly reviewed: ReviewedComposition;
   readonly homeDir: string;
@@ -60,7 +81,7 @@ interface TreeRun {
   readonly gate: (
     request: HumanGatePausedEvent,
     signal: AbortSignal,
-  ) => Promise<GateDecision | undefined>;
+  ) => Promise<GateDecision | 'park' | undefined>;
   readonly observe?: (event: RunEvent) => void;
   readonly terminalOutboxPath?: string;
 }
@@ -125,12 +146,37 @@ async function consumeChild(
   const cancel = () => handle.cancel();
   const prompts = new Map<string, { stop: AbortController; node: string }>();
   const pending = new Set<Promise<void>>();
+  let parked: ReturnType<RunHandle['depart']> | undefined;
+  let needsPark = false;
+  // A restored question is not necessarily an aggregate pause. A second
+  // pause may be published while the previous departure is unwinding.
+  let paused =
+    ready.pending.length > 0 &&
+    readHistoryCheckpoint(ready.store, handle.runId)?.runStatus === 'paused';
+  let generation = 0;
+  function park() {
+    if (parked) return;
+    for (const { stop } of prompts.values()) stop.abort();
+    const epoch = generation;
+    const work = handle.depart();
+    parked = work;
+    void work.then((result) => {
+      if (result.kind !== 'continue' || work !== parked) return;
+      parked = undefined;
+      if (generation !== epoch && paused) park();
+    }, cancel);
+  }
   call.signal.addEventListener('abort', cancel);
   if (call.signal.aborted) cancel();
   const ask = async (request: HumanGatePausedEvent, stop: AbortController) => {
     try {
       const answer = await options.gate(request, stop.signal);
       if (stop.signal.aborted) return;
+      if (answer === 'park') {
+        needsPark = true;
+        if (paused) park();
+        return;
+      }
       if (!answer || call.signal.aborted || !options.current() || !options.reviewed.current()) {
         cancel();
         return;
@@ -158,9 +204,38 @@ async function consumeChild(
     for await (const event of handle.events) {
       try {
         options.observe?.(event);
+        if (
+          event.type === 'cost:attempt_settled' ||
+          event.type === 'budget:warning' ||
+          event.type === 'human_gate:paused' ||
+          event.type === 'human_gate:resumed' ||
+          event.type === 'run:dispatch_blocked'
+        ) {
+          options.report?.({
+            runId: handle.runId,
+            status:
+              event.type === 'human_gate:paused' || event.type === 'run:dispatch_blocked'
+                ? 'waiting'
+                : 'active',
+            ...(event.type === 'cost:attempt_settled'
+              ? { paid: event.cumulativeCostMicrocents }
+              : {}),
+            ...(event.type === 'budget:warning' ? { warning: true } : {}),
+          });
+        }
       } catch {
         cancel();
       }
+      if (event.type === 'run:paused' || event.type === 'run:dispatch_blocked') {
+        paused = true;
+        generation++;
+      }
+      if (event.type === 'human_gate:resumed') paused = false;
+      if (
+        event.type === 'run:dispatch_blocked' ||
+        (event.type === 'run:paused' && (needsPark || event.pendingChildRunIds?.length))
+      )
+        park();
       if (event.type === 'human_gate:paused') {
         show(event);
       } else if (event.type === 'human_gate:resumed') {
@@ -171,7 +246,32 @@ async function consumeChild(
           }
       }
     }
-    const departure = await handle.depart();
+    let departure = await (parked ?? handle.depart());
+    if (departure.kind === 'continue') departure = await handle.depart();
+    if (
+      parked &&
+      departure.kind === 'detached' &&
+      handle.durability() === 'pending' &&
+      departure.moneyDurability === 'durable' &&
+      !departure.effectNeedsAttention
+    ) {
+      const state = readHistoryCheckpoint(ready.store, handle.runId);
+      if (
+        state?.runStatus !== 'paused' ||
+        state.catalogAdmissionVersion !== 3 ||
+        state.parentRunId !== call.parentRunId ||
+        (!state.pendingDispatchHold && !state.childWaits?.size && !state.pendingGates.length)
+      )
+        throw refused();
+      return { status: 'waiting', runId: handle.runId };
+    }
+    if (
+      handle.durability() === 'uncertain' &&
+      options.terminalOutboxPath &&
+      readHeldTerminalRunIds(compositionOutboxPath(options.terminalOutboxPath)).has(handle.runId)
+    ) {
+      return { status: 'waiting', runId: handle.runId };
+    }
     if (
       handle.durability() !== 'durable' ||
       departure.kind !== 'closed' ||
@@ -193,9 +293,11 @@ async function consumeChild(
  * cannot select a descendant as root. All participants share history. */
 export async function prepareCompositionRun(options: TreeRun, reopenRoot?: string) {
   const { db, reviewed, homeDir } = options;
-  const { planDigest, project, snapshotJson } = reviewed;
+  const { planDigest, workspace: project, snapshotJson } = reviewed;
   const current = () =>
-    options.current() && reviewed.current() && routesCurrent(reviewed.plan, options.providers);
+    options.current() &&
+    reviewed.current() &&
+    routesCurrent(reviewed.plan, options.providers, options.prices);
   if (!current()) throw refused();
   const admitted = resolveAndValidateWorkflowInputs(reviewed.plan.definition, options.inputs);
   if (!admitted.ok) throw refused();
@@ -239,7 +341,9 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
       operatorHomeDir: homeDir,
       runLeases: createRunLeasePort(store),
       checkpointer: createHistoryCheckpointer(store),
-      ...(options.terminalOutboxPath ? { terminalOutboxPath: options.terminalOutboxPath } : {}),
+      ...(options.terminalOutboxPath
+        ? { terminalOutboxPath: compositionOutboxPath(options.terminalOutboxPath) }
+        : {}),
     });
     const parent = ancestors.at(-1);
     const composition = {
@@ -265,6 +369,8 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
                   !state ||
                   state.executionMode !== 'local' ||
                   state.catalogAdmissionVersion !== 3 ||
+                  state.unresolvedDispatches?.length ||
+                  state.providerManagedDispatches?.length ||
                   state.parentRunId !== link.parentRunId
                 )
                   throw refused();
@@ -297,17 +403,37 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
           ],
         },
       };
+      const id = child.owner.runId;
+      options.report?.({ runId: id, status: 'active' });
       const ready = await prepare(child, !!prior);
+      const settle = (result: ChildOutcome) => {
+        const state = readHistoryCheckpoint(ready.store, id);
+        options.report?.({
+          runId: id,
+          status: result.status,
+          ...(state ? { paid: state.cumulativeCostMicrocents } : {}),
+        });
+        return result;
+      };
       if (prior) {
         const result = terminalOutcome(child, ready.store);
-        if (result) return result;
+        if (result) return settle(result);
       }
       if (call.signal.aborted || !current()) throw refused();
       const handle = prior ? await ready.reopen() : ready.start();
-      return consumeChild(options, child, ready, handle, call);
+      return settle(await consumeChild(options, child, ready, handle, call));
     };
+    const effects = createEffectJournalStore(db, { uuid: randomUUID, now: Date.now });
     const wiring: BuildEngineOptions = {
       host,
+      ...options.notify,
+      effectResume: createEffectResumePort(effects),
+      effectJournal: (correlation) =>
+        createEffectJournalPort(effects, correlation, { providerAttempt: 1, toolCallId: 'run' }),
+      ...(options.prices?.size ? { resolvePrice: options.prices } : {}),
+      ...(options.maxTokensEstimate === undefined
+        ? {}
+        : { maxTokensEstimate: options.maxTokensEstimate }),
       composition: { plan, join },
       ...(options.providers ? { providers: options.providers } : {}),
       checkDispatchAdmission: (nodeId, config, candidate) => {
@@ -344,9 +470,11 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
       pending,
       start: () => {
         claim();
+        if (ancestors.length === 0) options.protect?.(runId);
         store.armCatalogAdmission({ version: 3, definitionJson });
         return engine.start({
           workflow: definition,
+          eventConsumption: 'iterated',
           inputs,
           composition,
           catalogAdmissionVersion: 3,
@@ -364,7 +492,15 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
           });
           if (ids.size) throw refused();
         }
-        return engine.resumeFromCheckpoint({ runId, workflow: definition, inputs, composition });
+        return engine.resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          inputs,
+          composition,
+          ...(state.pendingDispatchHold
+            ? { dispatchHoldSequenceNumber: state.pendingDispatchHold.sequenceNumber }
+            : {}),
+        });
       },
     };
   }
@@ -374,6 +510,10 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
     engine: ready.engine,
     store: ready.store,
     pending: ready.pending,
+    start: () => {
+      if (reopenRoot) throw refused();
+      return ready.start();
+    },
     begin: reopenRoot ? ready.reopen : async () => await Promise.resolve(ready.start()),
   };
 }

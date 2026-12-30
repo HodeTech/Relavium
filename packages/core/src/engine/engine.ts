@@ -1116,6 +1116,7 @@ class RunExecution {
    * run rather than this process's slice of it.
    */
   readonly #childWaits = new Map<string, number>();
+  readonly #parkedChildren = new Map<string, string>();
   #nodeDispatches = 0;
   /** Serialised bytes of every node output kept so far — `CR-32`'s workflow-state bound. */
   #workflowStateBytes = 0;
@@ -3131,7 +3132,7 @@ class RunExecution {
         const firstAttempt = wait ?? continuation?.nextAttemptNumber ?? 1;
         unstarted.delete(vertex.id);
         this.#unstartedClaims.delete(vertex.id);
-        this.#nodeDispatches += 1;
+        if (wait === undefined) this.#nodeDispatches += 1;
         // An approved redispatch opens attempt 1 before its start append can yield to grace.
         this.#lastAttemptByVertex.set(vertex.id, firstAttempt);
         // A fresh attempt starts a fresh tool trace (ADR-0140 §4).
@@ -3268,7 +3269,11 @@ class RunExecution {
     for (const gateId of this.#pendingGates.keys()) {
       if (this.#resolvedGates.has(gateId)) return;
     }
-    if (this.#pendingGates.size > 0 || this.#pendingMediaJobs.size > 0) {
+    if (
+      this.#parkedChildren.size > 0 ||
+      this.#pendingGates.size > 0 ||
+      this.#pendingMediaJobs.size > 0
+    ) {
       // Parked on a human gate AND/OR an async media job (1.AG Section D, MJ-1) — the run is PAUSED, not
       // stalled. A media-parked node is invisible to #claimReady (it claims only 'pending'), so without this
       // the run would fall through to the loud stall-fail below; the poll timer (live) or the
@@ -3293,13 +3298,15 @@ class RunExecution {
     const cap = this.#plan.maxParallel ?? DEFAULT_MAX_PARALLEL;
     const claimed: PlanVertex[] = [];
     let running = alreadyRunning;
+    let fresh = 0;
     for (const vertexId of this.#plan.order) {
       // Two independent bounds, and both must hold before a vertex is marked `running`: the authored
       // concurrency width, and the run's remaining dispatch headroom (ADR-0086 §4).
       if (running >= cap) {
         break;
       }
-      if (claimed.length >= headroom && !this.#childWaits.has(vertexId)) continue;
+      const rejoining = this.#childWaits.has(vertexId);
+      if (fresh >= headroom && !rejoining) continue;
       const vertex = this.#plan.vertices.get(vertexId);
       const state = this.#states.get(vertexId);
       if (vertex === undefined || state?.status !== 'pending') {
@@ -3312,6 +3319,7 @@ class RunExecution {
       state.status = 'running';
       this.#unstartedClaims.add(vertexId);
       claimed.push(vertex);
+      if (!rejoining) fresh++;
       running += 1;
     }
     return claimed;
@@ -4465,6 +4473,14 @@ class RunExecution {
         case 'failed':
           await this.#settleFailed(vertex, outcome.error, attemptNumber, outcome.evidence);
           break;
+        case 'waiting_child': {
+          const state = this.#states.get(vertex.id);
+          if (!this.#composition || !state || vertex.type !== 'subworkflow')
+            throw new Error('Missing child wait');
+          state.status = 'paused';
+          this.#parkedChildren.set(vertex.id, outcome.runId);
+          break;
+        }
         case 'paused':
           await this.#settlePaused(vertex, outcome.gate);
           break;
@@ -5378,6 +5394,9 @@ class RunExecution {
         type: 'run:paused',
         runId: this.runId,
         pendingGateCount: gateIds.length,
+        ...(this.#parkedChildren.size
+          ? { pendingChildRunIds: [...this.#parkedChildren.values()] }
+          : {}),
         gateIds,
         ...(mediaJobNodeIds.length === 0 ? {} : { pendingMediaJobNodeIds: mediaJobNodeIds }),
       },
@@ -6639,7 +6658,12 @@ class RunExecution {
     // NOTE: the terminal media reclaim used to sit here, before the write. It now runs only after the
     // terminal's persist SUCCEEDS — see the write below (ADR-0078 §1 re-timing ADR-0042 §4).
     const terminal = TERMINAL_TYPES.has(event.type);
-    const guarded = !terminal;
+    // A reviewed tree cannot delegate terminal repair to generic startup.
+    // Pin its live terminal to the same head as all other owned writes.
+    const guarded =
+      !terminal ||
+      (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition &&
+        this.#markedBarrierPersisted);
     // This closure's branch count is NOT extractable, and the reason is written throughout it:
     // every branch below is an ORDERING guarantee relative to `await prior` and the persist. Moving any of
     // them into a helper inserts a microtask hop at exactly the point the comments below record as having
@@ -7609,6 +7633,15 @@ export class WorkflowEngine {
         runId: input.runId,
       });
     }
+    if (composed) {
+      const recovered = await this.#releaseFenceOnThrow(input.runId, fence, () =>
+        this.#recoverTreeTerminal(input, fence, checkpoint),
+      );
+      if (recovered) {
+        await this.#releaseReconcileClaim(input.runId, fence);
+        return createClosedRunHandle(input.runId, eventConsumption, recovered);
+      }
+    }
     // From here to `adoptLease`, ANY throw must release the claim — `buildRunPlan` on an edited workflow and
     // the `RunExecution` constructor's checkpoint rehydration both throw outside the try below, and both
     // used to strand the lease for a TTL. The claim about the CONSTRUCTOR was false until now: only
@@ -8146,6 +8179,54 @@ export class WorkflowEngine {
    * genuinely async, and a helper whose whole job is "release on throw" must not have a class of throw it
    * cannot see.
    */
+  // Only the exact bound invocation can repair its own terminal. Generic
+  // startup never sees this outbox. A refusal preserves the held entry.
+  async #recoverTreeTerminal(
+    input: ResumeFromCheckpointInput,
+    fence: RunFence,
+    cp: CheckpointState,
+  ): Promise<RunEvent | undefined> {
+    const { runId, composition } = input;
+    const event = (await this.#host.terminalOutbox.list()).find((item) => item.runId === runId);
+    if (!event) return;
+    const refuse = () =>
+      new EngineStateError(
+        'admission_record_unreadable',
+        'The held workflow outcome cannot be reconciled with its original run.',
+        { runId },
+      );
+    if (
+      !composition ||
+      !composition.owns?.(fence) ||
+      (event.type !== 'run:completed' &&
+        event.type !== 'run:failed' &&
+        event.type !== 'run:cancelled') ||
+      event.parentRunId !== cp.parentRunId ||
+      event.sequenceNumber <= cp.lastSequenceNumber ||
+      cp.pendingDispatchHold ||
+      hasBlockedDispatch(cp) ||
+      cp.pendingMediaJobs.length ||
+      (event.type === 'run:completed' &&
+        (cp.pendingGates.length ||
+          cp.childWaits?.size ||
+          cp.budgetRejections.length ||
+          event.totalCostMicrocents !== cp.cumulativeCostMicrocents ||
+          input.workflow.workflow.nodes.some((node) => !cp.nodeStates.has(node.id))))
+    )
+      throw refuse();
+    if (this.#effectResume && (await this.#effectResume.unresolvedForRun(runId)).length)
+      throw refuse();
+    composition.descendantUsage?.();
+    if (!isBoundComposition(composition, runId, input.workflow) || !composition.owns(fence))
+      throw refuse();
+    await this.#host.store.persistEvent(event, {
+      expectedLastSequenceNumber: cp.lastSequenceNumber,
+      fence,
+    });
+    await this.#forgetOutbox(runId);
+    return event;
+  }
+
   async #releaseFenceOnThrow<T>(
     runId: string,
     fence: RunFence,

@@ -113,9 +113,28 @@ function readEntries(path: string): Map<string, RunEvent> {
   return held;
 }
 
+// A predecessor's startup drain discards terminals for runs it cannot
+// enumerate. Only the reviewed tree owner can acknowledge these entries.
+export function compositionOutboxPath(path: string) {
+  return path + '.composition';
+}
+export async function listHistoryTerminals(path: string) {
+  const [base, tree] = await Promise.all([
+    createFileTerminalOutbox(path).list(),
+    createFileTerminalOutbox(compositionOutboxPath(path)).list(),
+  ]);
+  return [...base, ...tree];
+}
+export function historyTerminalStamp(path: string) {
+  const base = terminalOutboxStamp(path),
+    tree = terminalOutboxStamp(compositionOutboxPath(path));
+  if (base !== undefined && tree !== undefined) return base + '|' + tree;
+  return undefined;
+}
+
 /** History maintenance excludes runs with a terminal still held for recovery. */
 export function readHeldTerminalRunIds(path: string): ReadonlySet<string> {
-  return new Set(readEntries(path).keys());
+  return new Set([...readEntries(path).keys(), ...readEntries(compositionOutboxPath(path)).keys()]);
 }
 
 /**

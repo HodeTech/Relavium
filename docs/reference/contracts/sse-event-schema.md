@@ -1052,3 +1052,9 @@ For a quoted tree allowance, `limitingRunIds` identifies the one to
 four distinct owners that require approval for this same dispatch.
 An owner outside the path cannot spend it. An ordinary allowance
 omits the list. Replay still requires the [durable assignment](../shared-core/database-schema.md#workflow-composition).
+
+On a composed run, `run:paused.pendingChildRunIds` names parked direct
+children. The aggregate can have zero human gates. Reopen the root
+to reach those waits. Do not manufacture a gate id or replay a question
+from a display event. After a terminal, a final usage disposition can
+retire the exact outstanding v3 invocation once. It cannot reopen work.

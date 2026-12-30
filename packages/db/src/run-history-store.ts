@@ -37,6 +37,8 @@ import {
 } from 'drizzle-orm';
 
 import {
+  closeComposition,
+  type CompositionClosure,
   compositionWrite,
   compositionInvocationDigest,
   type CompositionOwner,
@@ -1211,6 +1213,11 @@ function verifyAdmissionAppend(
       return;
     return refuse();
   }
+  if (
+    marker === CATALOG_ADMISSION_VERSIONS.composition &&
+    (!ctx?.fence || ctx.expectedLastSequenceNumber === undefined)
+  )
+    refuse();
   if (second.seq !== 1 || second.eventType !== 'run:admission_contract') return refuse();
   const barrier = tx
     .select({
@@ -1378,7 +1385,10 @@ function verifyRunAppendGuards(
 }
 
 /** Wire a {@link RunHistoryStore} over a `@relavium/db` connection. */
-export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHistoryStore {
+export function createRunHistoryStore(
+  db: Db,
+  deps: RunHistoryStoreDeps,
+): RunHistoryStore & { closeTree: (members: readonly CompositionClosure[]) => void } {
   // The store's own read methods are the workflow-agnostic reader's — one implementation per query, and the
   // 2.I read commands reach the same SQL without this store's workflow scope (createRunHistoryReader).
   const reader = createRunHistoryReader(db);
@@ -1956,6 +1966,34 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
   };
 
   return {
+    closeTree: (members) =>
+      withBusyRetry(() =>
+        db.transaction(
+          (tx) =>
+            closeComposition(
+              tx,
+              composition,
+              deps.projectRoot,
+              deps.now(),
+              deps.uuid(),
+              members,
+              (draft, ctx) => {
+                const event = RunEventSchema.parse(draft);
+                if (!event.runId) throw new RunAdmissionContractError('Missing run for closure.');
+                fold(
+                  tx,
+                  event,
+                  event.runId,
+                  isoToEpochMs(event.timestamp),
+                  ctx,
+                  undefined,
+                  event.type === 'run:dispatch_released',
+                );
+              },
+            ),
+          { behavior: 'immediate' },
+        ),
+      ),
     armCatalogAdmission,
     armMcpNetworkBindings,
     resolveWorkflowId: (slug) => {
@@ -2139,23 +2177,32 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         withBusyRetry(() =>
           db.transaction(
             (tx) =>
-              compositionWrite(tx, composition, runId, deps.projectRoot, deps.now, () => {
-                const now = deps.now();
-                // Matching on (owner, generation) is what makes this discover a takeover without a second
-                // query: a newer generation means someone fenced us out, and the update matches nothing.
-                const updated = tx
-                  .update(runLeases)
-                  .set({ expiresAt: now + ttlMs, updatedAt: now })
-                  .where(
-                    and(
-                      eq(runLeases.runId, runId),
-                      eq(runLeases.ownerId, ownerId),
-                      eq(runLeases.generation, generation),
-                    ),
-                  )
-                  .run();
-                return updated.changes > 0;
-              }),
+              compositionWrite(
+                tx,
+                composition,
+                runId,
+                deps.projectRoot,
+                deps.now,
+                () => {
+                  const now = deps.now();
+                  // Matching on (owner, generation) is what makes this discover a takeover without a second
+                  // query: a newer generation means someone fenced us out, and the update matches nothing.
+                  const updated = tx
+                    .update(runLeases)
+                    .set({ expiresAt: now + ttlMs, updatedAt: now })
+                    .where(
+                      and(
+                        eq(runLeases.runId, runId),
+                        eq(runLeases.ownerId, ownerId),
+                        eq(runLeases.generation, generation),
+                      ),
+                    )
+                    .run();
+                  return updated.changes > 0;
+                },
+                undefined,
+                'heartbeat',
+              ),
             { behavior: 'immediate' },
           ),
         ),
@@ -2184,7 +2231,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
                     .run();
                 },
                 undefined,
-                true,
+                'release',
               ),
             { behavior: 'immediate' },
           ),

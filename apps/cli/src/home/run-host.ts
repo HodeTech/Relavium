@@ -72,6 +72,7 @@ export type HostedSecretPort = (
 
 /** Start a workflow from the Home's own project. The run's root is the Home's working directory, always. */
 export interface HostedStartRequest {
+  readonly reviewProjectTree?: boolean;
   /** A path, an id or a slug, resolved exactly as `relavium run` resolves it. */
   readonly workflow: string;
   /** The `name=value` inputs, before they are coerced against the declared inputs. */
@@ -211,6 +212,7 @@ export interface RunHostSnapshot {
 }
 
 export interface RunHostOptions {
+  readonly tree?: import('../run-core/composition-prompts.js').CompositionInteraction;
   /** The Home's invocation: its registry owns every leg's owner. Absent, no leg can run. */
   readonly invocation: CliInvocation | undefined;
   readonly io: Pick<CliIo, 'env'>;
@@ -267,6 +269,8 @@ type Services = Pick<
 >;
 
 interface Acquired {
+  readonly pending?: readonly import('@relavium/shared').HumanGatePausedEvent[];
+  readonly tree?: import('../run-core/composition-prompts.js').CompositionPrompts | undefined;
   readonly engine: WorkflowEngine;
   readonly handle: RunHandle;
   readonly runId: string;
@@ -516,6 +520,7 @@ export class RunHost {
   readonly #consent: ConsentPrompter | undefined;
   readonly #services: Services;
   readonly #renderer: RunHostOptions['renderer'];
+  readonly #tree: RunHostOptions['tree'];
   readonly #sweepMedia: typeof sweepHostMediaBestEffort;
   readonly #createResources: (lifetime: RunLifetime, io: CliIo) => RunResources;
   readonly #view = new HostedRunView();
@@ -544,6 +549,7 @@ export class RunHost {
     this.#projectRoot = options.projectRoot ?? projectRootOf(options.global.cwd);
     this.#homeDir = options.homeDir;
     this.#consent = options.consent;
+    this.#tree = options.tree;
     this.notices = options.notices ?? new RunNotices();
     this.#renderer = options.renderer;
     this.#sweepMedia = options.sweepMedia ?? sweepHostMediaBestEffort;
@@ -1051,6 +1057,8 @@ export class RunHost {
     let mediaHold = false;
     try {
       const outcome: RunOutcome | undefined = await driveRun({
+        tree: acquired.tree,
+        ...(acquired.pending ? { restoredGates: acquired.pending } : {}),
         lifetime,
         engine,
         handle,
@@ -1281,6 +1289,9 @@ export class RunHost {
         },
       },
       {
+        ...(request.reviewProjectTree === true && this.#tree
+          ? { tree: { producer: 'home', open: () => this.#tree, protect: context.protectHistory } }
+          : {}),
         secretInputs: (def) => refuseBlankSecrets(request.secrets, declaredSecretNames(def)),
         consentGate: (homeDir) => this.#consentGate(context, homeDir),
         commit: context.commit,
@@ -1296,9 +1307,11 @@ export class RunHost {
       projectRootOf(this.#cwd) !== this.#projectRoot
     )
       throw new ProjectDirectoryChangedError();
-    const handle = prepared.start();
+    const handle = prepared.resumeTree ? await prepared.resumeTree() : prepared.start();
     return {
       engine: prepared.engine,
+      tree: prepared.tree,
+      ...(prepared.pending ? { pending: prepared.pending } : {}),
       handle,
       runId: handle.runId,
       db: prepared.history?.db,

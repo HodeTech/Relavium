@@ -86,6 +86,7 @@ export interface RunSummary {
 }
 
 export interface RunViewState {
+  readonly childrenSummary?: readonly string[];
   readonly runId?: string;
   /** Node ids in first-seen order (stable list ordering for the render). */
   readonly nodeOrder: readonly string[];

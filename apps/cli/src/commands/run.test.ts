@@ -1,3 +1,5 @@
+import { gateCommand } from './gate.js';
+import { TREE_ROOT, TREE_LEAF } from '../run-core/composition.test-support.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { workflowFinalizerControl } from './workflow-expired-cleanup.test-support.js';
 import { createCliInvocation } from '../process/invocation.js';
@@ -2388,3 +2390,236 @@ describe('first-run secret admission before service construction (ADR-0107)', ()
     },
   );
 });
+
+it.each(['interactive', 'json', 'ci', 'pipe', 'declined', 'changed'])(
+  'keeps tree review and credential acquisition ordered for %s',
+  async (mode) => {
+    mkdirSync(join(root, '.relavium'), { recursive: true });
+    const workflow = writeWorkflow('main.relavium.yaml', TREE_ROOT);
+    const leaf = writeWorkflow('leaf.relavium.yaml', TREE_LEAF);
+    const { io } = captureIo();
+    const client = createClient();
+    runMigrations(client.db);
+    const review = vi.fn(() => {
+      if (mode === 'changed') writeFileSync(leaf, TREE_LEAF + ' ');
+      return Promise.resolve(mode !== 'declined');
+    });
+    const prompt = vi.fn(() =>
+      Promise.resolve({ decision: 'approved', decidedBy: 'operator' } as const),
+    );
+    const resolveKeys = vi.fn(() => {
+      throw new Error('Unexpected credentials');
+    });
+    const progress: string[][] = [];
+    const interactive = mode === 'interactive';
+    try {
+      const result = runCommand(
+        { workflow, input: [], allowMcpStdio: [] },
+        deps(
+          {
+            ...io,
+            stdoutIsTty: true,
+            stdinIsTty: mode !== 'pipe',
+            env: { TERM: 'xterm', CI: mode === 'ci' ? 'true' : 'false' },
+          },
+          globalOptions({ json: mode === 'json' }),
+          {
+            openRunStore: historyOpenRunStore(client.db),
+            selectRenderer: () => ({
+              onEvent: () => {},
+              onChildren: (rows) => progress.push([...rows]),
+            }),
+            reviewTree: { review, prompter: { prompt } },
+            ...(interactive ? {} : { resolveKeys }),
+          },
+        ),
+      );
+      if (interactive) await expect(result).resolves.toBe(0);
+      else await expect(result).rejects.toThrow();
+      expect(review).toHaveBeenCalledTimes(
+        ['interactive', 'declined', 'changed'].includes(mode) ? 1 : 0,
+      );
+      if (interactive) {
+        expect(progress.flat().join(' ')).toContain('1 waiting');
+        expect(progress.at(-1)?.join(' ')).toContain('1 done');
+        expect(progress.flat().join(' ')).not.toContain('Review this item?');
+      } else expect(progress).toEqual([]);
+      expect(prompt).toHaveBeenCalledTimes(interactive ? 1 : 0);
+      expect(resolveKeys).not.toHaveBeenCalled();
+      expect(client.sqlite.prepare('SELECT COUNT(*) n FROM runs').get()).toEqual({
+        n: interactive ? 2 : 0,
+      });
+    } finally {
+      client.sqlite.close();
+    }
+  },
+);
+it.each(['continue', 'close', 'unavailable'])(
+  'offers an exact interrupted root through run to %s its original child question',
+  async (action) => {
+    mkdirSync(join(root, '.relavium'), { recursive: true });
+    const workflow = writeWorkflow('main.relavium.yaml', TREE_ROOT);
+    writeWorkflow('leaf.relavium.yaml', TREE_LEAF);
+    const { io } = captureIo();
+    const stop = createClient();
+    runMigrations(stop.db);
+    const saved = join(home, 'reopen.db');
+    const launch = (db: Db, reviewTree: NonNullable<RunCommandDeps['reviewTree']>) =>
+      runCommand(
+        { workflow, input: [], allowMcpStdio: [] },
+        deps(
+          { ...io, stdoutIsTty: true, stdinIsTty: true, env: { TERM: 'xterm' } },
+          globalOptions(),
+          {
+            openRunStore: historyOpenRunStore(db),
+            selectRenderer: () => ({ onEvent: () => {} }),
+            reviewTree,
+          },
+        ),
+      );
+    let target: string | undefined;
+    try {
+      await launch(stop.db, {
+        review: () => Promise.resolve(true),
+        prompter: {
+          prompt: (event) => {
+            target = event.gateId;
+            writeFileSync(saved, stop.sqlite.serialize());
+            return Promise.resolve(null);
+          },
+        },
+      });
+    } finally {
+      stop.sqlite.close();
+    }
+    expect(target).toBeTruthy();
+    const reopened = createClient(saved);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 70000);
+      if (action === 'unavailable') {
+        rmSync(workflow);
+        const row: unknown = reopened.sqlite
+          .prepare('SELECT run_id id FROM composition_runs WHERE depth=0')
+          .get();
+        if (!row || typeof row !== 'object' || !('id' in row) || typeof row.id !== 'string')
+          throw new Error('missing root');
+        const resolveKeys = vi.fn(() => {
+          throw new Error('No credentials for closure');
+        });
+        const prepare = {
+          global: globalOptions(),
+          io: { ...io, stdoutIsTty: true, stdinIsTty: true, env: { TERM: 'xterm' } },
+          openDb: () => ({ db: reopened.db, close: () => {} }),
+          resolveKeys,
+          reviewClosure: vi.fn(() => Promise.resolve(true)),
+        };
+        const request = { runId: row.id, closeTree: true };
+        await expect(gateCommand({ ...request, approve: true }, prepare)).rejects.toThrow();
+        await expect(
+          gateCommand(request, { ...prepare, global: globalOptions({ json: true }) }),
+        ).rejects.toThrow();
+        expect(prepare.reviewClosure).not.toHaveBeenCalled();
+        expect(await gateCommand(request, prepare)).toBe(0);
+        expect(resolveKeys).not.toHaveBeenCalled();
+        expect(prepare.reviewClosure).toHaveBeenCalledTimes(1);
+        expect(
+          reopened.sqlite.prepare("SELECT count(*) n FROM runs WHERE status='cancelled'").get(),
+        ).toEqual({ n: 2 });
+        return;
+      }
+      if (action === 'close') {
+        const prompt = vi.fn(() => Promise.resolve(null));
+        const code = await launch(reopened.db, {
+          choose: (choices) =>
+            Promise.resolve(choices.find((c) => c.value.startsWith('close/'))?.value),
+          review: (card) =>
+            Promise.resolve(
+              card.action === 'Close tree' &&
+                card.details.filter((d) => d.includes('cancel unfinished work')).length === 2,
+            ),
+          prompter: { prompt },
+        });
+        expect(prompt).not.toHaveBeenCalled();
+        expect(code).toBe(1);
+        expect(
+          reopened.sqlite.prepare("SELECT count(*) n FROM runs WHERE status='cancelled'").get(),
+        ).toEqual({ n: 2 });
+        return;
+      }
+      const selected: string[] = [];
+      const code = await launch(reopened.db, {
+        choose: (choices) => {
+          const run = choices.find((c) => c.label.startsWith('Continue '));
+          if (run) selected.push(run.value);
+          return Promise.resolve(run?.value);
+        },
+        review: (card) =>
+          Promise.resolve(
+            card.message.startsWith('Continue ') &&
+              card.details.some((s) => s.includes(selected[0] ?? 'missing')),
+          ),
+        prompter: {
+          prompt: (event) => {
+            expect(event.gateId).toBe(target);
+            return Promise.resolve({ decision: 'approved', decidedBy: 'operator' });
+          },
+        },
+      });
+      expect(code).toBe(0);
+      expect(selected).toHaveLength(1);
+      expect(reopened.sqlite.prepare('SELECT count(*) n FROM runs').get()).toEqual({ n: 2 });
+    } finally {
+      vi.useRealTimers();
+      reopened.sqlite.close();
+    }
+  },
+);
+
+it('parks an unattended child when a root decision expires with the card still open', async () => {
+  mkdirSync(join(root, '.relavium'), { recursive: true });
+  const workflow = writeWorkflow(
+    'main.relavium.yaml',
+    TREE_ROOT.replace(
+      '  nodes:',
+      "  nodes:\n    - { id: first, type: human_gate, gate_type: approval, message_template: 'Start?', timeout_ms: 500, timeout_action: approve }",
+    ).replace('edges: [', 'edges: [{ from: first, to: fetch }, '),
+  );
+  writeWorkflow('leaf.relavium.yaml', TREE_LEAF);
+  const { io } = captureIo();
+  const client = createClient();
+  runMigrations(client.db);
+  const seen: string[] = [];
+  try {
+    const result = await runCommand(
+      { workflow, input: [], allowMcpStdio: [] },
+      deps(
+        { ...io, stdoutIsTty: true, stdinIsTty: true, env: { TERM: 'xterm' } },
+        globalOptions(),
+        {
+          openRunStore: historyOpenRunStore(client.db),
+          selectRenderer: () => ({ onEvent: () => {} }),
+          reviewTree: {
+            review: () => Promise.resolve(true),
+            prompter: {
+              prompt: (event, _budget, signal) =>
+                new Promise<null>((resolve) => {
+                  seen.push(event.nodeId);
+                  if (event.nodeId !== 'first' || signal?.aborted) resolve(null);
+                  else signal?.addEventListener('abort', () => resolve(null), { once: true });
+                }),
+            },
+          },
+        },
+      ),
+    );
+    expect(seen).toEqual(['first']);
+    expect(result).toBe(3);
+    expect(
+      client.sqlite.prepare("SELECT count(*) n FROM runs WHERE status='paused'").get(),
+    ).toEqual({ n: 2 });
+    expect(client.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+  } finally {
+    client.sqlite.close();
+  }
+}, 8000);

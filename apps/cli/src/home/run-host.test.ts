@@ -1,3 +1,4 @@
+import { TREE_ROOT, TREE_LEAF } from '../run-core/composition.test-support.js';
 /**
  * The Home's leg manager ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)
  * §1 to §3, §6, §7).
@@ -1712,4 +1713,36 @@ describe('a start bound to the digest of a confirmed file (LAUNCH-5)', () => {
     expect(runCount()).toBe(2);
     expect(r.builds).toHaveBeenCalledTimes(2);
   });
+});
+
+it('reviews project dependencies and answers the linked gate inside the Home leg', async () => {
+  mkdirSync(join(root, '.relavium'), { recursive: true });
+  const workflow = writeWorkflow('morning.relavium.yaml', TREE_ROOT);
+  writeWorkflow('leaf.relavium.yaml', TREE_LEAF);
+  const cards: string[] = [];
+  const prompt = vi.fn(() =>
+    Promise.resolve({ decision: 'approved', decidedBy: 'operator' } as const),
+  );
+  const r = rig({
+    tree: {
+      prompter: { prompt },
+      review: (card) => {
+        cards.push(...card.details);
+        return Promise.resolve(true);
+      },
+    },
+  });
+  try {
+    const request = { workflow, rawInputs: {} };
+    expect((await r.host.start(request)).kind).toBe('refused');
+    expect(cards).toEqual([]);
+    const end = await started(r.host.start({ ...request, reviewProjectTree: true }));
+    expect(end.terminal.disposition).toBe('completed');
+    expect(cards.join(' ')).toContain('leaf.relavium.yaml');
+    expect(cards.join(' ')).toContain('report → summary');
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(runCount()).toBe(2);
+  } finally {
+    await r.host.close();
+  }
 });

@@ -856,6 +856,13 @@ export const RunPausedEventSchema = z.object({
   // The async media-job park (1.AG Section D, [ADR-0045](../../docs/decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §2):
   // node ids parked on an engine-owned `pollMediaJob` loop, reusing the gate-suspend machinery.
   pendingMediaJobNodeIds: z.array(nonEmptyString).min(1).optional(),
+  // A bound child has parked on work that cannot proceed in this process.
+  pendingChildRunIds: z
+    .array(z.string().uuid())
+    .min(1)
+    .max(500)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional(),
 });
 
 export const RunTimeoutEventSchema = z.object({
@@ -1272,10 +1279,15 @@ function refineHumanGateTimeout(event: RunEventUnion, ctx: z.RefinementCtx): voi
  */
 function refineRunPaused(event: RunEventUnion, ctx: z.RefinementCtx): void {
   if (event.type !== 'run:paused') return;
-  if (event.gateIds.length === 0 && (event.pendingMediaJobNodeIds?.length ?? 0) === 0) {
+  if (
+    event.gateIds.length === 0 &&
+    !event.pendingChildRunIds?.length &&
+    (event.pendingMediaJobNodeIds?.length ?? 0) === 0
+  ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'run:paused must carry at least one suspension reason (a gate or a media job)',
+      message:
+        'run:paused must carry at least one suspension reason (a gate, child run or media job)',
       path: ['gateIds'],
     });
   }

@@ -352,7 +352,14 @@ it('executes the admitted child with its own ledger and uses only the named retu
   expect(last).toBeGreaterThan(0);
   const prior = history.slice(0, last + 1);
   const resumedStore = new InMemoryRunStore(JSON.stringify(plan.definition));
-  const resumedHost = createInMemoryHost({ store: resumedStore });
+  // Rejoining already started work leaves exactly one last dispatch
+  // for the output. Any second debit fails the continuation.
+  const restoredPrefix = reconstructCheckpointState(prior);
+  if (!restoredPrefix) throw new Error('Missing checkpoint');
+  const resumedHost = createInMemoryHost({
+    store: resumedStore,
+    checkpointer: { load: () => Promise.resolve({ ...restoredPrefix, nodeDispatches: 499 }) },
+  });
   for (const event of prior) await resumedStore.persistEvent(event);
   const completed = recorded.find((e) => e.type === 'run:completed');
   if (!completed) throw new Error('Missing terminal');

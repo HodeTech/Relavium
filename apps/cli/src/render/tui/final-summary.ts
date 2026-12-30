@@ -128,18 +128,23 @@ export function renderFinalSummary(state: RunViewState, notice?: RecordingNotice
   const plain = plainFormInForce();
   lines.push(...summaryRows([...meta, ...runUsage(state, plain)], separator));
 
+  if (state.childrenSummary) lines.push(...state.childrenSummary.map((row) => sanitizeInline(row)));
   // The run id `logs`, `status` and `gate` accept (MVP-A2), with the command that continues from here.
   if (state.runId !== undefined) {
     lines.push(
       ...runContinuation(
         state.runId,
-        notice === 'unconfirmed' ? undefined : summary,
+        notice === 'unconfirmed' || (state.childrenSummary && summary?.outcome === 'paused')
+          ? undefined
+          : summary,
         [...state.pendingHumanGates, ...state.pendingBudgetNotices],
         plain,
       ),
     );
   }
 
+  if (state.childrenSummary && summary?.outcome === 'paused')
+    lines.push('  Open the same workflow with the same inputs to continue or close it.');
   if (summary?.errorMessage !== undefined) {
     // A summary error occupies ONE structural row. Collapse line/column separators as well as terminal
     // controls, so provider/model text cannot forge a believable node-status row beneath the headline.

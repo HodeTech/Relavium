@@ -1,3 +1,4 @@
+import { changeCompositionVisibility } from './composition-store.js';
 import { sessionProject } from './session-visibility.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -529,17 +530,23 @@ export function createHistoryArchiveStore(
               }
               let storedRuns = 0;
               for (let index = 0; index < runIds.length; index += OWNER_BATCH_SIZE) {
-                storedRuns += tx
-                  .update(runs)
-                  .set({ deletedAt: archive.archivedAt, historyArchiveId: archive.id })
-                  .where(
-                    and(
-                      visibleRuns,
-                      inArray(runs.status, ARCHIVABLE_RUNS),
-                      inArray(runs.id, runIds.slice(index, index + OWNER_BATCH_SIZE)),
-                    ),
-                  )
-                  .run().changes;
+                storedRuns += changeCompositionVisibility(
+                  tx,
+                  runIds.slice(index, index + OWNER_BATCH_SIZE),
+                  currentTime,
+                  () =>
+                    tx
+                      .update(runs)
+                      .set({ deletedAt: archive.archivedAt, historyArchiveId: archive.id })
+                      .where(
+                        and(
+                          visibleRuns,
+                          inArray(runs.status, ARCHIVABLE_RUNS),
+                          inArray(runs.id, runIds.slice(index, index + OWNER_BATCH_SIZE)),
+                        ),
+                      )
+                      .run().changes,
+                );
               }
               if (storedSessions !== counts.sessionCount || storedRuns !== counts.runCount)
                 throw new HistoryArchiveError('changed');
@@ -634,11 +641,17 @@ export function createHistoryArchiveStore(
             if (!ids.length) break;
             if (ids.some((owner) => runHeld(heldRuns, owner)))
               throw new HistoryArchiveError('changed');
-            const changes = tx
-              .update(runs)
-              .set({ deletedAt: null, historyArchiveId: null })
-              .where(and(runScope, inArray(runs.id, ids)))
-              .run().changes;
+            const changes = changeCompositionVisibility(
+              tx,
+              ids,
+              restoredAt,
+              () =>
+                tx
+                  .update(runs)
+                  .set({ deletedAt: null, historyArchiveId: null })
+                  .where(and(runScope, inArray(runs.id, ids)))
+                  .run().changes,
+            );
             restoredRuns += changes;
             if (changes !== ids.length || restoredRuns > archive.runCount)
               throw new HistoryArchiveError('changed');

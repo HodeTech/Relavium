@@ -11,6 +11,14 @@ import type {
 } from './run-event.js';
 import { deepStructuralEquals } from './deep-equal.js';
 
+import { CATALOG_ADMISSION_VERSIONS } from './constants.js';
+
+function supportsHolds(version: number | undefined) {
+  return (
+    version === CATALOG_ADMISSION_VERSIONS.textData ||
+    version === CATALOG_ADMISSION_VERSIONS.composition
+  );
+}
 type Identity = Pick<HumanGatePausedEvent, 'runId' | 'nodeId' | 'gateId'>;
 type Deadline = Pick<HumanGatePausedEvent, 'timeoutMs' | 'timeoutAction' | 'expiresAt'>;
 type PausedAuthority = Extract<BudgetAuthorizationState, { state: 'paused' }>;
@@ -154,6 +162,7 @@ export class RunSuspensionReducer {
   // dispatched. This only prevents startup cleanup. It grants no right to send.
   readonly #unfinished = new Map<string, Map<string, Set<string> | 'sent'>>();
   readonly #recovered = new Set<string>();
+  readonly #treeReceipts = new Set<string>();
   readonly #terminalRuns = new Set<string>();
   readonly #lastEvent = new Map<string, Pick<RunEvent, 'type' | 'sequenceNumber'>>();
   readonly #contractVersions = new Map<string, number>();
@@ -333,6 +342,20 @@ export class RunSuspensionReducer {
       return undefined;
     }
     if (history.authorityDecision !== undefined) {
+      // A v3 budget approval re-enters the agent at attempt one. Consume
+      // the old dispatch exactly once, after both durable records agree.
+      // A duplicate companion cannot reset a later dispatch.
+      if (
+        this.#contractVersions.get(event.runId) === CATALOG_ADMISSION_VERSIONS.composition &&
+        history.budget &&
+        event.decision === 'approved' &&
+        history.authorityDecision.approvedAmountMicrocents !== undefined
+      ) {
+        const attempts = this.#dispatchAttempts.get(event.runId);
+        const life = attempts?.get(event.nodeId);
+        if (!life || life.nodeType !== 'agent' || life.nextRetry !== undefined) corruptDispatch();
+        attempts?.delete(event.nodeId);
+      }
       history.humanDecision = event;
       return undefined;
     }
@@ -358,7 +381,7 @@ export class RunSuspensionReducer {
     if (event.type === 'run:admission_contract') {
       const previousVersion = this.#contractVersions.get(runId);
       if (
-        (event.version === 2 || previousVersion === 2) &&
+        (supportsHolds(event.version) || supportsHolds(previousVersion)) &&
         (previousVersion !== undefined ||
           !this.#firstStarts.has(runId) ||
           prior?.type !== 'run:started' ||
@@ -369,6 +392,32 @@ export class RunSuspensionReducer {
       this.#contractVersions.set(runId, event.version);
     }
     const version = this.#contractVersions.get(runId);
+    // A cancelled text request can finish reporting after its terminal.
+    // Only the exact outstanding invocation can retire its pending receipt.
+    let lateDisposition = false;
+    if (
+      version === CATALOG_ADMISSION_VERSIONS.composition &&
+      (event.type === 'cost:usage_pending' ||
+        event.type === 'cost:attempt_settled' ||
+        event.type === 'cost:usage_disposition') &&
+      event.invocation
+    ) {
+      const { producerId, ordinal, dispatchId, round, chainAttempt } = event.invocation;
+      const key = JSON.stringify([
+        runId,
+        event.nodeId,
+        event.model,
+        producerId,
+        ordinal,
+        dispatchId,
+        round,
+        chainAttempt,
+      ]);
+      if (event.type === 'cost:usage_pending') this.#treeReceipts.add(key);
+      else if (event.type === 'cost:attempt_settled' || !event.receiptPending) {
+        lateDisposition = this.#treeReceipts.delete(key) && event.type === 'cost:usage_disposition';
+      }
+    }
     const hold = this.#dispatchHolds.get(runId);
     const abandonment = this.#abandoning.get(runId);
     const released = this.#releasedDispatchBases.get(runId);
@@ -377,14 +426,16 @@ export class RunSuspensionReducer {
       this.#abandoning.delete(runId);
     }
     if (
-      version === 2 &&
-      ((this.#terminalRuns.has(runId) && event.type !== 'cost:attempt_settled') ||
+      supportsHolds(version) &&
+      ((this.#terminalRuns.has(runId) &&
+        event.type !== 'cost:attempt_settled' &&
+        !lateDisposition) ||
         (prior !== undefined && event.sequenceNumber <= prior.sequenceNumber) ||
         (event.type === 'run:started' && prior !== undefined))
     )
       corruptDispatch();
     if (event.type === 'run:dispatch_blocked') {
-      if (version !== 2 || hold !== undefined) corruptDispatch();
+      if (!supportsHolds(version) || hold !== undefined) corruptDispatch();
       const unique = new Set<string>();
       const gates = this.#gates.get(runId);
       const unavailable = new Set(
@@ -425,7 +476,7 @@ export class RunSuspensionReducer {
       this.#dispatchHolds.set(runId, copyHold(event));
     } else if (event.type === 'run:dispatch_released') {
       if (
-        version !== 2 ||
+        !supportsHolds(version) ||
         hold === undefined ||
         event.blockedSequenceNumber !== hold.sequenceNumber ||
         event.sequenceNumber <= hold.sequenceNumber
@@ -457,7 +508,7 @@ export class RunSuspensionReducer {
         if ((event.attemptNumber ?? 1) !== basis.nextAttemptNumber) corruptDispatch();
         released?.delete(event.nodeId);
       }
-      if (version === 2) {
+      if (supportsHolds(version)) {
         const attempts =
           this.#dispatchAttempts.get(runId) ?? new Map<string, DispatchAttemptHistory>();
         this.#dispatchAttempts.set(runId, attempts);
@@ -480,7 +531,7 @@ export class RunSuspensionReducer {
           delete life.nextRetry;
         }
       }
-    } else if (event.type === 'node:retrying' && version === 2) {
+    } else if (event.type === 'node:retrying' && supportsHolds(version)) {
       const life = this.#dispatchAttempts.get(runId)?.get(event.nodeId);
       if (
         life === undefined ||

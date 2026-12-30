@@ -387,6 +387,30 @@ with the corresponding shell subcommand. Standalone chat keeps its existing pale
 
 Runs a workflow end-to-end. The argument is a path to a `.relavium.yaml` file (or a workflow id/slug resolvable inside `.relavium/`).
 
+For a [workflow that calls other workflows](../contracts/workflow-yaml-spec.md#calling-another-workflow),
+open the project file in Home or run it in an interactive terminal. This
+profile requires local history. It refuses CI, pipes, JSON and generated
+starts. Review the files and hashes, input names, mappings, human decisions,
+timeouts, text routes, prices and limits. The screen omits input values and
+prompt bodies. Inspect those in the source and your invocation before
+accepting. Admitted definitions, ordinary inputs and results may be retained
+in the [local history database](../../decisions/0050-cli-history-db-at-rest-posture.md).
+Keep credentials out of those files and values.
+
+Each question names its run and step. A budget question lists the owners
+of the limits that apply to that one dispatch. The child summary shows
+work observed during this visit. Inspect the child history for its charges.
+The root's usage describes the root's own work.
+
+To continue after an interruption, open the same project file with the
+same inputs, select **Continue** for the exact root run and review again.
+The selector shows up to 50 recent matches. A change to the plan, route,
+price or invocation can prevent continuation. A separate run starts from
+scratch and may charge again. If a previous outcome is uncertain, inspect
+history before starting more work. Use [tree closure](#closing-a-retained-workflow-tree)
+to settle unfinished work without starting a model.
+
+
 ```bash
 # interactive
 relavium run ./workflows/code-review.relavium.yaml --input file=./src/index.ts
@@ -759,6 +783,24 @@ The decision must fit the gate's `gate_type`: `--approve` or `--reject` for an a
 Current context qualification on resume does not rewrite completed outputs restored from history;
 the [historical output/error guidance](../shared-core/database-schema.md#historical-output-and-error-data)
 also applies to human and budget recovery.
+
+#### Closing a retained workflow tree
+
+From the original project run `relavium gate <rootRunId> --close-tree`
+in an interactive terminal. The root id is shown in the run summary.
+This action can still work if the source is gone or the model is no
+longer available. Home and `run` also offer **Close unfinished work**
+when selecting a matching tree.
+
+Review the exact runs and choose **Close tree**. Closure keeps committed
+outcomes, records verified held outcomes and cancels remaining work
+together. It preserves history, charges and the original root outcome.
+A live owner, changed selection, unresolved request or unreadable
+history blocks closure. Let the current owner finish or reconcile the
+outstanding request before retrying. The command takes no gate answer,
+secret input or MCP flags and is unavailable to the model. Exit 0 from
+this maintenance command confirms closure. A cancelled workflow run
+itself still exits with the ordinary failure code.
 
 ### `relavium budget resume`
 

@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createClient, runMigrations } from '@relavium/db';
+import { createWorkflowHistoryStore, createClient, runMigrations } from '@relavium/db';
 import type { RunHandle } from '@relavium/core';
 import type { GateDecision, HumanGatePausedEvent, RunEvent } from '@relavium/shared';
 import { it, expect, afterEach, vi } from 'vitest';
@@ -9,6 +10,11 @@ import { readCompositionTree } from '../workflows/composition-files.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { KNOWN_PROVIDERS } from '../engine/providers.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { readHistoryCheckpoint } from '../engine/checkpointer.js';
+import { reconcileInterruptedRuns } from '../history/reconcile.js';
+import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
+import { treeReview } from './composition-review.js';
+import { reviewTreeClosure } from './composition-close.js';
 import { prepareCompositionRun, compositionRoute } from './composition-run.js';
 
 const cleanup: (() => void)[] = [];
@@ -17,9 +23,9 @@ afterEach(() => {
 });
 
 async function fixture(
-  gated: boolean | 'pair',
+  gated: boolean | 'pair' | 'parent',
   workers = 1,
-  agent?: { mode: 'fail' | 'pause_for_approval' | 'warn'; both?: boolean },
+  agent?: { mode: 'fail' | 'pause_for_approval' | 'warn'; both?: boolean; serial?: boolean },
 ) {
   const requests = vi.fn<(request: import('@relavium/llm').LlmRequest) => void>();
   const providers: ProviderResolver = {
@@ -88,9 +94,16 @@ async function fixture(
       id: 'root',
       ...(agent ? { budget } : {}),
       inputs: [{ name: 'number', type: 'number', required: true }],
-      max_parallel: workers,
-      nodes: [...calls, { id: 'out', type: 'output' }],
-      edges: calls.map((c) => ({ from: c.id, to: 'out' })),
+      max_parallel: gated === 'parent' ? 2 : agent?.serial ? 1 : workers,
+      nodes: [
+        ...(gated === 'parent' ? [{ ...first, id: 'parallel' }] : []),
+        ...calls,
+        { id: 'out', type: 'output' },
+      ],
+      edges: [
+        ...(gated === 'parent' ? [{ from: 'parallel', to: 'out' }] : []),
+        ...calls.map((c) => ({ from: c.id, to: 'out' })),
+      ],
     },
   });
   writeFileSync(source, text);
@@ -118,6 +131,7 @@ async function fixture(
   const options = {
     providers,
     db: client.db,
+    terminalOutboxPath: join(dir, 'terminal.ndjson'),
     inputs: { number: 4 },
     current: () => true,
     reviewed,
@@ -257,7 +271,21 @@ it('enforces the parent cap before the child sends anything', async () => {
   expect(requests).not.toHaveBeenCalled();
 });
 it('publishes a warning per owner and charges only the child for a real agent turn', async () => {
-  const { requests, ready, events } = await fixture(false, 1, { mode: 'warn', both: true });
+  const { requests, ready, events, options } = await fixture(false, 1, {
+    mode: 'warn',
+    both: true,
+  });
+  const card = treeReview(
+    options.reviewed,
+    { number: 'private value' },
+    new Map(),
+    1600,
+  ).details.join(' ');
+  expect(card).toContain('1600 tokens');
+  expect(card).toContain('Root input · number · number · bound');
+  expect(card).toContain('Prices per million tokens');
+  expect(card).not.toContain('private value');
+  expect(card).not.toContain('Read the supplied number.');
   const result = await finish(await ready.begin());
   expect(events.at(-1)).toMatchObject({ type: 'run:completed' });
   expect(result.at(-1)?.type).toBe('run:completed');
@@ -299,3 +327,407 @@ it.each([true, false])(
     }
   },
 );
+it('parks the linked call separately from human review until its exact route is back', async () => {
+  const { options, events, client, requests } = await fixture(false, 1, { mode: 'warn' });
+  let available = true;
+  const ports = {
+    ...options,
+    current: () => available,
+    observe: (event: RunEvent) => {
+      events.push(event);
+      if (event.type === 'run:admission_contract') available = false;
+    },
+  };
+  const prepared = await prepareCompositionRun(ports);
+  const root = await prepared.begin();
+  const log: RunEvent[] = [];
+  for await (const e of root.events) {
+    log.push(e);
+    if (e.type === 'run:paused') expect((await root.depart()).kind).toBe('detached');
+  }
+  const hold = events.find((e) => e.type === 'run:dispatch_blocked');
+  expect(
+    hold,
+    JSON.stringify([...events, ...log].map((e) => [e.type, 'error' in e ? e.error : null])),
+  ).toBeDefined();
+  expect(log.at(-1), JSON.stringify(log.at(-1))).toMatchObject({
+    type: 'run:paused',
+    pendingGateCount: 0,
+    pendingChildRunIds: [hold?.runId],
+  });
+  expect(requests).not.toHaveBeenCalled();
+  expect(client.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+  await expect(prepareCompositionRun(ports, root.runId)).rejects.toThrow();
+  const close = await reviewTreeClosure(
+    client.db,
+    options.reviewed.workspace,
+    root.runId,
+    options.terminalOutboxPath,
+  );
+  client.sqlite.exec(
+    "CREATE TRIGGER fail_close BEFORE INSERT ON run_events WHEN NEW.event_type='run:cancelled' AND NEW.run_id='" +
+      root.runId +
+      "' BEGIN SELECT RAISE(ABORT,'refused closure'); END",
+  );
+  await expect(close.close(new AbortController().signal)).rejects.toThrow(/refused closure/u);
+  expect(client.sqlite.prepare("SELECT count(*) n FROM runs WHERE status='paused'").get()).toEqual({
+    n: 2,
+  });
+  client.sqlite.exec('DROP TRIGGER fail_close');
+  const stale = await reviewTreeClosure(
+    client.db,
+    options.reviewed.workspace,
+    root.runId,
+    options.terminalOutboxPath,
+  );
+  available = true;
+  const resumed = await prepareCompositionRun(ports, root.runId);
+  const result = await finish(await resumed.begin());
+  expect(result.at(-1)).toMatchObject({ type: 'run:completed' });
+  expect(requests).toHaveBeenCalledTimes(1);
+  expect(events.filter((e) => e.type === 'run:started')).toHaveLength(1);
+  expect(events.filter((e) => e.type === 'run:dispatch_released')).toHaveLength(1);
+  await expect(stale.close(new AbortController().signal)).rejects.toThrow();
+}, 8000);
+it('keeps completed root and child history reversible through the ordinary history owner', async () => {
+  const { ready, client, options } = await fixture(false);
+  await finish(await ready.begin());
+  const store = createWorkflowHistoryStore(client.db, options.reviewed.workspace, {
+    uuid: randomUUID,
+    now: Date.now,
+    heldRuns: () => new Set(),
+  });
+  for (const action of ['move', 'restore'] as const) {
+    const review = await store.prepare(action, store.list(action).rows);
+    expect(review.publish().count).toBe(2);
+    expect(client.sqlite.prepare('SELECT count(*) n FROM composition_writes').get()).toEqual({
+      n: 0,
+    });
+  }
+  expect(store.list('move').rows).toHaveLength(2);
+});
+
+it.each(['finish', 'cancel'])(
+  'can %s a live child while a separate parent gate is pending',
+  async (action) => {
+    const { ready, questions, events, client } = await fixture('parent');
+    const root = await ready.begin();
+    let parent: HumanGatePausedEvent | undefined;
+    const result = (async () => {
+      const log: RunEvent[] = [];
+      for await (const e of root.events) {
+        log.push(e);
+        if (e.type === 'human_gate:paused') parent = e;
+      }
+      return log;
+    })();
+    try {
+      await vi.waitFor(
+        () => {
+          expect(parent).toBeDefined();
+          expect(questions).toHaveLength(1);
+        },
+        { timeout: 3000 },
+      );
+      if (!parent) throw new Error('Missing parent question.');
+      if (action === 'cancel') root.cancel();
+      else {
+        questions[0]?.answer({ decision: 'approved', decidedBy: 'operator' });
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe('run:completed'));
+        await ready.engine.resume(root.runId, parent.gateId, {
+          decision: 'approved',
+          decidedBy: 'operator',
+        });
+      }
+      const expected = action === 'cancel' ? 'run:cancelled' : 'run:completed';
+      expect((await result).at(-1)?.type).toBe(expected);
+      expect(events.at(-1)?.type).toBe(expected);
+      expect(root.durability()).toBe('durable');
+      expect((await root.depart()).kind).toBe('closed');
+      expect(client.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+    } finally {
+      root.cancel();
+      await result;
+    }
+  },
+);
+
+it('keeps a parent allowance observation out of a second child ledger', async () => {
+  const { ready, questions, events } = await fixture(false, 2, {
+    mode: 'pause_for_approval',
+    serial: true,
+  });
+  const root = await ready.begin();
+  const joined = finish(root);
+  try {
+    for (const index of [0, 1]) {
+      await vi.waitFor(() => expect(questions).toHaveLength(index + 1), { timeout: 3000 });
+      const q = questions[index];
+      const frozen = q?.request.allowanceQuote;
+      if (!q || frozen?.kind !== 'quoted' || frozen.quote.amount.kind !== 'representable')
+        throw new Error('Missing quote');
+      if (index === 1) {
+        const pause = events.find((e) => e.type === 'budget:paused' && e.runId === q.request.runId);
+        if (pause?.type !== 'budget:paused') throw new Error('Missing pause');
+        expect(pause.spentMicrocents).toBeGreaterThan(0);
+        expect(readHistoryCheckpoint(ready.store, q.request.runId)?.cumulativeCostMicrocents).toBe(
+          0,
+        );
+      }
+      q.answer({
+        decision: 'approved',
+        decidedBy: 'operator',
+        approvedAmountMicrocents: frozen.quote.amount.microcents,
+      });
+    }
+    expect((await joined).at(-1)?.type).toBe('run:completed');
+  } finally {
+    root.cancel();
+    await joined;
+  }
+});
+it('blocks the whole tree before issuing more requests after an unresolved dispatch', async () => {
+  const { client, ready, requests, options, dir } = await fixture(false, 2, {
+    mode: 'warn',
+    serial: true,
+  });
+  const saved = join(dir, 'pending.db');
+  requests.mockImplementationOnce(() => writeFileSync(saved, client.sqlite.serialize()));
+  await finish(await ready.begin());
+  const reopened = createClient(saved);
+  cleanup.unshift(() => reopened.sqlite.close());
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.now() + 70000);
+    requests.mockClear();
+    const resumed = await prepareCompositionRun({ ...options, db: reopened.db }, ready.runId);
+    await expect(resumed.begin()).rejects.toThrow();
+    expect(requests).not.toHaveBeenCalled();
+    expect(
+      reopened.sqlite
+        .prepare("SELECT count(*) n FROM run_events WHERE event_type='run:started'")
+        .get(),
+    ).toEqual({ n: 2 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['root', 'child'])(
+  'preserves a held %s terminal across ordinary startup and commits it only under the original tree',
+  async (target) => {
+    const { options, client, ready, requests } = await fixture(false, 1, { mode: 'warn' });
+    const sql = client.sqlite;
+    sql.exec(
+      "CREATE TRIGGER fail_terminal BEFORE INSERT ON run_events WHEN NEW.event_type='run:completed' AND EXISTS(SELECT 1 FROM composition_runs WHERE run_id=NEW.run_id AND depth=" +
+        (target === 'root' ? '0' : '1') +
+        ") BEGIN SELECT RAISE(ABORT,'temporary refusal'); END",
+    );
+    const first = await ready.begin();
+    const records: RunEvent[] = [];
+    for await (const event of first.events) {
+      records.push(event);
+      if (event.type === 'run:paused') await first.depart();
+    }
+    await first.depart();
+    expect(requests).toHaveBeenCalledTimes(1);
+    sql.exec('DROP TRIGGER fail_terminal');
+    await reconcileInterruptedRuns(client.db, options.terminalOutboxPath);
+    const outbox = createFileTerminalOutbox(options.terminalOutboxPath + '.composition');
+    expect(await outbox.list()).toHaveLength(1);
+    if (target === 'root') expect(first.durability()).toBe('uncertain');
+    else expect(records.at(-1)).toMatchObject({ type: 'run:paused' });
+    const second = await prepareCompositionRun(options, first.runId);
+    const result = await finish(await second.begin());
+    expect(result.at(-1)).toMatchObject({ type: 'run:completed' });
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(await outbox.list()).toHaveLength(0);
+    expect(
+      sql.prepare("SELECT count(*) n FROM run_events WHERE event_type='run:completed'").get(),
+    ).toEqual({ n: 2 });
+    expect(sql.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+  },
+  10000,
+);
+
+it('reconciles a cancelled child after the root already stopped and clears an exact duplicate after a crash', async () => {
+  const { ready, client, options, questions } = await fixture(true);
+  const sql = client.sqlite;
+  const handle = await ready.begin();
+  const result = finish(handle);
+  try {
+    await vi.waitFor(() => expect(questions).toHaveLength(1), { timeout: 3000 });
+    await expect(
+      reviewTreeClosure(
+        client.db,
+        options.reviewed.workspace,
+        handle.runId,
+        options.terminalOutboxPath,
+      ),
+    ).rejects.toThrow();
+    sql.exec(
+      "CREATE TRIGGER fail_cancel BEFORE INSERT ON run_events WHEN NEW.event_type='run:cancelled' AND NEW.run_id!='" +
+        handle.runId +
+        "' BEGIN SELECT RAISE(ABORT,'temporary refusal'); END",
+    );
+    handle.cancel();
+    expect((await result).at(-1)?.type).toBe('run:cancelled');
+    sql.exec('DROP TRIGGER fail_cancel');
+    const outbox = createFileTerminalOutbox(options.terminalOutboxPath + '.composition');
+    const [held] = await outbox.list();
+    if (held?.type !== 'run:cancelled') throw new Error('Missing held cancellation');
+    const close = await reviewTreeClosure(
+      client.db,
+      options.reviewed.workspace,
+      handle.runId,
+      options.terminalOutboxPath,
+    );
+    expect((await close.close(new AbortController().signal)).type).toBe('run:cancelled');
+    expect(sql.prepare("SELECT count(*) n FROM runs WHERE status='cancelled'").get()).toEqual({
+      n: 2,
+    });
+    expect(sql.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+    expect(await outbox.list()).toEqual([]);
+    await outbox.put(held);
+    await reconcileInterruptedRuns(client.db, options.terminalOutboxPath);
+    expect(await outbox.list()).toEqual([]);
+    await outbox.put({ ...held, sequenceNumber: held.sequenceNumber + 1 });
+    await reconcileInterruptedRuns(client.db, options.terminalOutboxPath);
+    expect(await outbox.list()).toHaveLength(1);
+  } finally {
+    handle.cancel();
+    await result;
+  }
+}, 8000);
+
+it('restores and retires a child that committed before its lease could be released', async () => {
+  const { options, client, dir } = await fixture(false);
+  const saved = join(dir, 'snapshot.db');
+  const ready = await prepareCompositionRun({
+    ...options,
+    observe: (event) => {
+      if (event.type === 'run:completed') writeFileSync(saved, client.sqlite.serialize());
+    },
+  });
+  await finish(await ready.begin());
+  const copy = createClient(saved);
+  cleanup.unshift(() => copy.sqlite.close());
+  expect(copy.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 2 });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.now() + 70000);
+    const next = await prepareCompositionRun({ ...options, db: copy.db }, ready.runId);
+    expect((await finish(await next.begin())).at(-1)?.type).toBe('run:completed');
+    const store = createWorkflowHistoryStore(copy.db, options.reviewed.workspace, {
+      uuid: randomUUID,
+      now: Date.now,
+      heldRuns: () => new Set(),
+    });
+    for (const action of ['move', 'restore'] as const) {
+      const review = await store.prepare(action, store.list(action).rows);
+      expect(review.publish().count).toBe(2);
+    }
+    expect(copy.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['root', 'child'])(
+  'closes an aged %s starter without backfilling the missing barrier',
+  async (target) => {
+    const { client, dir, options } = await fixture(false);
+    const saved = join(dir, 'starter.db');
+    const save = () => writeFileSync(saved, client.sqlite.serialize());
+    const prepared = await prepareCompositionRun({
+      ...options,
+      observe: (e) => {
+        if (e.type === 'run:started' && target === 'child') save();
+      },
+    });
+    const handle = await prepared.begin();
+    for await (const event of handle.events)
+      if (event.type === 'run:started' && target === 'root') save();
+    await handle.depart();
+    const copy = createClient(saved);
+    cleanup.unshift(() => copy.sqlite.close());
+    const count = () =>
+      copy.sqlite
+        .prepare("SELECT count(*) n FROM run_events WHERE event_type='run:admission_contract'")
+        .get();
+    const barriers = target === 'child' ? 1 : 0;
+    expect(count()).toEqual({ n: barriers });
+    const review = () =>
+      reviewTreeClosure(
+        copy.db,
+        options.reviewed.workspace,
+        handle.runId,
+        options.terminalOutboxPath,
+      );
+    await expect(review()).rejects.toThrow();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 70000);
+      const closure = await review();
+      expect((await closure.close(new AbortController().signal)).type).toBe('run:cancelled');
+      expect(count()).toEqual({ n: barriers });
+      expect(
+        copy.sqlite.prepare("SELECT count(*) n FROM runs WHERE status='cancelled'").get(),
+      ).toEqual({ n: barriers + 1 });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it('parks both restored questions after the prompt owner retires, then rejoins them unchanged', async () => {
+  const { client, dir, options, ready, questions } = await fixture('pair');
+  const first = await ready.begin();
+  const stopped = finish(first);
+  const saved = join(dir, 'restored-pause.db');
+  try {
+    await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 2500 });
+    writeFileSync(saved, client.sqlite.serialize());
+  } finally {
+    first.cancel();
+    await stopped;
+  }
+  const copy = createClient(saved);
+  cleanup.unshift(() => copy.sqlite.close());
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.now() + 70000);
+    const ports = { ...options, db: copy.db };
+    const next = await prepareCompositionRun(
+      { ...ports, gate: async () => await Promise.resolve('park' as const) },
+      ready.runId,
+    );
+    const root = await next.begin();
+    const log: RunEvent[] = [];
+    for await (const event of root.events) {
+      log.push(event);
+      if (event.type === 'run:paused') await root.depart();
+    }
+    expect(log.at(-1)).toMatchObject({
+      type: 'run:paused',
+      pendingChildRunIds: [questions[0]?.request.runId],
+    });
+    expect(copy.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+    const joined = await prepareCompositionRun(ports, ready.runId);
+    const last = await joined.begin();
+    const result = finish(last);
+    try {
+      await vi.waitFor(() => expect(questions).toHaveLength(4));
+      expect(questions.slice(2).map((s) => s.request)).toEqual(
+        questions.slice(0, 2).map((s) => s.request),
+      );
+      for (const q of questions.slice(2)) q.answer({ decision: 'approved', decidedBy: 'operator' });
+      expect((await result).at(-1)?.type).toBe('run:completed');
+    } finally {
+      last.cancel();
+      await result;
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+}, 8000);

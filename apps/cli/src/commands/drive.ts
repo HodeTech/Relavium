@@ -90,6 +90,8 @@ function rethrowDriveFailure(original: unknown): never {
 }
 
 export interface DriveRunDeps {
+  readonly tree?: import('../run-core/composition-prompts.js').CompositionPrompts | undefined;
+  readonly restoredGates?: readonly HumanGatePausedEvent[];
   /** The host that owns the process: the shell's `WorkflowLifetime`, or the Home's hosted-run lifetime. */
   readonly lifetime: RunLifetime;
   readonly engine: WorkflowEngine;
@@ -168,7 +170,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     decidedBy: string,
   ): void => {
     const card = openCard;
-    if (card === undefined) return;
+    if (card === undefined || card.gate.runId !== handle.runId) return;
     if (card.answered?.decision === decision && card.answered.decidedBy === decidedBy) return;
     // A human-gate resume (and a legacy companion) names the node, not the gate.
     if (gateId === undefined ? nodeId !== card.gate.nodeId : gateId !== card.gate.gateId) return;
@@ -189,6 +191,8 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
   let revision = 0;
   const waiters = new Set<() => void>();
   const gates = new Map<string, HumanGatePausedEvent>();
+  for (const event of deps.restoredGates ?? [])
+    if (event.runId === handle.runId) gates.set(event.gateId, event);
   const handledGates = new Set<string>();
   const budgetContexts = new Map<
     string,
@@ -452,8 +456,12 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
               },
             }),
           );
-        if (deps.makeGatePrompter !== undefined) gatePrompter = deps.makeGatePrompter();
+        if (deps.tree) {
+          gatePrompter = deps.tree.prompter;
+          deps.tree.listen(wake);
+        } else if (deps.makeGatePrompter !== undefined) gatePrompter = deps.makeGatePrompter();
         renderer = terminal.createRenderer(makeRenderer);
+        deps.tree?.attach(renderer.onChildren);
       }
     } catch (error) {
       recordFault(error);
@@ -461,7 +469,11 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     }
     for (;;) {
       const seen = revision;
-      const gate = gates.values().next().value;
+      // After an external decision, the next answer may already be
+      // buffered. Detach every unattended child at its durable pause.
+      if (inlineRefused || dispatchBlocked) deps.tree?.park();
+      const child = deps.tree?.next();
+      const gate = child?.event ?? gates.values().next().value;
       if (
         gate !== undefined &&
         gatePrompter !== undefined &&
@@ -470,13 +482,16 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
       ) {
         const controller = new AbortController();
         activePrompt = controller;
+        const retire = () => controller.abort();
+        child?.signal.addEventListener('abort', retire, { once: true });
+        if (child?.signal.aborted) retire();
         const card: NonNullable<typeof openCard> = { gate, controller };
         openCard = card;
         const recorded = budgetContexts.get(gate.gateId);
         try {
           const handled = await joined(
             resolveGateInline(
-              engine,
+              child ?? engine,
               {
                 requestCancellation,
                 mayPrompt,
@@ -501,10 +516,20 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
               gatePrompter,
               gate,
               io,
-              recorded?.nodeId === gate.nodeId ? recorded.context : undefined,
+              child
+                ? child.budget
+                : recorded?.nodeId === gate.nodeId
+                  ? recorded.context
+                  : gate.allowanceQuote
+                    ? budgetPromptContext({ kind: 'frozen', quote: gate.allowanceQuote })
+                    : undefined,
             ),
             controller.signal,
           );
+          if (child) {
+            if (handled === false || (child.signal.aborted && !card.answered)) inlineRefused = true;
+            continue;
+          }
           if (handled === true) {
             handledGates.add(gate.gateId);
             gates.delete(gate.gateId);
@@ -516,6 +541,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
           recordFault(error);
           requestCancellation();
         } finally {
+          child?.signal.removeEventListener('abort', retire);
           if (activePrompt === controller) activePrompt = undefined;
           if (openCard === card) openCard = undefined;
         }
@@ -626,6 +652,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
     }
     return outcome;
   } finally {
+    deps.tree?.close();
     // This finally is reachable only after the actual input, engine and primary ACKs.
     // An unacknowledged input owner deliberately retains SIGINT and command resources.
     if (safe && departure !== undefined) {
@@ -689,7 +716,7 @@ async function promptUntilStopped(
  * run via `engine.resume`, which emits `human_gate:resumed` and continues — both flow back through the loop.
  */
 async function resolveGateInline(
-  engine: WorkflowEngine,
+  engine: Pick<WorkflowEngine, 'resume'>,
   lifecycle: InlineGateLifecycle,
   renderer: RunRenderer,
   prompter: GatePrompter,
@@ -790,6 +817,7 @@ export function shouldBreakOnPause(
   hasPrompter: boolean,
   handledGates: ReadonlySet<string>,
 ): boolean {
+  if (event.pendingChildRunIds?.length) return true;
   if ((event.pendingMediaJobNodeIds?.length ?? 0) > 0) return false;
   if (!hasPrompter) {
     return true;

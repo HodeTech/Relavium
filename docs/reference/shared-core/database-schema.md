@@ -2712,3 +2712,13 @@ startup reconciliation excludes the tree. A compatible host reopens it
 through the root and verifies the snapshot and event history. Test
 upgrade with [the previous writer](../../../tools/db-sync/verify-composition-predecessor.mjs)
 both before and after opening a new connection.
+
+Store held outcomes in `terminal-outbox.ndjson.composition` beside the
+ordinary outbox. Read both for history protection. Ordinary startup
+can acknowledge an exact already-committed duplicate. Only a bound
+reopen or [reviewed closure](../cli/commands.md#closing-a-retained-workflow-tree)
+may commit a pending tree outcome. Closure checks the project,
+membership, log heads, outstanding requests and leases, then settles
+leaves first under one immediate transaction. Cancellation of an aged
+starter never adds the missing admission event. Moving or restoring
+history requires a terminal tree without a live writer.

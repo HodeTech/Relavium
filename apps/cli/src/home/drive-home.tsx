@@ -266,9 +266,9 @@ import {
   type ChangeToken,
 } from '../history/change-probe.js';
 import {
-  createFileTerminalOutbox,
+  listHistoryTerminals,
   readHeldTerminalRunIds,
-  terminalOutboxStamp,
+  historyTerminalStamp,
 } from '../engine/terminal-outbox.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createRunViewFeed } from '../render/tui/run-view-feed.js';
@@ -282,6 +282,7 @@ import { createHostedActivityPort } from './hosted-activity.js';
 import { runMediaContinue } from './media-continue.js';
 import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
+import { homeComposition } from './composition-card.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import { resolveHomeChatAgent, type HomeAgentRequest, type HomeChatAgent } from './agent-start.js';
 import { reviewerFactsOf } from '../chat/reviewer-control.js';
@@ -877,6 +878,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       homeDir,
       providers,
       mcpSecretResolver,
+      tree: homeComposition(promptFlow, nativePrompt.ui),
       consent: createNativeConsentPrompter(promptFlow),
       renderer: runFeed.renderer,
       // The runs it answers are this directory's, by the one root the lists use; its legs still work in the cwd as spelled.
@@ -3039,7 +3041,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         }),
         loadDetail: createRunDetailLoader({
           reader: runReader,
-          listHeld: () => createFileTerminalOutbox(terminalOutboxPath(homeDir)).list(),
+          listHeld: () => listHistoryTerminals(terminalOutboxPath(homeDir)),
           loadSnapshot: frozenSnapshot,
           // Where a run was started, against this directory: what `r` on the detail needs to run it again (the list's own `this project`).
           projectRoot: here,
@@ -3343,8 +3345,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             canReadParkedMedia: (runId) => hostedRuns.canReadParkedMedia(runId),
             projectRoot: here,
             hostedRunId: () => hostedRuns.snapshot().active?.runId,
-            listHeld: () => createFileTerminalOutbox(terminalOutboxPath(homeDir)).list(),
-            outboxStamp: () => terminalOutboxStamp(terminalOutboxPath(homeDir)),
+            listHeld: () => listHistoryTerminals(terminalOutboxPath(homeDir)),
+            outboxStamp: () => historyTerminalStamp(terminalOutboxPath(homeDir)),
             isClosed: () => dbClosed,
             now,
             leaseTtlMs: RUN_LEASE_TTL_MS,

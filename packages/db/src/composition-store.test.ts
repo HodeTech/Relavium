@@ -189,3 +189,124 @@ it('protects the unowned starter from a prepared predecessor writer and a fresh 
     rmSync(folder, { force: true, recursive: true });
   }
 });
+
+it('requires the current generation and head on every owned write after the barrier', async () => {
+  const client = createClient();
+  try {
+    runMigrations(client.db);
+    const parent = fixture(client, root);
+    await parent.start();
+    const fence = await parent.claim();
+    const next: RunEvent = {
+      type: 'node:started',
+      timestamp,
+      runId: 'root',
+      nodeId: 'one',
+      nodeType: 'input',
+      sequenceNumber: 2,
+    };
+    await expect(parent.store.persistEvent(next, { fence })).rejects.toThrow();
+    parent.store.leases.release('root', fence.ownerId, fence.generation);
+    await expect(parent.store.persistEvent(next)).rejects.toThrow();
+    await expect(
+      parent.store.persistEvent(next, { expectedLastSequenceNumber: 1 }),
+    ).rejects.toThrow();
+    await expect(
+      parent.store.persistEvent(next, { fence, expectedLastSequenceNumber: 1 }),
+    ).rejects.toThrow();
+    expect(client.sqlite.prepare('SELECT count(*) n FROM run_events').get()).toEqual({ n: 2 });
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('drains accepted receipts after the parent grace window without admitting another call', async () => {
+  const client = createClient();
+  try {
+    runMigrations(client.db);
+    const parent = fixture(client, root);
+    await parent.start();
+    const fence = await parent.claim();
+    const base = { runId: 'root', nodeId: 'stage', timestamp };
+    await parent.store.persistEvent(
+      { ...base, type: 'node:started', nodeType: 'subworkflow', sequenceNumber: 2 },
+      { fence, expectedLastSequenceNumber: 1 },
+    );
+    const child = fixture(client, {
+      runId: 'child',
+      ancestors: [{ ...fence, ...base, attempt: 1 }],
+      planDigest,
+      invocationDigest,
+    });
+    await child.start();
+    const own = await child.claim();
+    await child.store.persistEvent(
+      {
+        type: 'node:started',
+        timestamp,
+        runId: 'child',
+        nodeId: 'reader',
+        nodeType: 'agent',
+        sequenceNumber: 2,
+      },
+      { fence: own, expectedLastSequenceNumber: 1 },
+    );
+    const error = { code: 'cancelled', message: 'Stopped after grace', retryable: false } as const;
+    await parent.store.persistEvent(
+      { ...base, type: 'node:failed', sequenceNumber: 3, error },
+      { fence, expectedLastSequenceNumber: 2 },
+    );
+    await parent.store.persistEvent(
+      { runId: 'root', timestamp, type: 'run:cancelled', sequenceNumber: 4 },
+      { fence, expectedLastSequenceNumber: 3 },
+    );
+    expect(() => child.store.leases.acquire('child', 'new', 5000)).toThrow();
+    expect(child.store.leases.heartbeat('child', own.ownerId, own.generation, 1000)).toBe(true);
+    const leg = { timestamp, runId: 'child', nodeId: 'reader' };
+    await expect(
+      child.store.persistEvent(
+        { ...leg, type: 'node:started', nodeType: 'output', sequenceNumber: 3 },
+        { fence: own, expectedLastSequenceNumber: 2 },
+      ),
+    ).rejects.toThrow();
+    await child.store.persistEvent(
+      {
+        ...leg,
+        type: 'cost:attempt_settled',
+        sequenceNumber: 3,
+        model: 'reader',
+        attemptNumber: 1,
+        inputTokens: 12,
+        outputTokens: 3,
+        costMicrocents: 72,
+        cumulativeCostMicrocents: 72,
+        priced: true,
+      },
+      { fence: own, expectedLastSequenceNumber: 2 },
+    );
+    await child.store.persistEvent(
+      { ...leg, type: 'node:failed', error, sequenceNumber: 4 },
+      { fence: own, expectedLastSequenceNumber: 3 },
+    );
+    await child.store.persistEvent(
+      {
+        timestamp,
+        runId: 'child',
+        parentRunId: 'root',
+        type: 'run:cancelled',
+        sequenceNumber: 5,
+        cumulativeCostMicrocents: 72,
+      },
+      { fence: own, expectedLastSequenceNumber: 4 },
+    );
+    expect(
+      client.sqlite.prepare("SELECT status,total_cost_microcents FROM runs WHERE id='child'").get(),
+    ).toEqual({ status: 'cancelled', total_cost_microcents: 72 });
+    parent.store.leases.release('root', fence.ownerId, fence.generation);
+    expect(() =>
+      child.store.leases.heartbeat('child', own.ownerId, own.generation, 1000),
+    ).toThrow();
+  } finally {
+    client.sqlite.close();
+  }
+});

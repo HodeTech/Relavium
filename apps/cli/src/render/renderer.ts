@@ -26,6 +26,7 @@ import { sanitizeInline, stringifyJsonLine } from './sanitize.js';
  * implementation of the SAME seam. This is the "renderer, not a fork" guarantee 2.K relies on.
  */
 export interface RunRenderer {
+  onChildren?: (rows: readonly string[]) => void;
   onEvent: (event: RunEvent) => void;
   /** Permanent shutdown seal: prevent repaint/remount; releaseInput still owes actual native ACK. */
   seal?: () => void;

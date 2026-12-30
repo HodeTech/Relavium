@@ -913,6 +913,19 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     ],
     options: [
       {
+        binding: 'closeTree',
+        model: false,
+        spellings: ['--close-tree'],
+        deprecatedSpellings: [],
+        arity: 'none',
+        type: 'boolean',
+        repetition: 'single',
+        negated: false,
+        required: false,
+        description: 'review and close a retained workflow tree from its root run ID',
+        conflicts: [],
+      },
+      {
         binding: 'approve',
         spellings: ['--approve'],
         deprecatedSpellings: [],

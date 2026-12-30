@@ -1,0 +1,142 @@
+import { relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { catalogModel, type PricingOverlay } from '@relavium/llm';
+import {
+  DEFAULT_MAX_TOKENS_ESTIMATE,
+  DEFAULT_MAX_PARALLEL,
+  type CompositionPlan,
+} from '@relavium/core';
+import type { HumanGatePausedEvent } from '@relavium/shared';
+import { formatUsdExact } from '../render/notation.js';
+import { authorLine } from '../render/tui/run-card-model.js';
+import { CliError } from '../process/errors.js';
+import type { ReviewedComposition } from '../workflows/composition-files.js';
+import type { TreeReview } from './composition-prompts.js';
+
+function label(name: string) {
+  if (authorLine(name) !== name || !name.trim())
+    throw new CliError(
+      'invalid_invocation',
+      'A workflow name or path cannot be shown safely. Check the project files.',
+    );
+  return name;
+}
+
+/** The review describes the admitted bytes. Never interpolate prompts,
+ * input values, assistant output, credentials or tool arguments here. */
+export function treeReview(
+  reviewed: ReviewedComposition,
+  inputs: Readonly<Record<string, unknown>>,
+  prices: PricingOverlay,
+  estimate = DEFAULT_MAX_TOKENS_ESTIMATE,
+): TreeReview {
+  const details = [
+    'Manual project workflows only. No tools, file writes or project context.',
+    'Each child has its own history. A request must fit every budget on its path.',
+  ];
+  for (const input of reviewed.plan.definition.workflow.inputs ?? []) {
+    details.push(
+      'Root input · ' +
+        label(input.name) +
+        ' · ' +
+        input.type +
+        ' · ' +
+        (Object.hasOwn(inputs, input.name) ? 'bound' : 'absent'),
+    );
+  }
+  let showsPrices = false;
+  let count = 0;
+  function file(source: CompositionPlan['source']) {
+    const location = label(relative(reviewed.project, source.location));
+    return location + ' · ' + createHash('sha256').update(source.text).digest('hex').slice(0, 12);
+  }
+  function visit(plan: CompositionPlan, path: string, parallel: number) {
+    count++;
+    const { workflow } = plan.definition;
+    const width = Math.min(parallel, workflow.max_parallel ?? DEFAULT_MAX_PARALLEL);
+    details.push(path + ' · ' + label(workflow.id) + ' · ' + file(plan.source));
+    const timeout =
+      workflow.timeout_ms === undefined
+        ? 'no local timeout'
+        : String(workflow.timeout_ms) + ' ms local timeout';
+    const { budget } = workflow;
+    const cost =
+      budget?.max_cost_microcents === undefined
+        ? 'no local USD cap'
+        : formatUsdExact(budget.max_cost_microcents) + ' · ' + budget.on_exceed;
+    details.push('Up to ' + String(width) + ' parallel · ' + cost + ' · ' + timeout);
+    if (budget?.strict_cost_cap) details.push('Verified prices required');
+    for (const { source } of plan.agents) details.push('Agent file · ' + file(source));
+    for (const { nodeId, route } of plan.routes) {
+      if (!showsPrices) {
+        details.push('Default output estimate · ' + String(estimate) + ' tokens');
+        details.push('Prices per million tokens · fallback routes in order');
+        showsPrices = true;
+      }
+      details.push(
+        'Text · ' + label(nodeId) + ' · ' + label(route.provider) + ' / ' + label(route.model),
+      );
+      const price = prices.get(route.model) ?? catalogModel(route.model, route.provider);
+      if (!price || price.provider !== route.provider)
+        throw new CliError('invalid_invocation', 'The reviewed model price is unavailable.');
+      for (const rate of [price, ...(price.contextTiers ?? [])]) {
+        details.push(
+          ('aboveContextTokens' in rate
+            ? '  Above ' + String(rate.aboveContextTokens) + ' tokens · '
+            : '  Base · ') +
+            formatUsdExact(rate.inputPerMtokMicrocents) +
+            ' in · ' +
+            formatUsdExact(rate.outputPerMtokMicrocents) +
+            ' out' +
+            (rate.cachedInputPerMtokMicrocents === undefined
+              ? ''
+              : ' · ' + formatUsdExact(rate.cachedInputPerMtokMicrocents) + ' cache read') +
+            (rate.cacheWritePerMtokMicrocents === undefined
+              ? ''
+              : ' · ' + formatUsdExact(rate.cacheWritePerMtokMicrocents) + ' cache write'),
+        );
+      }
+    }
+    for (const node of workflow.nodes) {
+      if (node.type === 'human_gate')
+        details.push(
+          'Question · ' +
+            label(node.id) +
+            ' · ' +
+            node.gate_type +
+            (node.timeout_ms === undefined
+              ? ''
+              : ' · ' +
+                String(node.timeout_ms) +
+                ' ms · ' +
+                (node.timeout_action === 'approve' ? 'automatic approval' : 'fail on timeout')),
+        );
+      if (node.type !== 'subworkflow') continue;
+      details.push('Call · ' + label(node.id));
+      for (const item of node.input_mapping)
+        details.push(
+          '  ' +
+            ('input' in item.from
+              ? 'Input ' + label(item.from.input)
+              : 'Node ' + label(item.from.node)) +
+            ' → ' +
+            label(item.input),
+        );
+      for (const item of node.output_mapping)
+        details.push('  Result ' + label(item.output) + ' → ' + label(item.as));
+    }
+    for (const call of plan.calls) visit(call.child, path + ' / ' + label(call.nodeId), width);
+  }
+  visit(reviewed.plan, 'Root', Number.POSITIVE_INFINITY);
+  details.push('Review digest · ' + reviewed.planDigest);
+  return { message: 'Run this tree of ' + String(count) + ' workflows once?', details };
+}
+export function treeGateScope(event: HumanGatePausedEvent): string[] {
+  const ids =
+    event.allowanceQuote?.kind === 'quoted' ? event.allowanceQuote.quote.limitingRunIds : undefined;
+  return [
+    'Run ' + event.runId + ' · step ' + label(event.nodeId),
+    'Request ' + event.gateId,
+    ...(ids ?? []).map((id) => 'Budget owner ' + id),
+  ];
+}

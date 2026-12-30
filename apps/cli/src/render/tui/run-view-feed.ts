@@ -74,6 +74,9 @@ export function createRunViewFeed(options: RunViewFeedOptions): RunViewFeed {
       });
       current = { runId, store, stop: halt };
       return {
+        onChildren: (rows) => {
+          if (!sealed) store.children(rows);
+        },
         onEvent: (event) => {
           if (!sealed) store.apply(event);
           options.onEvent?.();

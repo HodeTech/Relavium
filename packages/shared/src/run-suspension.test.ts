@@ -690,13 +690,25 @@ it('recognizes a real v2 dispatch hold without synthetic gate or media jobs', ()
 it('refuses an unmarked, v1, or future version dispatch suspension', () => {
   const { start, block } = markedDispatchRows();
   corruption([start, block], 'dispatch_hold_conflict');
-  for (const version of [1, 3])
+  for (const version of [1, 4])
     corruption(
       [start, row({ sequenceNumber: 1, type: 'run:admission_contract', version }), block],
       'dispatch_hold_conflict',
     );
 });
 
+it('requires the exact same dispatch transitions when a reviewed child parks', () => {
+  const { start, block, release, cancelled } = markedDispatchRows();
+  const prefix = [
+    start,
+    row({ sequenceNumber: 1, type: 'run:admission_contract', version: 3 }),
+    block,
+  ];
+  expect(fold(prefix).pendingDispatchHold(RUN)).toMatchObject({ sequenceNumber: 2 });
+  expect(fold([...prefix, release('continue')]).pendingDispatchHold(RUN)).toBeUndefined();
+  corruption([...prefix, cancelled], 'dispatch_hold_conflict');
+  corruption([...prefix, release('continue', 1)], 'dispatch_hold_conflict');
+});
 it('refuses repeated holds, wrong release identity, release without hold, and progression while held', () => {
   const { start, marker, block, release, cancelled } = markedDispatchRows();
   const prefix = [start, marker, block];
@@ -986,4 +998,44 @@ it('replays an ordinary retry of a transform in a marked history', () => {
     }),
   ]);
   expect(reducer.pendingDispatchHold(RUN)).toBeUndefined();
+});
+
+it('accepts one final late disposition for the original v3 request and keeps the run terminal', () => {
+  const { start, cancelled } = markedDispatchRows();
+  const request = {
+    nodeId: 'writer',
+    model: 'offline',
+    invocation: { producerId: 'first', ordinal: 1, dispatchId: 'work', round: 0, chainAttempt: 1 },
+  };
+  const disposition = { kind: 'incomplete', evidence: { kind: 'missing', reason: 'interrupted' } };
+  const prefix = [
+    start,
+    row({ type: 'run:admission_contract', version: 3, sequenceNumber: 1 }),
+    row({ ...request, type: 'cost:usage_pending', sequenceNumber: 2 }),
+    row({
+      ...request,
+      type: 'cost:usage_disposition',
+      disposition,
+      receiptPending: true,
+      sequenceNumber: 3,
+    }),
+    cancelled,
+  ];
+  const last = row({ ...request, type: 'cost:usage_disposition', disposition, sequenceNumber: 5 });
+  expect(fold([...prefix, last]).isResumable(RUN)).toBe(false);
+  corruption(
+    [
+      ...prefix,
+      row({
+        ...request,
+        type: 'cost:usage_disposition',
+        model: 'another',
+        disposition,
+        sequenceNumber: 5,
+      }),
+    ],
+    'dispatch_hold_conflict',
+  );
+  corruption([...prefix, last, { ...last, sequenceNumber: 6 }], 'dispatch_hold_conflict');
+  corruption([...prefix, last, { ...completed(), sequenceNumber: 6 }], 'dispatch_hold_conflict');
 });

@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
-import { canonicalJson, CATALOG_ADMISSION_VERSIONS, type RunEvent } from '@relavium/shared';
+import { and, eq, sql, inArray, desc, isNull, or, notInArray, gt } from 'drizzle-orm';
+import {
+  canonicalJson,
+  CATALOG_ADMISSION_VERSIONS,
+  RUN_LEASE_TTL_MS,
+  type RunEvent,
+} from '@relavium/shared';
 import type { Db, TxDb } from './client.js';
 import { compositionRuns, compositionWrites, runLeases, runs, stepExecutions } from './schema.js';
 import { RunAdmissionContractError } from './run-admission.js';
@@ -101,7 +106,26 @@ function position(owner: CompositionOwner) {
     invocationDigest,
   };
 }
-function checkOwners(tx: TxDb, owner: CompositionOwner, now: number, projectRoot: string) {
+// An ancestor may exhaust its grace period while a child still owns an
+// accepted request. Keep the same live chain for settlement only. No new
+// lease, dispatch, gate answer, success or replacement owner may enter.
+const drainEvents: ReadonlySet<RunEvent['type']> = new Set([
+  'cost:attempt_settled',
+  'cost:usage_disposition',
+  'budget:estimate_committed',
+  'node:failed',
+  'node:skipped',
+  'run:cancelled',
+  'run:failed',
+  'run:timeout',
+]);
+function checkOwners(
+  tx: TxDb,
+  owner: CompositionOwner,
+  now: number,
+  projectRoot: string,
+  draining: boolean,
+) {
   const expected = position(owner);
   if (!projectRoot || !Number.isSafeInteger(now) || expected.depth > 3) throw refuse();
   for (const [depth, parent] of owner.ancestors.entries()) {
@@ -136,7 +160,12 @@ function checkOwners(tx: TxDb, owner: CompositionOwner, now: number, projectRoot
       row.digest !== owner.planDigest ||
       row.version !== version ||
       row.project !== projectRoot ||
-      row.status !== 'running' ||
+      // A parent rejoining a previously parked call does not emit a
+      // second node start. Its live fence and exact outstanding step
+      // still determine ownership until the call returns.
+      (row.status !== 'running' &&
+        row.status !== 'paused' &&
+        !(draining && (row.status === 'failed' || row.status === 'cancelled'))) ||
       row.owner !== parent.ownerId ||
       row.generation !== parent.generation ||
       row.expires <= now
@@ -153,7 +182,14 @@ function checkOwners(tx: TxDb, owner: CompositionOwner, now: number, projectRoot
         ),
       )
       .get();
-    if (step?.status !== 'running' || step.type !== 'subworkflow') throw refuse();
+    if (
+      step?.type !== 'subworkflow' ||
+      !(
+        (step.status === 'running' && (row.status === 'running' || row.status === 'paused')) ||
+        (draining && step.status === 'failed')
+      )
+    )
+      throw refuse();
   }
 }
 
@@ -167,12 +203,19 @@ export function compositionWrite<T>(
   now: () => number,
   action: () => T,
   event?: RunEvent,
-  release = false,
+  operation?: 'release' | 'heartbeat',
 ): T {
   if (!owner) return action();
   if (owner.runId !== runId || !projectRoot) throw refuse();
   const expected = position(owner);
-  if (!release) checkOwners(tx, owner, now(), projectRoot);
+  if (operation !== 'release')
+    checkOwners(
+      tx,
+      owner,
+      now(),
+      projectRoot,
+      operation === 'heartbeat' || (event !== undefined && drainEvents.has(event.type)),
+    );
   if (
     event?.type.startsWith('run:') &&
     ('parentRunId' in event ? (event.parentRunId ?? null) : null) !== expected.parentRunId
@@ -267,4 +310,221 @@ export function compositionDescendants(db: Db, owner: CompositionOwner, projectR
   }
   if (!visible.has(owner.runId)) throw refuse();
   return result;
+}
+
+/** Only an identical root invocation can be offered for reattachment.
+ * Selection is advisory. Engine acquisition and strict replay decide. */
+export function matchingCompositionRoots(db: Db, project: string, digest: string) {
+  return db
+    .select({ runId: runs.id, startedAt: runs.startedAt, status: runs.status })
+    .from(compositionRuns)
+    .innerJoin(runs, eq(compositionRuns.runId, runs.id))
+    .where(
+      and(
+        eq(compositionRuns.depth, 0),
+        eq(compositionRuns.invocationDigest, digest),
+        eq(runs.projectRoot, project),
+        eq(runs.catalogAdmissionVersion, version),
+        isNull(runs.deletedAt),
+        or(
+          inArray(runs.status, ['paused', 'running']),
+          sql`exists (
+          select 1 from composition_runs as member join runs as child on child.id=member.run_id
+           where member.root_run_id=${runs.id} and child.status in ('running','paused')
+        )`,
+        ),
+      ),
+    )
+    .orderBy(desc(runs.startedAt), desc(runs.id))
+    .limit(51)
+    .all();
+}
+
+/** Retention can change visibility only after the tree has retired.
+ * The existing history owner still validates its exact selection,
+ * receipt state, project and operation receipt in this same transaction. */
+export function changeCompositionVisibility(
+  tx: TxDb,
+  ids: readonly string[],
+  now: number,
+  change: () => number,
+) {
+  if (!ids.length) return change();
+  const members = tx
+    .select({ runId: compositionRuns.runId, root: compositionRuns.rootRunId })
+    .from(compositionRuns)
+    .where(inArray(compositionRuns.runId, [...ids]))
+    .all();
+  if (!members.length) return change();
+  const roots = [...new Set(members.map((m) => m.root))];
+  const active = tx
+    .select({ runId: runs.id })
+    .from(compositionRuns)
+    .innerJoin(runs, eq(compositionRuns.runId, runs.id))
+    .leftJoin(runLeases, eq(runLeases.runId, runs.id))
+    .where(
+      and(
+        inArray(compositionRuns.rootRunId, roots),
+        or(
+          notInArray(runs.status, ['failed', 'completed', 'cancelled']),
+          gt(runLeases.expiresAt, now),
+        ),
+      ),
+    )
+    .limit(1)
+    .get();
+  if (active) throw refuse();
+  const owners = members.map((m) => m.runId);
+  tx.insert(compositionWrites)
+    .values(owners.map((runId) => ({ runId })))
+    .run();
+  try {
+    // Fence an expired writer before moving even one terminal row. A
+    // paused or running member above still blocks the entire operation.
+    tx.delete(runLeases)
+      .where(and(inArray(runLeases.runId, owners), sql`${runLeases.expiresAt}<=${now}`))
+      .run();
+    return change();
+  } finally {
+    tx.delete(compositionWrites).where(inArray(compositionWrites.runId, owners)).run();
+  }
+}
+
+// Prepared under the operator's root selection. A fresh transaction
+// checks all positions again before the first write.
+export interface CompositionClosure {
+  readonly runId: string;
+  readonly parentRunId?: string;
+  readonly lastSequenceNumber: number;
+  readonly blocked?: number;
+  readonly terminal?: RunEvent;
+  readonly settled: boolean;
+}
+
+/** A stopped ancestor cannot be resumed to release its child. Take
+ * settlement-only claims in one IMMEDIATE transaction. The transaction
+ * issues no work, never replaces a live lease and drains leaves first. */
+export function closeComposition(
+  tx: TxDb,
+  root: CompositionOwner | undefined,
+  project: string | undefined,
+  now: number,
+  ownerId: string,
+  records: readonly CompositionClosure[],
+  append: (
+    event: RunEvent,
+    ctx: { fence: { ownerId: string; generation: number }; expectedLastSequenceNumber: number },
+  ) => void,
+) {
+  if (
+    !root ||
+    root.ancestors.length ||
+    !project ||
+    !root.snapshotJson ||
+    !records.length ||
+    records.length > 500
+  )
+    throw refuse();
+  verifySnapshot(root.snapshotJson, root.planDigest);
+  const rows = tx
+    .select({
+      runId: compositionRuns.runId,
+      parent: compositionRuns.parentRunId,
+      depth: compositionRuns.depth,
+      plan: compositionRuns.planDigest,
+      invocation: compositionRuns.invocationDigest,
+      project: runs.projectRoot,
+      version: runs.catalogAdmissionVersion,
+      deleted: runs.deletedAt,
+      status: runs.status,
+      expires: runLeases.expiresAt,
+      generation: runLeases.generation,
+      head: sql<number>`(select max(seq) from run_events where run_id = ${runs.id})`,
+    })
+    .from(compositionRuns)
+    .innerJoin(runs, eq(runs.id, compositionRuns.runId))
+    .leftJoin(runLeases, eq(runLeases.runId, runs.id))
+    .where(eq(compositionRuns.rootRunId, root.runId))
+    .orderBy(compositionRuns.depth)
+    .limit(501)
+    .all();
+  const indexed = new Map(records.map((item) => [item.runId, item]));
+  if (rows.length !== records.length || indexed.size !== records.length) throw refuse();
+  const depths = new Map<string, number>();
+  const members = rows.map((row) => {
+    const item = indexed.get(row.runId);
+    if (
+      !item ||
+      row.head !== item.lastSequenceNumber ||
+      row.project !== project ||
+      row.plan !== root.planDigest ||
+      row.version !== version ||
+      row.deleted !== null ||
+      (row.expires !== null && row.expires > now) ||
+      (item.parentRunId ?? null) !== row.parent ||
+      (row.parent === null
+        ? row.runId !== root.runId || row.depth !== 0 || row.invocation !== root.invocationDigest
+        : depths.get(row.parent) !== row.depth - 1) ||
+      item.settled !== ['failed', 'cancelled', 'completed'].includes(row.status)
+    )
+      throw refuse();
+    depths.set(row.runId, row.depth);
+    return { item, generation: (row.generation ?? 0) + 1 };
+  });
+  if (!depths.has(root.runId)) throw refuse();
+  const timestamp = new Date(now).toISOString();
+  const ids = rows.map((row) => row.runId);
+  tx.insert(compositionWrites)
+    .values(ids.map((runId) => ({ runId })))
+    .run();
+  tx.delete(runLeases).where(inArray(runLeases.runId, ids)).run();
+  tx.insert(runLeases)
+    .values(
+      members.map(({ item, generation }) => ({
+        runId: item.runId,
+        generation,
+        ownerId,
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: now + RUN_LEASE_TTL_MS,
+      })),
+    )
+    .run();
+  for (const { item, generation } of members.reverse()) {
+    if (item.settled) continue;
+    const { runId, parentRunId, terminal, blocked } = item;
+    const fence = { ownerId, generation };
+    let head = item.lastSequenceNumber;
+    const base = { runId, timestamp, ...(parentRunId ? { parentRunId } : {}) };
+    if (blocked !== undefined) {
+      if (terminal || head !== blocked) throw refuse();
+      append(
+        {
+          ...base,
+          type: 'run:dispatch_released',
+          sequenceNumber: head + 1,
+          blockedSequenceNumber: head,
+          disposition: 'abandon',
+        },
+        { fence, expectedLastSequenceNumber: head },
+      );
+      head++;
+    }
+    if (
+      terminal &&
+      ((terminal.type !== 'run:cancelled' &&
+        terminal.type !== 'run:failed' &&
+        terminal.type !== 'run:completed') ||
+        terminal.runId !== runId ||
+        terminal.parentRunId !== parentRunId ||
+        terminal.sequenceNumber <= head)
+    )
+      throw refuse();
+    append(terminal ?? { ...base, type: 'run:cancelled', sequenceNumber: head + 1 }, {
+      fence,
+      expectedLastSequenceNumber: head,
+    });
+  }
+  tx.delete(runLeases).where(inArray(runLeases.runId, ids)).run();
+  tx.delete(compositionWrites).where(inArray(compositionWrites.runId, ids)).run();
 }

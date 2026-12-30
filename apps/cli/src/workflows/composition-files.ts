@@ -19,6 +19,7 @@ export interface CompositionRequest {
   readonly text: string;
   readonly producer: 'home' | 'run';
   readonly interactive: boolean;
+  readonly maxTokensEstimate?: number | undefined;
   readonly route: CompositionReader['route'];
 }
 
@@ -64,12 +65,19 @@ export async function readCompositionTree(request: CompositionRequest) {
         );
       },
     });
-    const snapshotJson = canonicalJson({ version: 3, project, workspace, tree: retained(plan) });
+    const snapshotJson = canonicalJson({
+      version: 3,
+      project,
+      workspace,
+      maxTokensEstimate: request.maxTokensEstimate ?? null,
+      tree: retained(plan),
+    });
     if (!files.current() || Buffer.byteLength(snapshotJson) > 24 * 1024 * 1024)
       throw new Error('unavailable snapshot');
     const planDigest = createHash('sha256').update(snapshotJson).digest('hex');
     return Object.freeze({
       plan,
+      workspace: workspace.path,
       project: files.root,
       current: files.current,
       snapshotJson,

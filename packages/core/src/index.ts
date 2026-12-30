@@ -196,6 +196,7 @@ export type {
   SessionEventDraft,
   BusEventDraft,
 } from './engine/event-bus.js';
+export { createClosedRunHandle } from './engine/run-handle.js';
 export type { RunHandle, RunDeparture } from './engine/run-handle.js';
 export type { EventConsumption } from './engine/event-stream.js';
 export {

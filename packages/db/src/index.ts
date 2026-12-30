@@ -158,9 +158,11 @@ export { SessionEffectTurnError } from './session-effect-turns.js';
 // platform-free engine never imports this — a host wires it over history.db (unencrypted on the CLI, ADR-0050).
 export {
   compositionDescendants,
+  matchingCompositionRoots,
   compositionInvocationDigest,
   loadCompositionSnapshot,
   findCompositionChild,
+  type CompositionClosure,
   type CompositionOwner,
 } from './composition-store.js';
 export {

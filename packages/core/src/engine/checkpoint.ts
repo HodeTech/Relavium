@@ -671,6 +671,9 @@ export function createCheckpointReconstructor(): {
     applyMediaJobEvent(acc, event);
     acc.nodeLife.apply(event, transition);
     applyGateEvent(acc, transition);
+    // A tree gate reports the limiting owner's projection. This run's
+    // own money comes only from its own usage, step and terminal rows.
+    if (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition) return;
     if (event.type === 'budget:paused') {
       acc.cumulativeCostMicrocents = Math.max(acc.cumulativeCostMicrocents, event.spentMicrocents);
     } else if (event.type === 'budget:authorization' && event.authorization.state === 'paused') {

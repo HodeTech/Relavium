@@ -341,6 +341,7 @@ export function buildGateArgs(input: CommandInput): GateCommandArgs {
   const gate = optString(input.options['gate']);
   return {
     runId,
+    ...(boolFlag(input.options['closeTree']) ? { closeTree: true } : {}),
     approve: boolFlag(input.options['approve']),
     reject: boolFlag(input.options['reject']),
     secretStdin: boolFlag(input.options['secretStdin']),

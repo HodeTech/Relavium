@@ -1,6 +1,6 @@
 import { incident } from '../diagnostics/source.js';
 import type { RunEvent } from '@relavium/shared';
-import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
+import { listHistoryTerminals } from '../engine/terminal-outbox.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -81,9 +81,7 @@ export async function heldTerminalRunIds(
   read?: (homeDir: string) => Promise<readonly RunEvent[]>,
 ): Promise<ReadonlySet<string> | undefined> {
   try {
-    const events = await (read
-      ? read(homeDir)
-      : createFileTerminalOutbox(terminalOutboxPath(homeDir)).list());
+    const events = await (read ? read(homeDir) : listHistoryTerminals(terminalOutboxPath(homeDir)));
     return new Set(
       events.map((event) => event.runId).filter((id): id is string => id !== undefined),
     );

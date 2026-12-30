@@ -17,6 +17,7 @@ export interface ChildInvocation {
   readonly signal: AbortSignalLike;
 }
 export type ChildOutcome =
+  | { readonly status: 'waiting'; readonly runId: string }
   | { readonly status: 'completed'; readonly outputs: ReadonlyMap<string, unknown> }
   | { readonly status: 'failed'; readonly code: ErrorCode }
   | { readonly status: 'cancelled' };
@@ -96,6 +97,7 @@ export function createSubworkflowExecutor(host?: CompositionHost): NodeExecutor 
             );
       }
       if (ctx.signal.aborted || result.status === 'cancelled') return cancelled();
+      if (result.status === 'waiting') return { kind: 'waiting_child', runId: result.runId };
       if (result.status === 'failed')
         return failed(result.code, 'The linked child run failed.', false);
       const output: Record<string, unknown> = { __proto__: null };
