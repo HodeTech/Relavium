@@ -2094,6 +2094,66 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
     }
   }
 
+  it.each([15, 16, 17, 100])(
+    '2.7.A admits or refuses all %i sibling calls as one response',
+    async (width) => {
+      const ids = Array.from({ length: width }, (_, i) => 'batch-' + i);
+      const batch: StreamChunk[] = ids.flatMap((id) => [
+        { type: 'tool_call_start', id, name: 'echo' },
+        { type: 'tool_call_end', id },
+      ]);
+      for (const preceding of [0, 1]) {
+        const { provider, calls } = counted([
+          ...toolRounds(preceding),
+          [...batch, STOP('tool_use')],
+          [STOP()],
+        ]);
+        const registry = stubRegistry();
+        const completed: string[] = [];
+        const turn = runAgentTurn(
+          baseParams(provider, {
+            registry: {
+              ...registry,
+              dispatch: async (call, context) => {
+                const outcome = await registry.dispatch(call, context);
+                completed.push(call.id);
+                return outcome;
+              },
+            },
+          }),
+        );
+        if (width > 16) await expect(turn).rejects.toMatchObject({ code: 'turn_limit' });
+        else await turn;
+        expect(completed).toEqual([...(preceding ? ['c0'] : []), ...(width > 16 ? [] : ids)]);
+        expect(calls()).toBe(preceding + (width > 16 ? 1 : 2));
+      }
+    },
+  );
+
+  it.each([15, 16, 17, 100])(
+    '2.7.A counts actual dispatches across %i productive rounds',
+    async (rounds) => {
+      for (const limit of [16, undefined]) {
+        const { provider, calls } = counted([...toolRounds(rounds), [STOP()]]);
+        const { registry, dispatched } = counting();
+        const turn = runAgentTurn(
+          baseParams(provider, {
+            registry,
+            limits: {
+              ...(limit === undefined ? {} : { maxToolTurns: limit }),
+              maxToolCorrections: 3,
+            },
+          }),
+        );
+        if (limit !== undefined && rounds > limit)
+          await expect(turn).rejects.toMatchObject({ code: 'turn_limit' });
+        else await turn;
+        expect(dispatched()).toBe(Math.min(rounds, limit ?? rounds));
+        expect(calls()).toBe(dispatched() + 1);
+      }
+    },
+  );
+
   describe('where nobody can answer (a hard stop)', () => {
     it('holds the round it refuses: nothing runs at the limit, and the turn ends with turn_limit', async () => {
       const { provider, calls } = counted(toolRounds(40));

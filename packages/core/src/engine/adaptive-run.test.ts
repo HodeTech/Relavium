@@ -961,3 +961,56 @@ it('finishes after skipping the discovery question instead of requesting a plan 
   expect(r.request(0, {}, 'reply')).toBe(true);
   expect(r.request(0, {}, 'reply')).toBe(false);
 });
+
+describe('2.7.A existing adaptive control', () => {
+  it.each(['stable', 'stale', 'cancel', 'lost'] as const)(
+    'accounts for the six required checks before synthesis (%s)',
+    (fault) => {
+      const r = launch();
+      const checks = ['al', 'ar', 'bl', 'br', 'cl', 'cr'];
+      expect(
+        revise(
+          r,
+          checks.map((id) => task(id)),
+        ).accepted,
+      ).toBe(true);
+      const firstWave = checks.slice(0, 4).map(() => claim(r));
+      expect(r.claim(0)).toBeUndefined();
+      const delayed = firstWave.find((t) => t.assignment.id === 'bl');
+      if (!delayed) throw new Error('Missing assignment');
+      if (fault === 'stale') expect(r.invalidate('bl')).toBe(true);
+      if (fault === 'cancel') expect(r.cancel('bl')).toBe(true);
+      for (const t of firstWave.reverse()) if (t !== delayed) success(r, t);
+      success(r);
+      success(r);
+      expect(
+        r
+          .observe(0)
+          .jobs.filter((j) => j.state === 'usable' && j.id !== 'scout')
+          .map((j) => j.id)
+          .sort(),
+      ).toEqual(['al', 'ar', 'br', 'cl', 'cr']);
+      expect(join(r, [], [], 'early').accepted).toBe(false);
+      if (fault === 'lost') {
+        r.stop('interrupted');
+        expect(r.claim(0)).toBeUndefined();
+      }
+      const result = { state: 'usable', bytes: 20 } as const;
+      expect(r.settle(delayed, result, 1)).toBe(fault === 'stable');
+      expect(r.settle(delayed, result, 2)).toBe(false);
+      const decision = r.decide(
+        { run, base: r.revision, action: 'join', operation: 'close', omissions: [] },
+        3,
+        admission,
+      );
+      expect(decision.accepted).toBe(fault === 'stable');
+      if (fault === 'stable') {
+        const final = r.claim(4);
+        if (!final) throw new Error('Missing synthesis');
+        expect(final.assignment.role).toBe('synthesis');
+        expect(r.settle(final, result, 5)).toBe(true);
+        expect(r.observe(6).status).toBe('complete');
+      } else expect(r.observe(6).status).not.toBe('complete');
+    },
+  );
+});
