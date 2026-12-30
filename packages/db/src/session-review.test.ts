@@ -166,3 +166,22 @@ it('fences an incorrect child with no charge and rejects an earlier artifact ver
   expect(() => reviews().inspect({ ...old.key, ...access })).toThrow();
   expect(store().inspect(old.key).items[0]?.state).toBe('unstarted');
 });
+
+it('isolates damaged headers, makes page progress and handles repeated withdrawal', () => {
+  const owner = reviews().create(access, scope, rows(2), 5000);
+  for (let i = 0; i < 21; i++) reviews().create(access, scope, rows(1), 5000);
+  const first = reviews().page(access);
+  if (!first.next) throw Error();
+  history.sqlite
+    .prepare('UPDATE session_review_owners SET digest=? WHERE operation<=?')
+    .run('e'.repeat(64), first.next);
+  const damaged = reviews().page(access);
+  expect(damaged.entries).toEqual([]);
+  expect(damaged.next).toBe(first.next);
+  const [healthy] = reviews().list(access, damaged.next);
+  if (!healthy) throw Error();
+  const store = reviews();
+  expect(store.remove(healthy.key, store.inspect(healthy.key).revision, [1])).toBe(true);
+  expect(store.remove(healthy.key, store.inspect(healthy.key).revision, [1])).toBe(false);
+  owner.close();
+});

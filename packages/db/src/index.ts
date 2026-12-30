@@ -435,6 +435,7 @@ export {
 
 export {
   createSessionArtifactStore,
+  maintainSessionArtifacts,
   SessionArtifactError,
   type SessionArtifactKey,
   type SessionArtifactSlot,

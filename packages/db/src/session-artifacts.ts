@@ -131,6 +131,7 @@ export function createSessionArtifactStore(db: Db, now: () => number) {
       }
       alive(h, now());
     });
+    expiryOwners.get(db)?.(expiresAt);
     const advance = <T>(action: (tx: TxDb) => T) =>
       write((tx) => {
         if (header(tx, key).digest !== h.digest) throw new SessionArtifactError();
@@ -320,7 +321,7 @@ export function createSessionArtifactStore(db: Db, now: () => number) {
                 tx
                   .select({ operation: sets.operation })
                   .from(sets)
-                  .where(lte(sets.expiresAt, time))
+                  .where(and(lte(sets.expiresAt, time), inArray(sets.reader, [1, 2])))
                   .orderBy(sets.expiresAt, sets.operation)
                   .limit(4),
               ),
@@ -328,5 +329,55 @@ export function createSessionArtifactStore(db: Db, now: () => number) {
             .run().changes,
       );
     },
+  };
+}
+
+const expiryOwners = new WeakMap<Db, (deadline: number) => void>();
+export function noteSessionArtifactExpiry(db: Db, deadline: number) {
+  expiryOwners.get(db)?.(deadline);
+}
+
+/** One owner per writable CLI connection. An index seek avoids acquiring
+ * the writer lock on ordinary opens. Clean four sets per transaction,
+ * yielding between batches. An expired record is already ineligible at
+ * read time even when another reader delays physical reclamation. */
+export function maintainSessionArtifacts(db: Db, now: () => number) {
+  const store = createSessionArtifactStore(db, now);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let next = Infinity;
+  function schedule(deadline: number) {
+    if (next <= deadline) return;
+    clearTimeout(timer);
+    next = deadline;
+    timer = setTimeout(sweep, Math.max(1, Math.min(60000, deadline - now())));
+    timer.unref();
+  }
+  function sweep() {
+    next = Infinity;
+    const earliest = () =>
+      db
+        .select({ time: sets.expiresAt })
+        .from(sets)
+        .where(inArray(sets.reader, [1, 2]))
+        .orderBy(sets.expiresAt, sets.operation)
+        .limit(1)
+        .get()?.time;
+    try {
+      let time = earliest();
+      if (time !== undefined && time <= now()) {
+        store.collect();
+        time = earliest();
+      }
+      schedule(Math.min(time ?? Infinity, now() + 60000));
+    } catch {
+      // A busy or interrupted open can retry while this connection lives.
+      schedule(now() + 1000);
+    }
+  }
+  expiryOwners.set(db, schedule);
+  sweep();
+  return () => {
+    expiryOwners.delete(db);
+    clearTimeout(timer);
   };
 }

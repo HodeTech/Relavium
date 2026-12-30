@@ -7,7 +7,7 @@ import { REVIEW_LIMITS as cap } from '@relavium/shared';
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry } from './retry.js';
 import { confirmSessionChild, type SessionChildOwner } from './session-child-usage.js';
-import { SessionArtifactError } from './session-artifacts.js';
+import { SessionArtifactError, noteSessionArtifactExpiry } from './session-artifacts.js';
 import { requireVisibleSession } from './session-visibility.js';
 import {
   sessionArtifactSets as sets,
@@ -226,11 +226,13 @@ export function createSessionReviewStore(db: Db, now: () => number) {
       }
       alive(h, now());
     });
+    noteSessionArtifactExpiry(db, expiresAt);
     let closed = false;
-    function guard<T>(fn: (tx: TxDb) => T) {
+    function guard<T>(fn: (tx: TxDb) => T, readOnly = false) {
       if (closed) denied();
       try {
-        return write((tx) => {
+        const transact = readOnly ? (work: (tx: TxDb) => T) => db.transaction(work) : write<T>;
+        return transact((tx) => {
           if (
             header(tx, key).digest !== h.digest ||
             tx
@@ -257,10 +259,21 @@ export function createSessionReviewStore(db: Db, now: () => number) {
       close: () => {
         closed = true;
       },
-      check: () => guard(() => true),
-      begin(position: number, previous: number, assignment: number, child: SessionChildOwner) {
+      check: () => guard(() => true, true),
+      begin(
+        position: number,
+        previous: number,
+        assignment: number,
+        child: SessionChildOwner,
+        attempt = attempted + 1,
+      ) {
         const revision = guard((tx) => {
-          if (!count(assignment, cap.generations) || attempted >= cap.attempts) denied();
+          if (
+            !count(assignment, cap.generations) ||
+            attempted >= cap.attempts ||
+            !count(attempt, cap.attempts)
+          )
+            denied();
           confirmSessionChild(db, tx, sessionId, child);
           const { s, p } = item(tx, h, position);
           if (p.pending || s.revision !== previous) denied();
@@ -271,7 +284,7 @@ export function createSessionReviewStore(db: Db, now: () => number) {
               operation: key.operation,
               position,
               revision,
-              attempt: attempted + 1,
+              attempt,
               assignment,
               childRunId: child.childRunId,
             })
@@ -384,6 +397,9 @@ export function createSessionReviewStore(db: Db, now: () => number) {
         return attribution(tx, sessionId, operation);
       }),
     list(audience: ReviewAudience, after = '') {
+      return this.page(audience, after).entries;
+    },
+    page(audience: ReviewAudience, after = '') {
       const { sessionId, project, recipient } = audience;
       return db.transaction((tx) => {
         requireVisibleSession(tx, sessionId);
@@ -402,13 +418,22 @@ export function createSessionReviewStore(db: Db, now: () => number) {
             ),
           )
           .orderBy(owners.operation)
-          .limit(20)
+          .limit(21)
           .all();
-        return candidates.map(({ operation, scope }) => {
+        const entries = candidates.slice(0, 20).flatMap(({ operation, scope }) => {
           const key = Object.freeze({ sessionId, project, recipient, operation, scope });
-          const h = header(tx, key);
-          return { key, positions: h.positions, admittedAt: h.admittedAt, expiresAt: h.expiresAt };
+          try {
+            const h = header(tx, key);
+            return [
+              { key, positions: h.positions, admittedAt: h.admittedAt, expiresAt: h.expiresAt },
+            ];
+          } catch (error) {
+            if (!(error instanceof SessionArtifactError)) throw error;
+            return [];
+          }
         });
+        requireVisibleSession(tx, sessionId);
+        return { entries, next: candidates.length > 20 ? candidates[19]?.operation : undefined };
       });
     },
     remove(key: ReviewKey, revision: string, withdraw?: readonly number[]) {
@@ -439,13 +464,16 @@ export function createSessionReviewStore(db: Db, now: () => number) {
           new Set(withdraw).size !== withdraw.length
         )
           denied();
+        let removed = false;
         for (const position of withdraw) {
           if (!count(position, h.positions)) denied();
+          if (view.items[position - 1]?.state === 'withdrawn') continue;
+          removed = true;
           const { p, s } = item(tx, h, position);
           setSlot(tx, h, { ...s, childRunId: null, payload: null, state: 'withdrawn' });
           setPosition(tx, h, { ...p, requirement: null, pending: null });
         }
-        return true;
+        return removed;
       });
     },
   });
