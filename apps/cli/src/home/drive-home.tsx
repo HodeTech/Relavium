@@ -317,6 +317,7 @@ import { defaultSubscribeSignals } from '../process/signals.js';
 export interface HomeDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
+  readonly comparisonRootCheck?: true;
   readonly networkReview?: import('../mcp/network-review.js').NetworkReviewAccess;
   /** Open the `/permissions` popup as the run's whole job (a bare `relavium permissions` on a terminal, ADR-0137 §3,
    *  ADR-0140 §1): the Home ends with success when the popup is closed. Absent ⇒ the ordinary Home. */

@@ -10,6 +10,7 @@ export const comparisonConfig = 'chat_max_cost_microcents = 100000000\n';
 export function scriptedReadings(): {
   readonly calls: LlmRequest[];
   readonly stream: LlmProvider['stream'];
+  readonly generate: LlmProvider['generate'];
   readonly release: () => void;
 } {
   const calls: LlmRequest[] = [];
@@ -38,7 +39,36 @@ export function scriptedReadings(): {
         (gap ? 'missing' : String(Number(item) + 4) + (item === '3' ? ' equal' : ' different')),
     );
   };
-  return { calls, stream, release };
+  const generate: LlmProvider['generate'] = (request) => {
+    calls.push(request);
+    const part = request.messages[0]?.content[0];
+    const user = part?.type === 'text' ? part.text : '';
+    const id = /"id":"([0-9a-f-]+)"/u.exec(user)?.[1];
+    const reply = id
+      ? [
+          id,
+          ...Array.from(
+            { length: 6 },
+            (_, index) =>
+              'member' +
+              String(index) +
+              ' v2 ' +
+              (index !== 3
+                ? 'different'
+                : user.includes('"exception":"missing"')
+                  ? 'missing'
+                  : 'equal'),
+          ),
+        ].join('\n')
+      : 'Ordinary summary';
+    return Promise.resolve({
+      content: [{ type: 'text', text: reply }],
+      stopReason: 'stop',
+      raw: undefined,
+      usage: { kind: 'complete', usage: { inputTokens: 30, outputTokens: 20 } },
+    });
+  };
+  return { calls, stream, release, generate };
 }
 
 export async function exerciseComparison(
@@ -47,6 +77,7 @@ export async function exerciseComparison(
   { calls, release }: ReturnType<typeof scriptedReadings>,
   rows: number,
   repair: boolean,
+  root?: { line: (input: string) => Promise<unknown>; cost: () => number },
 ) {
   const owner = activity?.delegations?.operator?.comparison;
   if (!owner || !activity) throw new Error('Missing attended comparison');
@@ -74,7 +105,7 @@ export async function exerciseComparison(
     }
     throw new Error('Missing action ' + id + ' in ' + r.words());
   };
-  const approve = () => {
+  const arm = () => {
     const content = r.content();
     if (content.kind !== 'report') throw new Error(r.host.getSnapshot().notice ?? 'Missing review');
     for (let n = 0; n < content.lines.length; n++) {
@@ -82,6 +113,9 @@ export async function exerciseComparison(
       r.press('', { downArrow: true });
     }
     enter();
+  };
+  const approve = () => {
+    arm();
     r.press('y', { ctrl: true });
     show();
   };
@@ -164,6 +198,74 @@ export async function exerciseComparison(
     expect(r.words()).toContain(repair ? '7 ms' : 'No verified observation');
     r.press('', { escape: true });
     show();
+    if (root) {
+      await root.line('EARLIER_PRIVATE_INPUT');
+      await root.line('LATEST_PRIVATE_INPUT');
+      const prior = root.cost();
+      const start = calls.length;
+      await root.line('/compact');
+      expect(calls).toHaveLength(start + 1);
+      expect(calls.at(-1)?.system).toContain('compacting');
+      expect(JSON.stringify(calls.at(-1)?.messages)).not.toContain('member3');
+      const after = root.cost();
+      expect(after).toBeGreaterThan(prior);
+      for (const action of ['unread', 'denied', 'paste', 'resize']) {
+        select('check');
+        if (action === 'unread') {
+          enter();
+          r.press('y', { ctrl: true });
+          show();
+          if (r.step() === 9) r.press('', { escape: true });
+        } else {
+          arm();
+          if (action === 'denied') r.press('n', { ctrl: true });
+          if (action === 'paste') r.host.paste('\u0019');
+          if (action === 'resize') {
+            r.host.resized(40, 12);
+            r.host.resized(80, 24);
+          }
+          r.press('y', { ctrl: true });
+        }
+        show();
+        await run.check?.done;
+        expect(calls).toHaveLength(start + 1);
+        expect(run.inspect().check?.state).toBe('available');
+        if (action === 'resize') {
+          expect(r.host.getSnapshot().depth).toBe(0);
+          r.open({ surface, activity }, { kind: 'activity' });
+          show();
+          select('comparison');
+        }
+        expect(r.step(), action).toBe(5);
+      }
+      select('check');
+      expect(r.words()).toContain('ALL supplied rows');
+      expect(r.words()).toContain('member5');
+      if (!repair) expect(r.words()).toContain('Partial');
+      expect(calls).toHaveLength(start + 1);
+      approve();
+      await run.check?.done;
+      expect(calls).toHaveLength(start + 2);
+      const request = calls.at(-1);
+      expect(request?.messages).toHaveLength(1);
+      expect(request?.tools).toBeUndefined();
+      const serialized = JSON.stringify(request?.messages);
+      expect(serialized).not.toMatch(/PRIVATE_INPUT|Ordinary answer|Ordinary summary/u);
+      expect(serialized.match(/member[0-9]/gu)).toHaveLength(6);
+      expect(serialized.includes('missing')).toBe(!repair);
+      const fresh = run.inspect();
+      expect(fresh.check).toMatchObject({ state: 'agrees', cost: root.cost() - after });
+      expect(root.cost()).toBeGreaterThan(after);
+      expect(fresh.gaps).toEqual(status.gaps);
+      expect(r.words()).toContain('Model agrees');
+      expect(typeof run.check?.preview()).toBe('string');
+      expect(run.inspectRow('member5')?.report).toBeDefined();
+      await root.line('Afterwards');
+      expect(JSON.stringify(calls.at(-1)?.messages)).not.toMatch(
+        /member3|exception|independent observation/u,
+      );
+    }
+    if (!root) expect(run.check).toBeUndefined();
     select('dismiss');
     approve();
     expect(owner.current).toBeUndefined();

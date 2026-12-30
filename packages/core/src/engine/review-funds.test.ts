@@ -160,3 +160,26 @@ it.each([true, false])(
     plan.release();
   },
 );
+
+it('keeps a root review reservation opaque, non-transferable and single-use through the ordinary hook', async () => {
+  const unit = await price();
+  const a = governor(unit * 12),
+    b = governor(unit * 12);
+  const plan = a.reserveReview({ ...quote, attempts: 1, perAttempt: unit * 10 });
+  const ticket = plan?.starts[0];
+  if (!ticket) throw new Error('no ticket');
+  const claim = { ...request(), reviewReservation: ticket.reservation };
+  await expect(b.checkPreEgress(claim)).rejects.toThrow(BudgetExceededError);
+  await expect(a.checkPreEgress({ ...claim, reviewReservation: {} })).rejects.toThrow(
+    BudgetExceededError,
+  );
+  await expect(a.checkPreEgress(claim, undefined, true)).rejects.toThrow(BudgetExceededError);
+  const active = await a.checkPreEgress(claim);
+  expect(active?.reservedMicrocents).toBe(unit * 10);
+  await expect(a.checkPreEgress(claim)).rejects.toThrow(BudgetExceededError);
+  await expect(ticket.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  active?.settleAtReservedEstimate();
+  plan?.release();
+  expect(a.conservativeCostMicrocents).toBe(unit * 10);
+  expect(b.exposureMicrocents).toBe(0);
+});

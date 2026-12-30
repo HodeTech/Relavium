@@ -121,6 +121,7 @@ async function chat(
   stream?: LlmProvider['stream'],
   sessionId?: string,
   comparisonPilot?: 6 | 20,
+  check?: LlmProvider['generate'],
 ): Promise<void> {
   const requests: LlmRequest[] = [];
   const { io } = captureIo();
@@ -129,19 +130,22 @@ async function chat(
   const provider: LlmProvider = {
     ...scriptedProvider(scripts, 'anthropic', (request) => requests.push(request)),
     ...(stream ? { stream } : {}),
-    generate: async (request) => {
-      requests.push(request);
-      const reply = drafts[generatedCount++];
-      if (reply === undefined) throw new Error('unexpected draft generation');
-      return {
-        content: [{ type: 'text', text: await reply }],
-        stopReason: 'stop',
-        raw: undefined,
-        usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
-      };
-    },
+    generate:
+      check ??
+      (async (request) => {
+        requests.push(request);
+        const reply = drafts[generatedCount++];
+        if (reply === undefined) throw new Error('unexpected draft generation');
+        return {
+          content: [{ type: 'text', text: await reply }],
+          stopReason: 'stop',
+          raw: undefined,
+          usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+        };
+      }),
   };
   const deps: ChatCommandDeps = {
+    ...(check ? { comparisonRootCheck: true } : {}),
     ...inertTerminal,
     ...(comparisonPilot ? { comparisonPilot } : {}),
     ...(stream ? { invocation: invocationFixture().invocation } : {}),
@@ -170,7 +174,14 @@ async function chat(
         : undefined;
       try {
         ctx.startSession();
-        await ctx.onActivated?.(() => !ctx.shouldStop());
+        await ctx.onActivated?.(
+          () => !ctx.shouldStop(),
+          comparisonPilot
+            ? async (publish) => {
+                await publish?.();
+              }
+            : undefined,
+        );
         await body(ctx, requests);
         return { kind: 'exit' };
       } finally {
@@ -726,7 +737,22 @@ it.each([
     const { stream } = readings;
     await chat(
       async (ctx) => {
-        await exerciseComparison('standalone-chat', ctx.reports?.activity, readings, rows, repair);
+        const ledger = createSessionStore(client.db);
+        const id = ledger.listSessions()[0]?.id;
+        if (!id) throw new Error('No root');
+        await exerciseComparison(
+          'standalone-chat',
+          ctx.reports?.activity,
+          readings,
+          rows,
+          repair,
+          rows === 6
+            ? {
+                line: (line) => ctx.processLine(line),
+                cost: () => ledger.loadSessionCostBreakdown(id).totalCostMicrocents,
+              }
+            : undefined,
+        );
         expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).not.toContain('member3');
       },
       true,
@@ -737,6 +763,7 @@ it.each([
       stream,
       undefined,
       rows,
+      rows === 6 ? readings.generate : undefined,
     );
   },
   30000,

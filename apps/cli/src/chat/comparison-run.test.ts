@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BudgetGovernor, ReviewWindow } from '@relavium/core';
+import type { RootCheckPort } from './comparison-check.js';
+import { BudgetGovernor, ReviewWindow, ReviewDelivery } from '@relavium/core';
 import { prepareOutputCapPlan } from '@relavium/llm';
 import { DelegationTree } from '../delegation/host.js';
 import { ComparisonRun, type ComparisonPort, type ComparisonCall } from './comparison-run.js';
@@ -25,6 +26,7 @@ const table = Array.from(
 ).join('\n');
 function setup(
   options: {
+    check?: RootCheckPort;
     replacement?: string;
     gap?: string;
     bad?: string;
@@ -72,6 +74,7 @@ function setup(
     };
   });
   const host: ComparisonPort = {
+    ...(options.check ? { check: options.check } : {}),
     quote: {
       provider: identity.provider,
       model: identity.model,
@@ -360,3 +363,191 @@ it('withdraws an acquired permit before a delayed first send on shared pressure'
   expect(run.inspect().reason).toBe('provider review');
   run.close();
 });
+
+function consumer(execute: RootCheckPort['execute']): RootCheckPort {
+  return {
+    inputBound: 8192,
+    output: 1024,
+    ceiling: seat,
+    enabled: () => true,
+    execute,
+    retain: (work) => work(),
+  };
+}
+function preview(run: ComparisonRun) {
+  const view = run.check?.preview();
+  if (!view || typeof view === 'string') throw new Error(view ?? 'No check');
+  return view;
+}
+it.each([
+  'agrees',
+  'replay',
+  'omission',
+  'trailing',
+  'order',
+  'wrong',
+  'duplicate',
+  'version',
+  'dispute',
+  'missing',
+  'short',
+  'uncertain',
+])('verifies an entire selection exactly once · %s', async (change) => {
+  let reply = '';
+  const execute = vi.fn<RootCheckPort['execute']>((input) => {
+    expect(input.current()).toBe(true);
+    expect(input.user).toContain('"member":"m3"');
+    expect(input.user).not.toContain('broken');
+    return Promise.resolve(
+      change === 'uncertain' ? { kind: 'unconfirmed' } : { kind: 'used', cost: 7, reply },
+    );
+  });
+  const rig = setup({
+    check: consumer(execute),
+    ...(change === 'missing'
+      ? { gap: 'm3' }
+      : change === 'dispute'
+        ? { bad: 'm3' }
+        : { gap: 'm3', replacement: 'm3' }),
+  });
+  const run = rig.begin();
+  expect(typeof run.check?.preview()).toBe('string');
+  await vi.advanceTimersByTimeAsync(200);
+  const old = preview(run);
+  run.check?.discard();
+  const view = preview(run);
+  expect(run.check?.confirm(old)).toBe(false);
+  expect(run.check?.confirm({ ...view })).toBe(false);
+  const lines = Array.from(
+    { length: 6 },
+    (_, i) => 'm' + String(i) + ' v1 ' + (i === 2 ? 'different' : 'equal'),
+  );
+  switch (change) {
+    case 'omission':
+      lines.pop();
+      break;
+    case 'trailing':
+      lines.push('extra');
+      break;
+    case 'order':
+      lines.reverse();
+      break;
+    case 'duplicate':
+      lines[5] = 'm0 v1 equal';
+      break;
+    case 'wrong':
+      lines[2] = 'm2 v1 equal';
+      break;
+    case 'version':
+      lines[4] = 'm4 v2 equal';
+      break;
+    case 'dispute':
+      lines[3] = 'm3 v1 disputed';
+      break;
+    case 'missing':
+      lines[3] = 'm3 v1 missing';
+      break;
+    case 'short':
+      lines.splice(0);
+      break;
+  }
+  if (change === 'missing' || change === 'dispute') {
+    expect(view.user).toContain(
+      change === 'missing' ? '"exception":"missing"' : '"exception":"disputed"',
+    );
+    expect(view.supported).toBe(5);
+  } else expect(view.user).toContain('"attempt":7');
+  reply = [change === 'replay' ? old.id : view.id, ...lines].join('\n') + '\n';
+  expect(run.check?.confirm(view)).toBe(true);
+  expect(run.check?.confirm(view)).toBe(false);
+  await run.check?.done;
+  const accepted = ['agrees', 'missing', 'dispute'].includes(change);
+  expect(execute).toHaveBeenCalledOnce();
+  expect(run.inspect().check?.state).toBe(
+    change === 'uncertain' ? 'unconfirmed' : accepted ? 'agrees' : 'unverified',
+  );
+  expect(run.inspectRow('m0')?.report).toBeDefined();
+  expect(typeof run.check?.preview()).toBe('string');
+  expect(rig.window.active).toBe(0);
+  run.close();
+  expect(run.inspect().check).toBeUndefined();
+});
+it.each([
+  'revision',
+  'attempt',
+  'version',
+  'source',
+  'operation',
+  'assignment',
+  'observation',
+  'position',
+])('invalidates the entire grant on a changed last receipt · %s', async (field) => {
+  const execute = vi.fn<RootCheckPort['execute']>();
+  const rig = setup({ check: consumer(execute), gap: 'm5', replacement: 'm5' });
+  const run = rig.begin();
+  await vi.advanceTimersByTimeAsync(200);
+  const view = preview(run);
+  const saved = new Map(run.inspect().positions.map(({ id }) => [id, run.inspectRow(id)?.report]));
+  const changed = vi.spyOn(ReviewDelivery.prototype, 'select').mockImplementation((position) => {
+    const r = saved.get(position);
+    if (!r) return;
+    if (position !== 'm5') return { report: r, handle: {} };
+    return {
+      handle: {},
+      report: {
+        ...r,
+        ...(field === 'observation'
+          ? { observations: [] }
+          : field === 'version'
+            ? { contentVersion: 'v2' }
+            : { [field]: 999 }),
+      },
+    };
+  });
+  try {
+    run.check?.confirm(view);
+    await run.check?.done;
+    expect(execute).not.toHaveBeenCalled();
+    expect(run.inspect().check?.state).toBe('refused');
+  } finally {
+    changed.mockRestore();
+    run.close();
+  }
+});
+it.each(['stop', 'expiry', 'timeout', 'withdraw', 'close'])(
+  'keeps the permit through delayed release after %s',
+  async (reason) => {
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let current = true;
+    const execute = vi.fn<RootCheckPort['execute']>(async (input) => {
+      await pending;
+      expect(input.signal.aborted).toBe(true);
+      return { kind: 'unconfirmed', cost: 10 };
+    });
+    const rig = setup({ check: consumer(execute), current: () => current });
+    const run = rig.begin();
+    await vi.advanceTimersByTimeAsync(200);
+    run.check?.confirm(preview(run));
+    await vi.advanceTimersByTimeAsync(1);
+    if (reason === 'stop') run.check?.stop();
+    if (reason === 'close') run.close();
+    if (reason === 'withdraw') {
+      current = false;
+      run.inspect();
+    }
+    if (reason === 'timeout' || reason === 'expiry')
+      await vi.advanceTimersByTimeAsync(reason === 'timeout' ? 30000 : 300000);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(rig.window.active).toBe(1);
+    expect(run.check?.busy).toBe(true);
+    release();
+    await run.check?.done;
+    expect(rig.window.active).toBe(0);
+    expect(run.check?.busy).toBe(false);
+    expect(typeof run.check?.preview()).toBe('string');
+    run.close();
+  },
+);

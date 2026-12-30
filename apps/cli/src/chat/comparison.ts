@@ -113,6 +113,8 @@ export function captureComparison(
 ) {
   const parsed = compareSupplied(text);
   if (!parsed.ok || !parsed.rows.length) return;
+  const raw = text.match(/[^\n]+\n?/gu);
+  if (!raw || raw.length !== parsed.rows.length || raw.join('') !== text) return;
   const source = captureSuppliedReview(
     {
       project: 'supplied',
@@ -131,13 +133,13 @@ export function captureComparison(
           id: row.member,
           path: 'supplied/row-' + String(index + 1) + '.txt',
           version: row.version,
-          text: comparisonInput(row),
+          text: raw[index],
         })),
       },
     ],
   );
   if (!source) return;
-  const members = new Map(parsed.rows.map((row) => [row.member, row]));
+  const members = new Map(parsed.rows.map((row, index) => [row.member, { row, raw: raw[index] }]));
   if (replacement !== undefined && !members.has(replacement)) {
     source.release();
     return;
@@ -163,16 +165,22 @@ export function captureComparison(
     })),
   };
   const read = (id: string) => {
-    const row = members.get(id);
+    const saved = members.get(id);
     const entry = source.read(id, reader);
-    return row && entry && entry.text === comparisonInput(row) && entry.version === row.version
-      ? row
+    return saved && entry && entry.text === saved.raw && entry.version === saved.row.version
+      ? saved.row
       : undefined;
   };
   return {
     plan,
     inventory: source.inventory,
     read,
+    // One atomic ownership check for an immutable, ordered in-memory
+    // capture. Reopening the catalog twice per row would block input.
+    readAll: () =>
+      source.inventory.current() && members.size === source.inventory.members.length
+        ? [...members.values()].map(({ row }) => row)
+        : undefined,
     release: () => {
       members.clear();
       source.release();

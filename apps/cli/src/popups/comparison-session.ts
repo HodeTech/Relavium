@@ -3,6 +3,7 @@ import type {
   ComparisonPreview,
   ComparisonReplacement,
 } from '../chat/comparison-host.js';
+import type { CheckPreview } from '../chat/comparison-check.js';
 import { ComparisonRun } from '../chat/comparison-run.js';
 import { compareSupplied, type ComparisonRow } from '../chat/comparison.js';
 import { formatTimestamp, formatUsdExact } from '../render/notation.js';
@@ -127,6 +128,80 @@ export function comparisonRow(owner: Owner): PopupListRow {
         enterVerb: 'open',
       };
 }
+function checkLines(view: CheckPreview) {
+  return [
+    'One extra model check · ' +
+      String(view.supported) +
+      '/' +
+      String(view.required) +
+      ' supported',
+    'Send ALL supplied rows, including gaps and disputes, to the chat model. No chat history, files or tools.',
+    ...(view.supported < view.required
+      ? [
+          'Partial · approve this exact set only. Missing or disputed readings will stay unresolved.',
+        ]
+      : []),
+    view.provider + ' · ' + view.model + ' · effort ' + view.effort,
+    'Up to ' + formatUsdExact(view.ceiling) + ' more, even if the answer fails verification.',
+    String(view.inputBound) +
+      ' input and ' +
+      String(view.output) +
+      ' output tokens at most · 30 seconds.',
+    'Expires ' +
+      formatTimestamp(view.deadline) +
+      '. Local inspection stays available if you decline.',
+    'Fixed instruction',
+    view.instruction,
+    'Exact data · join wrapped lines',
+    view.user,
+  ];
+}
+function checkAction(status: Status): PopupListRow | undefined {
+  const check = status.check;
+  if (!check) return;
+  const price =
+    'cost' in check && check.cost !== undefined ? formatUsdExact(check.cost) : 'See /cost';
+  switch (check.state) {
+    case 'available':
+      return {
+        id: 'check',
+        label: 'Review one model check',
+        detail: 'Share all rows · extra charge · review first',
+      };
+    case 'refused':
+      return {
+        id: 'check',
+        label: 'No send · review again',
+        detail: 'Check time, route and available budget.',
+      };
+    case 'waiting':
+      return {
+        id: 'cancelCheck',
+        label: 'Stop model check',
+        detail: 'One check in progress · charges may apply',
+      };
+    case 'settling':
+      return {
+        id: 'checkInfo',
+        label: 'Stopping model check',
+        detail: 'Waiting for usage and release.',
+      };
+    case 'unconfirmed':
+      return { id: 'checkInfo', label: 'Model check unconfirmed', detail: 'No repeat · ' + price };
+    case 'unverified':
+      return {
+        id: 'checkInfo',
+        label: 'Sent · reply unverified',
+        detail: 'All rows handed off · ' + price,
+      };
+    case 'agrees':
+      return {
+        id: 'checkInfo',
+        label: 'Model agrees · ' + counts(status),
+        detail: 'All rows handed off · ' + price,
+      };
+  }
+}
 function progress(status: Status): PopupContent {
   const expired = !status.positions.length;
   const label = status.complete
@@ -143,6 +218,8 @@ function progress(status: Status): PopupContent {
       detail: status.reason ?? 'View limits and cost · ' + String(status.active) + ' active',
     },
   ];
+  const extra = checkAction(status);
+  if (extra) rows.push(extra);
   if (!status.finished && !status.stopped) {
     rows.push(
       {
@@ -166,7 +243,7 @@ function progress(status: Status): PopupContent {
   )) {
     rows.push({ id: 'row/' + job.id, label: job.id, detail: job.state, enterVerb: 'inspect' });
   }
-  if (status.finished)
+  if (status.finished && status.check?.state !== 'waiting' && status.check?.state !== 'settling')
     rows.push({
       id: 'dismiss',
       label: expired ? 'Dismiss' : 'Discard results',
@@ -188,7 +265,9 @@ function progress(status: Status): PopupContent {
   );
 }
 function overview(status: Status) {
+  const check = checkAction(status);
   return report([
+    ...(check ? [check.label, check.detail ?? '', 'Independent readings'] : []),
     counts(status) +
       ' · ' +
       String(status.active) +
@@ -204,7 +283,7 @@ function overview(status: Status) {
     'Differences · ' + (status.differences.join(', ') || 'none verified'),
     'Disputes · ' + (status.disputes.join(', ') || 'none'),
     'Missing · ' + (status.gaps.join(', ') || 'none'),
-    'No result is sent to chat. Closing the chat discards the live comparison.',
+    'No result is added to chat history. Closing the chat discards the live comparison.',
   ]);
 }
 function detail(run: ComparisonRun, member: string, status: Status) {
@@ -246,7 +325,9 @@ const entry = 0,
   live = 5,
   inspect = 6,
   stop = 7,
-  dismiss = 8;
+  dismiss = 8,
+  check = 9,
+  cancelCheck = 10;
 function decision(name: string, back: number, verb: string): PopupStep {
   return {
     name,
@@ -272,11 +353,14 @@ export function openComparison(
   let plan: ComparisonPreview | undefined;
   let ticket: ComparisonReplacement | undefined;
   let selected: string | undefined;
+  let reviewed: CheckPreview | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const clean = () => {
     clearTimeout(timer);
     plan = undefined;
     ticket = undefined;
+    run?.check?.discard();
+    reviewed = undefined;
     owner.discard();
   };
   const spec: PopupSpec = {
@@ -315,6 +399,8 @@ export function openComparison(
       { name: 'Evidence', content: report([]), back: live },
       decision('Stop', live, 'stop'),
       decision('Discard', live, 'discard'),
+      decision('Review model check', live, 'send'),
+      decision('Stop model check', live, 'stop'),
     ],
   };
   const show = (child: PopupContext, index: number, content: PopupContent) => {
@@ -326,6 +412,12 @@ export function openComparison(
       if (child.signal.aborted) return;
       const status = active.inspect();
       child.setContent(live, progress(status));
+      if (child.stepIndex() === check && !status.check) {
+        clean();
+        child.setContent(check, report([]));
+        child.goToStep(live);
+        child.notify('Review expired. Nothing sent.');
+      }
       if (child.stepIndex() === inspect)
         child.setContent(inspect, selected ? detail(active, selected, status) : overview(status));
     };
@@ -394,6 +486,22 @@ export function openComparison(
             child.notify('The comparison has ended.');
           return;
         }
+        if (id === 'check' && run.check) {
+          if (!idle() || child.activityIdle?.() === false)
+            return child.notify('Wait for the current turn to finish.');
+          const proposal = run.check.preview();
+          if (typeof proposal === 'string') return child.notify(proposal);
+          reviewed = proposal;
+          return show(child, check, report(checkLines(proposal)));
+        }
+        if (id === 'cancelCheck')
+          return show(
+            child,
+            cancelCheck,
+            report([
+              'Stop the extra model check? Sent calls may still incur charges. The readings remain available.',
+            ]),
+          );
         if (id === 'stop')
           return show(
             child,
@@ -412,25 +520,42 @@ export function openComparison(
               'You cannot reopen these readings. Charges stay in /cost.',
             ]),
           );
-        if (id === 'overview' || id?.startsWith('row/')) {
-          selected = id === 'overview' ? undefined : id.slice(4);
+        if (id === 'overview' || id === 'checkInfo' || id?.startsWith('row/')) {
+          selected = id.startsWith('row/') ? id.slice(4) : undefined;
           return show(child, inspect, selected ? detail(run, selected, status) : overview(status));
         }
         return child.close();
       }
-      if (step === initial || step === extra || step === stop || step === dismiss) {
+      if (
+        step === initial ||
+        step === extra ||
+        step === stop ||
+        step === dismiss ||
+        step === check ||
+        step === cancelCheck
+      ) {
         if (!child.reportRead())
           return child.notify('Read the complete decision before confirming.');
         const prompt =
-          step === dismiss
-            ? 'Discard live results?'
-            : step === stop
-              ? 'Stop all remaining readers?'
-              : step === extra && plan
-                ? 'Start with one optional replacement for ' + String(plan.replacement) + '?'
-                : plan?.replacement
-                  ? 'Approve initial calls and review the extra call?'
-                  : 'Start the reviewed readers?';
+          step === check && reviewed
+            ? 'Send all ' +
+              String(reviewed.required) +
+              ' rows with ' +
+              String(reviewed.supported) +
+              ' supported? Up to ' +
+              formatUsdExact(reviewed.ceiling) +
+              ' extra.'
+            : step === cancelCheck
+              ? 'Stop this model check?'
+              : step === dismiss
+                ? 'Discard live results?'
+                : step === stop
+                  ? 'Stop all remaining readers?'
+                  : step === extra && plan
+                    ? 'Start with one optional replacement for ' + String(plan.replacement) + '?'
+                    : plan?.replacement
+                      ? 'Approve initial calls and review the extra call?'
+                      : 'Start the reviewed readers?';
         child.discardNotices();
         child.setContent(step, report([prompt]), [], false);
         if (!child.armReviewedChord()) child.close('No action taken.');
@@ -440,7 +565,24 @@ export function openComparison(
       const step = child.stepIndex();
       if (!child.reportRead()) return child.close('Review changed. No action taken.');
       if (run && owner.current === run) {
-        if (step === stop) {
+        if (step === check) {
+          const approved = reviewed;
+          reviewed = undefined;
+          child.setContent(check, report([]));
+          child.goToStep(live);
+          if (
+            !approved ||
+            !idle() ||
+            child.activityIdle?.() === false ||
+            !run.check?.confirm(approved)
+          ) {
+            run.check?.discard();
+            child.notify('Review changed. No model check started.');
+          }
+        } else if (step === cancelCheck) {
+          run.check?.stop();
+          child.goToStep(live);
+        } else if (step === stop) {
           run.stop();
           child.goToStep(live);
         } else if (step === dismiss) {
@@ -462,7 +604,7 @@ export function openComparison(
     },
     stepChanged: (_child, from, to) => {
       if (from === live) return _child.close();
-      if (from === initial || from === extra) clean();
+      if (from === initial || from === extra || from === check) clean();
       if (to === entry) {
         local = undefined;
         text = '';

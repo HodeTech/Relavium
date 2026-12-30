@@ -695,6 +695,7 @@ export class BudgetGovernor {
     const ticket = (key: object) => {
       let used = false;
       return Object.freeze({
+        reservation: key,
         preEgress: async (info: PreEgressInfo) => {
           if (used)
             throw new BudgetExceededError(
@@ -996,6 +997,13 @@ export class BudgetGovernor {
     token?: DispatchAllowanceToken,
     descendant = false,
   ): Promise<BudgetAdmission | undefined> {
+    if (info.route === 'text' && info.reviewReservation !== undefined) {
+      // Only the original root may exchange this hold. No override
+      // token, secondary ledger or descendant may claim it.
+      if (token !== undefined || descendant)
+        return Promise.reject(this.#allowanceError('exhausted'));
+      return this.#check(info, undefined, false, info.reviewReservation);
+    }
     return this.#check(info, token, descendant);
   }
 

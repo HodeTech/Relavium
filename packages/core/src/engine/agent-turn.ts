@@ -248,6 +248,8 @@ export function withAgentTurnLimits(
  * there is deliberately no speculative loop-top reservation.
  */
 export interface TextPreEgressInfo extends PreAttemptInfo {
+  /** Opaque reservation presented only through the owning session's normal barrier. */
+  readonly reviewReservation?: object;
   readonly route: 'text';
   readonly inputTokensEstimate: number;
   readonly maxTokensEstimate: number | undefined;
@@ -301,6 +303,11 @@ export type ChainCapabilities = Pick<
 
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  /** Keep pre-send authorization separate from observing the exact invocation. */
+  readonly reviewedInput?: {
+    allows(request: LlmRequest, provider: string): boolean;
+    invoked(request: LlmRequest, provider: string): void;
+  };
   /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
   readonly onTurnFailure?: TurnFailureObserver;
   readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
@@ -3450,6 +3457,7 @@ async function driveAgentTurn(
           },
         }),
     ...(catalogDraft === undefined &&
+    !params.reviewedInput &&
     !params.admitProviderRequest &&
     !params.adaptiveAttempt &&
     !params.dispatchContext.adaptive &&
@@ -3492,11 +3500,14 @@ async function driveAgentTurn(
               if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
             }
             if (params.evidence) checkRecipient(request);
+            if (params.reviewedInput && !params.reviewedInput.allows(request, provider))
+              return false;
             return params.admitProviderRequest?.(provider, request.model) ?? true;
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
     ...(params.onRequestInvoked === undefined &&
+    !params.reviewedInput &&
     !params.evidence?.invoked &&
     !params.adaptiveAttempt?.invoked &&
     !params.dispatchContext.adaptive?.attempts.invoked
@@ -3505,6 +3516,7 @@ async function driveAgentTurn(
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
             (params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts)?.invoked?.();
             params.evidence?.invoked?.(request.reasoningEffort, request.model, info.provider);
+            params.reviewedInput?.invoked(request, info.provider);
             params.onRequestInvoked?.({
               offered: request.tools?.map(({ name }) => name) ?? [],
               totalTokens:

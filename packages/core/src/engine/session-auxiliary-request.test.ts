@@ -1671,3 +1671,101 @@ describe('ADR-0244 · independent title purpose', () => {
     }
   });
 });
+
+describe('the optional root comparison', () => {
+  function setup(overrides: Partial<SessionDeps> = {}, reply = answer(REPLY)) {
+    const money = {
+      beginUsageInvocation: vi.fn(() =>
+        Promise.resolve({
+          producerId: 'owner',
+          ordinal: 1,
+          dispatchId: 'review',
+          round: 0,
+          chainAttempt: 1,
+        }),
+      ),
+      claimUsage: vi.fn(() => true),
+      usageDisposition: vi.fn(),
+      record: vi.fn(),
+      join: vi.fn(() => Promise.resolve()),
+    };
+    const controller = createAbortController();
+    const check = {
+      model: AGENT.model,
+      user: 'exact',
+      maxOutputTokens: 512,
+      inputBound: 4096,
+      ceiling: 10000000,
+      reservation: {},
+      current: () => true,
+      pressure: vi.fn(),
+      signal: controller.signal,
+    };
+    const admission = {
+      reservedMicrocents: check.ceiling,
+      settle: vi.fn(),
+      settleAtReservedEstimate: vi.fn(),
+      release: vi.fn(),
+    };
+    const run = rig([reply], { money, preEgress: () => Promise.resolve(admission), ...overrides });
+    run.session.start();
+    return { ...run, money, controller, check, admission };
+  }
+  it('cancels while the original provider connection is pending without fallback', async () => {
+    let release = () => {};
+    const key = new Promise<string>((resolve) => {
+      release = () => resolve('test');
+    });
+    const keyFor = vi.fn(() => key);
+    const h = setup({ keyFor });
+    const work = h.session.checkComparison(h.check);
+    await vi.waitFor(() => expect(keyFor).toHaveBeenCalledOnce());
+    h.controller.abort();
+    release();
+    const result = await work;
+    expect(result.kind).not.toBe('used');
+    expect(h.calls()).toBe(0);
+    expect(h.money.record).not.toHaveBeenCalled();
+    expect(h.admission.settle).not.toHaveBeenCalled();
+    expect(keyFor).toHaveBeenCalledOnce();
+  });
+  it('fails closed through a late money barrier even with an exact reply', async () => {
+    const h = setup();
+    h.money.join.mockImplementation(() =>
+      h.money.record.mock.calls.length
+        ? Promise.reject(new Error('late failure'))
+        : Promise.resolve(),
+    );
+    await expect(h.session.checkComparison(h.check)).rejects.toThrow(LedgerDurabilityError);
+    expect(h.calls()).toBe(1);
+    expect(h.money.record).toHaveBeenCalledOnce();
+    expect(await h.session.checkComparison(h.check)).toEqual({ kind: 'refused' });
+  });
+  it('keeps unknown usage distinct from a free answer', async () => {
+    const h = setup({}, { ...answer(REPLY), usage: { kind: 'missing', reason: 'not_reported' } });
+    expect(await h.session.checkComparison(h.check)).toEqual({ kind: 'unconfirmed' });
+    expect(h.money.usageDisposition).toHaveBeenCalled();
+    expect(h.calls()).toBe(1);
+    expect(h.money.record).not.toHaveBeenCalled();
+  });
+  it('keeps the cost but withholds split answers and unusual stops', async () => {
+    for (const reply of [
+      answer('one', 'two'),
+      { ...answer(REPLY), stopReason: 'length' as const },
+    ]) {
+      const h = setup({}, reply);
+      const result = await h.session.checkComparison(h.check);
+      expect(result.kind).toBe('used');
+      if (result.kind === 'used') expect(result.cost).toBeGreaterThan(0);
+      expect(result).not.toHaveProperty('reply');
+      expect(h.money.record).toHaveBeenCalledOnce();
+    }
+  });
+  it('withholds an answer with a missing usage claim even after a successful invocation', async () => {
+    const h = setup();
+    h.money.claimUsage.mockReturnValue(false);
+    expect(await h.session.checkComparison(h.check)).toEqual({ kind: 'unconfirmed' });
+    expect(h.calls()).toBe(1);
+    expect(h.money.record).not.toHaveBeenCalled();
+  });
+});

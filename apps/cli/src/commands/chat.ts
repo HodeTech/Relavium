@@ -810,6 +810,7 @@ export interface ChatResolvedKeys {
 export interface ChatCommandDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
+  readonly comparisonRootCheck?: true;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -860,6 +861,7 @@ export interface ChatResumeCommandArgs extends InstructionFlags {
 export interface ChatResumeCommandDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
+  readonly comparisonRootCheck?: true;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -900,6 +902,7 @@ export interface ChatResumeCommandDeps {
 interface ChatReplDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
+  readonly comparisonRootCheck?: true;
   readonly privateExits?: PrivateExitReport;
   readonly hostedBusy?: () => boolean;
   readonly retainStore?: () => void;
@@ -5706,6 +5709,18 @@ export function createChatLineHandler(
           host: foreground.host,
           delegation: delegationHost,
           maximum: deps.comparisonPilot ?? 6,
+          ...(deps.comparisonRootCheck
+            ? {
+                consumer: {
+                  enabled: () =>
+                    deps.comparisonRootCheck === true &&
+                    !!deps.comparisonPilot &&
+                    foreground.canRun() &&
+                    foreground.canDispatch?.() === true,
+                  execute: (input) => built.session.checkComparison(input),
+                },
+              }
+            : {}),
           notify: emitInfo,
           enabled: () =>
             !!deps.comparisonPilot && foreground.canRun() && foreground.canDispatch?.() === true,

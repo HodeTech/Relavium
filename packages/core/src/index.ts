@@ -133,6 +133,8 @@ export {
   type ReviewOrigin,
   type ReviewReference,
 } from './engine/review-delivery.js';
+export { comparisonInstruction } from './engine/root-comparison.js';
+export type { RootComparisonCheck, RootComparisonResult } from './engine/root-comparison.js';
 export { ReviewWindow, type ReviewSend } from './engine/review-window.js';
 export type { ReviewQuote } from './engine/review-funds.js';
 export {

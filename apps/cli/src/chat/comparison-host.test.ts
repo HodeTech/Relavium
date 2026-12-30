@@ -343,6 +343,104 @@ it('preserves native adapter tracking through a complete physical stream', async
   });
 });
 
+it.each(['stop', 'length', 'missing', 'late'])(
+  'charges one root check on the original session and leaves history empty after native generate · %s',
+  async (mode) => {
+    const control = new AbortController();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inputs: string[] = [];
+    const native = createAnthropicAdapter({
+      fetch: async (_url, init) => {
+        inputs.push(typeof init?.body === 'string' ? init.body : '');
+        if (mode === 'late') await gate;
+        return Promise.resolve(
+          Response.json({
+            id: 'msg-one',
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-haiku-4-5',
+            content: [{ type: 'text', text: 'only the expected result' }],
+            stop_reason: mode === 'length' ? 'max_tokens' : 'end_turn',
+            stop_sequence: null,
+            usage:
+              mode === 'missing'
+                ? { input_tokens: 10, output_tokens: 8 }
+                : {
+                    input_tokens: 10,
+                    output_tokens: 8,
+                    cache_read_input_tokens: 0,
+                    cache_creation_input_tokens: 0,
+                  },
+          }),
+        );
+      },
+    });
+    const { root, store, client } = await fixture(undefined, undefined, native);
+    const budget = root.delegatedUsage?.governor;
+    const ceiling = 10000000;
+    const model = 'claude-haiku-4-5';
+    const funds = budget?.reserveReview?.({
+      model,
+      provider: 'anthropic',
+      attempts: 1,
+      perAttempt: ceiling,
+      close: 0,
+    });
+    const reservation = funds?.starts[0]?.reservation;
+    if (!funds || !reservation) throw new Error('No root hold');
+    const user = 'one reviewed packet';
+    const input = {
+      user,
+      model,
+      maxOutputTokens: 512,
+      reservation,
+      signal: control.signal,
+      ceiling,
+      inputBound: 4096,
+      current: () => true,
+      pressure: () => {},
+    };
+    try {
+      let settled = false;
+      const pending = root.session.checkComparison(input).finally(() => {
+        settled = true;
+      });
+      if (mode === 'late') {
+        await vi.waitFor(() => expect(inputs).toHaveLength(1));
+        control.abort();
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(settled).toBe(false);
+        release();
+      }
+      const reply = await pending;
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0]).toContain(user);
+      if (mode === 'stop')
+        expect(reply).toMatchObject({ kind: 'used', reply: 'only the expected result' });
+      else {
+        expect(reply.kind).toBe(mode === 'length' ? 'used' : 'unconfirmed');
+        expect(reply).not.toHaveProperty('reply');
+      }
+      expect(await root.session.checkComparison(input)).toEqual({ kind: 'refused' });
+      expect(inputs).toHaveLength(1);
+      const costs = store.loadSessionCostBreakdown(root.sessionId);
+      expect(costs.coverage.pendingInvocations).toBe(0);
+      expect(costs.coverage.unknownCalls).toBe(mode === 'missing' ? 1 : 0);
+      if (mode !== 'missing') expect(costs.totalCostMicrocents).toBeGreaterThan(0);
+      expect(costs.totalCostMicrocents).toBe(reply.kind === 'refused' ? 0 : (reply.cost ?? 0));
+      expect(client.sqlite.prepare('SELECT count(*) AS n FROM session_messages').get()).toEqual({
+        n: 0,
+      });
+    } finally {
+      release();
+      funds.release();
+    }
+  },
+);
+
 it('holds other chats on normalized provider pressure despite a short retry hint', async () => {
   const a = await fixture('pressure');
   const b = await fixture();

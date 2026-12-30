@@ -11,6 +11,7 @@ import { runReviewedTextSession } from '../delegation/reviewed-text-session.js';
 import { forecastReviewCost } from '../delegation/review-cost.js';
 import type { DelegationSessionFactoryOptions } from '../delegation/session.js';
 import type { DelegationHost } from '../delegation/host.js';
+import type { RootCheckPort } from './comparison-check.js';
 import { ComparisonRun, type ComparisonPort } from './comparison-run.js';
 import {
   compareSupplied,
@@ -39,6 +40,7 @@ export interface ComparisonContext {
   /** Only the explicitly enabled foreground control. No repository setting. */
   readonly enabled: () => boolean;
   readonly maximum: 6 | 20;
+  readonly consumer?: Pick<RootCheckPort, 'enabled' | 'execute'>;
   readonly notify?: (line: string) => void;
 }
 
@@ -182,7 +184,27 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
       system_prompt: comparisonProcedure,
       ...(effort ? { reasoning_effort: effort } : {}),
     };
+    const consumer = ctx.consumer;
+    const limit = 8192;
+    const extra = consumer
+      ? estimateResolvedRequestCost(model, limit, outputTokens, [], parent.resolvePrice, true)
+      : undefined;
+    const check: RootCheckPort | undefined =
+      consumer &&
+      extra?.kind === 'priced' &&
+      !extra.unpricedModalities.length &&
+      extra.microcents > 0
+        ? {
+            ...consumer,
+            ceiling: extra.microcents,
+            inputBound: limit,
+            output: outputTokens,
+            effort,
+            retain: (work) => (host.workOwner ? host.workOwner.work.retainWork(work) : work()),
+          }
+        : undefined;
     const port: ComparisonPort = {
+      ...(check ? { check } : {}),
       quote: { provider, model, perAttempt, attempts: count + Number(repair), close: 0 },
       tree,
       window: sharedWindow(provider, now, start + 300000),
@@ -340,6 +362,10 @@ export class ComparisonHost {
   dismiss(operation: string) {
     const run = this.#run;
     if (!run || run.operation !== operation || !run.inspect().finished) return false;
+    if (run.check?.busy) {
+      run.check.stop();
+      return false;
+    }
     run.close();
     this.#run = undefined;
     this.#publish();
@@ -355,7 +381,7 @@ export class ComparisonHost {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const closed = await Promise.race([
-        run.done.then(() => true),
+        Promise.all([run.done, run.check?.done]).then(() => true),
         new Promise<boolean>((resolve) => {
           timer = setTimeout(() => resolve(false), HOSTED_RUN_EXIT_SETTLE_MS);
         }),

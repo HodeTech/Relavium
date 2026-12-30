@@ -102,3 +102,13 @@ it.each([
 ])('never counts another reading or a partial reply as a confirmed omission (%s)', (text) => {
   expect(readComparison(first, text)).toBeUndefined();
 });
+
+it('retains the supplied bytes with sections, order and final separators', () => {
+  const supplied = line + '\r\ntwo\talpha v3 count 0 0\n';
+  const capture = captureComparison(supplied, {}, () => true);
+  expect(capture?.inventory.bytes).toBe(Buffer.byteLength(supplied));
+  expect(capture?.inventory.sizes).toEqual([line.length + 2, 'two\talpha v3 count 0 0\n'.length]);
+  expect(capture?.readAll()?.map((item) => item.section)).toEqual(['one', 'two']);
+  capture?.release();
+  expect(capture?.readAll()).toBeUndefined();
+});

@@ -24,6 +24,11 @@
  */
 
 import type { TurnFailureObserver } from './turn-failure.js';
+import {
+  executeRootCheck,
+  type RootComparisonCheck,
+  type RootComparisonResult,
+} from './root-comparison.js';
 import { HostWorkRegistry } from './host-work-registry.js';
 import { LedgerDurabilityError } from './money-durability.js';
 import {
@@ -923,6 +928,8 @@ export class AgentSession {
   #abortingTurn = false;
   /** Foreground auxiliary calls serialize with each other (ADR-0158 section 10). */
   #auxiliaryInFlight = false;
+  #comparisonAbort: AbortControllerLike | undefined;
+  readonly #comparisonClaims = new WeakSet<object>();
   /** The foreground catalog draft belongs to this session's lifetime as well as to its caller. */
   #catalogDraftAbort: AbortControllerLike | undefined;
   #titleAbort: AbortControllerLike | undefined;
@@ -1238,6 +1245,7 @@ export class AgentSession {
   /** A host controller factory cannot leave an operation running when initialization fails. */
   #armTurnController(): AbortControllerLike {
     this.#status = 'running';
+    this.#comparisonAbort?.abort();
     this.#titleAbort?.abort();
     try {
       const abort = this.#deps.newAbortController();
@@ -1751,6 +1759,7 @@ export class AgentSession {
     this.#nextInvocationData = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
+    this.#comparisonAbort?.abort();
     this.#catalogDraftAbort?.abort();
     this.#titleAbort?.abort();
     this.#deps.emit({ type: 'session:cancelled' });
@@ -2227,6 +2236,7 @@ export class AgentSession {
     if (this.#statusIs('cancelled')) return { kind: 'cancelled' };
     this.#assertSendable();
     if (!plan.ok) return { kind: 'failed', message: plan.message };
+    this.#comparisonAbort?.abort();
     const abort = this.#armTurnController();
     try {
       this.#captureRequestContext('idle', this.#turnPolicy);
@@ -2458,8 +2468,62 @@ export class AgentSession {
     }
   }
 
+  /** ADR-0287. A root check never adds a message, title or user turn. */
+  async checkComparison(input: RootComparisonCheck): Promise<RootComparisonResult> {
+    const check = Object.freeze({ ...input });
+    const { model, signal, reservation } = check;
+    if (
+      !this.#statusIs('idle') ||
+      this.#auxiliaryInFlight ||
+      this.#titleAbort ||
+      this.#deps.scopedParentSessionId !== undefined ||
+      this.#deps.scopedRootChatDeployment ||
+      signal.aborted ||
+      model !== this.#agent.model ||
+      check.reasoningEffort !== this.reasoningEffort ||
+      this.#comparisonClaims.has(reservation) ||
+      !Number.isSafeInteger(input.maxOutputTokens) ||
+      input.maxOutputTokens <= 0 ||
+      input.maxOutputTokens > (this.#agent.max_tokens ?? 1024) ||
+      input.maxOutputTokens > 1024 ||
+      !check.user ||
+      check.user.length > 16384
+    )
+      return { kind: 'refused' };
+    this.#comparisonClaims.add(reservation);
+    const fixed = { ...check, prompt: 'comparison' as const };
+    const admission = this.#admitAuxiliaryRequest(fixed);
+    if (admission.kind !== 'admitted' || admission.provider.customEndpoint === true)
+      return { kind: 'refused' };
+    const controller = this.#deps.newAbortController();
+    const abort = () => controller.abort();
+    this.#comparisonAbort = controller;
+    this.#auxiliaryInFlight = true;
+    try {
+      signal.addEventListener('abort', abort);
+      const active = () =>
+        !signal.aborted &&
+        !controller.signal.aborted &&
+        this.#statusIs('idle') &&
+        this.#comparisonAbort === controller;
+      const current = () => active() && check.current() && active();
+      if (!current()) return { kind: 'refused' };
+      return await executeRootCheck(
+        this.sessionId,
+        this.#agent.provider,
+        { ...check, current },
+        this.#auxiliaryParams(fixed, admission.provider, controller.signal),
+        this.#deps.flushBudgetCommitments,
+      );
+    } finally {
+      signal.removeEventListener('abort', abort);
+      this.#auxiliaryInFlight = false;
+      this.#comparisonAbort = undefined;
+    }
+  }
+
   #admitAuxiliaryRequest(
-    input: AuxiliaryRequestInput,
+    input: AuxiliaryRequestInput | (RootComparisonCheck & { readonly prompt: 'comparison' }),
   ): AuxiliaryRequestResult | { readonly kind: 'admitted'; readonly provider: LlmProvider } {
     if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
     if (this.#auxiliaryInFlight) return { kind: 'busy' };
@@ -2520,7 +2584,9 @@ export class AgentSession {
   }
 
   #auxiliaryParams(
-    input: AuxiliaryRequestInput,
+    input:
+      | AuxiliaryRequestInput
+      | (RootComparisonCheck & { readonly prompt: 'comparison'; readonly temperature?: never }),
     provider: LlmProvider,
     signal: AbortSignalLike,
   ): AgentTurnParams {

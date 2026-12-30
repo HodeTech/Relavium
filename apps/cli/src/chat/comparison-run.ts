@@ -8,6 +8,7 @@ import {
   type ReviewLease,
   type ReviewQuote,
 } from '@relavium/core';
+import { ComparisonCheck, type RootCheckPort, type Selection } from './comparison-check.js';
 import { captureComparison, readComparison, type ComparisonRow } from './comparison.js';
 import type { DelegationTree } from '../delegation/host.js';
 
@@ -32,6 +33,7 @@ export interface ComparisonCall {
   readonly signal: AbortSignal;
 }
 export interface ComparisonPort {
+  readonly check?: RootCheckPort;
   readonly quote: ReviewQuote;
   readonly tree: Pick<DelegationTree, 'admit' | 'release'>;
   readonly window: ReviewWindow;
@@ -60,6 +62,7 @@ type Waiting =
   | 'withdrawn';
 
 export class ComparisonRun {
+  readonly check: ComparisonCheck | undefined;
   readonly #host: ComparisonPort;
   readonly #reader: object;
   readonly #source: Inventory;
@@ -177,6 +180,14 @@ export class ComparisonRun {
     this.#pool = pool;
     this.#delivery = new ReviewDelivery(pool);
     this.#funds = funds;
+    this.check = host.check
+      ? new ComparisonCheck(
+          host,
+          Object.freeze({ ...host.check }),
+          (id) => this.#select(id),
+          () => this.#publish(),
+        )
+      : undefined;
     this.#last = now;
     this.#expiry = setTimeout(() => this.close('expired'), Math.max(0, host.deadline - host.now()));
     this.#expiry.unref?.();
@@ -216,11 +227,100 @@ export class ComparisonRun {
     this.close('withdrawn');
     return false;
   }
+  #select(id: string): Selection | undefined {
+    if (
+      !this.#finished ||
+      this.#stopped ||
+      this.#held ||
+      this.#paused ||
+      this.#uncertain ||
+      !this.#eligible()
+    )
+      return;
+    const now = this.#last;
+    const coverage = this.#delivery.verify(this.#reader, now);
+    if (!coverage.supported.length) return;
+    const { operation, source, generation, positions } = this.#pool.plan;
+    const ordered = this.#source.readAll();
+    if (!ordered || ordered.length !== positions.length) return;
+    const rows = [];
+    const answers = [id];
+    for (const [index, item] of ordered.entries()) {
+      const { section, member, version, unit, baseline: expected, value } = item;
+      const job = positions[index];
+      const lease = this.#history.findLast(({ lease }) => lease.position === member)?.lease;
+      if (job?.id !== member || !lease || lease.generation !== generation) return;
+      const base = {
+        section,
+        member,
+        version,
+        unit,
+        expected,
+        value,
+        occurrence: job.occurrence,
+        attempt: lease.attempt,
+      };
+      let verdict: string;
+      if (coverage.supported.includes(member)) {
+        const report = this.#delivery.select(member, this.#reader, now)?.report;
+        const observation = report?.observations?.[0];
+        verdict = value === expected ? 'equal' : 'different';
+        if (
+          !report ||
+          report.position !== member ||
+          report.operation !== operation ||
+          report.source !== source ||
+          report.generation !== generation ||
+          report.attempt !== lease.attempt ||
+          report.occurrence !== job.occurrence ||
+          report.assignment !== 1 ||
+          report.revision !== 1 ||
+          report.contentVersion !== version ||
+          report.recipient !== 'operator' ||
+          report.purpose !== 'inspect' ||
+          report.verdict !== verdict ||
+          report.observations?.length !== 1 ||
+          observation?.member !== member ||
+          observation.version !== version ||
+          observation.unit !== unit ||
+          observation.value !== value
+        )
+          return;
+        rows.push({
+          ...base,
+          observation: observation.value,
+          assignment: report.assignment,
+          revision: report.revision,
+        });
+      } else {
+        verdict = coverage.disputes.includes(member) ? 'disputed' : 'missing';
+        rows.push({ ...base, exception: verdict });
+      }
+      answers.push(member + ' ' + version + ' ' + verdict);
+    }
+    if (!this.#eligible()) return;
+    return {
+      user: JSON.stringify({ id, operation, source, generation, rows }),
+      answer: answers.join('\n'),
+      required: rows.length,
+      supported: coverage.supported.length,
+    };
+  }
   inspect() {
     const visible = this.#eligible();
     const progress = this.#pool.inspect(this.#last);
     const coverage = visible ? this.#delivery.verify(this.#reader, this.#last) : undefined;
     return {
+      check:
+        visible &&
+        this.#finished &&
+        !this.#stopped &&
+        !this.#held &&
+        !this.#paused &&
+        !this.#uncertain &&
+        coverage?.supported.length
+          ? this.check?.inspect()
+          : undefined,
       operation: this.operation,
       deadline: this.#host.deadline,
       finished: this.#finished,
@@ -277,6 +377,7 @@ export class ComparisonRun {
     clearTimeout(this.#expiry);
     clearTimeout(this.#timer);
     clearTimeout(this.#advance);
+    this.check?.close();
     this.#delivery.close();
     this.#source.release();
     this.#reason = reason;

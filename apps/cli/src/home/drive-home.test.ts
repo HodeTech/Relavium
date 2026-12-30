@@ -2645,8 +2645,8 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         { mode: 0o600 },
       );
       const readings = scriptedReadings();
-      const { stream } = readings;
-      const provider: LlmProvider = { ...scriptedProvider([]), stream };
+      const { stream, generate } = readings;
+      const provider: LlmProvider = { ...scriptedProvider([]), stream, generate };
       const providers: ProviderResolver = {
         ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
         ...offlineResolution((id) => (id === 'anthropic' ? provider : undefined)),
@@ -2662,6 +2662,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           global: { ...global, configPath },
           invocation: invocationFixture().invocation,
           comparisonPilot: rows,
+          ...(rows === 6 ? { comparisonRootCheck: true } : {}),
           now: Date.now,
           uuid: randomUUID,
         },
@@ -2681,7 +2682,22 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
           { timeout: WAIT_MS },
         );
         const session = p.controller.getSnapshot().session;
-        await exerciseComparison('home-chat', session?.reports?.activity, readings, rows, repair);
+        if (!session) throw new Error('No root');
+        await exerciseComparison(
+          'home-chat',
+          session.reports?.activity,
+          readings,
+          rows,
+          repair,
+          rows === 6
+            ? {
+                line: (line) => session.processLine(line),
+                cost: () =>
+                  createSessionStore(client.db).loadSessionCostBreakdown(session.sessionId)
+                    .totalCostMicrocents,
+              }
+            : undefined,
+        );
         expect(JSON.stringify(session?.store.getSnapshot().state.transcript)).not.toContain(
           'member3',
         );
