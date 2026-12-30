@@ -165,6 +165,17 @@ export class IntegrationReview {
       ),
     };
   }
+  missingSupport() {
+    const evidence = [...this.#findings.values()];
+    return this.#plan.changes
+      .filter(
+        (row) =>
+          !evidence.some(
+            (f) => f.file === row.file && f.rule === row.rule && f.proposal === row.after,
+          ),
+      )
+      .map((row) => row.file);
+  }
   seal(owner: object, reviewed: ReturnType<IntegrationReview['preview']>) {
     if (
       owner !== this.#owner ||
@@ -174,19 +185,19 @@ export class IntegrationReview {
       JSON.stringify(this.preview()) !== JSON.stringify(reviewed)
     )
       return false;
-    for (const row of this.#plan.changes) {
-      if (
-        ![...this.#findings.values()].some(
-          (f) => f.file === row.file && f.rule === row.rule && f.proposal === row.after,
-        )
-      )
-        return false;
-    }
+    if (this.missingSupport().length) return false;
     this.#sealed = true;
     return true;
   }
   #current(scope: string, candidate: string) {
-    if (scope !== this.#plan.scope || candidate !== this.#candidate) this.#stale = true;
+    // The write owner can publish before it settles its journal receipt.
+    // Show that operation as pending without adopting its candidate early.
+    const publishing =
+      this.#ticket &&
+      scope === this.#plan.scope &&
+      candidate === this.#plan.changes[this.#effects.length]?.expectedCandidate;
+    if (!publishing && (scope !== this.#plan.scope || candidate !== this.#candidate))
+      this.#stale = true;
     return !this.#stale;
   }
   begin(
@@ -313,13 +324,7 @@ export class IntegrationReview {
     if (owner === this.#owner) this.#stopped = true;
   }
   inspect(scope: string, candidate: string) {
-    // The write owner can publish before it settles its journal receipt.
-    // Show that operation as pending without adopting its candidate early.
-    const publishing =
-      this.#ticket &&
-      scope === this.#plan.scope &&
-      candidate === this.#plan.changes[this.#effects.length]?.expectedCandidate;
-    const current = publishing ? !this.#stale : this.#current(scope, candidate);
+    const current = this.#current(scope, candidate);
     const result = current ? this.#observation : undefined;
     return {
       sealed: this.#sealed,

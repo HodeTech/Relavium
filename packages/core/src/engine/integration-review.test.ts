@@ -284,6 +284,7 @@ it('keeps publication pending until a receipt and never clears a real conflict',
   for (const transient of [true, false]) {
     const { owner, job, ticket } = prepare();
     if (transient) expect(job.inspect('root', 'foreign').current).toBe(false);
+    expect(job.startCheck(owner, 'root', 'one', 'early', command)).toBeUndefined();
     expect(job.inspect('root', 'one')).toMatchObject({
       current: !transient,
       files: [{ effect: 'pending' }, { effect: transient ? 'skipped' : 'proposed' }],
