@@ -27,6 +27,8 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 
 İsteğe bağlı [iş akışı araçlarını](../agents/authoring.md) gizlemek için **Compare workflow runs**, **Rehearse workflow examples** ve **Workflow examples** seçeneklerini kapatıp `/create` ekranını yeniden açın. İş akışları, kayıtlı örnekler ve çalıştırma geçmişi korunur. Bekleyen kararları ve başlamış işleri Home’dan kontrol edin.
 
+Bu ayarları tanımayan eski bir sürüme dönmeden önce `f` ile dosya yolunu doğrulayın. Kapalı olanlar dahil kaydettiğiniz her ayarın satırında `d` tuşuna basın. Dosyada `workflow_comparison`, `workflow_rehearsal` ve `workflow_examples` anahtarlarının kalmadığını kontrol edin. Eski sürüm geçmişi okuyamıyorsa araçları kapatıp geçmişle uyumlu sürümü kullanmaya devam edin.
+
 ## Doctor yalıtılmış testler için Node kullanamıyorsa
 
 Sohbete devam edebilir ve kullandığınız Node kurulumunu koruyabilirsiniz. Desteklenen bir Mac’te Auto ile yalıtılmış Node testleri çalıştırmak için `/doctor` ekranında **Confinement** satırını açın. **Find Node** göründüğünde **Enter** tuşuna basın. Aynı ekrana `/settings safeguards` içinden **Confinement** → **Node for confined tests** yoluyla da ulaşabilirsiniz. Kontrol tamamlanamadıysa **Checks** listesine dönüp `r` tuşuyla yeniden deneyin.
