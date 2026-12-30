@@ -802,6 +802,26 @@ secret input or MCP flags and is unavailable to the model. Exit 0 from
 this maintenance command confirms closure. A cancelled workflow run
 itself still exits with the ordinary failure code.
 
+### Compatibility and rollback
+
+Stop new starts before a downgrade. Let active owners settle. In the
+build that created the run, inspect unresolved charges and finish or
+explicitly close outstanding trees where safe. Keep the entire
+operator home together, including local recovery files. After all
+writers exit, preserve a complete backup with its original permissions.
+Use a separate operator home for the older build or restore a verified
+pre-upgrade backup there. Never mix a previous database with newer
+recovery files or erase a hold to make a run disappear. Keep the
+newer home and compatible build available for outstanding recovery.
+Check for existing paid work before launching a replacement.
+
+An earlier CLI can describe an unfamiliar event as unreadable (0.1.1)
+or damaged (0.2.0 reading a later dispatch hold). These messages alone
+do not establish corruption. Reopen with the compatible build and
+inspect history before taking action. The package version
+in an unreleased build may be unchanged. Use the exact reviewed build
+for that profile.
+
 ### `relavium budget resume`
 
 Resolve a budget gate from another process or a non-interactive shell. The engine validates and

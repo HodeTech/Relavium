@@ -319,5 +319,57 @@ keeps this prerequisite in step 3.
   the JS storage layer on macOS. Packaged and cross-platform trials
   remain distinct.
 
-Activation still requires the production host, protected recovery,
-dedicated assurance, cumulative reviews and the integrated trials.
+- `e93b78ced` connects attended shell and Home launches, two independent
+  questions, recovery, aggregate usage, and confirmed closure from
+  history even after source loss. Review of the tree ownership and
+  recovery changes returned seven findings, then four, then three.
+  Confirmed changes cover the live ancestor fence, late settlement,
+  budget observations, outstanding requests, tree outbox, reattachment,
+  closure, timeout and held-result cleanup. The final independent
+  inspection cleared that scope. It does not qualify generated work or
+  the wider group.
+- The first integration attempt exposed an incomplete return in history
+  reconstruction and six failures in native TypeScript processes. Use
+  an explicit field in the prompt owner. Native and manifest controls
+  passed 131 cases. A full rerun then identified the missing grammar
+  example for the operator-only `--close-tree` option. Gate and command
+  checks passed 198 cases after the correction. The final change from
+  `b2a68e12e` had Git binary diff SHA-256
+  `5fd102c4cd8d49e199404cf1019c508c99fe94b06cedd681632b2f546a9ff28f`.
+  Isolation, link checks, migration parity, standards, 20 lint and type
+  tasks, 7 builds and 14 build and test tasks passed. CLI passed 39,446
+  with 92 skipped in the full run (11m55s, 12 cached tasks).
+
+### Previous readers and upgrade checks
+
+The [executable probe](../../../../tools/db-sync/verify-held-predecessor.mjs)
+runs with Node 22.23.1 on macOS arm64. Supply the absolute earlier build
+directory, the target contract number and optionally the installed
+package's absolute `dist/index.js`. Build core, shared, LLM and DB from
+each indicated archive and also the CLI when testing the source entry.
+Keep each lockfile and independent installation. Verify the archive
+digests and pin the earlier output before running the probe. This trial
+used pnpm 9.12.3, better-sqlite3 12.10.0 and a matching local native
+binding. No production home, model service or real project was used.
+
+| Earlier build | Target | Result |
+|---|---|---|
+| `04b5baf1` and `d2e166c8` | Held v2 | Open and fresh connections, outbox, ordinary control and gate refusal passed. |
+| `b58297aca` | Held v3 | Both connections refused a generic terminal. Outbox reconciliation refused the unfamiliar hold. The earlier v2 CLI refused the gate. |
+| `a852ef853` with published 0.1.1 | Held v2 | Both engines and both public CLI calls passed. This tag predates the outbox and run leases. Repeated the package calls with `d2e166c8` as the outbox reader. |
+| `b58297aca` with published 0.2.0 | Held v3 | Both engines and both public CLI calls passed. Core and DB source match tag `5cd609f92`. |
+
+Every case used a pre-migration connection and another opened after
+migration, with the current lease expired. No predecessor executor was
+called. The held status and exact event log survived each reconciliation,
+terminal attempt, successful ordinary CLI workflow and refused gate.
+The installed CLI processes opened fresh connections. The application
+packages' verified SHA-256 digests were
+`0396b82da5261bc6bff7e9974cb035a8d06ed9dd450c411b9d89025f8974b77f`
+(0.1.1) and
+`d3f55ff93b00a28cf5ef9b66d4f7db1046271c7cc65f08c7d7567ba5c0585d2f`
+(0.2.0). Both matched registry SHA-512. See
+[rollback](../../../reference/cli/commands.md#compatibility-and-rollback)
+for earlier diagnostics and outstanding holds. These checks do not
+qualify a release package of the new producer, any additional platform
+or the full group.
