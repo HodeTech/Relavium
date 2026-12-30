@@ -1,5 +1,6 @@
 /** ADR-0292. A rehearsal owns only memory, a controlled clock and an
  * expression sandbox. No ambient launch profile or chat session. */
+import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { reviewProcedure } from '@relavium/authoring';
 import {
@@ -35,6 +36,7 @@ export interface CaseResult {
   readonly id: string;
   readonly state: 'passed' | 'failed' | 'untested';
   readonly issue?: string;
+  readonly earlier?: true;
   readonly steps: readonly string[];
   /** Per-session only. Retain no raw node payload for a later comparison. */
   readonly outputs?: ReadonlyMap<string, string>;
@@ -50,6 +52,23 @@ function verdict(plan: Review['plan'], example: Example, events: readonly RunEve
   const skips = events.filter((e) => e.type === 'node:skipped');
   const terminal = events.at(-1);
   const completed = (key: string) => completions.find((e) => e.nodeId === key);
+  if (example.kind === 'approval') {
+    const expected = example.sample.expected ? example.gates.guarded : 'denied';
+    const actual = completed('decide')?.selected;
+    if (!equal(actual ?? [], [expected])) {
+      const observed =
+        actual?.length === 1 && (actual[0] === example.gates.guarded || actual[0] === 'denied')
+          ? actual[0]
+          : 'no single valid branch';
+      return (
+        'Wrong choice at decide, expected ' +
+        expected +
+        ', observed ' +
+        observed +
+        '. Output answer affected.'
+      );
+    }
+  }
   const unselected =
     example.kind === 'approval'
       ? example.sample.expected
@@ -110,7 +129,6 @@ function verdict(plan: Review['plan'], example: Example, events: readonly RunEve
     if (sample.order !== 'concurrent' && first.nodeId !== gates[sample.order])
       return 'Decision order changed';
     const selected = sample.expected ? gates.guarded : 'denied';
-    if (!equal(completed('decide')?.selected, [selected])) return 'Wrong choice at decide';
     const start = starts.find((e) => e.nodeId === selected);
     if (!start || events.indexOf(start) < events.indexOf(second))
       return 'Execution before both decisions';
@@ -136,6 +154,7 @@ async function run(
   example: Example,
   sandbox: ExpressionSandbox,
   signal: AbortSignal,
+  deadline: number,
 ): Promise<CaseResult> {
   const { definition, plan } = review;
   const { id } = example.sample;
@@ -163,12 +182,25 @@ async function run(
   }
   if (!admission.ok) return result('Input admission refused');
   const host = createInMemoryHost({ baseEpochMs: 1_800_000_000_000 });
-  const engine = new WorkflowEngine({ host, executor: createStandardNodeExecutor({ sandbox }) });
+  const expires = Math.min(performance.now() + 5000, deadline);
+  const local = createStandardNodeExecutor({ sandbox });
+  const engine = new WorkflowEngine({
+    host,
+    executor: {
+      async execute(ctx) {
+        // A warm sandbox can otherwise drain a whole graph without
+        // servicing the operator's interrupt or a timeout callback.
+        await yieldToHost();
+        if (ctx.signal.aborted || signal.aborted || performance.now() >= expires)
+          throw Error('Interrupted rehearsal');
+        return local.execute(ctx);
+      },
+    },
+  });
   const handle = engine.start({ workflow: definition, inputs: admission.inputs });
   const cancel = () => handle.cancel();
   const trace: RunEvent[] = [];
   const pending = new Map<string, string>();
-  const expires = performance.now() + 5000;
   const timer = setTimeout(cancel, 5000);
   let outcome: CaseResult;
   signal.addEventListener('abort', cancel, { once: true });
@@ -228,7 +260,11 @@ export async function rehearseProcedure(
   cases: string,
   signal: AbortSignal,
   selected?: ReadonlySet<string>,
+  earlier: readonly CaseResult[] = [],
 ) {
+  const deadline = performance.now() + 60000;
+  const timed = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+  const expired = () => timed.aborted || performance.now() >= deadline;
   const review = reviewProcedure(source, cases);
   const { suite, missing } = review;
   const all: Example[] =
@@ -239,16 +275,19 @@ export async function rehearseProcedure(
   if (!ids.size || [...ids].some((id) => !all.some((x) => x.sample.id === id)))
     throw Error('Select available examples.');
   const results: CaseResult[] = [];
-  const timed = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
-  const sandbox = await createExpressionSandbox();
+  const sandbox = expired() ? undefined : await createExpressionSandbox();
   for (const example of all) {
     const id = example.sample.id;
-    if (!ids.has(id) || timed.aborted) results.push({ id, state: 'untested', steps: [] });
-    else results.push(await run(review, example, sandbox, timed));
+    if (ids.has(id) && !expired()) await yieldToHost();
+    if (!ids.has(id) || !sandbox || expired()) {
+      const failure = earlier.find((r) => r.id === id && r.state === 'failed');
+      results.push(failure ? { ...failure, earlier: true } : { id, state: 'untested', steps: [] });
+    } else results.push(await run(review, example, sandbox, timed, deadline));
   }
   return {
     results,
     missing,
-    complete: !timed.aborted && !missing.length && results.every((x) => x.state === 'passed'),
+    complete:
+      !expired() && !selected && !missing.length && results.every((x) => x.state === 'passed'),
   };
 }

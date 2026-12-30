@@ -109,6 +109,9 @@ it.each([
   expect(compareHistory({ cwd, home }, first, second)).toBeUndefined();
 });
 it.each([
+  "UPDATE run_events SET payload_json=json_set(payload_json,'$.nodeType','transform') WHERE run_id=? AND seq=1",
+  "UPDATE run_events SET payload_json=json_set(payload_json,'$.attemptNumber',2) WHERE run_id=? AND seq=1",
+  'DELETE FROM step_executions WHERE run_id=?',
   'DELETE FROM run_events WHERE run_id=? AND seq=1',
   'DELETE FROM run_events WHERE run_id=? AND seq=3',
   "UPDATE run_events SET payload_json=json_set(payload_json,'$.executionMode','cloud') WHERE run_id=? AND seq=0",
@@ -120,4 +123,17 @@ it.each([
   expect(compareHistory({ home, cwd }, first, second)).toContain('Same recorded');
   client.sqlite.prepare(patch).run(second);
   expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
+
+it('reports the total including truncated activity and limits the claim to the last terminal', async () => {
+  await seed(first);
+  await seed(second);
+  client.sqlite
+    .prepare(
+      "UPDATE run_events SET payload_json=json_set(payload_json,'$.toolActivityTruncated',3) WHERE run_id=? AND seq=2",
+    )
+    .run(second);
+  expect(compareHistory({ home, cwd }, first, second)).toContain(
+    'last terminal · 3 tool calls recorded (3 omitted)',
+  );
 });

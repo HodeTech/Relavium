@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { beforeEach, afterEach, expect, it } from 'vitest';
 import { suppliedExamples, procedureDraft, detectAndParse } from '@relavium/authoring';
 import { draftFromParsed, draftDestination, saveDraft } from './draft.js';
-import { openProcedure, planCaseSave } from './procedure-store.js';
+import { openProcedure, planCaseSave, validProcedureId } from './procedure-store.js';
 
 let root: string;
 const slug = 'three-pairs';
@@ -108,3 +108,17 @@ it.each(['link', 'alias', 'invalid', 'long', 'versions', 'duplicate', 'missing']
     expect(readFileSync(file, 'utf8')).toBe(source);
   },
 );
+
+it.each(['a--b', 'ab-'])('declines an unusable workflow id %s at entry', (id) => {
+  expect(validProcedureId(id)).toBe(false);
+});
+
+it('requires a usable project catalog before offering an independent save', async () => {
+  const { options, directory } = setup();
+  const { checkProcedureCatalog } = await import('./procedure-store.js');
+  const available = checkProcedureCatalog(options, 'other');
+  expect(available()).toBe(true);
+  writeFileSync(join(directory, 'invalid.relavium.yaml'), '!');
+  expect(available()).toBe(false);
+  expect(() => checkProcedureCatalog(options, 'other')).toThrow();
+});

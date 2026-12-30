@@ -143,7 +143,10 @@ describe('the per-attempt deadline is wired on every chain-building surface (ADR
       needles: [
         /const review = reviewProcedure\(source, cases\)/,
         /const host = createInMemoryHost\(\{ baseEpochMs: [\d_]+ \}\)/,
-        /new WorkflowEngine\(\{\s*host,\s*executor:\s*createStandardNodeExecutor\(\{ sandbox \}\)\s*\}\)/,
+        /const local = createStandardNodeExecutor\(\{ sandbox \}\)/,
+        /new WorkflowEngine\(\{\s*host,\s*executor:\s*\{\s*async execute\(ctx\)/,
+        /return local\.execute\(ctx\)/,
+        /Math\.min\(performance\.now\(\) \+ 5000, deadline\)/,
         /const timer = setTimeout\(cancel, 5000\)/,
         /AbortSignal\.timeout\(60000\)/,
       ],

@@ -53,7 +53,14 @@ it.each([
         );
   expect(altered).not.toBe(candidate);
   const report = await run(altered, cases);
-  expect(report.results.filter((r) => r.state === 'failed')).toHaveLength(count);
+  const failures = report.results.filter((r) => r.state === 'failed');
+  expect(failures).toHaveLength(count);
+  expect(
+    failures.every(
+      (r) =>
+        r.issue?.includes('decide') && r.issue.includes('expected') && r.issue.includes('observed'),
+    ),
+  ).toBe(true);
   expect(report.complete).toBe(false);
 });
 
@@ -152,4 +159,79 @@ it('compares a reviewed replacement of A by D without treating removal as resolu
   expect(evidence?.removed.sort()).toEqual(['al', 'ar']);
   expect(evidence?.changed).toContain('cl');
   expect(evidence?.extra).toContain('bl');
+});
+
+it('processes a pending operator cancellation during a warmed batch', async () => {
+  const cases = suppliedExamples('compare', 'trial');
+  const source = procedureDraft(cases, 'trial');
+  await rehearseProcedure(source, cases, new AbortController().signal, new Set(['baseline']));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 0);
+  try {
+    const report = await rehearseProcedure(source, cases, controller.signal);
+    expect(report.complete).toBe(false);
+    expect(report.results.some((r) => r.state === 'untested')).toBe(true);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+it('rechecks obligations when just the expected independence changes', async () => {
+  const { reviewProcedure, compareProcedures } = await import('@relavium/authoring');
+  const cases = suppliedExamples('compare', 'trial');
+  const source = procedureDraft(cases, 'trial');
+  const first = reviewProcedure(source, cases);
+  const second = reviewProcedure(
+    source,
+    cases.replaceAll('"independent":true', '"independent":false'),
+  );
+  const sample = { example: 'baseline', state: 'passed' } as const;
+  const diff = compareProcedures({ ...sample, review: first }, { ...sample, review: second });
+  expect(diff.comparable).toBe(false);
+  expect(diff.affected.map((r) => r.id)).toEqual(
+    second.plan.order.filter((id) => id !== 'start' && id !== 'split'),
+  );
+});
+it('guides the operator to composition review before loading a child', async () => {
+  const { authoredGraph } = await import('./procedure-preview.js');
+  const source = JSON.stringify({
+    schema_version: '1.1',
+    workflow: {
+      id: 'root',
+      nodes: [
+        {
+          id: 'call',
+          type: 'subworkflow',
+          workflow_id: { file: 'leaf.relavium.yaml' },
+          input_mapping: [],
+          output_mapping: [{ output: 'result', as: 'summary' }],
+        },
+        { id: 'end', type: 'output' },
+      ],
+      edges: [{ from: 'call', to: 'end' }],
+    },
+  });
+  expect(authoredGraph(source, 'root', 'home')).toContain('composition review in Home');
+});
+
+it('retains an earlier failed observation after rechecking a passing baseline', async () => {
+  const cases = suppliedExamples('compare', 'trial').replaceAll(
+    '"independent":true',
+    '"independent":false',
+  );
+  const source = procedureDraft(cases, 'trial').replace('inputs.al', 'inputs.ar');
+  const first = await run(source, cases);
+  const again = await rehearseProcedure(
+    source,
+    cases,
+    new AbortController().signal,
+    new Set(['baseline']),
+    first.results,
+  );
+  expect(again.results[0]?.state).toBe('passed');
+  expect(again.results[1]).toMatchObject({
+    state: 'failed',
+    earlier: true,
+    issue: first.results[1]?.issue,
+  });
+  expect(again.complete).toBe(false);
 });

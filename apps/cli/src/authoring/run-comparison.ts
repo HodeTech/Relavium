@@ -39,7 +39,7 @@ function selected(db: Db, projectRoot: string, runId: string) {
   )
     return;
   const reader = createRunHistoryReader(db);
-  const run = reader.loadRun(runId);
+  const run = reader.loadRunSummariesByIds([runId]).get(runId);
   if (!run || !isFinishedRun(run.status)) return;
   // The ordinary manual writer emits an unmarked start. Require it
   // to agree with the row, independently of the page cursor below.
@@ -51,14 +51,41 @@ function selected(db: Db, projectRoot: string, runId: string) {
     first.workflowId !== run.workflowId
   )
     return;
+  // Verify the original event and durable attempt before the detail
+  // model can collapse retries or supply a type from the snapshot.
+  const types = new Map(workflow.nodes.map((node) => [node.id, engineNodeType(node)]));
+  const steps = reader.listStepSummaries(runId);
+  const attempts = new Set<string>();
+  const key = (id: string, attempt: number) => JSON.stringify([id, attempt]);
+  for (const step of steps) {
+    const attempt = key(step.nodeId, step.attemptNumber);
+    if (types.get(step.nodeId) !== step.nodeType || attempts.has(attempt)) return;
+    attempts.add(attempt);
+  }
+  let consistent = true;
   const loaded = readRunDetail({
-    reader,
+    reader: {
+      ...reader,
+      listStepSummaries: () => steps,
+      loadRunEventsAfter: (id, after, limit) => {
+        const page = reader.loadRunEventsAfter(id, after, limit);
+        for (const event of page.events) {
+          if (
+            event.type === 'node:started' &&
+            (types.get(event.nodeId) !== event.nodeType ||
+              !attempts.delete(key(event.nodeId, event.attemptNumber ?? 1)))
+          )
+            consistent = false;
+        }
+        return page;
+      },
+    },
     runId,
     projectRoot,
     snapshotJson: source,
     terminalHeld: false,
   });
-  if (loaded.kind !== 'ready') return;
+  if (loaded.kind !== 'ready' || !consistent || attempts.size) return;
   const { detail } = loaded;
   if (
     detail.directory !== 'here' ||
@@ -126,7 +153,10 @@ function summary(h: History) {
 function attempt(row: NodeRow) {
   const trace = row.toolActivity;
   const activity = trace.recorded
-    ? trace.entries.length + ' tool calls recorded' + (trace.truncated ? ' (partial)' : '')
+    ? 'last terminal · ' +
+      (trace.entries.length + trace.truncated) +
+      ' tool calls recorded' +
+      (trace.truncated ? ' (' + trace.truncated + ' omitted)' : '')
     : 'tool activity unknown';
   return (
     row.status +

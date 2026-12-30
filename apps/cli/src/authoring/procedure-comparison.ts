@@ -104,6 +104,9 @@ export async function compareExamples(
     diff.revised
       ? 'Definition changed. Inspect both workflows before drawing conclusions.'
       : 'Same graph and inputs schema.',
+    ...(diff.objectivesChanged
+      ? ['Objective or membership changed. Review each binding again.']
+      : []),
     'Synthetic examples only. No charge, human wait or live effects.',
     ...(revision
       ? revision.results
@@ -111,9 +114,20 @@ export async function compareExamples(
           .map((r) => r.id + ', ' + r.state + (r.issue ? ', ' + r.issue : ''))
       : []),
     ...diff.shared.flatMap((s) => [
-      s.id + ', ' + s.finding + ', ' + s.after.item.unit,
+      s.id + ', ' + s.finding,
       ...[s.before, s.after].map(
-        (row) =>
+        (row, index) =>
+          (index ? 'After · ' : 'Before · ') +
+          row.item.unit +
+          ' · ' +
+          row.item.left +
+          ' from ' +
+          row.item.leftProducer +
+          ', ' +
+          row.item.right +
+          ' from ' +
+          row.item.rightProducer +
+          (row.item.independent ? ', independent · ' : ', independence not required · ') +
           (row.left ?? 'missing') +
           ' versus ' +
           (row.right ?? 'missing') +

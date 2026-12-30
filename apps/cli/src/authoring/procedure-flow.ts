@@ -18,7 +18,12 @@ import { compareExamples } from './procedure-comparison.js';
 import { inspectPages } from './private-preview.js';
 import { authoredGraph, objectiveReport } from './procedure-preview.js';
 import { rehearseProcedure } from './procedure-rehearsal.js';
-import { openProcedure, planCaseSave, validProcedureId } from './procedure-store.js';
+import {
+  checkProcedureCatalog,
+  openProcedure,
+  planCaseSave,
+  validProcedureId,
+} from './procedure-store.js';
 
 type ExampleResult = Awaited<ReturnType<typeof rehearseProcedure>>;
 type Selection = Awaited<ReturnType<typeof select>>;
@@ -90,7 +95,7 @@ async function select(
     validate: (name) =>
       validProcedureId(name)
         ? undefined
-        : 'Use a lowercase letter then up to 47 lowercase letters, numbers or hyphens.',
+        : 'Start with a lowercase letter. Use up to 48 lowercase letters or digits separated by single hyphens.',
   });
   if (typeof id !== 'string' || !validProcedureId(id) || signal.aborted) return;
   if (pick === 'open' || pick === 'cases') {
@@ -131,7 +136,14 @@ function report(result: ExampleResult) {
     summary(result, result.results.length),
     'Synthetic only, no live approvals, model calls, tools or costs.',
     ...result.missing.map((m) => 'Missing, ' + m),
-    ...result.results.map((r) => r.id + ', ' + r.state + (r.issue ? ', ' + r.issue : '')),
+    ...result.results.map(
+      (r) =>
+        r.id +
+        ', ' +
+        (r.earlier ? 'earlier result, ' : '') +
+        r.state +
+        (r.issue ? ', ' + r.issue : ''),
+    ),
   ].join('\n');
 }
 
@@ -140,6 +152,7 @@ async function runCases(
   signal: AbortSignal,
   procedure: Procedure,
   single: boolean,
+  earlier: ExampleResult | undefined,
 ) {
   const suite = reviewProcedure(procedure.source, procedure.cases).suite;
   const id = single
@@ -173,6 +186,7 @@ async function runCases(
     procedure.cases,
     signal,
     typeof id === 'string' ? new Set([id]) : undefined,
+    earlier?.results,
   );
 }
 
@@ -197,6 +211,7 @@ async function save(
     if (draft.content !== source || draft.slug !== id)
       throw new CliError('invalid_invocation', 'Review the changed definition again.');
     const target = draftDestination(draft, options);
+    const catalogCurrent = target.parentIdentity ? checkProcedureCatalog(options, id) : undefined;
     const init =
       target.parentIdentity === undefined
         ? prepareProjectInit(options.cwd, options.home, { repairCatalogs: true })
@@ -215,6 +230,7 @@ async function save(
       deny: 'Back',
     });
     if (answer !== 'allow' || signal.aborted) return;
+    if (catalogCurrent && !catalogCurrent()) return stale(flow);
     flow.at(2).busy('Saving workflow…');
     const saved = await saveDraft(draft, target, options, signal, init);
     try {
@@ -222,9 +238,16 @@ async function save(
     } catch {
       flow.note('Workflow saved. Refresh the project list.');
     }
-    const current = openProcedure(options, id, false);
-    if (current.source !== source) return stale(flow);
-    return { ...procedure, file: current };
+    try {
+      const current = openProcedure(options, id, false);
+      if (current.source === source) return { ...procedure, file: current };
+    } catch {
+      // The workflow is already published. Never offer the same write again.
+    }
+    throw new CliError(
+      'invalid_invocation',
+      'Workflow saved. Reload failed. Check the project catalog before saving examples.',
+    );
   }
   if (procedure.savedExamples || !file.current()) return;
   const plan = planCaseSave(options, id, source, cases);
@@ -299,6 +322,7 @@ async function compareSaved(
     signal,
     { file, source, cases, id, savedExamples: true },
     false,
+    undefined,
   );
   if (signal.aborted) return;
   if (!current()) return stale(flow);
@@ -375,7 +399,7 @@ export async function procedureFlow(
     if ((choice === 'revision' || choice === 'compare') && !controls.comparison) return;
     if (choice === 'one' || choice === 'all') {
       if (!controls.rehearsal) return;
-      const next = await runCases(flow, signal, procedure, choice === 'one');
+      const next = await runCases(flow, signal, procedure, choice === 'one', result);
       if (signal.aborted) return;
       if (file && !file.current()) return stale(flow);
       if (next) {

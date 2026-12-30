@@ -1366,7 +1366,7 @@ export function openCompositionCatalog(cwd: string, homeDir: string) {
       origin: 'operator-project' as const,
     };
   }
-  function lookup(id: string) {
+  function workflowIndex() {
     if (!ids) {
       const catalog = referenceDirectoryIdentity(directory);
       const before = lstatSync(directory, { bigint: true });
@@ -1391,11 +1391,15 @@ export function openCompositionCatalog(cwd: string, homeDir: string) {
       for (const [slug, path] of index) if (owners.get(slug) !== basename(path)) return refuse();
       ids = index;
     }
-    return ids.get(id) ?? refuse();
+    return ids;
+  }
+  function lookup(id: string) {
+    return workflowIndex().get(id) ?? refuse();
   }
   return {
     read,
     lookup,
+    hasWorkflow: (id: string) => workflowIndex().has(id),
     root: root.path,
     current: () => {
       try {

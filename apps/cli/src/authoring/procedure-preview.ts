@@ -136,16 +136,17 @@ export function graphReport(view: EffectiveWorkflow) {
 }
 
 export function authoredGraph(source: string, path: string, home: string) {
-  const resolved = resolveAuthoredWorkflow(parseWorkflow(source), path, home);
+  const definition = parseWorkflow(source);
+  if (definition.workflow.nodes.some((node) => node.type === 'subworkflow')) {
+    return 'Open the composition review in Home to inspect admitted children and their routes. No files resolved, expressions evaluated or launches performed.';
+  }
+  const resolved = resolveAuthoredWorkflow(definition, path, home);
   const view = withAuthoringFacts(home, (facts) =>
     previewWorkflow(resolved.definition, new Set(), facts),
   );
   return [
     graphReport(view),
     ...advisoryLines(view.advisories),
-    ...(view.calls.length
-      ? ['Open the composition review in Home to inspect admitted children and their routes.']
-      : []),
     'No expression evaluated. Approval, execution, effects and coverage remain unverified.',
   ].join('\n');
 }

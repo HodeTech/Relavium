@@ -22,11 +22,20 @@ function changed(): never {
 
 export function validProcedureId(id: string) {
   return (
-    /^[a-z][a-z0-9-]{0,47}$/u.test(id) &&
+    id.length <= 48 &&
+    /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(id) &&
     !isWindowsDeviceName(id) &&
     !Object.hasOwn(Object.prototype, id) &&
     id !== 'prototype'
   );
+}
+
+/** A new file must be readable under the same catalog rules as its companion. */
+export function checkProcedureCatalog(options: DraftHostOptions, id: string) {
+  options.assertAdmitting?.();
+  const files = openCompositionCatalog(options.cwd, options.home);
+  if (files.hasWorkflow(id) || !files.current()) return changed();
+  return files.current;
 }
 
 function pinned(options: DraftHostOptions, id: string) {
