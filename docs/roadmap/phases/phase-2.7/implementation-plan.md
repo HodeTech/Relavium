@@ -267,3 +267,26 @@ observations separately from positions and contributors. Reproduce the
 [five expiry cases](../phase-2.7-agent-workflow-coordination.md#return-expiry-control)
 with real leases. Compare release order, withdrawal and exact membership
 against the initial inventory.
+
+#### Comparing service policies
+
+Before running the new [controlled replay](../../../../tools/coordination-controls/service.mjs),
+use the [prior bottleneck](../../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#compare-policies-under-a-controlled-bottleneck).
+Reproduce four known endpoints with four slots, eight reserved returns
+and service for up to four returns every five ticks. Mark a delivery at
+or after tick 130 late. Count idle seat-ticks until final delivery.
+Release a chain successor only on a verified capture. Compare input
+order, rotation, rotation with an offset within each branch and an
+oracle with exact remaining path costs. Include reversed input and
+a chain in the final branch. Replay 1,000 common placements of ten
+slow jobs with the same initial seed. Report worst ready age,
+branch access, completion, lateness and idle time. No automatic
+promotion follows from a virtual workload.
+
+Also compare limits 1, 2 and 4 with a candidate that halves capacity
+on pressure and recovers by one after eight consecutive successes.
+Hold the affected route on a known reset for 90 ticks. Account for
+201 fresh starts, two requests each and a separately known safe retry.
+Use prices fixed before the run. Check cancellation, a close that
+cannot fit after a price change and two separate processes. Distinguish
+the physical window from any experimental policy layered above it.

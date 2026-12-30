@@ -1710,6 +1710,51 @@ The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
 
+## Compare supplied values
+
+In a foreground chat with worker controls, open `/activity`,
+choose **Agents** and then **Compare supplied values**. This
+works in Home and standalone chat. Type one row or paste a table
+with one row per line. For example, compare two release measurements.
+
+```text
+api latency v1 ms 40 43
+api retries v1 count 2 2
+```
+
+The fields are section, member, version, unit, expected integer and
+observed integer. Use a unique member name for each row. Press Enter
+to check the table locally. In this example latency differs and retries
+match. Only the supplied versions were checked. The table stays out
+of your conversation. If a row is refused, correct it and paste the
+complete table again. See the [table limits](../contracts/delegation-io.md#attended-comparison).
+
+### Independent readings in an enabled pilot
+
+Additional readers and a final check by the chat model each require
+an enabled host. Both are off by default. A local result is available
+without sending rows to either. If readers are available, select
+**Initial readings only** or name a single row eligible for another
+reading if its first reader reports an omission. Review each page
+including the model, limits and maximum charge. Press Enter and
+then Ctrl+Y to confirm. The extra reading needs its own review
+before the group starts. Cancel and select initial readings only
+to proceed without it.
+
+Return to **Agents** to inspect the active comparison. Gaps and
+disputes appear first. **Pause new readers** lets started readers
+continue. **Pause spending** also blocks calls they have yet to send.
+The clock keeps running under either pause. Use **Stop comparison**
+to cancel outstanding work. Calls already sent can still incur costs.
+Closing the view leaves work running.
+
+A separate final check, when offered, sends the entire reviewed
+table, including gaps, to the chat model. Check its exact input
+and cost before confirming. Declining keeps the local view. Agreement
+on a partial result leaves missing readings unresolved. Expiry,
+closing the chat or discarding the result removes live evidence.
+Use `/cost` to inspect charges. See [one root check](../contracts/delegation-io.md#root-review-of-a-comparison).
+
 ## Wait for workers
 
 Open `/activity` and choose **Agents** in Home or `relavium chat`.

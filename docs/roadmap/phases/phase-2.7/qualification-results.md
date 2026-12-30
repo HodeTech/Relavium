@@ -712,3 +712,224 @@ withdrawal, clock rollback, stale leave actions and the original timeout.
 A burst of 200 unrelated notifications caused no further inspection.
 Two hundred relevant notifications in the same turn caused one pass.
 The worker ceiling and ordinary model read semantics remain unchanged.
+
+### E–H · Attended group and one root use
+
+2026-12-30. Both real chat drivers ran against local SQLite and a
+scripted provider. The [shared driver](../../../../apps/cli/src/chat/comparison.test-support.ts)
+pastes three pairs or ten pairs. The last member of section two
+waits while section three finishes. Read the first return twice,
+pause starts and spending, exit and reopen Activity, release each hold
+separately and repeat the wake ten times. The parent makes no request
+during this interval. Peak occupancy in each run was two. Authorizing
+a replacement for a different position leaves the missing row open.
+
+| Supplied | Replacement if missing | Reader calls | Supported | Parent checks |
+|---:|---|---:|---:|---:|
+| 6 | member2 | 6 | 5 | 1 |
+| 6 | member3 | 7 | 6 | 1 |
+| 20 | member2 | 20 | 19 | 0 |
+| 20 | member3 | 21 | 20 | 0 |
+
+Each line passed in both hosts. The 20-row trials left root use off.
+The six-row trials included ordinary parent turns and a measured
+`/compact` before the additional check. Compaction made a separate
+billed request. The driver compared the root receipt against the
+increment in the durable cost breakdown. No table appeared in the
+summary request or the following turn. No previous turn or summary
+appeared in the root check. Agreement on a partial input preserved
+the gap. No second use was available.
+
+The first standalone driver omitted the mounted renderer's acknowledgement
+for manual compaction. The owner cancelled as designed. The corrected
+driver supplies it through activation. Both hosts refused an unread page,
+an explicit decline, pasted approval and approval after a resize below
+the floor. Reopening after resize retained the local result. A later
+complete review and fresh key authorized one use. This exercise uses
+a keyboard driver, nine measured rows per page and host projections.
+Human task times and screen-reader use remain unmeasured.
+
+The [host integration](../../../../apps/cli/src/chat/comparison-host.test.ts)
+also uses the native Anthropic adapter with an in-memory HTTP response.
+A complete stream produced one supported reading. HTTP 429 and 529
+held subsequent work on the shared route. A complete single response
+charged the original root once. A length stop kept the cost and supplied
+no answer. Omitting the cache quantities left one unknown call. An
+interrupted request retained the host through the delayed response and
+recorded the late cost. None of these requests wrote session messages.
+These are transport and accounting checks. No live provider reliability,
+production quota or cross-process coordination follows.
+
+### H · Selection control for I
+
+The [allocation test](../../../../packages/core/src/engine/review-selection.test.ts)
+uses a separate bit-set oracle. In 4,608 directed one-bit changes,
+900 affected a different section and 450 removed a choice there.
+Restoring the bit did not revive the old selection. The 19,171
+incomplete patterns have 261,632 completions. Treating missing as
+agreement would over-select in 3,378 patterns. In only 264 patterns
+a spare selection in a complete section survived every completion.
+The conservative policy held every spare pending complete evidence.
+Forward and reverse arrivals agreed. With ten and twenty sections,
+clustered and dispersed differences beyond the allowance left the
+exact extra position visible. Selection is a local calculation and
+confers no start or disclosure permission.
+
+### G · Separate receipt, availability and use
+
+2026-12-30 on the same host. Set `RELAVIUM_COORDINATION_TIMINGS=1`
+for the [direct report control](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts).
+Both inline settings gave these counts with scripted responses.
+Each row used one batch of newly completed workers at a time. Every
+report reached the union of deliveries once. Repeated local inspection
+issued no request. Bytes sum the serialized message arrays across
+delivery calls. They include repeated context and exclude transport
+overhead and the later summary request.
+
+| Reports | Width | Calls | Locally retained | Last delivery request | Later summary request | Bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 79 | 8 | 10 | 79 | 79 | 79 | 509,294 |
+| 81 | 1 | 81 | 80 | 81 | 80 | 4,054,698 |
+| 81 | 2 | 41 | 80 | 81 | 79 | 2,010,078 |
+| 81 | 4 | 21 | 80 | 81 | 77 | 1,057,968 |
+| 81 | 8 | 11 | 80 | 81 | 73 | 599,463 |
+| 82 | 8 | 11 | 80 | 82 | 74 | 600,804 |
+| 199 | 8 | 25 | 80 | 87 | 79 | 2,014,207 |
+
+The [inbox control](../../../../apps/cli/src/delegation/delivery-batch.test.ts)
+queued 100 reports of 3,500 repeated characters and a unique tail.
+Taking a single batch after each eight arrivals delivered 100 complete
+ASCII reports, 68 with `ş`, 56 with `尾` and 44 with a quotation mark.
+The rest were dropped. No tail was clipped. Draining before the next
+eight delivered all 100 in each case. These limits describe the
+existing direct path. The [grant checks](../../../../apps/cli/src/chat/evidence-grants.test.ts)
+covered 255, 256 and 257 distinct references, withdrawal at the start,
+middle and end and reuse versus a new combination at 4,096.
+
+The [group control](../../../../packages/core/src/engine/review-delivery.test.ts)
+used 50 waves of four and a five-minute grant from each return.
+At 300, 306, 350, 390 and 900 seconds the exact expired counts were
+0, 4, 28, 60 and 132. In a separate virtual clock control the first
+inspection followed capture by 1,000 ms and each subsequent page by
+10 ms. The cursor accounted for all 200 receipts within 1,060 ms even
+without the last notification or any notification. Blocked and expired
+receipts did not count as uses. This bound assumes the stated service
+times. The [held foreground run](../../../../apps/cli/src/chat/comparison-run.test.ts)
+also reconciled two returns from its timer with both notifications lost.
+
+### H · Selective repair and review quality
+
+The [local index](../../../../packages/core/src/engine/review-coverage.test.ts)
+started with 497 eligible observations, 96 supported positions,
+gaps at 97–99 and a dispute at 100. Repeated inspection and explicit
+acceptance of the partial result preserved those counts. Repeating
+three whole assignments or recovering the original fifth observation
+at 97 and repeating only the missing observations at 98 and 99 gave
+500 observations and 99 supported positions. Only a distinct contributor
+with the specified independent criterion closed the dispute. The
+inconclusive return left it open. Neither path reused a prior offer.
+
+Changing the common source, withdrawing it or revising the shared
+decision first reduced support to 95 and opened position 42 alongside
+97–99. The late original could no longer settle 97. Revalidating the
+decision alone permitted fresh local recovery only in the decision
+case. With 200 positions across two pages, missing one observation
+at 155 prevented a complete answer at 999. Attempt 201 supplied it.
+These tests count local receipts and exercise no durable reopening.
+
+The [semantic checks](../../../../packages/core/src/engine/review-verification.test.ts)
+rejected the same ten wrong inclusive claims among 100 in three
+arrival orders. Unit conversion required an explicit rule and the
+original attribution. In the [sample control](../../../../packages/core/src/engine/review-audit.test.ts),
+20 reported problems among 160 items were real. Confirming those
+20 missed three more. Two predetermined samples of 20 found one
+and zero respectively. The test scores false alarms separately.
+A uniform sample of 20 among the 140 apparently clean rows would
+miss all three with probability 62.75%. Neither fixed sample measures
+that probability. Without blind capacity the plan stayed held.
+
+### E–F · Service and spending controls
+
+2026-12-30. Build the workspace with `pnpm turbo run build`. Run
+`node tools/coordination-controls/service.mjs` and
+`node tools/coordination-controls/pressure.mjs`. These scripts
+exercise the built engine under the [comparison protocol](implementation-plan.md#comparing-service-policies).
+All times below are virtual ticks. No test sends traffic to a provider.
+
+The [service replay](../../../../tools/coordination-controls/service.mjs)
+used the same 1,000 unique placements per row, arrival order and
+its reverse, and ten branches of ten. A separate case makes the
+last ten positions in the inventory one chain. Reverse the input
+order around that chain and preserve its prerequisites. Reserve
+return space before opening each seat. The collector accepts four
+every five ticks and stays silent between collections.
+
+For the flat equal-duration case the last branch started at tick
+105 in input order and 5 in rotation. Both ended at 125. With the
+first worker in each branch slow those figures became 105 and 24,
+ending at 125 and 140. Clustering the slow jobs in the first branch
+instead gave final times of 140 and 125. Reversing the scattered
+case gave 130 and 145. The offset rule finished that case at 125
+in both orders.
+
+The table reports nearest-rank p95 across placements, with the
+forward order first and reversed order second. Age is the longest
+wait from readiness to a claim within a run. Idle is total unused
+seat time through last delivery. The oracle knows service times.
+
+| Work | Priority | Last branch starts | Age | Last delivery | Late | Idle |
+|---|---|---:|---:|---:|---:|---:|
+| Flat | Arrival | 110 / 110 | 120 / 120 | 130 / 130 | 2 / 2 | 220 / 220 |
+| Flat | Rotation | 6 / 6 | 120 / 120 | 130 / 130 | 2 / 2 | 220 / 220 |
+| Flat | Offset | 6 / 6 | 120 / 120 | 130 / 130 | 2 / 2 | 220 / 220 |
+| Flat | Longest path | 120 / 120 | 130 / 130 | 140 / 140 | 12 / 12 | 260 / 260 |
+| Chain | Arrival | 110 / 97 | 110 / 110 | 155 / 150 | 7 / 6 | 320 / 300 |
+| Chain | Rotation | 6 / 6 | 117 / 117 | 135 / 135 | 3 / 3 | 240 / 240 |
+| Chain | Offset | 6 / 6 | 117 / 119 | 135 / 135 | 3 / 3 | 240 / 240 |
+| Chain | Longest path | 115 / 120 | 130 / 130 | 140 / 140 | 11 / 11 | 260 / 260 |
+
+The first exploratory reverse case changed the chain itself. The
+recorded replay keeps the same ten jobs and nine edges.
+Keep rotation. Offsetting tied its p95 finish and raised the worst
+flat finish from 135 to 140 in the forward order. The critical-path
+policy delayed other branches even with perfect duration estimates.
+These are synthetic controls with one service per position.
+
+The [pressure replay](../../../../tools/coordination-controls/pressure.mjs)
+uses the engine's admissions, leases, delivery, window and budget
+governor. Position `p3` returned four facts. A separately admitted
+last attempt returned five, giving 1,004 observations across attempts
+and 1,000 in the final verified set. A shared throttle at tick 40
+kept starts closed through 129. Exactly one probe entered at 130.
+A second process with the same single-slot setting could start while
+the first held a permit. Shared capacity ends at the process boundary.
+
+| Request capacity | 402 sends | 403 sends |
+|---|---:|---:|
+| Fixed at one | 1,314 | 1,316 |
+| Fixed at two | 722 | 722 |
+| Fixed at four | 430 | 430 |
+| Four with reduction and recovery | 436 | 436 |
+
+All eight cases used 201 starts. The extra physical call followed
+a confirmed refusal with zero charge. Each accepted simulated call
+cost 1,000 microcents plus ten times its zero-based attempt index
+plus the call number, one or two. Expected, itemized and governed
+cost each came to 804,603 microcents. In a separate race the two
+reader calls and the close each reserved 150,000 microcents.
+The optional call was refused. Doubling the required closing output
+then held the close with 300,000 microcents spent. Keep the fixed
+policy. This comparison establishes no production rate or price.
+
+**Memory sample.** Run `node --expose-gc tools/coordination-controls/pressure.mjs footprint`.
+Five fresh processes each warmed one group and retained 16 at a time.
+Per group the seven index pages serialized to 10,071 bytes, including
+the superseded attempt, and the 200 current projections to 101,634
+bytes. Median increases in V8 heap after forced collection were
+241,444 bytes for the admitted plan and pool, 320,658 for the return
+journal and observations and 8,939 more with all selections held.
+Serialization measures the wire representation. The retained heap
+includes host objects and grant references. These samples exclude
+temporary serialization buffers, active contexts, provider streams,
+histories and native allocations. Measure those in the packaged runs
+before choosing a memory limit.

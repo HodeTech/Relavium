@@ -540,8 +540,9 @@ documented in [config-spec.md](config-spec.md#delegation-and-budgets--phase-26n)
 
 [ADR-0278](../../decisions/0278-admit-finite-read-only-review-plans.md)
 governs a read-only proposal in the originating chat. This is an internal
-review contract. It adds no tool to the model offer. Group execution
-remains unavailable. Existing direct calls retain their response limits
+review contract. It adds no tool to the model offer. Use the separately gated
+[attended comparison](#attended-comparison) for a supplied table.
+Existing direct calls retain their response limits
 and ordinary child permissions.
 
 The host owns the current request, approved recipient, source material

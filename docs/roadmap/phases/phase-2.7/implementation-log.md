@@ -464,3 +464,54 @@ and migration checks. These revisions do not enable the caller.
   Core passed 7,137 with one skipped. Migration parity passed.
   These checks cover the attended profile. The first group still
   requires its own implementation and two complete review rounds.
+
+### Foreground comparison and verification
+
+- `ad990af23` records the bounded foreground pilot. Two independent
+  design reviews preceded the change. A further implementation review
+  found premature release of headroom, a stale time estimate, a missing
+  model permission check, a late fence on unknown usage and incomplete
+  propagation of provider pressure. Corrected each issue. Preserve the
+  native adapter identity when observing pressure and hold the shared
+  route on an uncertain provider result. The offline adapter checked
+  successful physical use, throttling and overload.
+- `e2a263138` integrates [foreground review](../../../reference/cli/chat-session.md#compare-supplied-values)
+  in both hosts. `a279caeea` specifies the optional single root check.
+  Two independent decision reviewers required the complete original
+  selection, separate authorization, positive proof of handoff and
+  continuous charge ownership. `703f865d7` implements that additional use.
+  Both model capabilities remain off by default. The
+  [integrated trials](qualification-results.md#eh--attended-group-and-one-root-use)
+  cover the six- and twenty-row controlled cases. Neither trial
+  qualifies a live account or a larger pilot.
+- `730c4d43c` checks [reallocation](qualification-results.md#h--selection-control-for-i)
+  against an independent finite oracle. `69be18abd` covers
+  [repair and independent checks](qualification-results.md#h--selective-repair-and-review-quality)
+  and [receipt reconciliation](qualification-results.md#g--separate-receipt-availability-and-use).
+  A newly displayed legend repeated a shortcut instruction. The first
+  full CLI run passed 39,632 cases, failed the legend case and skipped
+  92. Remove duplicate instructions and keep the host legend. The
+  focused repeat passed 61 cases.
+- Before adding the recovery controls, the next run passed 39,667
+  CLI cases and failed one with 92 skipped. One standalone keyboard
+  test sent a key before the measured detail list was active. The
+  unchanged test passed alone. `41cb56344` waits for the actual list
+  acknowledgement and sends the key once. Both hosts passed three
+  consecutive focused runs.
+- The corrected 57-file change from `ad990af23` had Git binary diff
+  SHA-256 `f9f1937ba8d589461d99fddf6f89af208152ef529f210f3fcbc61778b64c6d86`.
+  Isolation, seven link checks, standards, 20 lint and type tasks,
+  seven build tasks and 14 test tasks passed. Core passed 7,184 with
+  one skipped. CLI passed 39,687 with 92 skipped. Migration parity
+  passed. The full test step took 14m29.878s with up to six workers.
+- `d8cb5a91e` narrows the previous-writer tool to the documented
+  database entry. Repository tool lint detected its computed import.
+  The check now identifies the one trusted test module in the same
+  way as the earlier held-reader probe. Both earlier DB builds and
+  the repository import checks passed again.
+- `a5f8dcfb9` adds the [service, accounting and memory controls](qualification-results.md#ef--service-and-spending-controls).
+  The replay used the built packages. Isolated tool type checking,
+  formatting, repository tool lint and type checks passed. Review
+  the whole step from `584fe3d72`. Keep controlled results,
+  actual model qualification, operator studies and platform evidence
+  separate.
