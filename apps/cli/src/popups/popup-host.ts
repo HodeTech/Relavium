@@ -561,18 +561,21 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   // An unrelated keystroke ends the short legacy debounce. Explicit
   // autorepeat still belongs to the key that closed the view, even if
   // another key moves the selection before its release.
-  type DecisionKey = ClosingKey | 'yes' | 'no' | 'always';
+  // Approval and checkpoint chords plus the question skip chord.
+  // Keep only the key identity. Never retain text from a popup.
+  type DecisionKey = ClosingKey | 'n' | 'y' | 'g' | 'r' | 's';
   const held = new Set<DecisionKey>();
   function decisionKey(input: string, key: PopupKey): DecisionKey | undefined {
     if (isInterrupt(input, key)) return 'interrupt';
     if (key.escape) return 'escape';
     if (key.return) return 'return';
     if (key.upArrow) return 'upArrow';
-    if (key.ctrl && !key.meta) {
-      if (input === 'n') return 'no';
-      if (input === 'y') return 'yes';
-      if (input === 'a') return 'always';
-    }
+    if (
+      key.ctrl &&
+      !key.meta &&
+      (input === 'n' || input === 'y' || input === 'g' || input === 'r' || input === 's')
+    )
+      return input;
     return undefined;
   }
   let legacy: { key: ClosingKey; at: number } | undefined;

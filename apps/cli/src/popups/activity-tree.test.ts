@@ -994,3 +994,25 @@ it.each([undefined, 'repeat'] as const)(
     }
   },
 );
+
+it.each(['n', 'y', 'r', 'g', 's'])(
+  'leaves a held Ctrl+%s with Activity until release or a fresh press',
+  async (input) => {
+    const { rig: r, open } = arrange();
+    try {
+      open();
+      await painted(r);
+      r.press(input, { ctrl: true, eventType: 'press' });
+      r.press('', { escape: true });
+      expect(r.host.getSnapshot().open).toBe(false);
+      r.clock.advance(5000);
+      expect(r.host.consumeActivityRepeat?.({ ctrl: true, eventType: 'repeat' }, input)).toBe(true);
+      expect(r.host.consumeActivityRepeat?.({ ctrl: true, eventType: 'release' }, input)).toBe(
+        true,
+      );
+      expect(r.host.consumeActivityRepeat?.({ ctrl: true, eventType: 'press' }, input)).toBe(false);
+    } finally {
+      r.host.dispose();
+    }
+  },
+);
