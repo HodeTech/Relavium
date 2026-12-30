@@ -1094,3 +1094,50 @@ Lines and branches were 95.326% and 91.849% in core, 96.832% and
   Isolation, links, all 21 static tasks, engine dependencies,
   bundle closure, the eight affected CLI suites (430 tests),
   seven builds and migration sync passed.
+
+## 2026-12-30 · L–N · Gate and outcome review
+
+The sixth cumulative review of `e83d8c7ee..d4f1cb1f0` found one
+medium issue in historical evidence. Reproduce it in the
+[history controls](../../../../apps/cli/src/authoring/run-comparison.test.ts).
+Submit a generic completion for an approval, change the pause
+type or supply input in place of approval. All three results were
+incorrectly admitted. A second run also detected a completed run
+after an expired gate, a failed ordinary attempt and a pending
+retry. Require the [engine's own decision rules](../../../../packages/core/src/engine/gate-decision-fit.ts)
+and a compatible last state for every recorded step. The reviewer
+independently passed 128 rehearsal pairs, five chord controls and
+eight integration checks.
+
+The first change passed 380 tests across five CLI suites. The
+complete change in `8aae04173` and `7fdf325e4` passed all 383,
+including 49 history controls. Both runs passed isolation, links,
+21 static tasks, engine dependency and CLI closure checks, seven
+builds and migration sync. The complete diff SHA-256 was
+`5bc565afecc862150efafd8238b994bd2a91ae5c36f46b6bdb3e28845f39f494`.
+
+## 2026-12-30 · L–N · Implementation review complete
+
+A fresh reviewer examined the full 116-file cumulative change
+`e83d8c7ee..7fdf325e4`. No open blocker, high, medium or low
+finding in the controlled scope. Of the 715 passing tests,
+551 covered the CLI, 146 core, authoring and database and 18
+selected Home, shell and decision paths. One optional measurement
+was skipped. Independent replay produced identical outputs for all
+eleven steps in both directions of the independence change. Both
+reports flagged `al`, `ar`, `combine`, `check` and `answer` and
+withheld resolution on the historical pair. The reviewer checked
+the two hosts and renderers, approval handoff, gate type, deadline,
+terminal consistency and the actual journal row. No new dependency,
+engine platform or provider boundary change.
+
+The independent defensive sitting covered the same range after
+functional signoff. All 720 selected tests across 23 files passed.
+No open finding in the supported paths. The reviewer verified
+decision ownership, withdrawal, settlement, preferences, isolated
+rehearsal, separate publication, history exclusions, root editing,
+exact candidate and test selection, command outcome and covered
+undo. The integration pilot requires an owner able to observe every
+relevant change and independently confirm actual test execution.
+No live service, human usability or platform qualification follows.
+Keep promotion, required CI and publication separate.
