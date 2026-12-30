@@ -41,7 +41,13 @@ export interface ReleaseContext {
 const inputBound = 8192;
 const turnMs = 5000;
 const closeMs = 10000;
+interface Balance {
+  readonly available: number;
+  readonly paid: number;
+  readonly conservative: number;
+}
 interface Port {
+  readonly balance: () => Balance;
   readonly storage: ActiveReleaseStorage | undefined;
   readonly host: DelegationSessionFactoryOptions;
   readonly agent: AgentDefinition;
@@ -49,7 +55,7 @@ interface Port {
   readonly tree: DelegationTree;
   readonly current: () => boolean;
   readonly fitsTime: (count: number) => boolean;
-  readonly reserve: (assignments: number, renewal: object) => Funds | undefined;
+  readonly reserve: (assignments: number, renewal: object, reviewed: Balance) => Funds | undefined;
   readonly price: ReturnType<typeof priceModel>;
   readonly perRequest: number;
   readonly deadline: number;
@@ -159,14 +165,23 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     limits: { max_turns: 2, max_tool_turns: 1 },
     ...(effort ? { reasoning_effort: effort } : {}),
   };
-  const quote = (assignments: number, expires: number, renewal?: object) => {
+  // A sibling can settle under the same cap. Recheck the displayed
+  // balance even when a new reservation would still fit.
+  const balance = (): Balance => ({
+    available: terms.rootCap - (governor.exposureMicrocents ?? Infinity),
+    paid: governor.realizedCostMicrocents,
+    conservative: governor.conservativeState().microcents,
+  });
+  const initial = balance();
+  const quote = (assignments: number, expires: number, reviewed: Balance, renewal?: object) => {
     const start = host.now();
     if (
       start < now ||
       start + duration(assignments) >= expires ||
       !active() ||
       !source.current() ||
-      !fits(assignments)
+      !fits(assignments) ||
+      !isDeepStrictEqual(balance(), reviewed)
     )
       return;
     return reserve({ provider, model, assignments, perRequest, retry: false }, renewal);
@@ -195,6 +210,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     perReader,
     maximum: positions * perReader,
     cap: terms.rootCap,
+    available: initial.available,
   });
   let consumed = false;
   return {
@@ -206,7 +222,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       host.now() < reviewBy &&
       active() &&
       source.current() &&
-      fits(positions),
+      fits(positions) &&
+      isDeepStrictEqual(balance(), initial),
     confirm(shown: typeof view, consent?: typeof view.storage) {
       if (consumed || shown !== view || (recovery && (!consent || consent !== recovery.terms)))
         return;
@@ -230,7 +247,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       } catch {
         return;
       }
-      const funds = quote(positions, expires);
+      const funds = quote(positions, expires, initial);
       if (!funds) return;
       let storage: ActiveReleaseStorage | undefined;
       try {
@@ -247,7 +264,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         source,
         current: active,
         fitsTime: (count) => host.now() + duration(count) < expires,
-        reserve: (count, renewal) => quote(count, expires, renewal),
+        balance,
+        reserve: (count, renewal, reviewed) => quote(count, expires, reviewed, renewal),
         price,
         perRequest,
         deadline: expires,
@@ -277,7 +295,7 @@ export class ReleaseRun {
   #storageFailed = false;
   #fenced = false;
   #stopped = false;
-  #repair: ReleaseRepair | undefined;
+  #repair: { view: ReleaseRepair; reviewed: Balance } | undefined;
   constructor(port: Port, book: ReleaseBook, funds: Funds) {
     this.#port = port;
     this.#book = book;
@@ -376,6 +394,7 @@ export class ReleaseRun {
         ? (status.running + (status.reason ? 0 : status.ceiling - status.attempts)) * this.perReader
         : this.#funds.remaining(),
       perReader: this.perReader,
+      available: this.#port.balance().available,
       busy: this.#busy,
       storageFailed: this.#storageFailed,
       captured: this.#port.storage?.count(),
@@ -431,21 +450,29 @@ export class ReleaseRun {
   }
   repair() {
     if (this.#busy || this.#stopped || !this.#visible()) return;
-    this.#repair = this.#book.repair(this.#now());
-    return this.#repair;
+    const view = this.#book.repair(this.#now());
+    this.#repair = view ? { view, reviewed: this.#port.balance() } : undefined;
+    return view;
   }
   approve(view: ReleaseRepair, total: number) {
-    if (this.#busy || this.#stopped || view !== this.#repair || total !== view.required)
+    if (
+      this.#busy ||
+      this.#stopped ||
+      !this.#repair ||
+      view !== this.#repair.view ||
+      total !== view.required
+    )
       return false;
+    const { reviewed } = this.#repair;
+    this.#repair = undefined;
     if (!this.#visible() || this.#book.inspect(this.#now()).revision !== view.revision)
       return false;
-    const funds = this.#port.reserve(view.pending, this.#funds.renewal);
+    const funds = this.#port.reserve(view.pending, this.#funds.renewal, reviewed);
     if (!funds) return false;
     if (!this.#book.approve(view, total, this.#now())) {
       funds.release();
       return false;
     }
-    this.#repair = undefined;
     this.#funds = funds;
     this.#index = 0;
     this.#busy = true;
@@ -467,7 +494,10 @@ export class ReleaseRun {
           this.stop(state.reason ?? 'withdrawn');
           break;
         }
-        if (!state.ready && !state.running && !state.held && !this.#paused.size) break;
+        // A hold fences new work. It cannot keep unused conditional
+        // reservations alive once every required result is verified.
+        if (state.complete || (!state.ready && !state.running && !state.held && !this.#paused.size))
+          break;
         if (!this.#port.fitsTime(state.running + state.ceiling - state.attempts)) {
           this.stop('stopped');
           break;

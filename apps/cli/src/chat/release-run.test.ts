@@ -96,6 +96,7 @@ async function rig(
     connection: true,
     time: 0,
     workerTokens: 0,
+    onSend: () => {},
     transport: false,
     failRecheck: false,
     reader: true,
@@ -107,6 +108,7 @@ async function rig(
     stream: async function* (request) {
       await Promise.resolve();
       requests.push(request);
+      policy.onSend();
       if (policy.transport && requests.length === 1) {
         yield {
           type: 'error',
@@ -1231,9 +1233,15 @@ it.each(['exit', 'withdraw', 'expire', 'reader', 'pending', 'replacement'])(
   10000,
 );
 
-it.each(['summary', 'cost', 'stop', 'stop/s0', 'read/1'])(
-  'keeps the displayed release action stable during live refreshes · %s',
-  async (id) => {
+it.each(
+  (['home', 'chat'] as const).flatMap((origin) =>
+    ['summary', 'cost', 'stop', 'stop/s0', 'read/1', 'starts', 'spending', 'pause/s0'].map(
+      (id) => ({ origin, id }),
+    ),
+  ),
+)(
+  'keeps the displayed release action stable during live refreshes · $origin $id',
+  async ({ origin, id }) => {
     const { context, input, tree } = await rig(2);
     let resume = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -1273,7 +1281,7 @@ it.each(['summary', 'cost', 'stop', 'stop/s0', 'read/1'])(
       const parent = r.host.openForUser({
         id: 'activity',
         title: 'Activity',
-        origin: 'chat',
+        origin,
         steps: [
           {
             name: 'Review',
@@ -1283,7 +1291,7 @@ it.each(['summary', 'cost', 'stop', 'stop/s0', 'read/1'])(
       });
       if (!parent.opened) throw Error();
       show();
-      openRelease(parent.context, 'chat', host, () => true);
+      openRelease(parent.context, origin, host, () => true);
       show();
       for (let i = 0; i < 24; i++) {
         const frame = r.host.getSnapshot().frame;
@@ -1294,6 +1302,26 @@ it.each(['summary', 'cost', 'stop', 'stop/s0', 'read/1'])(
       expect(frame && highlightedRow(frame)?.id).toBe(id);
       show();
       r.press('', { return: true });
+      if (id === 'starts' || id === 'spending' || id === 'pause/s0') {
+        const held = () =>
+          id === 'starts'
+            ? active.inspect().startsHeld
+            : id === 'spending'
+              ? active.inspect().spendingHeld
+              : active.inspect().sections[0]?.state === 'paused';
+        expect(held()).toBe(true);
+        for (let repeat = 0; repeat < 5; repeat++) {
+          r.show();
+          r.clock.advance(350);
+          r.press('', { return: true });
+          expect(held()).toBe(true);
+        }
+        r.show();
+        r.clock.advance(2300);
+        r.press('', { return: true });
+        expect(held()).toBe(false);
+        return;
+      }
       show();
       if (id === 'read/1') {
         expect(r.words()).toContain('Active reader');
@@ -1331,4 +1359,65 @@ it.each(['summary', 'cost', 'stop', 'stop/s0', 'read/1'])(
       await host.close();
     }
   },
+);
+
+it.each(['starts', 'spending', 'section'] as const)(
+  'closes a fully verified release when the last sent answer settles under a %s hold',
+  async (mode) => {
+    const { context, input, requests, tree, policy } = await rig(1, false, () => false);
+    const offer = reviewRelease(context, input);
+    const run = offer?.confirm(offer.view);
+    if (!run) throw Error('No release');
+    cleanups.push(() => run.close());
+    let held = false;
+    policy.onSend = () => {
+      if (requests.length === 18)
+        held = mode === 'section' ? run.branch('s0', 'paused') : run.hold(mode, true);
+    };
+    await vi.waitFor(() => expect(run.inspect().complete).toBe(true), { timeout: 5000 });
+    expect(held).toBe(true);
+    await vi.waitFor(() => expect(run.inspect().busy).toBe(false), { timeout: 1000 });
+    await run.done;
+    expect(tree.active).toBe(0);
+    expect(run.inspect()).toMatchObject({
+      complete: true,
+      remainingExposure: 0,
+      reason: undefined,
+    });
+    expect(run.hold('spending', false)).toBe(false);
+    expect(run.branch('s0', 'active')).toBe(false);
+    expect(requests).toHaveLength(18);
+  },
+  10000,
+);
+it.each(['launch', 'repair'] as const)(
+  'rejects the reviewed %s after an affordable sibling charge',
+  async (phase) => {
+    const { preview, root, requests, context, input } = await rig(2, true);
+    const governor = root.governor;
+    if (!governor) throw Error('No ledger');
+    if (phase === 'launch') {
+      governor.updateCost(1);
+      expect(preview.confirm(preview.view)).toBeUndefined();
+      expect(requests).toHaveLength(0);
+    }
+    const offer = reviewRelease(context, input);
+    const run = offer?.confirm(offer.view);
+    if (!run) throw Error('No release');
+    cleanups.push(() => run.close());
+    await run.done;
+    const previous = run.repair();
+    if (!previous) throw Error('No replacement');
+    const before = requests.length;
+    governor.updateCost(governor.realizedCostMicrocents + 50);
+    expect(run.approve(previous, previous.required)).toBe(false);
+    expect(requests).toHaveLength(before);
+    const next = run.repair();
+    if (!next) throw Error('No new proposal');
+    expect(run.approve(next, next.required)).toBe(true);
+    await run.done;
+    expect(run.inspect().complete).toBe(true);
+    expect(requests).toHaveLength(before + 4);
+  },
+  15000,
 );

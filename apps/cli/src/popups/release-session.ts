@@ -61,6 +61,7 @@ function terms(view: ReleaseView) {
       ' total within ' +
       formatUsdExact(view.cap) +
       ' for this chat.',
+    formatUsdExact(view.available) + ' available in this chat before reserving these readers.',
     'No automatic replacement. You can pause, stop or inspect in Activity. Pausing does not extend the deadline.',
     ...(view.storage
       ? [
@@ -116,11 +117,13 @@ function dashboard(s: Status): PopupContent {
   if (s.busy && !s.reason) {
     rows.push(
       {
+        deliberateEnter: true,
         id: s.startsHeld ? 'resume-starts' : 'starts',
         label: s.startsHeld ? 'Resume starts' : 'Pause new readers',
         detail: 'Active readers can still spend',
       },
       {
+        deliberateEnter: true,
         id: s.spendingHeld ? 'resume-spending' : 'spending',
         label: s.spendingHeld ? 'Resume requests' : 'Pause new spending',
         detail: 'Sent calls can still incur charges',
@@ -132,6 +135,7 @@ function dashboard(s: Status): PopupContent {
       const paused = state === 'paused';
       rows.push(
         {
+          deliberateEnter: true,
           id: (paused ? 'resume/' : 'pause/') + section,
           label: (paused ? 'Resume ' : 'Pause ') + section,
           detail: 'Starts and spending for this section',
@@ -328,6 +332,8 @@ export function openRelease(
         action = repair;
         return show(child, decision, [
           ...statusLines(state),
+          formatUsdExact(state.available) +
+            ' in this chat before reserving the remaining readers. This includes the unused review allowance.',
           'Replace attempt ' +
             repair.failed +
             ' · ' +
