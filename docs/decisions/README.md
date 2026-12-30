@@ -332,6 +332,8 @@ four days after ADR-0220 was recorded.
 | 0277 | [Use tough and python-tuf for native delivery](0277-use-tough-and-python-tuf-for-native-delivery.md) | Accepted | 2026-12-27 |
 | 0278 | [Admit finite read-only review plans](0278-admit-finite-read-only-review-plans.md) | Accepted | 2026-12-30 |
 | 0279 | [Scope live assignment guidance and facts](0279-scope-live-assignment-guidance-and-facts.md) | Accepted | 2026-12-30 |
+| 0280 | [Correlate delegated costs and nested workflow runs](0280-correlate-delegated-costs-and-nested-workflow-runs.md) | Accepted | 2026-12-30 |
+| 0281 | [Reserve read-only work through verification](0281-reserve-read-only-work-through-verification.md) | Accepted | 2026-12-30 |
 
 ## Creating a new ADR
 
