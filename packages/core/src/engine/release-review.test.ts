@@ -255,6 +255,44 @@ it('stops only the selected branch and keeps its late cost without accepting blo
   expect(book.partial(1)?.missing).toHaveLength(9);
   expect(book.repair(1)).toBeUndefined();
 });
+it.each(['paused', 'stopped'] as const)(
+  'rejects a late change to %s on a drained section without losing the sibling repair',
+  (action) => {
+    const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
+    expect(book.branch('s0', 'paused', 0)).toBe(true);
+    expect(drain(book)).toHaveLength(10);
+    const revision = book.inspect(1).revision;
+    expect(book.branch('s1', action, 1)).toBe(false);
+    expect(book.inspect(1).revision).toBe(revision);
+    expect(book.branch('s0', 'active', 1)).toBe(true);
+    expect(drain(book, 's0-c1/comparison')).toHaveLength(9);
+    const offer = book.repair(1);
+    expect(offer).toMatchObject({ pending: 2, required: 21 });
+    if (!offer) throw Error();
+    expect(book.branch('s1', action, 1)).toBe(false);
+    expect(book.approve(offer, 21, 1)).toBe(true);
+    expect(book.branch('s0', 'paused', 1)).toBe(true);
+    expect(book.claim(1)).toBeUndefined();
+    expect(book.branch('s0', 'active', 1)).toBe(true);
+    expect(drain(book)).toHaveLength(2);
+    expect(book.inspect(1)).toMatchObject({ complete: true, verified: 20, requests: 42 });
+  },
+);
+it('preserves a hold on a conditional check that depends on another section', () => {
+  const book = new ReleaseBook(
+    inventory(2, (s, c) => s === 1 && c > 0 && c <= 2),
+    { ...limits, attempts: 20 },
+  );
+  expect(book.branch('s0', 'paused', 0)).toBe(true);
+  expect(drain(book)).toHaveLength(10);
+  expect(book.branch('s1', 'paused', 1)).toBe(true);
+  expect(book.branch('s0', 'active', 1)).toBe(true);
+  expect(drain(book)).toHaveLength(9);
+  expect(book.branch('s1', 'active', 1)).toBe(true);
+  expect(drain(book)).toHaveLength(1);
+  expect(book.inspect(1).complete).toBe(true);
+});
+
 it('holds a pending section while siblings finish, then resumes the original work', () => {
   const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
   expect(book.branch('s0', 'paused', 0)).toBe(true);

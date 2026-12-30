@@ -228,22 +228,47 @@ export class ReleaseBook {
     const previous = this.#sections.get(section);
     if (!this.#advance(now) || !previous || previous === 'stopped' || previous === state)
       return false;
+    if (state !== 'active' && !this.#pending(this.#allocations.inspect()).has(section))
+      return false;
     this.#sections.set(section, state);
     if (state === 'stopped' && this.#replacement?.section === section)
       this.#replacement = undefined;
     this.#change();
     return true;
   }
-  #ready(): Work | undefined {
+  // A conditional check can still move to a section after its first
+  // difference has been checked. A new repair needs its own approval.
+  #pending(selection: ReturnType<ReleaseAssignments['inspect']>) {
+    const pending = new Set<string>();
+    if (this.#replacement) pending.add(this.#replacement.section);
+    for (const { work, state } of this.#current.values())
+      if (state === 'running') pending.add(work.section);
+    for (const work of this.#base.values()) if (this.#eligible(work)) pending.add(work.section);
+    for (const target of selection.due) pending.add(target.section);
+    if (!selection.settled && selection.unassigned && pending.size) {
+      const selected = new Set(selection.targets.map((t) => t.member));
+      for (const id of selection.differences) {
+        const work = this.#base.get(id);
+        if (work && !selected.has(id)) pending.add(work.section);
+      }
+    }
+    return pending;
+  }
+  #eligible(work: Work) {
+    return (
+      this.#sections.get(work.section) !== 'stopped' &&
+      !this.#current.has(work.row.id) &&
+      (!work.after || supported(this.#current.get(work.after)?.state))
+    );
+  }
+  #ready(due = this.#allocations.inspect().due): Work | undefined {
     if (this.#replacement && this.#sections.get(this.#replacement.section) === 'active')
       return this.#replacement;
-    const due = this.#allocations.inspect().due;
     for (let i = 0; i < this.#order.length; i++) {
       const section = this.#order[(this.#cursor + i) % this.#order.length];
       if (!section || this.#sections.get(section) !== 'active') continue;
       for (const work of this.#queue.get(section) ?? []) {
-        if (this.#current.has(work.row.id)) continue;
-        if (!work.after || supported(this.#current.get(work.after)?.state)) return work;
+        if (this.#eligible(work)) return work;
       }
       const target = due.find((t) => t.section === section);
       const base = target && this.#base.get(target.member);
@@ -500,6 +525,7 @@ export class ReleaseBook {
     const visible = this.#stop !== 'expired' && this.#stop !== 'withdrawn';
     const entries = [...this.#current.values()];
     const selection = this.#allocations.inspect();
+    const pending = this.#pending(selection);
     const verified = visible ? entries.filter((e) => supported(e.state)).length : 0;
     const missing = entries
       .filter((e) => e.state === 'missing' || e.state === 'disputed')
@@ -514,7 +540,13 @@ export class ReleaseBook {
       requests: this.#requests,
       unknownExposure: this.#unknownExposure,
       running: this.#running,
-      sections: visible ? [...this.#sections].map(([section, state]) => ({ section, state })) : [],
+      sections: visible
+        ? [...this.#sections].map(([section, state]) => ({
+            section,
+            state,
+            pending: pending.has(section),
+          }))
+        : [],
       blocked: visible
         ? [...this.#base.values()]
             .filter(
@@ -552,7 +584,7 @@ export class ReleaseBook {
       uncovered: visible ? selection.uncovered : [],
       unassigned:
         visible && (!selection.settled || selection.uncovered.length) ? selection.unassigned : 0,
-      ready: !this.#stop && !this.#accepted && !this.#hold && !!this.#ready(),
+      ready: !this.#stop && !this.#accepted && !this.#hold && !!this.#ready(selection.due),
       complete:
         !this.#stop &&
         !this.#running &&
