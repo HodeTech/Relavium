@@ -337,6 +337,7 @@ four days after ADR-0220 was recorded.
 | 0282 | [Review child work and retain eligible results](0282-review-child-work-and-retain-eligible-results.md) | Accepted | 2026-12-30 |
 | 0283 | [Compose authored workflows under the root run](0283-compose-authored-workflows-under-the-root-run.md) | Accepted | 2026-12-30 |
 | 0284 | [Review generated work and join independent children](0284-review-generated-work-and-join-independent-children.md) | Accepted | 2026-12-30 |
+| 0285 | [Resume a started private attempt before provider entry](0285-resume-a-started-private-attempt-before-provider-entry.md) | Accepted | 2026-12-30 |
 
 ## Creating a new ADR
 
