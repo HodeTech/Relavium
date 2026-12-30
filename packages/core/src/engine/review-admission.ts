@@ -109,7 +109,7 @@ function order(plan: ReviewPlan, inventory: ReviewInventory) {
     observations,
     edges,
     depth: Math.max(0, ...depths.values()),
-    replacement: plan.replacement && index.get(plan.replacement),
+    replacement: plan.replacement ? index.get(plan.replacement) : undefined,
   };
 }
 
@@ -158,7 +158,6 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   if (!inventory.current()) return hold('inventory');
   const graph = order(plan, inventory);
   if (!graph || !host.reviewed(plan)) return hold('scope');
-  if (!plan.positions.length) return { state: 'empty', plan } as const;
   const jobs = plan.positions.slice();
   if (graph.replacement) jobs.push(graph.replacement);
   if (!bounded(now) || !bounded(allowance.deadline) || now >= allowance.deadline)
@@ -167,7 +166,7 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
     !bounded(allowance.attempts, cap.attempts) ||
     jobs.length > allowance.attempts ||
     !bounded(allowance.residents, cap.positions) ||
-    !allowance.residents ||
+    (jobs.length > 0 && !allowance.residents) ||
     !bounded(allowance.requests, cap.physicalRequests) ||
     !bounded(allowance.evidenceBytes, cap.evidenceBytes) ||
     !bounded(allowance.questions, cap.questions) ||
@@ -207,6 +206,7 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   // Deliberately conservative until the host can prove overlap.
   if (now + durationMs >= expires) return hold('deadline');
   if (!inventory.current()) return hold('inventory');
+  if (!jobs.length) return { state: 'empty', plan } as const;
   return {
     state: 'eligible',
     plan,
@@ -221,6 +221,7 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
       evidenceBytes,
       durationMs,
       observations: graph.observations,
+      receiptCapacity: graph.observations + (graph.replacement?.members.length ?? 0),
       edges: graph.edges,
       depth: graph.depth,
     },

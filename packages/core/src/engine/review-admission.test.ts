@@ -63,6 +63,7 @@ it('reserves the worst reviewed branch, closing request and one extra attempt to
       attempts: 3,
       physicalRequests: 8,
       observations: 3,
+      receiptCapacity: 5,
       residents: 1,
       depth: 2,
       edges: 1,
@@ -145,4 +146,27 @@ it('distinguishes a complete empty selection from denied access and lost authori
     state: 'held',
     reason: 'inventory',
   });
+});
+
+it('checks authorization, preparation and close even for an empty collection', () => {
+  const empty = { ...plan, positions: [] };
+  let allowed = true;
+  const inventory = { ...host.inventory, members: [], bytes: 0, current: () => allowed };
+  for (const change of [
+    { now: 30 },
+    { preparationMicrocents: 40 },
+    { close: { ...estimate, requests: 9 } },
+  ]) {
+    expect(assessReview(empty, { ...host, inventory, ...change }).state).toBe('held');
+  }
+  expect(
+    assessReview(empty, {
+      ...host,
+      inventory,
+      reviewed: () => {
+        allowed = false;
+        return true;
+      },
+    }),
+  ).toEqual({ state: 'held', reason: 'inventory' });
 });

@@ -41,6 +41,11 @@ export interface ReviewRecordOwner {
   readonly current: () => boolean;
   readonly supported: (fact: ReviewFact) => boolean;
   readonly resolve: (prior: ReviewFact, next: ReviewFact | undefined) => boolean;
+  /** Renew a check only against the same subjects and an approved new finding. */
+  readonly rechecked?: (
+    previous: Pick<ReviewFact, 'id' | 'kind' | 'sources'>,
+    replacement: ReviewFact,
+  ) => boolean;
   readonly remaining: () => number;
 }
 
@@ -54,7 +59,7 @@ const limit = 64 * 1024;
 export class ReviewRecord {
   readonly #owner: ReviewRecordOwner;
   #facts = new Map<string, ReviewFact>();
-  #outstanding = new Set<string>();
+  #outstanding = new Map<string, Pick<ReviewFact, 'id' | 'kind' | 'sources'>>();
   #revision = 0;
   #next: string | undefined;
   #closed = false;
@@ -75,7 +80,10 @@ export class ReviewRecord {
       if (!entry.sources.some((item) => item.member === member && item.version !== version))
         continue;
       this.#facts.delete(key);
-      this.#outstanding.add(key);
+      this.#outstanding.set(
+        key,
+        Object.freeze({ id: entry.id, kind: entry.kind, sources: entry.sources }),
+      );
       changed = true;
     }
     if (changed) {
@@ -94,7 +102,7 @@ export class ReviewRecord {
     const removals = new Set(resolved);
     if (keys.size !== put.length || removals.size !== resolved.length) return 'invalid';
     const facts = new Map(this.#facts);
-    const pending = new Set(this.#outstanding);
+    const pending = new Map(this.#outstanding);
     for (const entry of put) {
       lock(entry);
       if (
@@ -103,7 +111,16 @@ export class ReviewRecord {
       )
         return 'unsupported';
       if (facts.has(entry.id) && !removals.has(entry.id)) return 'unresolved';
-      pending.delete(entry.id);
+      const prior = pending.get(entry.id);
+      if (prior) {
+        const subjects = new Set(entry.sources.map((ref) => ref.member));
+        if (
+          !prior.sources.every((ref) => subjects.has(ref.member)) ||
+          !this.#owner.rechecked?.(prior, entry)
+        )
+          return 'unresolved';
+        pending.delete(entry.id);
+      }
     }
     for (const key of removals) {
       const prior = facts.get(key);
@@ -120,8 +137,12 @@ export class ReviewRecord {
     for (const entry of put) facts.set(entry.id, entry);
     if (
       facts.size + pending.size > 128 ||
-      (serialisedByteLength([this.#owner.objective, [...facts.values()], [...pending], next]) ??
-        Infinity) > limit
+      (serialisedByteLength([
+        this.#owner.objective,
+        [...facts.values()],
+        [...pending.values()],
+        next,
+      ]) ?? Infinity) > limit
     )
       return 'full';
     if (!this.#active(reader) || this.#revision !== base) return 'stale';
@@ -149,7 +170,7 @@ export class ReviewRecord {
       objective: this.#owner.objective,
       revision,
       facts,
-      outstanding: [...this.#outstanding],
+      outstanding: [...this.#outstanding.keys()],
       remaining,
       next: this.#next,
     };

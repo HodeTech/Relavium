@@ -186,6 +186,8 @@ it('compares an active override against documentation and preserves disagreement
     { overrides: [active, { ...active, member: 'another' }] },
     { overrides: [{ ...active, clause: 'local duration 10 s' }] },
     { documentation: other },
+    { overrides: [{ ...other, clause: active.clause }] },
+    { base: { ...base, clause: other.clause }, overrides: [active] },
   ])
     expect(compareReviewLimits({ ...edited, ...change }, 10).state).toBe('gap');
 });

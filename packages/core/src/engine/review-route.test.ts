@@ -54,7 +54,7 @@ it('compares the entire eligible section and preserves explicit reviewer counts'
 });
 it('withdraws an unsupported split without silently substituting for a required review', () => {
   for (const change of [{ independentJoin: false }, { provenBenefit: false }, { current: false }]) {
-    expect(chooseReviewRoute(scope, [one, { ...parallel, ...change }]).chosen).toBe(one);
+    expect(chooseReviewRoute(scope, [one, { ...parallel, ...change }]).chosen).toEqual(one);
   }
   expect(
     chooseReviewRoute({ ...scope, reviewers: 2 }, [one, { ...parallel, independentJoin: false }])

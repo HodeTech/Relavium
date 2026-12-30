@@ -13,6 +13,10 @@ function setup() {
     supported: (entry) =>
       entry.kind !== 'decision' &&
       entry.sources.every((source) => source.version === (changed ? 'v2' : 'v1')),
+    rechecked: (prior, entry) =>
+      prior.kind === 'refuted' &&
+      entry.kind === 'observation' &&
+      entry.sources.some((source) => source.version === 'v2'),
     resolve: (prior) => prior.kind !== 'refuted' && prior.kind !== 'disputed',
   };
   const record = new ReviewRecord(owner);
@@ -67,6 +71,14 @@ it('isolates sibling and root revisions and reopens exactly the changed premise'
     outstanding: ['inclusive'],
   });
   expect(a.record.apply(a.reader, { ...proposal, base: 2 })).toBe('unsupported');
+  expect(
+    a.record.apply(a.reader, {
+      ...proposal,
+      base: 2,
+      put: [{ ...rejected, kind: 'observation', sources: [{ member: 'other', version: 'v2' }] }],
+    }),
+  ).toBe('unresolved');
+  expect(a.record.view(a.reader)?.outstanding).toEqual(['inclusive']);
   expect(
     a.record.apply(a.reader, {
       ...proposal,

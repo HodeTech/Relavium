@@ -152,6 +152,8 @@ export function compareReviewLimits(
     new Set([base, documentation, ...overrides].map((entry) => entry.member)).size !==
       overrides.length + 2 ||
     documentation.profile !== base.profile ||
+    !evaluateLimit(base, probe) ||
+    overrides.some((entry) => !evaluateLimit(entry, probe)) ||
     [documentation, ...overrides].some(
       (entry) => entry.subject !== base.subject || entry.unit !== base.unit,
     )

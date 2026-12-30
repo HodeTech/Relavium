@@ -69,10 +69,12 @@ function obstacle(candidate: ReviewRoute, scope: ReviewRequirements) {
 export function chooseReviewRoute(scope: ReviewRequirements, alternatives: readonly ReviewRoute[]) {
   if (alternatives.length > 16)
     return { chosen: undefined, judgments: [], reason: 'too-many-options' } as const;
-  const judgments = alternatives.map((candidate) => ({
-    candidate,
-    reason: obstacle(candidate, scope),
-  }));
+  const judgments = Object.freeze(
+    alternatives.map((option) => {
+      const candidate = Object.freeze({ ...option });
+      return Object.freeze({ candidate, reason: obstacle(candidate, scope) });
+    }),
+  );
   const eligible = judgments.filter((row) => !row.reason).map((row) => row.candidate);
   // Keep known deterministic inputs local. Otherwise compare end-to-end
   // forecasts through the verified join, then exposure, cost and starts.
@@ -85,5 +87,5 @@ export function chooseReviewRoute(scope: ReviewRequirements, alternatives: reado
       a.starts - b.starts,
   );
   const chosen = eligible[0];
-  return { chosen, judgments, reason: chosen?.kind ?? 'no-eligible-route' } as const;
+  return Object.freeze({ chosen, judgments, reason: chosen?.kind ?? 'no-eligible-route' });
 }
