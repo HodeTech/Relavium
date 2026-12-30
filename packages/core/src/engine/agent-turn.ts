@@ -308,7 +308,7 @@ export interface AgentTurnParams {
   readonly evidence?: {
     readonly protected: boolean;
     verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
-    check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean;
+    check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>): boolean;
     invoked?(effort: LlmRequest['reasoningEffort'], model: string, provider: string): void;
   };
   readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;

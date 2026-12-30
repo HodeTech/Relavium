@@ -27,7 +27,13 @@ const plan: ReviewPlan = {
 const estimate = { requests: 2, questions: 1, evidenceBytes: 100, microcents: 10, durationMs: 5 };
 const permission = {};
 const host: ReviewCapacity = {
-  inventory: { id: 'input', members: ['first', 'second'], bytes: 42, current: () => true },
+  inventory: {
+    id: 'input',
+    members: ['first', 'second'],
+    bytes: 42,
+    sizes: [21, 21],
+    current: () => true,
+  },
   now: 0,
   preparationMicrocents: 5,
   allowance: {
@@ -133,7 +139,7 @@ it('does not reuse a task permission across assignments or a repair', () => {
   expect(assessReview(plan, { ...host, quote: () => undefined }).state).toBe('held');
 });
 it('distinguishes a complete empty selection from denied access and lost authority', () => {
-  const inventory = { ...host.inventory, members: [], bytes: 0 };
+  const inventory = { ...host.inventory, members: [], sizes: [], bytes: 0 };
   expect(assessReview({ ...plan, positions: [] }, { ...host, inventory }).state).toBe('empty');
   expect(
     assessReview(
@@ -151,7 +157,7 @@ it('distinguishes a complete empty selection from denied access and lost authori
 it('checks authorization, preparation and close even for an empty collection', () => {
   const empty = { ...plan, positions: [] };
   let allowed = true;
-  const inventory = { ...host.inventory, members: [], bytes: 0, current: () => allowed };
+  const inventory = { ...host.inventory, members: [], sizes: [], bytes: 0, current: () => allowed };
   for (const change of [
     { now: 30 },
     { preparationMicrocents: 40 },
@@ -169,4 +175,21 @@ it('checks authorization, preparation and close even for an empty collection', (
       },
     }),
   ).toEqual({ state: 'held', reason: 'inventory' });
+});
+
+it('reserves actual input bytes for each occurrence and repair before the closing allowance', () => {
+  for (const sizes of [
+    [101, 1],
+    [1, 101],
+    [50, 49],
+    [-1, 101],
+  ]) {
+    const inventory = { ...host.inventory, bytes: 102, sizes };
+    expect(assessReview(plan, { ...host, inventory }).state).toBe('held');
+  }
+  const inventory = { ...host.inventory, bytes: 102, sizes: [2, 100] };
+  expect(assessReview({ ...plan, replacement: 'second' }, { ...host, inventory })).toMatchObject({
+    state: 'eligible',
+    summary: { readBytes: 202 },
+  });
 });

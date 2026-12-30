@@ -26,7 +26,7 @@ export interface LiveEvidence {
     purpose: Purpose,
     model: string,
     provider: string,
-    request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>,
+    request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>,
   ): boolean | undefined;
   summaryEffort?(): LlmRequest['reasoningEffort'];
   invoked?(
@@ -220,7 +220,7 @@ export class EvidenceProjection {
     return this.archive.host.verifySources?.(signal);
   }
 
-  check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean {
+  check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>): boolean {
     const bound = this.archive.host.boundRequest?.(
       this.purpose,
       this.primary.model,

@@ -110,3 +110,22 @@ it('holds oversized revisions atomically and refuses extra model fields', () => 
   expect(record.view(reader)?.revision).toBe(0);
   expect(record.apply(reader, proposal)).toBe('applied');
 });
+
+it('does not retarget an existing record when its host starts another task', () => {
+  const reader = {};
+  const owner = {
+    reader,
+    objective: 'Original',
+    current: () => true,
+    remaining: () => 3,
+    supported: () => true,
+    resolve: () => false,
+  };
+  const record = new ReviewRecord(owner);
+  expect(record.apply(reader, proposal)).toBe('applied');
+  owner.objective = 'Changed';
+  expect(record.view(reader)).toBeUndefined();
+  owner.reader = {};
+  expect(record.view(owner.reader)).toBeUndefined();
+  expect(record.apply(owner.reader, proposal)).toBe('unavailable');
+});

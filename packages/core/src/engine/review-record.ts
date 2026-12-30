@@ -58,6 +58,8 @@ function lock(entry: ReviewFact) {
 const limit = 64 * 1024;
 export class ReviewRecord {
   readonly #owner: ReviewRecordOwner;
+  readonly #reader: object;
+  readonly #objective: string;
   #facts = new Map<string, ReviewFact>();
   #outstanding = new Map<string, Pick<ReviewFact, 'id' | 'kind' | 'sources'>>();
   #revision = 0;
@@ -66,9 +68,18 @@ export class ReviewRecord {
 
   constructor(owner: ReviewRecordOwner) {
     this.#owner = owner;
+    this.#reader = owner.reader;
+    this.#objective = owner.objective;
   }
   #active(reader: object) {
-    return !this.#closed && reader === this.#owner.reader && this.#owner.current() && !this.#closed;
+    if (this.#closed || reader !== this.#reader) return false;
+    if (
+      !this.#owner.current() ||
+      this.#owner.reader !== this.#reader ||
+      this.#owner.objective !== this.#objective
+    )
+      return false;
+    return !this.#closed;
   }
 
   /** Dependency invalidation is separate from admission. A slot becoming
@@ -167,7 +178,7 @@ export class ReviewRecord {
     )
       return;
     return {
-      objective: this.#owner.objective,
+      objective: this.#objective,
       revision,
       facts,
       outstanding: [...this.#outstanding.keys()],

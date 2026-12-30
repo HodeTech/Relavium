@@ -12,6 +12,8 @@ export interface ReviewInventory {
   readonly id: string;
   readonly members: readonly string[];
   readonly bytes: number;
+  /** Exact supplied byte sizes in inventory order. */
+  readonly sizes: readonly number[];
   readonly current: () => boolean;
 }
 
@@ -65,6 +67,16 @@ function order(plan: ReviewPlan, inventory: ReviewInventory) {
     !bounded(inventory.bytes, cap.sourceBytes)
   )
     return;
+  const sizes = new Map<string, number>();
+  if (inventory.sizes.length !== domain.size) return;
+  let total = 0;
+  for (const [i, member] of inventory.members.entries()) {
+    const bytes = inventory.sizes[i];
+    if (bytes === undefined || !bounded(bytes, cap.sourceBytes)) return;
+    sizes.set(member, bytes);
+    total += bytes;
+  }
+  if (total !== inventory.bytes) return;
   const index = new Map(plan.positions.map((job) => [job.id, job]));
   if (index.size !== plan.positions.length || (plan.replacement && !index.has(plan.replacement)))
     return;
@@ -106,6 +118,7 @@ function order(plan: ReviewPlan, inventory: ReviewInventory) {
   if (covered.size !== domain.size) return;
   for (const used of occurrences.values()) if (Math.max(...used) !== used.size) return;
   return {
+    sizes,
     observations,
     edges,
     depth: Math.max(0, ...depths.values()),
@@ -179,6 +192,7 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   const permissions = new Map<object, 'chat' | 'task' | 'inherited'>();
   let { requests, questions, microcents, durationMs, evidenceBytes } = close;
   microcents += preparationMicrocents;
+  let readBytes = 0;
   let expires = allowance.deadline;
   for (const [index, job] of jobs.entries()) {
     const quote = host.quote(job, index === plan.positions.length);
@@ -190,6 +204,11 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
     const e = quote.estimate;
     if (!validEstimate(e) || !e.requests || !e.evidenceBytes || !e.durationMs)
       return hold('capacity');
+    // Reserve each required read independently. Sharing may reduce
+    // actual usage, but losing a shared receipt cannot erase the promise.
+    const required = job.members.reduce((sum, id) => sum + (graph.sizes.get(id) ?? 0), 0);
+    if (required > e.evidenceBytes) return hold('capacity');
+    readBytes += required;
     requests += e.requests;
     questions += e.questions;
     microcents += e.microcents;
@@ -220,6 +239,7 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
       microcents,
       evidenceBytes,
       durationMs,
+      readBytes,
       observations: graph.observations,
       receiptCapacity: graph.observations + (graph.replacement?.members.length ?? 0),
       edges: graph.edges,
