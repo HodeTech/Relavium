@@ -148,11 +148,11 @@ export async function installedDecisions(context, clean, runId, expectedHistory,
     unlinkSync(settings);
     const list = await run(['gate', 'list', current, '--json'], 0);
     const remaining = pauses.find((p) => p.nodeId === second);
-    assert.ok(JSON.stringify(list).includes(remaining.gateId));
-    assert.equal(
-      JSON.stringify(list).includes(pauses.find((p) => p.nodeId === first).gateId),
-      false,
-    );
+    assert.equal(list.length, 1);
+    assert.equal(list[0].runId, current);
+    assert.equal(list[0].nodeId, second);
+    assert.equal(list[0].gateType, 'approval');
+    assert.equal(list[0].gateId, remaining.gateId);
     await decide(second, 0, upgrade ? '--reject' : '--approve');
     const replay = await run(['logs', current, '--json'], 0);
     const answers = replay.filter((e) => e.type === 'human_gate:resumed');
