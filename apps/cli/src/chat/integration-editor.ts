@@ -1,17 +1,35 @@
 /** Observe an already admitted root operation. The registry keeps all
  * preparation, approval, execution, journal settlement and recovery. */
+import { createHash } from 'node:crypto';
+import { realpathSync, statSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { EffectJournalStore } from '@relavium/db';
 import {
   IntegrationReview,
   type IntegrationObservation,
   type IntegrationPlan,
+  type PolicyTarget,
 } from '@relavium/core';
 import type { IntegrationBinding } from './integration-host.js';
 
 type Slot = { readonly turn: number; readonly slot: number };
 type Write = Pick<IntegrationPlan['changes'][number], 'file' | 'before' | 'after' | 'metadata'>;
 type Observation = Pick<IntegrationObservation, 'observed' | 'complete' | 'exit'>;
-type Receipt = { beforeDispatch: (tool: string) => void };
+type Receipt = {
+  beforeLocalDispatch: (tool: string, target: PolicyTarget, replacement?: string) => void;
+};
+const digest = (input: string) => createHash('sha256').update(input).digest('hex');
+/** Only a directly identified local program can participate in the pilot. */
+export function executableIdentity(program: string) {
+  if (!isAbsolute(program)) return;
+  const path = realpathSync.native(program);
+  const stat = statSync(path, { bigint: true });
+  if (!stat.isFile()) return;
+  return digest(
+    JSON.stringify([program, path, ...[stat.dev, stat.ino, stat.size, stat.ctimeNs].map(String)]),
+  );
+}
 export interface IntegrationObserver {
   readonly write: (
     where: Slot,
@@ -42,8 +60,15 @@ export function observeIntegration(
   const owner = {};
   const review = new IntegrationReview(owner, binding.plan);
   for (const finding of binding.findings) {
-    if (!review.observe(finding)) throw Error('Invalid integration evidence.');
+    if (review.observeFinding(finding) === 'invalid') throw Error('Invalid integration evidence.');
   }
+  let generation = binding.generation();
+  let publishing = false;
+  const read = () => {
+    const live = binding.read();
+    if (!live || (!publishing && binding.generation() !== generation)) review.invalidate(owner);
+    return live;
+  };
   let revision = {};
   const changed = () => {
     revision = {};
@@ -66,16 +91,21 @@ export function observeIntegration(
       return rows.length === 1 && row?.identity.toolId === tool ? row.state : 'conflict';
     };
     if (state() !== 'absent') return;
-    const initial = binding.read();
+    const initial = read();
     if (!initial) return;
     const { scope, candidate } = initial;
     const operation = 'turn.' + turn + '.slot.' + slot;
     let started = false;
     let finished = false;
-    const beforeDispatch = (id: string) => {
-      const live = binding.read();
+    const admit = (id: string, matches: boolean) => {
+      const live = read();
+      const active = live && review.inspect(live.scope, live.candidate);
       if (
         finished ||
+        !matches ||
+        !active?.current ||
+        active.stopped ||
+        binding.generation() !== generation ||
         id !== tool ||
         !live ||
         !current() ||
@@ -99,31 +129,44 @@ export function observeIntegration(
       }
       return 'uncertain';
     };
-    return { scope, candidate, operation, beforeDispatch, outcome };
+    return { scope, candidate, operation, admit, outcome };
   }
   const observer: IntegrationObserver = {
     write(where, target) {
       const entry = slot(where, 'write_file');
       if (!entry) return;
+      const { after } = target;
       const ticket = review.begin(owner, entry.scope, entry.candidate, entry.operation, target);
       changed();
       if (!ticket) return;
       return {
-        beforeDispatch: entry.beforeDispatch,
+        beforeLocalDispatch(id, actual, replacement) {
+          entry.admit(
+            id,
+            !!actual.path &&
+              binding.fileFor(actual.path) === ticket.file &&
+              replacement !== undefined &&
+              digest(replacement) === after,
+          );
+          publishing = true;
+        },
         settle(result) {
           const receipt = entry.outcome();
           if (!receipt) return false;
+          publishing = false;
           if (receipt === 'refused' && result !== 'applied')
             return review.settle(owner, ticket, result);
           if (receipt === 'committed' && result === 'applied') {
             try {
               const live = binding.read(ticket.file);
-              if (live && live.scope === entry.scope && live.content && live.operatorEdits)
+              if (live && live.scope === entry.scope && live.content && live.operatorEdits) {
+                generation = binding.generation();
                 return review.settle(owner, ticket, 'applied', {
                   candidate: live.candidate,
                   content: live.content,
                   operatorEdits: live.operatorEdits,
                 });
+              }
             } catch {
               /* Attribution is incomplete. */
             }
@@ -145,8 +188,21 @@ export function observeIntegration(
       );
       changed();
       if (!ticket) return;
+      let dispatched: readonly string[] | undefined;
+      const matches = (argv: readonly string[] | undefined) => {
+        const context = binding.context();
+        if (!context || !argv?.[0]) return false;
+        return isDeepStrictEqual(command, {
+          ...context,
+          executable: executableIdentity(argv[0]),
+          arguments: digest(JSON.stringify(argv.slice(1))),
+        });
+      };
       return {
-        beforeDispatch: entry.beforeDispatch,
+        beforeLocalDispatch(id, actual) {
+          entry.admit(id, matches(actual.argv));
+          dispatched = actual.argv;
+        },
         settle(result) {
           const receipt = entry.outcome();
           if (!receipt) return false;
@@ -154,7 +210,8 @@ export function observeIntegration(
             return review.finishCheck(owner, ticket, result);
           if (receipt === 'committed' && typeof result !== 'string') {
             try {
-              const live = binding.read();
+              const live = read();
+              if (!matches(dispatched)) review.invalidate(owner);
               if (live && live.scope === entry.scope)
                 return review.finishCheck(owner, ticket, {
                   ...result,
@@ -172,5 +229,5 @@ export function observeIntegration(
     },
   };
   binding.attach(observer);
-  return { review, owner, revision: () => revision, changed };
+  return { review, owner, revision: () => revision, changed, read };
 }

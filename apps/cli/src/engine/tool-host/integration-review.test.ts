@@ -23,7 +23,7 @@ import {
   runMigrations,
 } from '@relavium/db';
 import { integrationHost } from '../../chat/integration-host.js';
-import type { IntegrationObserver } from '../../chat/integration-editor.js';
+import { executableIdentity, type IntegrationObserver } from '../../chat/integration-editor.js';
 import { ApprovalCache, buildTurnPolicy } from '../../chat/chat-mode.js';
 import {
   IntegrationReview,
@@ -144,8 +144,10 @@ function fixture() {
     metadata: metadata('limit.mjs'),
     consumers: ['check.mjs'],
   };
+  const executable = executableIdentity(process.execPath);
+  if (!executable) throw Error('Expected local test runner');
   const command = {
-    executable: hash(realpathSync.native(process.execPath)),
+    executable,
     arguments: hash(JSON.stringify(argv('default|matrix'))),
     environment: 'minimal',
     permission: 'test-only',
@@ -299,11 +301,29 @@ it.each(['normal', 'intervening edit', 'interrupted'] as const)(
   20000,
 );
 
-it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as const)(
+it.each([
+  'accepted',
+  'denied',
+  'missing receipt',
+  'edited',
+  'withdrawn',
+  'different selection',
+  'different file',
+  'different content',
+  'environment',
+  'restored',
+  'latched',
+  'in flight',
+  'duplicate',
+  'invalid',
+  'later edit',
+  'changed context',
+] as const)(
   'binds the root tool registry and journal to Activity · %s',
   async (mode) => {
     const client = createClient(':memory:');
     const f = fixture();
+    const checkSource = f.read('check.mjs');
     try {
       runMigrations(client.db);
       const journal = createEffectJournalStore(client.db, { uuid: randomUUID, now: Date.now });
@@ -320,12 +340,25 @@ it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as cons
       });
       let observer: IntegrationObserver | undefined;
       const revision = {};
+      let stamp = {};
+      let context = f.command;
+      const { plan, findings } = f.record.preview();
+      const repeat = findings.map((row) => ({
+        ...row,
+        reader: 'another',
+        ...(mode === 'invalid' ? { file: 'foreign' } : {}),
+      }));
       let current = true;
       const host = integrationHost(
         () => ({
           sessionId,
           directory: f.workspace,
-          ...f.record.preview(),
+          plan,
+          findings:
+            mode === 'invalid' || mode === 'duplicate' ? [...findings, ...repeat] : findings,
+          generation: () => stamp,
+          context: () => context,
+          fileFor: (path: string) => path,
           read: (file) => ({
             scope: f.scope,
             candidate: f.candidate(),
@@ -342,6 +375,10 @@ it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as cons
         () => current,
         journal,
       );
+      if (mode === 'invalid') {
+        expect(host).toBeUndefined();
+        return;
+      }
       if (!host || !observer) throw Error('Root unavailable');
       const slot = { turn, slot: 0 };
       expect(observer.write(slot, f.target)).toBeUndefined();
@@ -366,10 +403,17 @@ it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as cons
           presentation?.onShown();
           approved.push(request.toolId);
           if (request.toolId === 'write_file') {
+            if (mode === 'different file' || mode === 'different content')
+              return Promise.resolve({ outcome: 'approve', scope: 'once' });
             expect(live?.preview.diff?.before).toBe(old);
             expect(live?.preview.diff?.after).toBe(corrected);
             if (mode === 'edited') writeFileSync(f.path('untracked'), 'edited');
             if (mode === 'withdrawn') current = false;
+            if (mode === 'latched') {
+              writeFileSync(f.path('untracked'), 'transient');
+              expect(host.open()?.state.current).toBe(false);
+              writeFileSync(f.path('untracked'), 'existing work');
+            }
           } else {
             expect(facts?.access).toBe('local');
             if (mode === 'denied') return Promise.resolve({ outcome: 'reject' });
@@ -400,22 +444,31 @@ it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as cons
           type: 'tool_call',
           id: 'write',
           name: 'write_file',
-          args: { path: 'limit.mjs', content: corrected },
+          args: {
+            path: mode === 'different file' ? 'check.mjs' : 'limit.mjs',
+            content: mode === 'different content' ? old + '\n' : corrected,
+          },
         },
         {
           ...base,
           effectSlot: 0,
-          beforeDispatch: edit.beforeDispatch,
+          beforeLocalDispatch: edit.beforeLocalDispatch,
         },
       );
-      if (mode === 'edited' || mode === 'withdrawn') {
+      if (
+        ['edited', 'withdrawn', 'different file', 'different content', 'latched'].includes(mode)
+      ) {
         await expect(write).rejects.toThrow();
         expect(edit.settle('conflict')).toBe(true);
         expect(f.read('limit.mjs')).toBe(old);
+        expect(f.read('check.mjs')).toBe(checkSource);
         expect(observer.check({ turn, slot: 1 }, f.command)).toBeUndefined();
         return;
       }
       await write;
+      stamp = {};
+      if (mode === 'in flight')
+        expect(host.open()?.state).toMatchObject({ current: true, files: [{ effect: 'pending' }] });
       expect(edit.settle('applied')).toBe(true);
       expect(edit.settle('applied')).toBe(false);
       expect(host.open()?.state.files).toEqual([{ file: 'limit.mjs', effect: 'applied' }]);
@@ -427,15 +480,26 @@ it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as cons
           type: 'tool_call',
           id: 'check',
           name: 'run_command',
-          args: { command: process.execPath, args: f.argv('default|matrix') },
+          args: {
+            command: process.execPath,
+            args: f.argv(mode === 'different selection' ? 'unchanged' : 'default|matrix'),
+          },
         },
         {
           ...base,
+          ...(mode === 'environment'
+            ? { config: { parameters: { env: { TEST_CONTEXT: 'changed' } } } }
+            : {}),
           effectSlot: 1,
-          beforeDispatch: check.beforeDispatch,
+          beforeLocalDispatch: check.beforeLocalDispatch,
         },
       );
-      if (mode === 'denied') {
+      if (mode === 'different selection' || mode === 'environment') {
+        await expect(run).rejects.toThrow();
+        expect(check.settle('uncertain')).toBe(true);
+        expect(existsSync(f.path('observation'))).toBe(false);
+        expect(host.open()?.state.check).not.toBe('verified');
+      } else if (mode === 'denied') {
         await expect(run).rejects.toMatchObject({ code: 'tool_denied' });
         expect(check.settle('denied')).toBe(true);
         expect(existsSync(f.path('observation'))).toBe(false);
@@ -450,8 +514,20 @@ it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as cons
           .trim()
           .split('\n')
           .map((id) => ({ id, result: 'passed' as const }));
+        const restore = () => {
+          writeFileSync(f.path('untracked'), 'transient');
+          stamp = {};
+          writeFileSync(f.path('untracked'), 'existing work');
+          stamp = {};
+        };
+        if (mode === 'restored') restore();
+        if (mode === 'changed context') context = { ...context, isolation: 'changed' };
         expect(check.settle({ exit: 0, complete: true, observed })).toBe(true);
-        expect(host.open()?.state.check).toBe('verified');
+        if (mode === 'later edit') restore();
+        if (['restored', 'later edit', 'changed context'].includes(mode)) {
+          expect(host.open()?.state.check).toBe('stale');
+          expect(host.open()?.state.evidence).toBeUndefined();
+        } else expect(host.open()?.state.check).toBe('verified');
         expect(journal.recordsFor(correlation).map((row) => row.state)).toEqual([
           'committed',
           'committed',

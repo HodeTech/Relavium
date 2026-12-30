@@ -15,6 +15,14 @@ export interface IntegrationBinding {
   readonly read: (
     file?: string,
   ) => { scope: string; candidate: string; content?: string; operatorEdits?: string } | undefined;
+  /** Fresh host identity for each relevant input change, including a
+   * temporary edit and its restoration. Excludes UI and receipt changes. */
+  readonly generation: () => object;
+  /** Map the admitted write path to a reviewed file, or decline. */
+  readonly fileFor: (path: string) => string | undefined;
+  /** The active command owner supplies its actual execution context.
+   * The observer independently checks the executable and literal argv. */
+  readonly context: () => Omit<IntegrationPlan['command'], 'arguments' | 'executable'> | undefined;
   /** Identity of the current snapshot. Changes on every edit and disposition. */
   readonly revision: () => object;
 }
@@ -33,7 +41,7 @@ export function integrationHost(
   try {
     const binding = pilot(session, directory);
     if (!binding || binding.sessionId !== session || binding.directory !== directory) return;
-    const { owner, review, revision, changed } = observeIntegration(
+    const { owner, review, revision, changed, read } = observeIntegration(
       binding,
       journal,
       () => current() && binding.sessionId === session && binding.directory === directory,
@@ -41,15 +49,17 @@ export function integrationHost(
     return {
       open() {
         const stamp = binding.revision();
+        const generation = binding.generation();
         const version = revision();
         const visible = () =>
           current() &&
           binding.sessionId === session &&
           binding.directory === directory &&
           revision() === version &&
-          binding.revision() === stamp;
+          binding.revision() === stamp &&
+          binding.generation() === generation;
         if (!visible()) return;
-        const snapshot = binding.read();
+        const snapshot = read();
         if (!snapshot || !visible()) return;
         const { scope, candidate } = snapshot;
         const preview = review.preview();
@@ -58,7 +68,7 @@ export function integrationHost(
         const pending = !state.sealed && state.current && !state.stopped;
         const accept = () => {
           if (!pending || !visible()) return false;
-          const now = binding.read();
+          const now = read();
           if (
             !now ||
             !visible() ||

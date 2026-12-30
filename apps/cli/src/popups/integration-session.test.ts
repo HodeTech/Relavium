@@ -54,6 +54,9 @@ function fixture() {
     attach: vi.fn(),
     read: () => ({ scope: 'project', candidate }),
     revision: () => stamp,
+    generation: () => owner,
+    context: () => undefined,
+    fileFor: () => undefined,
   };
   const host = integrationHost(
     () => binding,
