@@ -275,7 +275,10 @@ it('exposes the first missing read independently of further scheduling and late 
   const sources = Array.from({ length: 4 }, claim);
   expect(sources.every((l) => l.role === 'source')).toBe(true);
   for (const source of sources) book.settle(source, receipt(source), 1);
+  // The early trace explicitly holds the remaining sources in the harness.
+  for (let i = 4; i < 20; i++) book.branch('s' + i, 'paused', 1);
   const [gap, ...running] = Array.from({ length: 4 }, claim);
+  for (let i = 4; i < 20; i++) book.branch('s' + i, 'active', 1);
   if (!gap) throw Error('missing comparison');
   book.settle(gap, receipt(gap, true), 1);
   const early = book.progress(1);
@@ -311,7 +314,7 @@ it('exposes the first missing read independently of further scheduling and late 
 it('makes early progress on every section and retires a tentative spare promoted to primary', () => {
   const book = new ReleaseBook(inventory(20), limits);
   const attempts = drain(book);
-  expect(new Set(attempts.slice(0, 24).map((x) => x.section)).size).toBe(20);
+  expect(new Set(attempts.slice(0, 20).map((x) => x.section)).size).toBe(20);
   const changes = new ReleaseAssignments([
     { section: 'a', members: ['a1', 'a2'] },
     { section: 'b', members: ['b1'] },
@@ -348,6 +351,25 @@ it('keeps known reads under uncertainty and refuses a differing source pair', ()
   expect(book.progress(300000)).toMatchObject({
     remainingMs: 0,
     expiredSummary: { unresolvedSections: 20 },
+    history: [],
+  });
+});
+
+it('tracks unknown usage arriving after a stop, even after the evidence expires', () => {
+  const book = new ReleaseBook(inventory(20), limits);
+  const lease = book.claim(1);
+  if (!lease) throw Error();
+  book.stop();
+  book.settle(lease, { ...receipt(lease), uncertain: true }, 2);
+  expect(book.progress(3)).toMatchObject({
+    reason: 'stopped',
+    unknownExposure: true,
+    requests: 2,
+    microcents: 7,
+  });
+  expect(book.progress(300000)).toMatchObject({
+    reason: 'expired',
+    unknownExposure: true,
     history: [],
   });
 });

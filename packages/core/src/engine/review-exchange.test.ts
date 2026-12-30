@@ -56,7 +56,7 @@ function setup(size = 1, width = 2) {
     }
   }
   const revoked = new Set<string>();
-  const policy = { time: 1, proof: true, reply: true, clarify: true };
+  const policy = { time: 1, proof: true, reply: true, clarify: true, withheld: '' };
   const owner: ExchangeOwner = {
     profile: size === 1 && width === 2 ? 'pilot' : 'control',
     operator,
@@ -66,7 +66,7 @@ function setup(size = 1, width = 2) {
     now: () => policy.time,
     qualify: (p) => p.operation === plan.operation && p.project === 'project' && p.chat === 'chat',
     identity: (p) => positions.get(p.position),
-    check: (p, id) => id.startsWith(p.position + '-'),
+    check: (p, id) => id.startsWith(p.position + '-') && id !== policy.withheld,
     allow: (e, k) =>
       !revoked.has(e.reader) &&
       (k !== 'reply' || policy.reply) &&
@@ -320,4 +320,16 @@ it('retires the answer and frees unsent entries after a clarification loses its 
   expect(exchange.retained(actor(1), reply)).toBe(false);
   expect(exchange.ask(actor(1), challenge)).toBe(11);
   expect(exchange.send(actor(0), take(0))?.kind).toBe('clarify');
+});
+
+it('retires an applied check independently of other uses of the same original', () => {
+  const { exchange, actor, take, operator, policy } = setup();
+  exchange.publish(actor(0), fact());
+  const message = take(1);
+  expect(exchange.send(actor(1), message)).toBeDefined();
+  expect(exchange.use(actor(1), message, ['1-rank', '1-sum'])).toBe(true);
+  policy.withheld = '1-rank';
+  expect(exchange.inspect(operator)).toMatchObject({ stale: ['1-rank'], exposures: 1 });
+  policy.withheld = '';
+  expect(exchange.inspect(operator)).toMatchObject({ stale: ['1-rank'], exposures: 1 });
 });

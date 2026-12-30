@@ -129,6 +129,7 @@ export class ReviewExchange {
   readonly #questions = new Map<number, Question>();
   readonly #queues = new Map<ReviewPeer, Set<Message>>();
   readonly #depends = new Map<string, Set<Message>>();
+  readonly #retiredChecks = new WeakMap<Message, Set<string>>();
   readonly #end: number;
   #now: number;
   #bytes = 0;
@@ -491,9 +492,24 @@ export class ReviewExchange {
     if (!m || m.sent || m.lane.gap || notice.sequence !== m.lane.received + 1) return;
     return this.#body(m);
   }
-  retained(actor: object, notice: Notice) {
+  #applicable(m: Message, check: string) {
+    if (m.stale || this.#retiredChecks.get(m)?.has(check)) return false;
+    try {
+      if (this.#owner.check(m.target, check)) return !m.stale;
+    } catch {
+      // An unavailable check cannot support this conclusion again.
+    }
+    const retired = this.#retiredChecks.get(m) ?? new Set<string>();
+    retired.add(check);
+    this.#retiredChecks.set(m, retired);
+    return false;
+  }
+  retained(actor: object, notice: Notice, check?: string) {
     const m = this.#eligible(actor, notice);
-    return !!m?.sent;
+    if (!m?.sent) return false;
+    if (check === undefined) return true;
+    const deps = this.#depends.get(check);
+    return !!deps?.has(m) && [...deps].every((d) => this.#current(d) && this.#applicable(d, check));
   }
   /** Called synchronously on the physical send path. A request never
    * receives a role, prior opinion, free text or an execution handle. */
@@ -539,7 +555,9 @@ export class ReviewExchange {
       return false;
     for (const id of checks) {
       const deps = this.#depends.get(id) ?? new Set<Message>();
-      for (const prior of deps) if (prior.edge === m.edge && prior.stale) deps.delete(prior);
+      for (const prior of deps)
+        if (prior.edge === m.edge && (prior.stale || this.#retiredChecks.get(prior)?.has(id)))
+          deps.delete(prior);
       deps.add(m);
       this.#depends.set(id, deps);
     }
@@ -551,7 +569,7 @@ export class ReviewExchange {
     this.#open();
     for (const m of this.#messages.values()) this.#current(m);
     const stale = [...this.#depends]
-      .filter(([, deps]) => [...deps].some((m) => m.stale))
+      .filter(([id, deps]) => [...deps].some((m) => !this.#applicable(m, id)))
       .map(([id]) => id);
     const unanswered = [...this.#questions]
       .filter(([, q]) => !q.answer?.used || q.answer.stale || q.message.stale)

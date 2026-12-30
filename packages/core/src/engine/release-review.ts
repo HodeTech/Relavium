@@ -142,6 +142,7 @@ export class ReleaseBook {
   #cursor = 0;
   #running = 0;
   #requests = 0;
+  #unknownExposure = false;
   #microcents = 0;
   #reads = 0;
   #hold = false;
@@ -204,6 +205,10 @@ export class ReleaseBook {
     return !this.#stop && !this.#accepted;
   }
   stop(reason: 'uncertain' | 'expired' | 'stopped' | 'withdrawn' = 'stopped') {
+    if (reason === 'uncertain' && !this.#unknownExposure) {
+      this.#unknownExposure = true;
+      if (this.#stop) this.#change();
+    }
     if (
       this.#stop === 'withdrawn' ||
       this.#stop === 'expired' ||
@@ -279,13 +284,8 @@ export class ReleaseBook {
       state: 'running',
       revision: (this.#current.get(key(work))?.revision ?? 0) + 1,
     };
-    // The first wave of sources can feed one round of comparisons.
-    // Continue equal-cost rotation without allowing a hot section to
-    // restart at the head of the inventory after every completion.
-    this.#cursor =
-      lease.assignment === this.#residents
-        ? 0
-        : (this.#order.indexOf(work.section) + 1) % this.#order.length;
+    // A full batch consumes no extra service credit.
+    this.#cursor = (this.#order.indexOf(work.section) + 1) % this.#order.length;
     this.#running++;
     this.#replacement = undefined;
     this.#current.set(key(work), entry);
@@ -512,6 +512,7 @@ export class ReleaseBook {
       attempts: this.#history.length,
       ceiling: this.#ceiling,
       requests: this.#requests,
+      unknownExposure: this.#unknownExposure,
       running: this.#running,
       sections: visible ? [...this.#sections].map(([section, state]) => ({ section, state })) : [],
       blocked: visible
