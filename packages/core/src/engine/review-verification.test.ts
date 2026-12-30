@@ -191,3 +191,68 @@ it('compares an active override against documentation and preserves disagreement
   ])
     expect(compareReviewLimits({ ...edited, ...change }, 10).state).toBe('gap');
 });
+
+it('allows only declared, exact normalization and still verifies original attribution', () => {
+  const pair = {
+    pair: 'duration',
+    unit: 'ms',
+    left: { ...origin('a', 1), unit: 's' },
+    right: { ...origin('b', 1000), unit: 'ms' },
+  };
+  const claim = { pair: pair.pair, left: pair.left, right: pair.right, direction: 'equal' };
+  const expected = { ...pair, normalization: 'seconds-to-milliseconds' as const };
+  expect(checkReviewPairs([pair], [claim]).state).toBe('invalid');
+  expect(checkReviewPairs([expected], [claim])).toEqual({ state: 'verified', differences: [] });
+  expect(
+    checkReviewPairs([expected], [{ ...claim, left: pair.right, right: pair.left }]).state,
+  ).toBe('contradicted');
+  expect(
+    checkReviewPairs([expected], [{ ...claim, left: { ...claim.left, value: 1000, unit: 'ms' } }])
+      .state,
+  ).toBe('contradicted');
+  expect(
+    checkReviewPairs(
+      [{ ...expected, left: { ...pair.left, value: Number.MAX_SAFE_INTEGER } }],
+      [claim],
+    ).state,
+  ).toBe('invalid');
+});
+
+it('rejects just the ten wrong inclusive claims among a hundred well-formed reports', () => {
+  const cases = Array.from({ length: 100 }, (_, i) => {
+    const n = i + 1;
+    const member = 'entry' + String(n);
+    const operator = n % 10 !== 0 && Math.floor(i / 3) % 2 === 0 ? '<=' : '<';
+    const probe = n % 10 === 0 ? 10 : 9 + (i % 3);
+    const span = 'local duration ' + operator + ' 10 s';
+    const claims = {
+      member,
+      version: 'v' + String(n),
+      profile: 'local',
+      subject: 'duration',
+      unit: 's',
+      threshold: 10,
+      operator,
+      span,
+      passes: operator === '<' ? probe < 10 : probe <= 10,
+    };
+    const text = 'start\n'.repeat(n % 7) + span + '\nend';
+    const from = text.indexOf('local duration');
+    const premise = { ...claims, clause: text.slice(from, from + span.length) };
+    return { n, probe, premise, claims };
+  });
+  for (const step of [1, 37, 99]) {
+    const mistakes: number[] = [];
+    for (let i = 0; i < cases.length; i++) {
+      const entry = cases[(i * step) % cases.length];
+      if (!entry) throw new Error('Missing report');
+      const { n, premise, claims, probe } = entry;
+      const edited = n % 10 === 0 ? { ...claims, operator: '<=', passes: true } : claims;
+      const result = checkReviewLimit(premise, probe, edited);
+      if (result.state === 'contradicted') mistakes.push(n);
+      else expect(result.state).toBe('verified');
+      expect(checkReviewLimit(premise, probe, claims).state).toBe('verified');
+    }
+    expect(mistakes.sort((a, b) => a - b)).toEqual([10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+  }
+});

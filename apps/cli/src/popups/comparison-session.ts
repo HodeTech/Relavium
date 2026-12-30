@@ -277,6 +277,16 @@ function overview(status: Status) {
     'Recorded ' +
       formatUsdExact(status.spent) +
       (status.uncertain ? ' · usage unknown. Check /cost.' : ''),
+    ...(status.observations
+      ? [
+          String(status.observations.verified) +
+            '/' +
+            String(status.observations.required) +
+            ' verified observations · ' +
+            String(status.observations.contributors) +
+            ' contributing readers',
+        ]
+      : []),
     'Unclaimed allowance ' + formatUsdExact(status.remaining),
     'Expires ' + formatTimestamp(status.deadline) + ' including pauses.',
     ...(status.reason ? ['Status · ' + status.reason] : []),

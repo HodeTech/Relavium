@@ -551,3 +551,27 @@ it.each(['stop', 'expiry', 'timeout', 'withdraw', 'close'])(
     run.close();
   },
 );
+
+it('reconciles the held foreground group on the clock alone when both returns lose their wake', async () => {
+  const h = setup({ delay: 30 });
+  const run = h.begin();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(run.hold('starts', true)).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  const dropped = vi.spyOn(run, 'wake').mockImplementation(() => {});
+  await vi.advanceTimersByTimeAsync(30);
+  expect(dropped).toHaveBeenCalledTimes(2);
+  dropped.mockRestore();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(run.inspect()).toMatchObject({
+    attempts: 2,
+    reconciled: 2,
+    active: 0,
+    paused: true,
+    supported: 2,
+    observations: { required: 6, verified: 2, contributors: 2 },
+  });
+  expect(h.requests).toHaveLength(2);
+  run.close();
+  await run.done;
+});

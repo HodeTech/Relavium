@@ -31,7 +31,13 @@ const sorted = (ids: number[]) => ids.sort((a, b) => a - b);
 // The direct-worker path only. A future group must preserve the full promised
 // set. These are measurements of the legacy path, never thresholds for a group.
 const controls = [
+  { size: 79, width: 8, last: 79, next: 79 },
   { size: 80, width: 8, last: 80, next: 80 },
+  { size: 81, width: 1, last: 81, next: 80 },
+  { size: 81, width: 2, last: 81, next: 79 },
+  { size: 81, width: 4, last: 81, next: 77 },
+  { size: 82, width: 8, last: 82, next: 74 },
+  { size: 199, width: 8, last: 87, next: 79 },
   { size: 81, width: 8, last: 81, next: 73 },
   { size: 100, width: 8, last: 84, next: 76 },
   { size: 100, width: 8, last: 84, next: 76, reverse: true },
@@ -449,7 +455,7 @@ export function deliveryBaseline(
         const retained = inspect();
         // Pending deliveries can pin earlier rows. Settlement order alone
         // cannot predict eviction in a burst.
-        expect(retained.length).toBeGreaterThanOrEqual(80);
+        expect(retained.length).toBeGreaterThanOrEqual(Math.min(80, size));
         expect(ids).toEqual(expect.arrayContaining(retained));
         expect(new Set(retained).size).toBe(retained.length);
         expect(inspect()).toEqual(retained);

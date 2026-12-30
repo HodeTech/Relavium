@@ -235,3 +235,35 @@ usage. Keep the local inspection intact on blocked or cancelled
 compaction. In both hosts cover an unread page, resize, held key,
 Ctrl+N, paste, a disabled capability, withdrawal and the difference
 between closing the view and dismissing results.
+
+### Observation coverage and selective repair within H
+
+Use [ADR-0281](../../../decisions/0281-reserve-read-only-work-through-verification.md)
+for the [local verification controls](../phase-2.7-agent-workflow-coordination.md#verifying-coverage-at-both-scales).
+Keep this reducer independent of authority to launch. The one replacement
+permitted for a foreground comparison remains unchanged. The 100-position
+exercise is an isolated simulation.
+
+| Owner | Work | Required evidence |
+|---|---|---|
+| Core verification and delivery | Freeze observation identities, versions and units. Recompute coverage per position and over the accepted inventory. Keep original counts separate from claims and resolution. | Replace a fact across a page boundary, submit a foreign fact, reverse attribution, change only a claim, split an assignment and replay a return. Keep the workflow guard. |
+| Local observation index | Support whole attempts and expressly permitted incremental reuse. Invalidate changed premises before publication and preserve unaffected work. | Reproduce 96 to 99 to 100 or 99, and the three controls with 95 still supported. Compare with a fresh calculation. Refuse stale and duplicate acceptance. |
+| Comparative controls | Separate mandatory checks, targeted follow-up and blind inspection. | Score fixed samples against the same independent source, including missed discrepancies, false alarms and no budget. Verify the cross-section allocation and give I the incomplete cases. |
+
+No live repair, network request, cross-recipient transfer or persistent
+permission follows from these controls. Keep live widening under the
+[rollout decision](../phase-2.7-agent-workflow-coordination.md#rollout-and-rollback).
+
+#### Reconciliation and release controls
+
+The pool captures each handoff synchronously before capacity is released.
+Keep notification independent of the committed receipt. In the isolated
+clock exercise allow 1,000 ms to the first scheduled check and 10 ms
+between 32-item pages, with at most 201 receipts. Require a disposition
+for all receipts within 1,060 ms under that service assumption. A closed
+grant, a changed generation or a blocked reader cannot acknowledge use.
+Use the same page cursor on a held foreground group. Count verified
+observations separately from positions and contributors. Reproduce the
+[five expiry cases](../phase-2.7-agent-workflow-coordination.md#return-expiry-control)
+with real leases. Compare release order, withdrawal and exact membership
+against the initial inventory.

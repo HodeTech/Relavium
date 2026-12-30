@@ -3,6 +3,7 @@
  * observations. A reporter supplies only its own claims. */
 import { REVIEW_LIMITS, type ReviewPlan, type ReviewPosition } from '@relavium/shared';
 import { z } from 'zod';
+import { compareObservations, readingSchema as reading } from './review-coverage.js';
 
 import { serialisedByteLength } from './size-bounds.js';
 import type { ReviewLease, ReviewPool } from './review-pool.js';
@@ -11,14 +12,6 @@ const id = z
   .string()
   .max(96)
   .regex(/^[a-z0-9][a-z0-9_-]*$/u);
-const reading = z
-  .object({
-    member: id,
-    version: id,
-    unit: id,
-    value: z.number().int().safe(),
-  })
-  .strict();
 const result = z
   .object({
     observations: z.array(reading).max(REVIEW_LIMITS.membersPerPosition),
@@ -85,29 +78,24 @@ function check(
   job: ReviewPosition,
   references: readonly ReviewReference[],
   data: Report | undefined,
-): Disposition {
-  if (!data) return 'disputed';
-  const byId = new Map(data.observations.map((item) => [item.member, item]));
-  if (byId.size !== data.observations.length) return 'disputed';
-  let missing = 0;
-  let different = false;
-  for (const reference of references) {
-    const item = byId.get(reference.member);
-    if (!item) {
-      missing++;
-      continue;
-    }
-    if (
-      item.version !== reference.version ||
-      item.value !== reference.value ||
-      item.unit !== reference.unit
-    )
-      return 'disputed';
-    different ||= item.value !== reference.baseline;
+): { disposition: Disposition; observations: number } {
+  if (!data) return { disposition: 'disputed', observations: 0 };
+  const { verified, repeated, foreign, conflicts, missing, differences } = compareObservations(
+    references,
+    data.observations,
+  );
+  let disposition: Disposition = 'disputed';
+  if (
+    references.length === job.members.length &&
+    !repeated &&
+    !foreign.length &&
+    !conflicts.length
+  ) {
+    if (missing.length === 1 && data.verdict === 'incomplete') disposition = 'missing';
+    if (!missing.length && data.verdict === (differences.length ? 'different' : 'equal'))
+      disposition = data.verdict;
   }
-  if (byId.size + missing !== job.members.length) return 'disputed';
-  if (missing) return missing === 1 && data.verdict === 'incomplete' ? 'missing' : 'disputed';
-  return data.verdict === (different ? 'different' : 'equal') ? data.verdict : 'disputed';
+  return { disposition, observations: verified.size };
 }
 function pin(origin: ReviewOrigin): ReviewOrigin {
   const { owner, reader, assignment, revision, contentVersion, expires } = origin;
@@ -222,7 +210,7 @@ export class ReviewDelivery {
     const size = serialisedByteLength(raw);
     const parsed = size !== undefined && size <= cap ? result.safeParse(raw) : undefined;
     const data = parsed?.success ? parsed.data : undefined;
-    const disposition = check(job, references, data);
+    const { disposition } = check(job, references, data);
     if (data) {
       for (const fact of data.observations) Object.freeze(fact);
       Object.freeze(data.observations);
@@ -277,6 +265,31 @@ export class ReviewDelivery {
     };
   }
 
+  /** Read one bounded page without consuming any model-use right. The
+   * foreground owner keeps its own cursor. A page needs no notification. */
+  reconcile(cursor: number, reader: object, now: number) {
+    const page = this.page(cursor, 32);
+    if (!page || !Number.isSafeInteger(now) || now < 0) return;
+    const items = [];
+    for (const [offset, { position, attempt }] of page.items.entries()) {
+      const entry = this.#journal[cursor + offset];
+      if (!entry || this.#closed) return;
+      const state =
+        entry.origin.reader !== reader
+          ? 'blocked'
+          : this.#current.get(position) !== entry
+            ? 'superseded'
+            : !available(entry, now, 'verify')
+              ? now >= entry.origin.expires
+                ? 'expired'
+                : 'withdrawn'
+              : entry.disposition;
+      if (this.#closed) return;
+      items.push({ position, attempt, state });
+    }
+    return { items, next: page.next, more: page.next < this.#journal.length };
+  }
+
   select(position: string, reader: object, now: number) {
     const entry = this.#current.get(position);
     if (
@@ -312,18 +325,25 @@ export class ReviewDelivery {
   }
 
   verify(reader: object, now: number) {
+    const checkpoint = this.#journal.length;
+    const contributors = new Set<object>();
+    let verified = 0,
+      required = 0;
     const supported: string[] = [],
       differences: string[] = [],
       gaps: string[] = [],
       disputes: string[] = [],
       unused: string[] = [];
     for (const job of this.#plan.positions) {
+      required += job.members.length;
       const entry = this.#current.get(job.id);
       if (!entry || entry.origin.reader !== reader || !available(entry, now, 'verify')) {
         gaps.push(job.id);
         continue;
       }
-      const decision = check(job, entry.references, entry.data);
+      const { disposition: decision, observations } = check(job, entry.references, entry.data);
+      verified += observations;
+      if (observations) contributors.add(entry.origin.owner);
       if (decision === 'missing') gaps.push(job.id);
       else if (decision === 'disputed') disputes.push(job.id);
       else {
@@ -332,7 +352,18 @@ export class ReviewDelivery {
         if (this.#plan.purpose === 'synthesize' && !entry.used) unused.push(job.id);
       }
     }
+    if (this.#closed || checkpoint !== this.#journal.length)
+      return {
+        supported: [],
+        differences: [],
+        gaps: this.#plan.positions.map((position) => position.id),
+        disputes: [],
+        unused: [],
+        complete: false,
+        observations: { verified: 0, required, contributors: 0 },
+      };
     return {
+      observations: { verified, required, contributors: contributors.size },
       supported,
       differences,
       gaps,

@@ -166,3 +166,54 @@ it('keeps a full four-question card intact under the encoded delivery bound', ()
   expect(Buffer.byteLength(JSON.stringify(result.text))).toBeLessThanOrEqual(24 * 1024);
   expect(JSON.parse(result.text.split('\n')[1] ?? 'null')).toMatchObject({ request });
 });
+
+it.each(['x', 'ş', '尾', '"'])(
+  'accounts for every tail in a paced and saturated inbox · %s',
+  (symbol) => {
+    for (const paced of [false, true]) {
+      const dropped = new Set<string>(),
+        complete = new Set<string>(),
+        clipped = new Set<string>();
+      const inbox = new WorkerInbox(
+        () => true,
+        (item) => {
+          dropped.add(item.worker.id);
+        },
+      );
+      const drain = () => {
+        const batch = inbox.take();
+        if (!batch.frames.length) throw new Error('No progress');
+        for (const item of batch.frames) {
+          const id = item.source.worker.id;
+          const tail = '-end-' + id;
+          expect(item.data.endsWith(tail)).toBe(!item.clipped);
+          (item.clipped ? clipped : complete).add(id);
+        }
+      };
+      for (let n = 0; n < 100; n++) {
+        const source = sample(n);
+        if ('request' in source) throw new Error('Missing body');
+        inbox.enqueue({ ...source, result: symbol.repeat(3500) + '-end-' + String(n) });
+        if ((n + 1) % 8 === 0) {
+          drain();
+          if (paced) while (inbox.size) drain();
+        }
+      }
+      while (inbox.size) drain();
+      expect(new Set([...dropped, ...complete, ...clipped])).toEqual(
+        new Set(Array.from({ length: 100 }, (_, i) => String(i))),
+      );
+      expect(complete.size + dropped.size + clipped.size).toBe(100);
+      expect(clipped.size).toBe(0);
+      if (paced) expect(complete.size).toBe(100);
+      if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1')
+        console.info('Controlled inbox', {
+          symbol,
+          paced,
+          complete: complete.size,
+          dropped: dropped.size,
+          clipped: clipped.size,
+        });
+    }
+  },
+);

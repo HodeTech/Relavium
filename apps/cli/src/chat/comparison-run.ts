@@ -81,6 +81,7 @@ export class ComparisonRun {
   #finished = false;
   #held = false;
   #paused = false;
+  #cursor = 0;
   #spent = 0;
   #uncertain = false;
   #reason: Waiting | undefined;
@@ -331,6 +332,8 @@ export class ComparisonRun {
       attempts: progress.attempts,
       active: progress.residents,
       required: progress.positions.length,
+      reconciled: this.#cursor,
+      observations: coverage?.observations,
       supported: coverage?.supported.length ?? 0,
       complete: coverage?.complete === true,
       differences: coverage?.differences ?? [],
@@ -419,6 +422,23 @@ export class ComparisonRun {
     const host = this.#host;
     const { deadline, quote } = host;
     clearTimeout(this.#timer);
+    const page = this.#delivery.reconcile(this.#cursor, this.#reader, this.#last);
+    if (
+      !page ||
+      page.items.some(
+        (item) =>
+          item.state === 'blocked' || item.state === 'withdrawn' || item.state === 'expired',
+      )
+    ) {
+      this.close();
+      return;
+    }
+    const prior = this.#cursor;
+    this.#cursor = page.next;
+    if (page.more) {
+      this.wake();
+      return;
+    }
     const before = this.#reason;
     this.#reason = undefined;
     const active = this.#running.size;
@@ -501,7 +521,13 @@ export class ComparisonRun {
       );
       this.#timer.unref?.();
     }
-    if (this.#finished || active !== this.#running.size || before !== this.#reason) this.#publish();
+    if (
+      this.#finished ||
+      active !== this.#running.size ||
+      before !== this.#reason ||
+      prior !== this.#cursor
+    )
+      this.#publish();
   }
 
   async #read(lease: ReviewLease, control: AbortController, permit: object) {

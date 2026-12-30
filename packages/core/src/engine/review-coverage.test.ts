@@ -1,0 +1,256 @@
+import { expect, it } from 'vitest';
+import { ReviewCoverage, type CoverageRequirement } from './review-coverage.js';
+
+const sequence = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+function control(mode: CoverageRequirement['reuse'] = 'incremental', size = 100) {
+  const reader = {},
+    criterion = {};
+  const contributor = {};
+  const pin = (n: number) => n === 42 || n === 97;
+  const facts = (n: number) =>
+    sequence(5).map((i) => ({
+      member: pin(n) && i === 5 ? 'shared' : 'file-' + String(n) + '-' + String(i),
+      version: 'v1',
+      unit: 'ms',
+      value: i === 2 && n === 3 ? 21 : 12,
+    }));
+  const required = sequence(size).map((n) => ({
+    position: String(n),
+    occurrence: 1,
+    reuse: mode,
+    references: facts(n).map((item) => ({ ...item, baseline: 12 })),
+    ...(pin(n) ? { decision: 'rule' } : {}),
+    ...(n === 100 && size === 100 ? { criterion } : {}),
+  }));
+  const group = new ReviewCoverage(
+    { operation: 'release', generation: 1, reader, expires: 300000 },
+    required,
+  );
+  let attempt = 0,
+    now = 1;
+  const bind = (n: number, who = contributor, current = () => true) => {
+    const handle = group.bind(
+      String(n),
+      {
+        reader,
+        operation: 'release',
+        generation: 1,
+        position: String(n),
+        occurrence: 1,
+        contributor: who,
+        assignment: 1,
+        revision: 1,
+        attempt: ++attempt,
+        current,
+        expires: 300000,
+      },
+      now,
+    );
+    if (!handle) throw new Error('No receipt handle');
+    return (data: unknown, proof?: object, retained: unknown = []) =>
+      group.receive(handle, data, now, proof, retained);
+  };
+  const inspect = () => {
+    const result = group.inspect(reader, now);
+    if (!result) throw new Error('Missing root review');
+    return result;
+  };
+  const offer = () => {
+    const pending = group.offer(reader, now);
+    if (!pending) throw new Error('Missing offer');
+    return pending;
+  };
+  const initial = () => {
+    for (const n of sequence(100)) {
+      const input = facts(n);
+      if (n >= 97 && n <= 99) input.pop();
+      const held = mode === 'incremental' && n === 97 ? facts(n).slice(-1) : [];
+      if (!bind(n)(input, undefined, held)) throw new Error('Missing reading');
+    }
+  };
+  return {
+    group,
+    reader,
+    facts,
+    bind,
+    inspect,
+    offer,
+    initial,
+    criterion,
+    contributor,
+    time: (n: number) => {
+      now = n;
+    },
+  };
+}
+
+it('leaves inspection and a declined repair at 96 and binds partial acceptance to one exact offer', () => {
+  const h = control();
+  h.initial();
+  const view = h.offer();
+  for (let i = 0; i < 10; i++)
+    expect(h.inspect()).toMatchObject({
+      supported: 96,
+      observations: 497,
+      gaps: ['97', '98', '99'],
+      disputes: ['100'],
+      attempts: 100,
+      complete: false,
+    });
+  expect(h.group.accept({}, view, true, 1)).toBe(false);
+  expect(h.group.accept(h.reader, { ...view }, true, 1)).toBe(false);
+  expect(h.group.accept(h.reader, view, false, 1)).toBe(false);
+  expect(h.group.accept(h.reader, view, true, 1)).toBe(true);
+  expect(h.group.accept(h.reader, view, true, 1)).toBe(false);
+  expect(h.group.offer(h.reader, 1)).toBeUndefined();
+  expect(h.inspect().supported).toBe(96);
+});
+it.each(['whole', 'incremental'] as const)(
+  'only repairs the three gaps before separately deciding the conflict · %s',
+  (mode) => {
+    for (const decisive of [false, true]) {
+      const h = control(mode);
+      h.initial();
+      const prior = h.offer();
+      const reads: number[] = [];
+      for (const n of [97, 98, 99]) {
+        const restore = h.group.recovery(h.reader, String(n), 1);
+        if (restore) {
+          expect(restore(1)).toBe(true);
+          expect(restore(1)).toBe(false);
+          continue;
+        }
+        reads.push(n);
+        const report = mode === 'whole' ? h.facts(n) : h.facts(n).slice(-1);
+        const receive = h.bind(n);
+        expect(receive(report)).toBe(true);
+        expect(receive(report)).toBe(false);
+      }
+      expect(reads).toEqual(mode === 'whole' ? [97, 98, 99] : [98, 99]);
+      expect(h.inspect()).toMatchObject({
+        supported: 99,
+        observations: 500,
+        attempts: 100 + reads.length,
+        gaps: [],
+        disputes: ['100'],
+      });
+      expect(h.group.accept(h.reader, prior, true, 1)).toBe(false);
+      const next = h.offer();
+      expect(h.bind(100, {})(h.facts(100), decisive ? h.criterion : {})).toBe(true);
+      const result = h.inspect();
+      expect(result).toMatchObject({
+        supported: decisive ? 100 : 99,
+        disputes: decisive ? [] : ['100'],
+        complete: decisive,
+      });
+      expect(result.rows.slice(0, 96)).toEqual(prior.rows.slice(0, 96));
+      expect(h.group.accept(h.reader, next, true, 1)).toBe(false);
+      expect(h.group.accept(h.reader, h.offer(), false, 1)).toBe(decisive);
+    }
+  },
+);
+it.each(['source', 'withdrawal', 'decision'] as const)(
+  'revokes only 42 and 97 on a %s change before local recovery',
+  (kind) => {
+    const h = control();
+    h.initial();
+    const proposal = h.offer();
+    const late = h.group.recovery(h.reader, '97', 1);
+    if (!late) throw new Error('No local original');
+    h.group.change(kind, kind === 'decision' ? 'rule' : 'shared');
+    const result = h.inspect();
+    const unaffected = sequence(96)
+      .filter((id) => id !== 42)
+      .map(String);
+    expect(
+      result.rows
+        .filter((row) => row.state === 'different' || row.state === 'equal')
+        .map((row) => row.position),
+    ).toEqual(unaffected);
+    expect(result).toMatchObject({
+      supported: 95,
+      attempts: 100,
+      gaps: ['42', '97', '98', '99'],
+      disputes: ['100'],
+      observations: 488,
+    });
+    expect(h.group.accept(h.reader, proposal, true, 1)).toBe(false);
+    expect(late(1)).toBe(false);
+    h.group.revalidate(h.reader, 'rule', 1);
+    if (kind === 'decision') {
+      expect(h.inspect().supported).toBe(96);
+      expect(h.group.recovery(h.reader, '97', 1)?.(1)).toBe(true);
+      expect(h.inspect().attempts).toBe(100);
+      expect(h.inspect().supported).toBe(97);
+    } else {
+      expect(() => h.bind(97)).toThrow('No receipt handle');
+      expect(h.inspect().supported).toBe(95);
+    }
+  },
+);
+it.each(['whole', 'incremental'] as const)(
+  'uses only eligible observations from a split attempt · %s',
+  (mode) => {
+    let first = true;
+    const h = control(mode, 1);
+    const all = h.facts(1);
+    h.bind(1, {}, () => first)(all.slice(0, 4));
+    h.bind(1, {})(all.slice(4));
+    const combined = h.inspect();
+    expect(combined.observations).toBe(mode === 'whole' ? 1 : 5);
+    expect(combined.complete).toBe(mode === 'incremental');
+    const offer = h.offer();
+    first = false;
+    if (mode === 'incremental') expect(h.group.accept(h.reader, offer, false, 1)).toBe(false);
+    first = true;
+    expect(h.inspect().observations).toBe(1);
+    h.bind(1)(all);
+    expect(h.inspect().complete).toBe(true);
+  },
+);
+it('checks 1000 observations across independent pages and rejects a foreign or repeated key', () => {
+  const h = control('whole', 200);
+  for (const page of [0, 100])
+    for (const i of sequence(100)) {
+      const n = i + page;
+      const readings = h.facts(n);
+      if (n === 155) readings.splice(2, 1);
+      expect(h.bind(n, {})(readings)).toBe(true);
+    }
+  expect(h.inspect()).toMatchObject({
+    attempts: 200,
+    contributors: 200,
+    observations: 999,
+    supported: 199,
+    gaps: ['155'],
+  });
+  expect(h.inspect().rows[154]?.missing).toEqual(['file-155-3']);
+  const complete = h.facts(155);
+  h.bind(155, {})(complete);
+  expect(h.inspect()).toMatchObject({
+    attempts: 201,
+    observations: 1000,
+    supported: 200,
+    complete: true,
+  });
+  expect(() => h.bind(155)).toThrow('No receipt handle');
+  const other = control('whole', 1);
+  expect(other.bind(1)(other.facts(2))).toBe(false);
+  expect(other.bind(1)([...other.facts(1), ...other.facts(1).slice(0, 1)])).toBe(false);
+  expect(other.inspect().observations).toBe(0);
+  other.time(300000);
+  expect(() => other.inspect()).toThrow('Missing root review');
+});
+it('refuses a self-review, a substitute decision token and a stale recheck', () => {
+  const h = control();
+  h.initial();
+  h.bind(100)(h.facts(100), h.criterion);
+  expect(h.inspect().disputes).toEqual(['100']);
+  h.bind(100, {})(h.facts(100), { ...h.criterion });
+  expect(h.inspect().disputes).toEqual(['100']);
+  let live = true;
+  h.bind(100, {}, () => live)(h.facts(100), h.criterion);
+  expect(h.inspect().disputes).toEqual([]);
+  live = false;
+  expect(h.inspect().disputes).toEqual(['100']);
+});

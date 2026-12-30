@@ -19,10 +19,25 @@ type Operand = z.infer<typeof operand>;
 export interface ExpectedPair {
   readonly pair: string;
   readonly unit: string;
+  readonly normalization?: 'seconds-to-milliseconds';
   readonly left: Operand | undefined;
   readonly right: Operand | undefined;
 }
 
+// Preserve reported units when matching source evidence. Only use a
+// host-declared exact conversion at the point of comparison.
+function comparable(pair: ExpectedPair, observation: Operand) {
+  if (observation.unit === pair.unit) return observation.value;
+  if (
+    pair.normalization === 'seconds-to-milliseconds' &&
+    pair.unit === 'ms' &&
+    observation.unit === 's'
+  ) {
+    const converted = observation.value * 1000;
+    if (Number.isSafeInteger(converted)) return converted;
+  }
+  return;
+}
 export function checkReviewPairs(expected: readonly ExpectedPair[], answer: unknown) {
   if (
     !expected.length ||
@@ -34,7 +49,7 @@ export function checkReviewPairs(expected: readonly ExpectedPair[], answer: unkn
     for (const key of side.options) {
       const observation = pair[key];
       if (!observation) return { state: 'missing', pair: pair.pair, side: key } as const;
-      if (!operand.safeParse(observation).success || observation.unit !== pair.unit)
+      if (!operand.safeParse(observation).success || comparable(pair, observation) === undefined)
         return { state: 'invalid' } as const;
     }
   }
@@ -69,8 +84,10 @@ export function checkReviewPairs(expected: readonly ExpectedPair[], answer: unkn
         } as const;
     }
     const { left, right } = report;
-    const direction =
-      left.value < right.value ? 'less' : left.value > right.value ? 'greater' : 'equal';
+    const a = comparable(pair, left),
+      b = comparable(pair, right);
+    if (a === undefined || b === undefined) return { state: 'invalid' } as const;
+    const direction = a < b ? 'less' : a > b ? 'greater' : 'equal';
     if (direction !== report.direction) return { state: 'reversed', pair: pair.pair } as const;
     if (direction !== 'equal') differences.push(pair.pair);
   }
