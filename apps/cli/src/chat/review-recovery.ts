@@ -319,7 +319,16 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
         )
           return;
         const item = items[position - 1];
-        return item?.state === 'captured' ? structuredClone(item.capture) : undefined;
+        if (item?.state !== 'captured') return;
+        // Support was checked by member. A provider may have called
+        // tools out of order. Present the original pair first, also
+        // for a recheck whose own position contains no originals.
+        const target = items[item.capture.target - 1]?.requirement;
+        if (!target) return;
+        const evidence = structuredClone(item.capture);
+        const order = target.originals.map((row) => row.member);
+        evidence.observations.sort((a, b) => order.indexOf(a.member) - order.indexOf(b.member));
+        return evidence;
       },
     };
   }

@@ -13,6 +13,7 @@ const report = (lines: string[]): PopupContent => ({
   page: true,
   lines: lines.flatMap((line) => wrapPopupText(line)),
 });
+const sectionName = (index: number, id: string) => '#' + (index + 1) + ' · ' + id;
 const names = (items: readonly string[]) => items.join(', ') || 'none';
 type Status = ReturnType<ReleaseRun['inspect']>;
 const progress = (status: Status) =>
@@ -84,8 +85,8 @@ function terms(view: ReleaseView) {
       ' Usage stays on this chat.',
     'The same destination can receive selected originals again. The selection can reveal a difference. No blind sample is promised.',
   ];
-  for (const section of view.plan.sections) {
-    lines.push('Section ' + section.id);
+  for (const [index, section] of view.plan.sections.entries()) {
+    lines.push('Section ' + sectionName(index, section.id));
     for (const row of [section.source, ...section.comparisons])
       lines.push(
         (row === section.source ? 'Source ' : 'Compare ') +
@@ -130,17 +131,18 @@ function dashboard(s: Status): PopupContent {
       },
       { id: 'stop', label: 'Stop remaining work' },
     );
-    for (const { section, state } of s.sections) {
+    for (const [index, { section, state }] of s.sections.entries()) {
+      const name = sectionName(index, section);
       if (state === 'stopped') continue;
       const paused = state === 'paused';
       rows.push(
         {
           deliberateEnter: true,
           id: (paused ? 'resume/' : 'pause/') + section,
-          label: (paused ? 'Resume ' : 'Pause ') + section,
+          label: (paused ? 'Resume ' : 'Pause ') + name,
           detail: 'Starts and spending for this section',
         },
-        { id: 'stop/' + section, label: 'Stop ' + section, detail: 'Other sections can continue' },
+        { id: 'stop/' + section, label: 'Stop ' + name, detail: 'Other sections can continue' },
       );
     }
   } else if (!s.reason && !s.complete && !s.partialAccepted) {
@@ -152,6 +154,10 @@ function dashboard(s: Status): PopupContent {
   return { kind: 'list', lead: view.lead, rows };
 }
 function statusLines(s: Status) {
+  const sections = s.sections.map((row, index) => ({
+    ...row,
+    name: sectionName(index, row.section),
+  }));
   return [
     ...releaseProgress(s).detail,
     String(s.attempts) +
@@ -172,10 +178,8 @@ function statusLines(s: Status) {
         ? []
         : [s.captured + ' attempts committed to local history.']),
     'Sections waiting · ' + names(s.waiting),
-    'Paused · ' +
-      names(s.sections.filter((row) => row.state === 'paused').map((row) => row.section)),
-    'Stopped · ' +
-      names(s.sections.filter((row) => row.state === 'stopped').map((row) => row.section)),
+    'Paused · ' + names(sections.filter((row) => row.state === 'paused').map((row) => row.name)),
+    'Stopped · ' + names(sections.filter((row) => row.state === 'stopped').map((row) => row.name)),
     'Blocked · ' + names(s.blocked),
     'Differences · ' + names(s.differences),
     'Selected · ' + names(s.selected),

@@ -14,7 +14,38 @@ export function releaseInput(
   const parsed = ReleaseReviewSchema.safeParse(input);
   if (!parsed.success) return;
   const plan = parsed.data;
-  const captured = captureSuppliedReview(source, reader, pages);
+  // One approval covers the whole inventory. Remember a denial even
+  // inside ReviewReads, where the next owner lookup may already succeed.
+  // A failed physical read alone still permits the reviewed replacement.
+  let withdrawn = false;
+  function authorized(check: () => boolean) {
+    if (withdrawn) return false;
+    try {
+      if (check()) return !withdrawn;
+    } catch {
+      // Unavailable authority ends this approval.
+    }
+    withdrawn = true;
+    return false;
+  }
+  const captured = captureSuppliedReview(
+    {
+      get project() {
+        return source.project;
+      },
+      get selector() {
+        return source.selector;
+      },
+      get excluded() {
+        return source.excluded;
+      },
+      current: () => authorized(() => source.current()),
+      canRead: (path, version, recipient) =>
+        authorized(() => source.canRead(path, version, recipient)),
+    },
+    reader,
+    pages,
+  );
   if (!captured) return;
   const order = plan.sections
     .flatMap((s) => [s.source, ...s.comparisons])

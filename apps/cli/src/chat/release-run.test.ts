@@ -79,6 +79,7 @@ async function rig(
   fail = false,
   different?: (s: number, n: number) => boolean,
   late = false,
+  sectionNames?: readonly string[],
 ) {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'release-readers-')));
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
@@ -100,6 +101,10 @@ async function rig(
     transport: false,
     failRecheck: false,
     reader: true,
+    reverseReads: false,
+    denyOnFifth: 0,
+    denyInside: 0,
+    throwOnDenial: false,
   };
   const requests: LlmRequest[] = [];
   const receipts: string[] = [];
@@ -131,6 +136,7 @@ async function rig(
         const paths = z
           .object({ paths: z.array(z.string()).length(5) })
           .parse(JSON.parse(part.text)).paths;
+        if (policy.reverseReads) paths.reverse();
         for (const [n, path] of paths.entries()) {
           const id = 'read-' + n;
           yield { type: 'tool_call_start', id, name: 'read_file' };
@@ -149,6 +155,7 @@ async function rig(
         receipts.push(item.member);
         return [item];
       });
+      if (policy.reverseReads) observations.reverse();
       const verdict =
         observations.length !== 5
           ? 'incomplete'
@@ -241,6 +248,8 @@ async function rig(
                   fail = false;
                   return Promise.reject(Error('Temporary read failure'));
                 }
+                if (policy.denyInside && path === 's0-c0-m4.json')
+                  policy.denyOnFifth = policy.denyInside;
                 return fs.readFile(path, options, signal);
               },
             },
@@ -268,13 +277,20 @@ async function rig(
     publish: () => {},
   };
   const { plan, pages } = originals(sections, different);
+  for (const [n, section] of plan.sections.entries()) section.id = sectionNames?.[n] ?? section.id;
   const owner = {
     project: cwd,
     selector: 'release',
     excluded: [],
     current: () => policy.enabled,
-    canRead: (_path: string, _version: string, actor: object) =>
-      !('assignment' in actor) || policy.reader,
+    canRead: (path: string, _version: string, actor: object) => {
+      if (!('assignment' in actor)) return true;
+      if (path === 's0-c0-m4.json' && policy.denyOnFifth > 0 && --policy.denyOnFifth === 0) {
+        if (policy.throwOnDenial) throw Error('Missing reader');
+        return false;
+      }
+      return policy.reader;
+    },
   };
   const input = releaseInput(plan, owner, {}, pages);
   if (!input) throw Error('No inventory');
@@ -729,7 +745,11 @@ it.each([1200000, 1800000])(
 it.each([2, 10, 20])(
   'commits each real reader before counting recoverable results · %i sections',
   async (count) => {
-    const { context, input, requests, client, root, store } = await rig(count, true);
+    const { context, input, requests, client, root, store, policy, receipts } = await rig(
+      count,
+      true,
+    );
+    policy.reverseReads = count === 2;
     const access = {
       sessionId: root.sessionId,
       project: 'a'.repeat(64),
@@ -769,6 +789,19 @@ it.each([2, 10, 20])(
         observations: count * 50,
         unchecked: [],
       });
+      if (policy.reverseReads) {
+        expect(receipts[0]?.endsWith('m4')).toBe(true);
+        for (const position of [1, 2, 19, 20]) {
+          const reading = report.evidence(position);
+          expect(reading?.observations.map((row) => row.member.slice(-2))).toEqual([
+            'm0',
+            'm1',
+            'm2',
+            'm3',
+            'm4',
+          ]);
+        }
+      }
       expect(report.cost).toBe(cost);
       expect(report.uncertain).toBe(0);
       expect(report.evidence(2)).toMatchObject({ revision: 2 });
@@ -1241,14 +1274,29 @@ it.each(['exit', 'withdraw', 'expire', 'reader', 'pending', 'replacement'])(
 
 it.each(
   (['home', 'chat'] as const).flatMap((origin) =>
-    ['summary', 'cost', 'stop', 'stop/s0', 'read/1', 'starts', 'spending', 'pause/s0'].map(
-      (id) => ({ origin, id }),
-    ),
+    [
+      'long sections',
+      'summary',
+      'cost',
+      'stop',
+      'stop/s0',
+      'read/1',
+      'starts',
+      'spending',
+      'pause/s0',
+    ].map((id) => ({ origin, id })),
   ),
 )(
   'keeps the displayed release action stable during live refreshes · $origin $id',
   async ({ origin, id }) => {
-    const { context, input, tree } = await rig(2);
+    const long = ['a', 'b'].map((suffix) => 'section_' + 'x'.repeat(87) + suffix);
+    const { context, input, tree } = await rig(
+      2,
+      false,
+      undefined,
+      false,
+      id === 'long sections' ? long : undefined,
+    );
     let resume = () => {};
     const gate = new Promise<void>((resolve) => {
       resume = resolve;
@@ -1279,6 +1327,8 @@ it.each(
     const offset = () => r.host.getSnapshot().frame?.steps[2]?.offset;
     try {
       await vi.waitFor(() => expect(tree.active).toBe(2));
+      if (id === 'long sections')
+        for (const section of long) expect(active.branch(section, 'paused')).toBe(true);
       let refresh = () => {};
       vi.spyOn(host, 'subscribe').mockImplementation((listener) => {
         refresh = listener;
@@ -1299,6 +1349,28 @@ it.each(
       show();
       openRelease(parent.context, origin, host, () => true);
       show();
+      if (id === 'long sections') {
+        for (const [index, section] of long.entries()) {
+          for (let i = 0; i < 24; i++) {
+            const next = r.host.getSnapshot().frame;
+            if (next && highlightedRow(next)?.id === 'resume/' + section) break;
+            r.press('', { downArrow: true });
+          }
+          show();
+          const shown = r.host.getSnapshot().frame;
+          if (!shown) throw Error();
+          expect(highlightedRow(shown)?.id).toBe('resume/' + section);
+          for (const renderer of ['inline', 'alt'] as const)
+            expect(
+              popupBoxOf(shown, { renderer, color: false, size: { cols: 80, rows: 24 } }).rows.join(
+                ' ',
+              ),
+            ).toContain('Resume #' + (index + 1));
+        }
+        r.press('', { return: true });
+        expect(active.inspect().sections.map((row) => row.state)).toEqual(['paused', 'active']);
+        return;
+      }
       for (let i = 0; i < 24; i++) {
         const frame = r.host.getSnapshot().frame;
         if (frame && highlightedRow(frame)?.id === id) break;
@@ -1490,3 +1562,21 @@ it('preserves active readers across a deliberate spending hold longer than the r
   expect(run.inspect()).toMatchObject({ complete: true, verified: 20, requests: 40 });
   expect(tree.active).toBe(0);
 }, 15000);
+
+it.each([1, 2, 3])(
+  'ends the release after one reader denial inside fifth read check %i',
+  async (check) => {
+    const { preview, requests, policy, input } = await rig(1);
+    policy.throwOnDenial = check === 3;
+    policy.denyInside = check;
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error();
+    cleanups.push(() => run.close());
+    await run.done;
+    expect(policy.denyOnFifth).toBe(0);
+    expect(input.counts().logical).toBe(4);
+    expect(requests).toHaveLength(1);
+    expect(input.current()).toBe(false);
+    expect(run.inspect()).toMatchObject({ reason: 'withdrawn', verified: 0, canRepair: false });
+  },
+);
