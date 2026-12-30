@@ -139,6 +139,7 @@ it.each([
 it.each([
   "UPDATE run_events SET payload_json=json_set(payload_json,'$.nodeType','transform') WHERE run_id=? AND seq=1",
   "UPDATE run_events SET payload_json=json_set(payload_json,'$.attemptNumber',2) WHERE run_id=? AND seq=1",
+  "UPDATE run_events SET payload_json=json_set(payload_json,'$.attemptNumber',2,'$.toolActivityTruncated',3) WHERE run_id=? AND seq=2",
   'DELETE FROM step_executions WHERE run_id=?',
   'DELETE FROM run_events WHERE run_id=? AND seq=1',
   'DELETE FROM run_events WHERE run_id=? AND seq=3',
@@ -172,6 +173,22 @@ it('pairs each start after budget approval even when the attempt number repeats'
   client.sqlite
     .prepare(
       'DELETE FROM step_executions WHERE rowid=(SELECT min(rowid) FROM step_executions WHERE run_id=?)',
+    )
+    .run(second);
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
+it('retains unstarted definitions but refuses a terminal borrowed from a different node', async () => {
+  await seed(first);
+  await seed(second);
+  client.sqlite
+    .prepare(
+      "UPDATE runs SET workflow_definition_snapshot=json_insert(workflow_definition_snapshot,'$.workflow.nodes[#]',json_object('id','other','type','agent','agent_ref','reader')) WHERE id=?",
+    )
+    .run(second);
+  expect(compareHistory({ home, cwd }, first, second)).toContain('other');
+  client.sqlite
+    .prepare(
+      "UPDATE run_events SET payload_json=json_set(payload_json,'$.nodeId','other') WHERE run_id=? AND seq=2",
     )
     .run(second);
   expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
