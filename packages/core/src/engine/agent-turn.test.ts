@@ -2154,6 +2154,38 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
     },
   );
 
+  it('2.7.C holds repeated empty observations at the explicit bound without limiting the next productive turn', async () => {
+    for (const capped of [true, false]) {
+      const { provider, calls } = counted([...toolRounds(20), [STOP()]]);
+      const pages: string[] = [];
+      const registry = stubRegistry((call) => {
+        const page = capped ? '' : call.id;
+        pages.push(page);
+        return {
+          output: page,
+          mediaAttachments: markUntrusted([]),
+          toolResult: markUntrusted({ type: 'tool_result', toolCallId: call.id, result: page }),
+          truncated: false,
+          events: {
+            call: { toolId: call.name, toolInput: {} },
+            result: { toolId: call.name, success: true, outputSummary: page },
+          },
+        };
+      });
+      const turn = runAgentTurn(
+        baseParams(provider, {
+          registry,
+          limits: { ...(capped ? { maxToolTurns: 4 } : {}), maxToolCorrections: 2 },
+        }),
+      );
+      if (capped) await expect(turn).rejects.toMatchObject({ code: 'turn_limit' });
+      else await turn;
+      expect(pages).toHaveLength(capped ? 4 : 20);
+      expect(new Set(pages).size).toBe(capped ? 1 : 20);
+      expect(calls()).toBe(pages.length + 1);
+    }
+  });
+
   describe('where nobody can answer (a hard stop)', () => {
     it('holds the round it refuses: nothing runs at the limit, and the turn ends with turn_limit', async () => {
       const { provider, calls } = counted(toolRounds(40));

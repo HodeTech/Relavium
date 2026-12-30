@@ -132,6 +132,14 @@ export {
   type ReviewRequirements,
   type ReviewRoute,
 } from './engine/review-route.js';
+export { ReviewRecord, type ReviewRecordOwner, type ReviewFact } from './engine/review-record.js';
+export {
+  checkReviewPairs,
+  checkReviewLimit,
+  compareReviewLimits,
+  type LimitPremise,
+  type ExpectedPair,
+} from './engine/review-verification.js';
 export type {
   AdaptiveReply,
   AdaptiveWorkflowHost,

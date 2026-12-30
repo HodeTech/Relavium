@@ -1,3 +1,4 @@
+import { ReviewRecord } from './review-record.js';
 import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
@@ -194,6 +195,67 @@ function fixture(
     counts: () => ({ summaryCalls, mainCalls, passes }),
   };
 }
+
+it('2.7.D keeps a refutation outside the compaction request and reopens only on changed evidence', async () => {
+  const reader = {};
+  const record = new ReviewRecord({
+    reader,
+    objective: 'Test 10',
+    remaining: () => 3,
+    current: () => true,
+    supported: () => true,
+    resolve: () => false,
+  });
+  const premise = {
+    id: 'inclusive',
+    kind: 'refuted',
+    text: 'PRIVATE_REFUTATION',
+    sources: [{ member: 'rule', version: 'v1' }],
+  };
+  expect(
+    record.apply(reader, { base: 0, put: [premise], resolved: [], next: 'Read the override' }),
+  ).toBe('applied');
+  const h = fixture({
+    window: 12000,
+    threshold: 0.7,
+    deps: {
+      requestContext: () => {
+        const current = record.view(reader);
+        if (!current) throw new Error('Expired review');
+        return {
+          sections: [markUntrusted(JSON.stringify(current))],
+          sectionTokens: [120],
+          stableCount: 0,
+          tokens: 120,
+          privateContext: true,
+          requiredContext: true,
+        };
+      },
+    },
+  });
+  try {
+    await h.session.sendMessage('Check the profile');
+    const summaries = h.requests.filter((request) => request.maxTokens === 4096);
+    expect(summaries.length).toBeGreaterThan(0);
+    expect(JSON.stringify(summaries)).not.toContain('PRIVATE_REFUTATION');
+    const turns = h.requests.filter((request) => request.maxTokens === 64);
+    expect(turns).toHaveLength(1);
+    expect(JSON.stringify(turns)).toContain('PRIVATE_REFUTATION');
+    expect(JSON.stringify(h.events)).not.toContain('PRIVATE_REFUTATION');
+    expect(record.view({})).toBeUndefined();
+    expect(record.view(reader)?.facts).toEqual([premise]);
+    expect(record.apply(reader, { base: 1, put: [premise], resolved: [], next: 'Try again' })).toBe(
+      'unresolved',
+    );
+    record.changed('rule', 'v2');
+    await h.session.sendMessage('Review the new version');
+    expect(JSON.stringify(h.requests.at(-1))).not.toContain('PRIVATE_REFUTATION');
+    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 3 });
+  } finally {
+    h.session.cancel();
+    record.close();
+  }
+});
 
 describe('W7 measured atomic compaction and active-entry budget outcomes', () => {
   it.each(['pre-send', 'overflow'] as const)(
