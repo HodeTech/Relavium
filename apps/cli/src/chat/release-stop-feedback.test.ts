@@ -96,12 +96,21 @@ it.each(cases)(
       expect(run.inspect().reason).toBeUndefined();
       expect(screen()).not.toMatch(/\bstopped\b/u);
       press(KEYS.ctrlY);
-      await expect.poll(screen).toMatch(/\bstopped\b/u);
-      await expect.poll(() => waiting).toBe(Math.min(4, sections));
+      const stopped = (count: number) =>
+        expect
+          .poll(() => {
+            const frame = screen();
+            return /\bstopped\b/u.test(frame) && frame.includes(' ' + count + ' running');
+          })
+          .toBe(true);
+      const readers = Math.min(4, sections);
+      await stopped(readers);
+      await expect.poll(() => waiting).toBe(readers);
       expect(tree.active).toBe(waiting);
       expect(run.inspect()).toMatchObject({ reason: 'stopped', busy: true, running: waiting });
       unlock();
       await run.done;
+      await stopped(0);
       expect(waiting).toBe(0);
       expect(tree.active).toBe(0);
       expect(run.inspect()).toMatchObject({ reason: 'stopped', busy: false, running: 0 });
