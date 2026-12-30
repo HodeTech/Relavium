@@ -1043,6 +1043,15 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    * Replayed results do not dispatch and do not invoke this hook. Must not perform asynchronous work.
    */
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
+  /** An additional synchronous check for a reviewed local replacement or command.
+   * Receives only the plain replacement bytes for a direct write, or the
+   * literal argv via the target for a command with no invocation overrides.
+   * Private to the editing host. Other operations fail closed. */
+  readonly beforeLocalDispatch?: (
+    toolId: ToolId,
+    target: PolicyTarget,
+    replacement?: string,
+  ) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
   /** Revalidate the model plan before reporting a local Web limit. */

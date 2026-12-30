@@ -130,22 +130,25 @@ export class IntegrationReview {
   }
   /** Deduplicate repeated observations, not disagreements. */
   observe(input: IntegrationFinding) {
-    if (this.#sealed || this.#stopped || this.#stale) return false;
+    return this.observeFinding(input) === 'recorded';
+  }
+  observeFinding(input: IntegrationFinding): 'recorded' | 'invalid' | 'duplicate' {
+    if (this.#sealed || this.#stopped || this.#stale) return 'invalid';
     const result = finding.safeParse(input);
-    if (!result.success) return false;
+    if (!result.success) return 'invalid';
     const row = result.data;
     if (!this.#plan.changes.some((c) => c.file === row.file && c.before === row.version))
-      return false;
+      return 'invalid';
     const key = JSON.stringify([row.file, row.version, row.rule, row.proposal, row.evidence]);
     const previous = this.#findings.get(key);
     if (previous) {
       // A repeat cannot multiply support. Raising severity does change
       // the required review, even if the two reports share one source.
       const rank = { low: 0, medium: 1, high: 2 };
-      if (rank[row.severity] <= rank[previous.severity]) return false;
-    } else if (this.#findings.size >= 256) return false;
+      if (rank[row.severity] <= rank[previous.severity]) return 'duplicate';
+    } else if (this.#findings.size >= 256) return 'invalid';
     this.#findings.set(key, row);
-    return true;
+    return 'recorded';
   }
   /** Bind the decision to this precise set of contradictory observations. */
   preview() {
@@ -302,11 +305,21 @@ export class IntegrationReview {
       ? 'verified'
       : 'unverified';
   }
+  /** An intervening edit remains significant even if the bytes were restored. */
+  invalidate(owner: object) {
+    if (owner === this.#owner) this.#stale = true;
+  }
   stop(owner: object) {
     if (owner === this.#owner) this.#stopped = true;
   }
   inspect(scope: string, candidate: string) {
-    const current = this.#current(scope, candidate);
+    // The write owner can publish before it settles its journal receipt.
+    // Show that operation as pending without adopting its candidate early.
+    const publishing =
+      this.#ticket &&
+      scope === this.#plan.scope &&
+      candidate === this.#plan.changes[this.#effects.length]?.expectedCandidate;
+    const current = publishing ? !this.#stale : this.#current(scope, candidate);
     const result = current ? this.#observation : undefined;
     return {
       sealed: this.#sealed,

@@ -791,6 +791,27 @@ async function dispatch(
     };
   }
   const { effective, args, target } = admitArgs(def, toolCall, ctx);
+  const admitDispatch = () => {
+    ctx.beforeDispatch?.(def.id, target);
+    if (!ctx.beforeLocalDispatch) return;
+    if (def.source === 'builtin' && isRecord(args)) {
+      if (
+        def.id === 'write_file' &&
+        typeof args['content'] === 'string' &&
+        !args['append'] &&
+        !args['createDirs']
+      )
+        return ctx.beforeLocalDispatch(def.id, target, args['content']);
+      if (
+        def.id === 'run_command' &&
+        args['env'] === undefined &&
+        args['cwd'] === undefined &&
+        args['timeoutMs'] === undefined
+      )
+        return ctx.beforeLocalDispatch(def.id, target);
+    }
+    throw new ToolUnavailableError(def.id, 'reviewed local operation');
+  };
   const tier = journaledTier(def, args);
   const outputMapping = snapshotMapping(def, ctx);
   // Stable projection is admitted once, before any lookup or preparation, and reused at atomic prepare.
@@ -979,7 +1000,7 @@ async function dispatch(
             ...commandDisposition,
             beforeRelease: () => {
               throwIfAborted(ctx, def.id);
-              ctx.beforeDispatch?.(def.id, target);
+              admitDispatch();
             },
           };
         if (
@@ -1007,7 +1028,7 @@ async function dispatch(
           // An asynchronous prepare may return a fresh claim after cancellation.
           // Release it through the same non-dispatch path as a withdrawn grant.
           throwIfAborted(ctx, def.id);
-          ctx.beforeDispatch?.(def.id, target);
+          admitDispatch();
           if (def.source === 'mcp' || def.policy.os === true || def.policy.egress !== undefined)
             ctx.noteExposure?.();
         } catch (cause) {

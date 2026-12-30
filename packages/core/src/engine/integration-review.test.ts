@@ -59,6 +59,8 @@ it('separates parallel evidence from ownership, duplicates and fresh decisions',
   expect(job.observe({ ...fact, version: 'different' })).toBe(false);
   expect(job.observe(fact)).toBe(true);
   expect(job.observe({ ...fact, reader: 'policy' })).toBe(false);
+  expect(job.observeFinding({ ...fact, reader: 'other' })).toBe('duplicate');
+  expect(job.observeFinding({ ...fact, file: 'foreign' })).toBe('invalid');
   expect(job.seal(owner, job.preview())).toBe(false);
   job.observe({ ...fact, file: 'settings' });
   const review = job.preview();
@@ -278,3 +280,21 @@ it.each(['denied', 'uncertain', 'unsupported'] as const)(
     });
   },
 );
+it('keeps publication pending until a receipt and never clears a real conflict', () => {
+  for (const transient of [true, false]) {
+    const { owner, job, ticket } = prepare();
+    if (transient) expect(job.inspect('root', 'foreign').current).toBe(false);
+    expect(job.inspect('root', 'one')).toMatchObject({
+      current: !transient,
+      files: [{ effect: 'pending' }, { effect: transient ? 'skipped' : 'proposed' }],
+    });
+    expect(
+      job.settle(owner, ticket, 'applied', {
+        candidate: 'one',
+        content: 'new',
+        operatorEdits: 'edits',
+      }),
+    ).toBe(true);
+    expect(!!job.begin(owner, 'root', 'one', 'two', last)).toBe(!transient);
+  }
+});
