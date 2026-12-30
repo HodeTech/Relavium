@@ -212,7 +212,8 @@ Include the steps affected by input changes as well. List the whole
 current plan if the affected set cannot be established, including a
 changed definition, changed membership or missing evidence. Keep the
 previous finding historical even when the sample output is unchanged.
-The list guides inspection. A fresh rehearsal runs the full graph.
+The list guides inspection. A fresh rehearsal submits each admitted
+example to the full graph. A missing required input prevents execution.
 
 An independent read of two actual [run histories](../cli/home.md) uses
 full operator-selected run IDs. Use only durable, finished runs of the

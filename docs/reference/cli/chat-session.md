@@ -1742,8 +1742,9 @@ Reopen `/create` or `/author` after changing them.
    In `omit-cl` a missing input should prevent a start. For a revision
    choose **Compare another saved workflow** after a full pass.
    The first page shows how many steps need review. Follow the
-   list to see why each step is included. A fresh rehearsal still
-   runs the whole graph, even when no steps are flagged.
+   list to see why each step is included. A fresh rehearsal submits
+   each admitted example to the full graph, even when no steps are
+   flagged. A missing required input prevents that example from starting.
    An added or removed check changes the obligations. If a pair starts
    or stops requiring independent readings, review both producers and
    the dependent checks even if the values did not change. See
