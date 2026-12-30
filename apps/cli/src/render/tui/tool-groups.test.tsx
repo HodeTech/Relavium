@@ -490,8 +490,20 @@ describe('interactive tool groups in both chat hosts', () => {
       await vi.waitFor(() => expect(m.text()).toContain('run_workflow'));
       await click('4 accepted');
       await vi.waitFor(() => expect(m.text()).not.toContain('run_workflow'));
+      // Ink can paint the legend before the measurement acknowledges
+      // the matching list. Wait for the actual owner before one key.
+      const acknowledged = vi.spyOn(m.store, 'acknowledgeReviewFrame');
       m.store.openDetails();
-      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      try {
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('[t] Expand');
+          const view = m.store.getSnapshot().review;
+          expect(view).toBeDefined();
+          expect(acknowledged.mock.calls.some(([frame]) => frame === view)).toBe(true);
+        });
+      } finally {
+        acknowledged.mockRestore();
+      }
       m.key('t');
       await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
       m.key('\x1b');
