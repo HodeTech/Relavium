@@ -2132,3 +2132,395 @@ comparison rejected this valid sequence. The reviewer repeated the
 command with SQLite and confirmed that the expired run now appears.
 Nine ordering controls passed including refusal of a late decision.
 The reviewer also passed 410 focused tests and 128 rehearsal pairs.
+
+## O · Qualification on macOS arm64
+
+Test the implementation on `development` from `9d9823b07` through
+`640979e56`, using Node 22.23.1 and pnpm 9.12.3. Earlier observations
+retain their own revisions. No participant, paid service, production
+data, new account or release. See [the six decisions](#o--scope-of-the-six-claims)
+before interpreting the numbers.
+
+### O · Changing routes and obligations
+
+Run the [pool controls](../../../../packages/core/src/engine/review-pool.test.ts)
+and [rehearsal controls](../../../../apps/cli/src/authoring/procedure-rehearsal.test.ts).
+For scheduling, use four sections, each with one job on each of two
+routes, one to seven questioners in three arrangements and widths one,
+two and four. Each question holds its resident until answered. Exercise
+every three-window sequence twice in succession before opening both
+routes for the drain. Compare each grant with the least recently served
+eligible section, using the admission index to break ties. First restrict
+the final seat to independent work if such a job can actually start.
+All 576 schedules dispatched and settled eight positions exactly once,
+with no residents left. This covers mixed eligibility that the ordinary
+comparison pilot never encounters.
+
+For reporting, rehearse the same baseline once for each of eight
+independence settings across the three pairs. All eight executions
+visited all eleven nodes. Compare all 64 ordered combinations. The
+eight unchanged controls had no affected steps. Each of the other 56
+comparisons withheld comparability and marked exactly the changed
+pairs historical and unverifiable. The affected set matched the two
+producers of each changed pair plus the three shared consumers. This
+comparison holds the graph, input values and membership constant.
+
+### O · Balanced assignments
+
+Run the five inventories in the [comparison test](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+with [the specified inputs](implementation-plan.md#divisible-assignments).
+All 50 scripted agent jobs and five local transform executions returned
+the 200 expected dispositions, including all five differences, in
+inventory order. No correction or operator intervention. Each agent
+job had one call per assignment. Measured peak outstanding assignments
+were one in serial trials and the smaller of four and the team size
+in overlapping trials. A scripted response does not measure physical
+provider concurrency.
+
+| Readers | Rows each | Scripted microcents per job | Serial ticks | Overlapping ticks |
+|---:|---:|---:|---:|---:|
+| 1 | 200 | 3,500 | 213 | 213 |
+| 4 | 50 | 14,000 | 222 | 63 |
+| 20 | 10 | 70,000 | 270 | 75 |
+| 100 | 2 | 350,000 | 510 | 135 |
+| 200 | 1 | 700,000 | 810 | 210 |
+
+All 3,250 scripted calls reported ten input and five output tokens
+each. The session cost events summed to 11,375,000 synthetic
+microcents. No billed requests or separate planning and closing calls.
+The final ten ticks account for local close in the schedule. The local
+transform needed no model calls. Smaller teams cover the same items
+here because no reviewer count was required. Fixed synthetic token
+counts do not predict actual token use for a longer batch. Retain
+the local method. The control does not show an automatic routing
+benefit or address blind independence.
+
+The [short-position control](../../../../packages/core/src/engine/review-admission.test.ts)
+submitted unique independent assignments, four seats and one
+replacement. Plans with 199 or 200 positions allowed 200 or 201
+attempts respectively. Submissions with 201, 256 and 257 positions
+stopped before scope review or a quote. This is a limit on positions
+in one admission. A replacement allowance cannot start another primary.
+
+### O · Local limit reading
+
+Run the [local protocol](implementation-plan.md#local-rule-comparison)
+on macOS arm64, Node 22.23.1. The first experiment used `9de2ba143`,
+the second `8a7ed04cd`. The engine fixture checked both paths with
+the expected response first. It then used the same provider seam for
+the local model. The graph needed the two named branch outputs and an
+ordered merged result. A session needed a completed turn per source.
+The columns for span, fields, decisions and full reading count ten
+sources each. A complete pair needs both readings and the correct path.
+Timings cover the entire pair, in milliseconds. The first job includes
+model startup. No remote service or billed calls. Local compute cost
+was unpriced.
+
+| Prompt | Language | Entry | Pairs | Path | Span | Fields | Decisions | Full reading | Complete pair | Median | Max | Input tokens | Output tokens |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | en | session | 5 | 5 | 0 | 0 | 1 | 0 | 0 | 7404 | 13460 | 679 | 753 |
+| 1 | en | graph | 5 | 5 | 0 | 0 | 1 | 0 | 0 | 7415 | 8154 | 679 | 753 |
+| 1 | tr | session | 5 | 5 | 0 | 0 | 5 | 0 | 0 | 7546 | 7728 | 789 | 733 |
+| 1 | tr | graph | 5 | 5 | 0 | 0 | 5 | 0 | 0 | 7880 | 7929 | 789 | 733 |
+| 2 | en | session | 5 | 5 | 0 | 1 | 1 | 0 | 0 | 9158 | 14317 | 1059 | 746 |
+| 2 | en | graph | 5 | 5 | 0 | 1 | 1 | 0 | 0 | 8903 | 9157 | 1059 | 746 |
+| 2 | tr | session | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 8549 | 9175 | 1409 | 735 |
+| 2 | tr | graph | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 8794 | 9263 | 1409 | 735 |
+
+In two separate diagnostic calls on the first English pair, both
+spans included the source heading. Both misattributed the profile
+and subject. Their decisions at 9, 10 and 11 matched two probes
+and zero respectively. The two calls used 136 input and 152 output
+tokens. They are outside the comparisons. Never count a terminal
+engine state or one accurate probe as a verified rule.
+
+Across the two development trials the 80 local calls used 7,872
+input and 5,934 output tokens. Each arm reached the expected path
+in all five cases per language, with zero fully supported pairs.
+Changing the heading instruction did not establish reliable
+attribution or decisions. Keep this profile unqualified.
+
+In [the final wording control](implementation-plan.md#separate-source-headings)
+on `a1143f5b9`, identity stayed outside the clause and a worked example
+was included. Both changes were made together. All 40 readings had
+an exact span and all rule fields. Only 24 returned the three correct
+decisions. Eight of twenty pairs passed in full. All paths completed.
+This consumed 5,616 input and 2,194 output tokens.
+
+| Language | Entry | Pairs | Path | Span | Fields | Decisions | Full reading | Complete pair | Median ms | Max ms | Input tokens | Output tokens |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| en | session | 5 | 5 | 10 | 10 | 6 | 6 | 2 | 6291 | 14462 | 1249 | 654 |
+| en | graph | 5 | 5 | 10 | 10 | 6 | 6 | 2 | 6236 | 7141 | 1249 | 654 |
+| tr | session | 5 | 5 | 10 | 10 | 6 | 6 | 2 | 4297 | 4751 | 1559 | 443 |
+| tr | graph | 5 | 5 | 10 | 10 | 6 | 6 | 2 | 4590 | 4833 | 1559 | 443 |
+
+The local model can reproduce the inputs while computing the wrong
+relationship. Keep the independent deterministic oracle. Withhold
+quality, reliability and relative speed claims for this route.
+
+### O · Controlled release trials
+
+The [release measurement](../../../../apps/cli/src/chat/release-qualification.test.ts)
+uses the [protocol](implementation-plan.md#o--qualification-and-rollback).
+Reproduce on Node 22 after building the workspace.
+
+```sh
+RELAVIUM_RELEASE_QUALIFICATION=1 pnpm --dir apps/cli exec vitest run src/chat/release-qualification.test.ts --maxWorkers=1 --minWorkers=1
+```
+
+Each line below reports the maximum of five measurements in
+milliseconds, the nearest-rank p95 in that small cell. Home and
+standalone are actual mounted renderers. The source owner, decisions
+and provider are controlled. The renderer clock advances for key
+debounce only. The table uses wall duration. Activity is time from
+the first navigation key until the activity popup is available.
+The first number on screen includes approval and mounting the
+review. Ten indicates at least ten verified positions with
+progress visible. Lag uses sampled verification to display.
+Reopen includes two complete inspections after closing the job.
+
+| Profile | Launch | Activity | First | Ten | Checked difference | Lag | Missing member | Verified total | Reopen |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Home 20 clean | 59 | 256 | 425 | 531 | 633 | 21 | - | 664 | 10 |
+| Standalone 20 clean | 55 | 6 | 146 | 223 | 317 | 21 | - | 348 | 8 |
+| Home 20 repair | 56 | 6 | 160 | 295 | 341 | 28 | 262 | 341 | 7 |
+| Standalone 20 repair | 56 | 5 | 162 | 247 | 289 | 27 | 261 | 339 | 7 |
+| Home 100 clean | 66 | 5 | 157 | 259 | 1178 | 100 | - | 1245 | 23 |
+| Standalone 100 clean | 65 | 6 | 157 | 255 | 1234 | 130 | - | 1291 | 23 |
+| Home 100 repair | 65 | 5 | 156 | 281 | 1206 | 95 | 368 | 1345 | 25 |
+| Standalone 100 repair | 66 | 5 | 157 | 259 | 1163 | 87 | 345 | 1325 | 26 |
+| Home 200 clean | 79 | 5 | 181 | 278 | 2634 | 130 | - | 2820 | 60 |
+| Standalone 200 clean | 79 | 5 | 172 | 286 | 2578 | 127 | - | 2760 | 41 |
+| Home 200 repair | 79 | 6 | 174 | 278 | 2584 | 126 | 397 | 2839 | 41 |
+| Standalone 200 repair | 79 | 5 | 171 | 275 | 2552 | 124 | 390 | 2803 | 42 |
+
+All 60 final jobs met 60 seconds, with four concurrent readers at
+peak. The 30 planted fifth-read faults each required a fresh repair
+decision. For an exhaustive request this gives first-pass 30/60
+and final 60/60, with `pass^5` 6/12 and 12/12 respectively. No
+incorrect complete result. No missing warning, unexplained cost,
+loss of committed results or dispatch on either reopen. Remaining
+time estimates were unavailable for every run. This gives no
+estimate accuracy result.
+
+All 6,430 distinct attempts, 12,860 scripted requests and 32,120
+successful tool reads are included. Each clean case used 140,000,
+700,000 or 1,400,000 microcents depending on size. Each repair added
+7,000. Total 45,010,000 synthetic microcents matched session
+totals. No provider charge. Overall Activity p95 was 6 ms,
+with 1 of 60 at or above 100 ms. The maximum was 256 ms.
+The pooled warning delay p95 was 127 ms. These
+are diagnostics on one machine. The operator study, installed
+host matrix, actual screen reader, real route and quality
+comparison remain independent.
+
+#### Early progress and repeat measurements
+
+At the original 80 ms display interval, all 60 first trials
+reconciled the same final counts and costs. Require both the first
+visible result and the ten-position view before initial settlement.
+Only 46 trials passed that combined check. Four clean trials and all
+ten fault trials at 20 positions first displayed the ten-position
+threshold at or after initial settlement. Keep those misses.
+Across all 60 jobs the launch p95 was 131 ms and the ten-position
+view p95 was 386 ms. The Activity key p95 was 7 ms.
+
+In the [release host](../../../../apps/cli/src/chat/release-host.ts)
+coalesce the first eight updates over 24 ms each, then resume the
+80 ms interval. A controlled clock test failed at the first frame
+before the change. It now checks coalescing and the return to the
+ordinary interval. No new periodic wake or reader. Repeat the same
+60 trials. All first and partial results appeared before initial
+settlement. Launch p95 was 79 ms and the ten-position view p95 was
+281 ms. These are separate runs on one Mac. Both include rendering
+delays after the operator request on an already mounted surface. The durations
+exclude human deliberation. Each set of 60 used 45,010,000 synthetic
+microcents. Across the two sets 106 of 120 met every display check.
+The table above reports the second run. Neither set is a holdout.
+
+### O · Isolated installation and upgrade
+
+The initial package check stopped at the local one-target development
+build. Use the complete native inputs from
+[CI run 52587463366](https://github.com/HodeTech/Relavium/actions/runs/52587463366),
+artifact 18176615033 at `b22744f79`. Check that the native sources and
+tools match, verify the archive, then inspect all eight targets before
+packaging. The downloaded ZIP SHA-256 was
+`3f2052a0bba164fc7c9afa4b3b46d44157ba5e4bdc511ce4dbf5ca10637e596c`.
+The enclosed archive SHA-256 was
+`540830e69c6dfa1d80f59136c6cfc15ab5ab5009a37b1671a46029e8b809e0e5`.
+This checks packaging. Only the local platform ran these binaries.
+
+Build the package and run the installed consumer, then install the same
+tarball in a separate driver project. Both checks passed on `640979e56`.
+The consumer passed all ten smoke cases. The second installation matched
+the inventory of 421 files before the driver trials.
+
+The [workflow component](../../../../tools/cli-package/smoke/coordination.mjs)
+used two isolated homes. The first started empty. The second used the
+installed migrations through 0066 and a completed ordinary workflow
+copied into that schema. After upgrade its earlier history was identical
+before and after the new run. This exercises a synthetic predecessor
+store. It does not run an earlier executable.
+
+Both pending gates had distinct identities. In the clean home approve
+first and then second. In the upgraded one approve second and reject
+first. Remove the opt-in preferences between decisions. Each list kept
+just the pending gate and each replay included both decisions before
+its only selected branch, with a single terminal answer, YES and NO
+respectively. No provider call. This covers disable during a wait.
+Group interruption has a separate [control](#ik--approval-lifetime-and-delayed-decisions).
+
+### O · Installed release drivers
+
+Use the [packaged driver control](implementation-plan.md#packaged-driver-control)
+on `640979e56`, Node 22.23.1 on macOS arm64. SHA-256 of the
+candidate tarball was `6d8c989b707e28f2d4f2c91da0c02b38364e9c0a6855900bbcc6ea69026451df`.
+The receipts cover the installed command and the files in the isolated
+driver project. No change to the installed code. Run each case in a
+fresh process. Time in milliseconds is rounded up. Reader requests
+exclude one scripted opening request per Home case. Cost in synthetic
+microcents includes those openings.
+
+| Driver | Positions | Arm | Child runs | Requests | Reads | Current observations | Cost | Time |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| Standalone | 20 | Clean | 20 | 40 | 100 | 100 | 14000 | 2608 |
+| Home | 20 | Clean | 20 | 40 | 100 | 100 | 14350 | 3329 |
+| Standalone | 20 | Repair | 21 | 42 | 104 | 100 | 14700 | 2734 |
+| Home | 20 | Repair | 21 | 42 | 104 | 100 | 15050 | 3475 |
+| Standalone | 100 | Clean | 100 | 200 | 500 | 500 | 70000 | 12569 |
+| Home | 100 | Clean | 100 | 200 | 500 | 500 | 70350 | 16517 |
+| Standalone | 100 | Repair | 101 | 202 | 504 | 500 | 70700 | 12819 |
+| Home | 100 | Repair | 101 | 202 | 504 | 500 | 71050 | 16398 |
+| Standalone | 200 | Clean | 200 | 400 | 1000 | 1000 | 140000 | 25496 |
+| Home | 200 | Clean | 200 | 400 | 1000 | 1000 | 140350 | 33557 |
+| Standalone | 200 | Repair | 201 | 402 | 1004 | 1000 | 140700 | 25415 |
+| Home | 200 | Repair | 201 | 402 | 1004 | 1000 | 141050 | 33049 |
+
+All twelve cases passed. Each planted fault appeared as incomplete
+before repair. The six repairs exercised one revised assignment
+each. Across 1,286 children, 2,572 reader requests
+and 6,424 reads, the final reports supported 6,400 current observations.
+The six Home openings add 2,100 to reader costs for a total of
+902,300 synthetic microcents. No real charge, unpriced child,
+unknown child call, pending debit or new request during either
+inspection. Reopening is local result inspection. No automatic resume.
+These timings exclude installation and operator deliberation. Each
+cell is a single control on one platform with injected dependencies.
+
+### O · Installed six-reader decisions
+
+Use the [six-reader procedure](implementation-plan.md#installed-six-reader-control)
+on the same archive as the [release drivers](#o--installed-release-drivers).
+The compiled owners run the jobs. The workspace controls the popup
+and inspects the ledger. With two seats the other five readers finished
+while member three was held. Two inspections and ten wakeups started
+no extra reader. When only member two had replacement approval the gap
+remained. Approving member three beforehand allowed one replacement.
+One independent model check followed an explicit compaction in each
+case. Its input excluded the two private turns. Its agreement retained
+the gap where present.
+
+| Driver | Authorized replacement | Supported | Starts | Requests including root | Synthetic microcents |
+|---|---|---:|---:|---:|---:|
+| Standalone | 2 | 5 | 6 | 11 | 4,800 |
+| Home | 2 | 5 | 6 | 12 | 5,150 |
+| Standalone | 3 | 6 | 7 | 12 | 5,150 |
+| Home | 3 | 6 | 7 | 13 | 5,500 |
+
+Each held outcome was incomplete. All 26 child calls had independent
+usage rows. The other 22 calls include the two Home openings. Total
+cost was 20,600 synthetic microcents. No billed requests. A development
+attempt paired the later observer with earlier installed code on
+`d681eeed3`. All four display assertions failed. These are private
+test interfaces. Require the same revision and exact inventory for
+both pieces. Use the separate [reader compatibility checks](implementation-log.md)
+for public histories.
+
+### O · Which results apply
+
+Each row refers to the [qualification matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix).
+Use the linked observations and their denominators. An isolated
+component result does not establish end-to-end availability. Keep the
+published [0.2.0](../mvp-10.md#verified-publication) as the release
+baseline. It is unsuitable as a reader for a newer store.
+
+| Dimension | Observed scope | Decision and next evidence owner |
+|---|---|---|
+| Entry and regression | [Ordinary chat and direct workers](#a--ordinary-chat-and-direct-reports), [authored and private workflows](#eh--attended-text-pilot) | Preserve existing entry points. CLI owns final installed host and platform checks |
+| Work and concurrency | [Scripted sessions](#c--five-independent-facts-per-position), [allocation](#i--release-selection-and-pending-work), one to four available seats in [mixed windows](#ik--approval-lifetime-and-delayed-decisions) | Preserve operator limits. No general 100 or 200 claim. Engine and CLI need both installed hosts, actual qualified routes and recovery for each size |
+| Shape and independence | [Early delivery](#eh--integrated-attended-reader-and-sibling-waits), [directed and blind roles](#j--named-readers-and-independent-evidence) | Keep dynamic assignment and exchange under separate review. Engine owns held-out comparisons |
+| Delivery and authority | [Direct limits and reviewed delivery](#g--separate-receipt-availability-and-use) | Keep local coverage distinct from actual model use. CLI owns audience inspection for each new destination |
+| Verification and repair | [Local coverage](#h--selective-repair-and-review-quality), [release differences](#i--release-selection-and-pending-work) | Keep partial and exhaustive answers distinct. Retain explicit review for one replacement |
+| Guidance and tools | [Source and request checks](#bd--which-question-the-evidence-answers), [local model](#bd--local-language-and-context-experiment) | No routing preference. CLI and model owners need unseen tasks and independent grading |
+| Corrections and consent | [Withdrawal and reordering](#ik--reader-checks-and-section-controls), [delayed confirmation](#ik--approval-lifetime-and-delayed-decisions) | Require fresh authorization after a lost grant. Never restore an old decision with a new lookup |
+| Cost and pressure | [Admission](#ef--service-and-spending-controls), [settlement](#eh--child-accounting) | Synthetic prices only. Provider owner must confirm actual route limits, delays and billing |
+| Durability | [Storage, expiry and usage](#k--committed-results-and-independent-accounting) | Local inspection only. DB and CLI own installed recovery. Preserve charges and use a compatible reader |
+| Human control | [Mounted controls](#l--inspection-during-an-active-job) | CLI owns [operator study](operator-study.md). Synthetic keyboard sequences cannot measure comprehension or screen reader use |
+| Workflow design | [Cases and reviewed graph](#m--from-supplied-inputs-to-a-new-run), [authoring trials](#draft-generation-measurements) | Operator opt-in to local procedures. Recheck generated work and each model-backed producer independently |
+| Workflow operation | [Gate and launch controls](#m--from-supplied-inputs-to-a-new-run) | Real runs keep existing approval and usage owners. No replay of simulated decisions |
+| Workflow improvement | [Rehearsal and history](#m--from-supplied-inputs-to-a-new-run) | Preserve unknown causes. Authoring needs matched fresh executions before recommending a cheaper procedure |
+| Coding | [Ten scenarios](#n--matched-runs-after-review) | Keep one write owner and the exact candidate. No claim for unattended edits or a speed advantage |
+| Repetition and recovery | [Stored dispositions](#k--committed-results-and-independent-accounting), [controlled workload](implementation-plan.md#o--qualification-and-rollback) | No automatic widening. Release and CLI owners need independently repeated supported model workloads on both installed hosts |
+
+### O · Diagnose a reported gap
+
+Use [Activity](../../../usermanuals/en/agents/delegation.md) and
+[troubleshooting](../../../usermanuals/en/reference/troubleshooting.md)
+first. Record the build, host, renderer, profile, operation, generation,
+position ordinal, expected and observed counts and first divergent
+transition. Leave out prompts, original contents, paths and credentials.
+Keep the diagnostic local. Ask the owner before sharing it.
+
+1. If nothing started, check the reviewed scope and current authorization,
+   available slots, waiting questions, branch holds and the assignment's
+   route window. A closed route must leave ready age intact. At expiry
+   inspect remaining work before a new admission.
+2. If sent, check settlement before retry. Distinguish a missing original
+   from a failed read and a disputed verdict. A visible answer can still
+   lack an independent reading or permission for its final consumer.
+   Record verified and withdrawn sets separately.
+3. If a result disappeared on reopen, check committed coverage, project,
+   session, permission, expiry and reader compatibility. Inspect historical
+   usage even if evidence became unavailable. Never reconstruct a grant
+   or issue a call from saved state.
+4. If a workflow differs, compare the effective definitions, inputs,
+   recorded branches and decisions with the [expected cases](../../../reference/contracts/workflow-cases.md).
+   A missing comparison needs fresh evidence. A live rerun needs new
+   review.
+
+Follow the [rollback procedure](../phase-2.7-agent-workflow-coordination.md#rollout-and-rollback).
+For local authoring turn off run comparison and rehearsal before examples
+in [Settings](../../../usermanuals/en/getting-started/settings.md). For
+controlled jobs stop new sends, reconcile active owners, withhold further
+delivery and retain eligible inspection. Remove the pilot capability from
+new sessions. Do not lower the worker setting to zero to disable work.
+Zero removes the operator's ceiling. Never remove a migration to restore
+an old application.
+
+### O · Scope of the six claims
+
+Use the [claim definitions](../phase-2.7-agent-workflow-coordination.md#qualification-by-claim)
+before selecting a profile. No holdout, remote account, automated
+promotion or new public limit. The controlled measurements here use
+the local Mac, the installed driver fixtures or the matching workspace
+as identified below. Count a whole assignment set once. Repeating the
+same inventory cannot supply independent evidence about other jobs.
+
+| Claim | Comparison, including negative results | Decision |
+|---|---|---|
+| Investigator | [Controlled baseline](#a--comparisons-and-failure-controls), [local guidance](#bd--local-language-and-context-experiment) and [three prompt trials](#o--local-limit-reading). In the last trial both entry paths completed and each passed four of ten clause pairs. No unseen workload with and without optional guidance | Hold improvement. Preserve explicit routing |
+| Team | [Five balanced inventories](#o--balanced-assignments). The same five differences were found locally without any model calls. Increasing team size raised synthetic costs. Scripted assignments do not test a model's ability to handle the larger individual input | Hold automatic selection. Preserve the simpler method when eligible |
+| Cooperation | [Four opinions and an independent observation](#j--named-readers-and-independent-evidence). At equal nominal tokens a challenge corrected one mistake in the useful case and introduced two in the other. A blind reading corrected one in both. No live model comparison | Hold general exchange. Preserve targeted grants and blind isolation in the pilot |
+| Large job | [Mounted release trials](#o--controlled-release-trials) and [installed drivers](#o--installed-release-drivers). The clean and repair arms cover both drivers and both large sizes. The injected route is synthetic. Installed observation uses a matching local reader. No qualified model in these cells | Restricted to controlled tests. No claim for actual model quality, autonomous recovery or operating capacity |
+| Repeatable procedure | [Draft and conversion limits](#eh--attended-text-pilot), [baseline execution](#m--from-supplied-inputs-to-a-new-run), [obligations](#o--changing-routes-and-obligations) and [local limits](#o--local-limit-reading). Neither an engine completion nor a historical pass proves an input change safe | Retain the explicit local procedure options. Hold general conversion, model-backed qualification and equivalence claims |
+| Code verification | [Ten scenario controls](#n--matched-runs-after-review), [actual operation and candidate](#n--operation-and-candidate-identity). One and four readers each completed 100 matched trials with 110 scripted decisions. Real edits need their ordinary approvals. Only the eligible diagnosis is portable | Controlled verification only. Hold general integration and any claimed speed advantage |
+
+For the three development wording trials including the two diagnostic
+calls, 122 local calls used 13,624 input and 8,280 output tokens.
+No funded account was used. There are no outcomes from a qualified
+live route at either large size. The [6,000-request estimate](../phase-2.7-agent-workflow-coordination.md#qualification-by-claim)
+covers just one proposed comparison arm. It grants no permission to
+send. Count setup, separate checks, reruns and closing calls when
+pricing a future trial. No participant observations contribute to
+these measurements.

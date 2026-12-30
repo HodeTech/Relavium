@@ -1141,3 +1141,34 @@ undo. The integration pilot requires an owner able to observe every
 relevant change and independently confirm actual test execution.
 No live service, human usability or platform qualification follows.
 Keep promotion, required CI and publication separate.
+
+## 2026-12-30 · O · Controlled qualification
+
+The [protocol](implementation-plan.md#o--qualification-and-rollback)
+in `b515ce5d9` covers the final controls. In `a1e47923e` and
+`4ae3b712b` extend the [mixed route and independence checks](qualification-results.md#o--changing-routes-and-obligations)
+for ADR-0281 and ADR-0292. The targeted run passed 109 core,
+16 authoring and 15 CLI tests. The comparison pilot always uses
+`mayAsk=false`. The mixed case comes from the scheduler controls.
+An objective-only revision keeps the graph and example unchanged.
+The report highlights the affected producers and their consumers.
+Rehearsal still executes all eleven steps.
+
+The first 60 mounted runs missed early progress in 14 cases.
+In `eabc61a9b` shorten coalescing during the initial updates.
+The clock regression and the repeated [mounted control](qualification-results.md#early-progress-and-repeat-measurements)
+passed. In `9be5c616c` check the installed clean and upgraded
+stores. In `640979e56` update the English and Turkish operator
+manuals and generated site. [Qualification results](qualification-results.md#o--qualification-on-macos-arm64)
+include the 16 installed driver controls, negative model results,
+coverage by claim and rollback procedure. No wider exposure.
+
+The 25-file diff from `9d9823b07` had SHA-256
+`82b93f8d96ff0b17c90c2c58dd7b224c946cd079992e198b48eeb523e8efb055`.
+Isolation, links, the standards scan, 21 static tasks, engine dependency
+and bundle checks passed. All 14 build and test tasks passed, six from
+cache. Packages passed 15,086 tests with 13 skipped. CLI passed 40,120
+with 109 skipped including the opt-in driver trials. Seven repeat
+builds and migration sync passed. Tool typing, lint and 23 smoke harness
+tests passed. The manual checks, 19 installer checks, site types and
+browser checks passed including search and mobile navigation.
