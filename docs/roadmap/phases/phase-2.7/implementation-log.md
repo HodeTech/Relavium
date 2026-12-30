@@ -223,3 +223,27 @@ the open checks on [B](../phase-2.7-agent-workflow-coordination.md#p27-b),
 [D](../phase-2.7-agent-workflow-coordination.md#p27-d). No automatic method,
 production group, fixed Git snapshot, protected cross-session return or
 operator study is qualified by these controls.
+
+## 2026-12-30 · E–H · Isolated group controls
+
+The pre-implementation review covered the joint lineage and group
+decisions in `516acab51` and the [order of integration](implementation-plan.md#eh--first-complete-group)
+in `e60e86283`. A repair can unblock an unmet prerequisite after independent
+work finishes. Only the intended recipient's verified use can close the
+associated handoff. Keep nested workflow high-water accounting separate.
+
+The [local exercises](qualification-results.md#eh--local-group-exercises)
+cover rotating admission, retained claims, pressure, forecast, comparison
+and consumption. The direct launch check uses the same integer threshold as
+the forecast. No new group dispatch or recovery route is active.
+
+The previous workspace test overlapped the B–D correction. The new
+failed-range control saw the old behavior. The CLI recorded one failure,
+39,276 passes and 92 skips. The focused selection on the corrected source
+passed. The next full run kept source and tests fixed. The group selection
+passed 38 core and 1,339 CLI tests before the final page-replay assertion.
+Lint and type checks passed 20 tasks and build passed seven.
+The fixed workspace passed all 14 Turbo tasks in 13 minutes 32 seconds,
+six from cache. Core passed 7,096 tests with one skipped. CLI passed
+39,279 with 92 skipped, including a pass on the earlier failed range.
+Step 3 remains open through host integration and both review rounds.

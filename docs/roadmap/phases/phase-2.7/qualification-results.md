@@ -470,3 +470,42 @@ No method demonstrated a reliable advantage on these inputs. The
 [role and held-out checks](../phase-2.7-agent-workflow-coordination.md#p27-d)
 still need their own comparison. A constrained local response here does
 not establish support on a product connection.
+
+## E–H · Local group exercises
+
+**2026-12-30, before the host integration.** The engine tests use known
+integer readings, a fake clock and the admitted inventory. They do not
+contact a provider. Section three returns last with one omitted reading.
+Section one differs from the baseline. Inspect twice before deciding
+whether to replace section three. Re-read each return page at its original
+cursor. Replaying a capture or changing the consumed attempt must fail.
+
+| Positions | Observations required | Permission to replace | Physical attempts in the simulation | Supported positions at close |
+|---:|---:|---|---:|---:|
+| 6 | 6 | No | 6 | 5 |
+| 6 | 6 | Yes | 7 | 6 |
+| 200 | 1,000 | Yes | 201 | 200 |
+
+[Delivery tests](../../../../packages/core/src/engine/review-delivery.test.ts)
+separate receipt, inspection, selection, consumption and final verification.
+A missing observation remains open until the replacement is verified. A
+different reader, clipped packet, stale original or changed attempt cannot
+complete the handoff. The [queue](../../../../packages/core/src/engine/review-pool.test.ts)
+retains physical claims until settlement. A first question-pressure test
+expected 19 questioners. Branch rotation actually selected ten of each kind.
+Keep the dispersed case and a separate concentrated case for the last seat.
+With an entirely question-capable inventory the queue can hold 20 questioners
+and leave 180 pending.
+
+The [window tests](../../../../packages/core/src/engine/review-window.test.ts)
+model concurrency of one, two and four, with one probe after a known reset.
+Unknown pressure keeps the route under review. The serial
+[cost trial](../../../../apps/cli/src/delegation/review-cost.test.ts) prices
+each of 200 direct starts at $0.0475. Under the existing 90% launch
+threshold a $10 cap stops start 191. A $10.50 cap stops start 200.
+A $10.51 cap permits the $9.50 sequence with no other charges. The
+forecast includes outstanding amounts and closing cost when supplied.
+
+These controls establish local state transitions. They do not measure
+physical provider pressure, operator latency, rate sharing across processes
+or the accuracy of model answers. They do not enable production groups.
