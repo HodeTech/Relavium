@@ -958,6 +958,7 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
         const f = fixture(host, alternate, color);
         await f.ready();
         f.resize(79, 23);
+        const acknowledged = vi.spyOn(f.store, 'acknowledgeReviewFrame');
         const url = 'https://docs.example:9443/guide?q=%C4%B0zmir';
         const privateReview = httpDisclosure(
           { url, method: 'POST', body: 'check body' + 'x'.repeat(columns === 80 ? 840 : 2100) },
@@ -1003,6 +1004,13 @@ describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (
           expect(f.lastFrameWith('[Ctrl+Y] Allow')).toContain('No saved credentials'),
         );
         expect(f.lastFrameWith('[Ctrl+Y] Allow')).not.toContain('Ctrl+G');
+        // Ink can write the new legend before the flush acknowledging
+        // that exact review. An early affirmative is deliberately dropped.
+        await vi.waitFor(() => {
+          const review = f.store.getSnapshot().review;
+          expect(review).toBeDefined();
+          expect(acknowledged.mock.calls.at(-1)?.[0]).toBe(review);
+        });
         f.input.push(CTRL_Y);
         expect(await answer).toMatchObject({ outcome: 'approve' });
         expect(f.store.getSnapshot().review).toBeUndefined();
