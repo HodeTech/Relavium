@@ -53,6 +53,68 @@ export function compareObservations(expected: readonly Reference[], actual: read
   };
 }
 
+interface Source {
+  readonly id: string;
+  readonly read: () => Reading | undefined;
+}
+interface ConflictCriterion {
+  readonly first: Source;
+  readonly second: Source;
+  readonly decisive: Source;
+}
+type Conflict = ReturnType<typeof pinConflict>;
+function pinConflict(criterion: ConflictCriterion, references: readonly Reference[]) {
+  const { first, second, decisive } = criterion;
+  const ids = [first.id, second.id, decisive.id];
+  const original = readingSchema.parse(first.read());
+  const other = readingSchema.parse(second.read());
+  const reference = references.find((item) => item.member === original.member);
+  if (
+    !reference ||
+    new Set(ids).size !== 3 ||
+    ids.some((id) => !name.safeParse(id).success) ||
+    reference.value !== original.value ||
+    reference.unit !== original.unit ||
+    reference.version !== original.version ||
+    other.member !== original.member ||
+    other.unit !== original.unit ||
+    other.value === original.value
+  )
+    throw new Error('Expected two different current observations for one comparison.');
+  const matches = (value: Reading | undefined, basis: Reading) =>
+    !!value &&
+    value.member === basis.member &&
+    value.version === basis.version &&
+    value.unit === basis.unit &&
+    value.value === basis.value;
+  const left = first.read.bind(first),
+    right = second.read.bind(second),
+    resolve = decisive.read.bind(decisive);
+  let lost = false;
+  return {
+    original,
+    other,
+    covers: (reading: Reading) => matches(reading, original) || matches(reading, other),
+    current: () => {
+      if (lost) return false;
+      try {
+        if (matches(left(), original) && matches(right(), other)) return true;
+      } catch {
+        // Do not reinstate withdrawn evidence on a later read.
+      }
+      lost = true;
+      return false;
+    },
+    decisive: () => {
+      try {
+        return matches(resolve(), original);
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
 export interface CoverageRequirement {
   readonly position: string;
   readonly occurrence: number;
@@ -60,7 +122,7 @@ export interface CoverageRequirement {
   readonly references: readonly Reference[];
   readonly decision?: string;
   /** Only the host that established this criterion can attest resolution. */
-  readonly criterion?: object;
+  readonly criterion?: ConflictCriterion;
 }
 interface Scope {
   readonly operation: string;
@@ -86,11 +148,12 @@ interface ObservationReceipt {
   readonly readings: readonly Reading[];
   readonly retained: readonly Reading[];
   readonly recovered: boolean;
-  readonly resolution: boolean;
+  readonly resolution: ObservationReceipt | undefined;
   lost: boolean;
 }
 interface Position {
   readonly basis: CoverageRequirement;
+  readonly conflict?: Conflict;
   readonly evidence: ObservationReceipt[];
   changed: 'source' | 'withdrawal' | 'decision' | undefined;
   revision: number;
@@ -131,18 +194,24 @@ function evaluate(position: Position, now: number) {
   const current = evidence.filter((item) => live(item, now));
   const eligible =
     basis.reuse === 'whole' ? current.filter((item) => item === evidence.at(-1)) : current;
+  const conflict = position.conflict;
+  const originalLive = !changed && conflict?.current();
+  const independent = eligible.find((item) => item.resolution && current.includes(item.resolution));
+  const resolved = originalLive && independent && conflict?.decisive();
+  const all = changed
+    ? []
+    : eligible.flatMap((item) =>
+        item.recovered ? [...item.readings, ...item.retained] : item.readings,
+      );
+  // Keep the contrary source in the record. Only the pinned observation
+  // it contradicts may be decided by this separate independent check.
   const combined = compareObservations(
     basis.references,
-    changed
-      ? []
-      : eligible.flatMap((item) =>
-          item.recovered ? [...item.readings, ...item.retained] : item.readings,
-        ),
+    resolved && conflict
+      ? all.filter((value) => !(conflict.covers(value) && value.value === conflict.other.value))
+      : all,
   );
-  const dispute =
-    !changed &&
-    (combined.conflicts.length > 0 ||
-      (!!basis.criterion && !eligible.some((item) => item.resolution)));
+  const dispute = !changed && (combined.conflicts.length > 0 || (!!conflict && !resolved));
   const state = dispute
     ? 'disputed'
     : combined.missing.length
@@ -158,7 +227,13 @@ function evaluate(position: Position, now: number) {
     missing: Object.freeze(combined.missing),
     differences: Object.freeze(combined.differences),
     verified: combined.verified.size,
-    attempts: Object.freeze(changed ? [] : eligible.map((item) => item.origin.attempt)),
+    attempts: Object.freeze(
+      changed
+        ? []
+        : current
+            .filter((item) => eligible.includes(item) || item === independent?.resolution)
+            .map((item) => item.origin.attempt),
+    ),
   });
 }
 type Row = ReturnType<typeof evaluate>;
@@ -221,6 +296,7 @@ export class ReviewCoverage {
       };
       const entry: Position = {
         basis,
+        ...(criterion ? { conflict: pinConflict(criterion, references) } : {}),
         evidence: [],
         revision: 0,
         latest: 0,
@@ -321,14 +397,22 @@ export class ReviewCoverage {
           return false;
       }
       const facts = compareObservations(position.basis.references, readings);
-      if (facts.foreign.length || facts.repeated) return false;
+      if (!readings.length || facts.foreign.length || facts.repeated) return false;
       const resolution =
         !!proof &&
         position.basis.criterion === proof &&
-        position.evidence.length > 0 &&
         !facts.conflicts.length &&
         !facts.missing.length &&
-        !position.evidence.some((item) => item.origin.contributor === origin.contributor);
+        !position.evidence.some((item) => item.origin.contributor === origin.contributor) &&
+        position.conflict?.current() &&
+        position.conflict.decisive()
+          ? position.evidence.find(
+              (item) =>
+                !item.resolution &&
+                live(item, now) &&
+                item.readings.some((reading) => position.conflict?.covers(reading)),
+            )
+          : undefined;
       const item: ObservationReceipt = {
         origin,
         readings,

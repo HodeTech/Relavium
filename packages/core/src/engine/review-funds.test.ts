@@ -115,6 +115,23 @@ it.each(['release', 'replace', 'hold', 'seat'] as const)(
   },
 );
 
+it('uses the remaining tenth for a separately approved close only', async () => {
+  const unit = await price();
+  const root = governor(unit * 10);
+  root.updateCost(unit * 9);
+  expect(root.reserveReview({ ...route, attempts: 1, perAttempt: unit, close: 0 })).toBeUndefined();
+  expect(
+    root.reserveReview({ ...route, attempts: 0, perAttempt: unit, close: unit + 1 }),
+  ).toBeUndefined();
+  const plan = root.reserveReview({ ...route, attempts: 0, perAttempt: unit, close: unit });
+  if (!plan?.close) throw Error('Missing close reservation');
+  expect(plan.starts).toHaveLength(0);
+  const admission = await plan.close.preEgress(request());
+  expect(admission?.reservedMicrocents).toEqual(unit);
+  admission?.release();
+  plan.release();
+});
+
 it('rejects a widened estimate, wrong route or early close', async () => {
   const unit = await price();
   const root = governor(10 * unit);

@@ -103,6 +103,19 @@ function group(size = 6, facts = 1, deadline = 5000) {
   return { pool, delivery, reader, revoked, owner, evidence, take, window, positions };
 }
 
+it('retires projected receipts at the earliest admission deadline even with a longer owner grant', () => {
+  const { reader, take, owner, evidence, delivery } = group(6, 1, 100);
+  const lease = take();
+  const { expected, report } = evidence(lease);
+  expect(delivery.capture(lease, owner(lease), expected, report, 1)).toBe('equal');
+  const selected = delivery.select(lease.position, reader, 99);
+  if (!selected) throw Error('Missing selection');
+  expect(delivery.consumed(selected.handle, reader, selected.report, 100)).toBe(false);
+  expect(delivery.reconcile(0, reader, 100)?.items[0]?.state).toBe('expired');
+  expect(delivery.select(lease.position, reader, 99)).toBeUndefined();
+  expect(delivery.verify(reader, 100)?.observations.verified).toBe(0);
+});
+
 it.each([
   { size: 6, facts: 1, consent: true },
   { size: 6, facts: 1, consent: false },

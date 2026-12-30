@@ -122,8 +122,7 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
     estimate.kind !== 'priced' ||
     estimate.microcents <= 0 ||
     estimate.unpricedModalities.length ||
-    (original.workerCost > 0 && estimate.microcents > original.workerCost) ||
-    (original.workerTokens > 0 && original.workerTokens < inputBound + outputTokens)
+    (original.workerCost > 0 && estimate.microcents > original.workerCost)
   )
     return 'The reading does not fit this worker’s limits.';
   const perAttempt = estimate.microcents;

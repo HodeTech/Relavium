@@ -97,7 +97,7 @@ function check(
   }
   return { disposition, observations: verified.size };
 }
-function pin(origin: ReviewOrigin): ReviewOrigin {
+function pin(origin: ReviewOrigin, deadline: number): ReviewOrigin {
   const { owner, reader, assignment, revision, contentVersion, expires } = origin;
   return Object.freeze({
     owner,
@@ -105,7 +105,7 @@ function pin(origin: ReviewOrigin): ReviewOrigin {
     assignment,
     revision,
     contentVersion,
-    expires,
+    expires: Math.min(expires, deadline),
     current: (boundary: Boundary) =>
       origin.current(boundary) &&
       owner === origin.owner &&
@@ -189,7 +189,7 @@ export class ReviewDelivery {
       expected.length !== job.members.length
     )
       return;
-    const origin = pin(owner);
+    const origin = pin(owner, this.pool.expires);
     const references = expected.map((ref) => Object.freeze({ ...ref }));
     if (
       !references.every(

@@ -341,6 +341,61 @@ it.each([0, 1])(
   },
 );
 
+it.each(['withdrawn', 'expired'] as const)(
+  'publishes the final settlement after %s without retaining the source',
+  async (reason) => {
+    const rig = setup({ delay: 50 });
+    const run = rig.begin();
+    const seen: ReturnType<ComparisonRun['inspect']>[] = [];
+    run.subscribe(() => seen.push(run.inspect()));
+    await vi.advanceTimersByTimeAsync(5);
+    expect(rig.requests).toHaveLength(2);
+    run.close(reason);
+    expect(run.inspectRow('m0')).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(100);
+    await run.done;
+    expect(seen.at(-1)).toMatchObject({
+      reason,
+      active: 0,
+      finished: true,
+      spent: 202,
+      positions: [],
+      history: [],
+    });
+  },
+);
+it.each(['resume', 'stop', 'expiry'])(
+  'keeps unsent first reads on a spending hold until %s',
+  async (mode) => {
+    const rig = setup();
+    const run = ComparisonRun.start(
+      {
+        ...rig.host,
+        dispatch: async (call) => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          if (!call.current()) throw Error('lost eligibility');
+          return rig.dispatch(call);
+        },
+      },
+      table,
+    );
+    if (!run) throw Error('missing review');
+    await vi.advanceTimersByTimeAsync(2);
+    expect(run.hold('spending', true)).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(rig.requests).toHaveLength(0);
+    expect(run.inspect()).toMatchObject({ held: true, active: 2, finished: false });
+    if (mode === 'resume') expect(run.hold('spending', false)).toBe(true);
+    if (mode === 'stop') run.stop();
+    await vi.advanceTimersByTimeAsync(mode === 'expiry' ? 300000 : 1000);
+    await run.done;
+    expect(rig.requests).toHaveLength(mode === 'resume' ? 6 : 0);
+    if (mode === 'resume') expect(run.inspect()).toMatchObject({ complete: true, attempts: 6 });
+    expect(rig.tree.active).toBe(0);
+    run.close();
+  },
+);
+
 it('withdraws an acquired permit before a delayed first send on shared pressure', async () => {
   const rig = setup();
   const run = ComparisonRun.start(

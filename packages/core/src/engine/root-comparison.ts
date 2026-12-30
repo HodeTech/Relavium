@@ -79,6 +79,9 @@ export async function executeRootCheck(
   )
     return { kind: 'refused' };
   const pending = new HostWorkRegistry(sessionId);
+  let released = false;
+  let credentialRefusal = false;
+  const disposition = money.usageDisposition.bind(money);
   let requested = false,
     paid = false,
     handed = 0,
@@ -104,7 +107,11 @@ export async function executeRootCheck(
       ...money,
       beginUsageInvocation: (draft) => observe(() => begin(draft)),
       claimUsage: money.claimUsage.bind(money),
-      usageDisposition: money.usageDisposition.bind(money),
+      usageDisposition(draft) {
+        disposition(draft);
+        credentialRefusal =
+          draft.disposition.kind === 'not_invoked' && draft.disposition.reason === 'credentials';
+      },
       record(draft) {
         money.record(draft);
         if (
@@ -157,14 +164,21 @@ export async function executeRootCheck(
         throw new Error('The comparison reservation is unavailable.');
       }
       paid = true;
-      return admission;
+      return {
+        ...admission,
+        release: () => {
+          admission.release();
+          released = true;
+        },
+      };
     },
   }).finally(() => pending.join());
   await observe(() => money.join());
   await flush?.();
   if (failed) throw failed;
   if (outcome.kind !== 'succeeded' && outcome.failureOrigin === 'observer') throw outcome.error;
-  if (!paid && !handed) return { kind: 'refused' };
+  if (!handed && (!paid || (credentialRefusal && released && cost === undefined)))
+    return { kind: 'refused' };
   if (
     !confirmed ||
     handed !== 1 ||

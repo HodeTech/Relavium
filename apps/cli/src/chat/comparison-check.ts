@@ -186,8 +186,8 @@ export class ComparisonCheck {
     let funds: ReturnType<ComparisonPort['reserve']>;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      funds = host.reserve({ provider, model, perAttempt: ceiling, attempts: 1, close: 0 });
-      const reservation = funds?.starts[0]?.reservation;
+      funds = host.reserve({ provider, model, perAttempt: ceiling, attempts: 0, close: ceiling });
+      const reservation = funds?.close?.reservation;
       if (!reservation || !live() || !this.#fits()) return refuse();
       const until = now() + timeout;
       timer = setTimeout(() => this.stop(), timeout);

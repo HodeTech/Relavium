@@ -31,7 +31,7 @@ export class ReviewFunds {
       !model ||
       !provider ||
       !amount(attempts) ||
-      !attempts ||
+      (!attempts && !close) ||
       attempts > REVIEW_LIMITS.attempts ||
       !amount(perAttempt) ||
       !perAttempt ||

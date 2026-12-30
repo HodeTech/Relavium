@@ -1711,6 +1711,19 @@ describe('the optional root comparison', () => {
     run.session.start();
     return { ...run, money, controller, check, admission };
   }
+  it('distinguishes a released credential refusal from possible delivery', async () => {
+    const h = setup({
+      keyFor: () => {
+        throw new Error('Connection unavailable');
+      },
+    });
+    expect(await h.session.checkComparison(h.check)).toEqual({ kind: 'refused' });
+    expect(h.calls()).toBe(0);
+    expect(h.admission.release).toHaveBeenCalledOnce();
+    expect(h.money.usageDisposition).toHaveBeenCalledWith(
+      expect.objectContaining({ disposition: { kind: 'not_invoked', reason: 'credentials' } }),
+    );
+  });
   it('cancels while the original provider connection is pending without fallback', async () => {
     let release = () => {};
     const key = new Promise<string>((resolve) => {

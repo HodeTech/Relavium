@@ -83,6 +83,9 @@ export class ReviewPool {
       if (!node.unmet) this.#enqueue(node);
     }
   }
+  get expires() {
+    return this.#admitted.expires;
+  }
   get plan() {
     return this.#admitted.plan;
   }
@@ -150,8 +153,12 @@ export class ReviewPool {
   claim(window: Window) {
     if (!this.#available(window)) return;
     for (const [section, queue] of this.#ready) {
+      let chosen: Node | undefined;
       for (const node of queue) {
-        if (!this.#fits(node, window)) continue;
+        if ((!chosen || node.index < chosen.index) && this.#fits(node, window)) chosen = node;
+      }
+      if (chosen) {
+        const node = chosen;
         queue.delete(node);
         this.#ready.delete(section);
         if (queue.size) this.#ready.set(section, queue);

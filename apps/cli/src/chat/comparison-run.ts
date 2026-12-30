@@ -69,6 +69,7 @@ export class ComparisonRun {
   readonly #pool: ReviewPool;
   readonly #delivery: ReviewDelivery;
   readonly #funds: Funds;
+  readonly #resumeSpend = new Set<() => void>();
   readonly #listeners = new Set<() => void>();
   readonly #running = new Map<ReviewLease, { control: AbortController; expires: number }>();
   readonly #history: { lease: ReviewLease; state: string; cost: number; known: boolean }[] = [];
@@ -211,6 +212,7 @@ export class ComparisonRun {
         this.#listeners.delete(listener);
       }
     }
+    if (this.#closed && this.#finished && !this.check?.busy) this.#listeners.clear();
   }
   #eligible() {
     if (this.#closed) return false;
@@ -358,6 +360,7 @@ export class ComparisonRun {
     else {
       this.#held = value;
       this.#funds.hold(value);
+      if (!value) for (const wake of this.#resumeSpend) wake();
     }
     this.#pool.hold(this.#paused || this.#held);
     this.wake();
@@ -385,11 +388,25 @@ export class ComparisonRun {
     this.#source.release();
     this.#reason = reason;
     if (!this.stop(reason)) this.#publish();
-    this.#listeners.clear();
+  }
+  async #awaitSpending(signal: AbortSignal) {
+    while (this.#held && !this.#stopped && !signal.aborted) {
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          this.#resumeSpend.delete(wake);
+          signal.removeEventListener('abort', wake);
+          resolve();
+        };
+        this.#resumeSpend.add(wake);
+        signal.addEventListener('abort', wake, { once: true });
+      });
+    }
   }
   #finish() {
     if (this.#finished) return;
     this.#finished = true;
+    this.#held = false;
+    this.#paused = false;
     clearTimeout(this.#timer);
     clearTimeout(this.#advance);
     this.#funds.release();
@@ -544,7 +561,7 @@ export class ComparisonRun {
     let outcome: 'success' | 'cancelled' | 'uncertain' = 'cancelled';
     const current = () =>
       !this.#stopped &&
-      !this.#held &&
+      (!admitted || !this.#held) &&
       !control.signal.aborted &&
       this.#eligible() &&
       this.#last < expires &&
@@ -567,9 +584,11 @@ export class ComparisonRun {
           this.stop('usage unknown');
         },
         preEgress: async (info) => {
-          if (!current()) throw new Error('This reading cannot start.');
+          if (this.#held) await this.#awaitSpending(control.signal);
+          if (this.#held || !current()) throw new Error('This reading cannot start.');
           const admission = await ticket.preEgress(info);
-          if (!admission || !current()) {
+          if (this.#held) await this.#awaitSpending(control.signal);
+          if (!admission || this.#held || !current()) {
             admission?.release();
             throw new Error('The reviewed call changed.');
           }

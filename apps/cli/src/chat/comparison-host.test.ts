@@ -46,7 +46,7 @@ async function fixture(
   const requests: LlmRequest[] = [];
   const provider = 'anthropic';
   const model = 'claude-haiku-4-5';
-  const policy = { enabled: true, connection: true, cap: 100_000_000, time: 0 };
+  const policy = { enabled: true, connection: true, cap: 100_000_000, time: 0, workerTokens: 0 };
   let missing = true;
   const adapter: LlmProvider = {
     ...scriptedProvider([]),
@@ -159,7 +159,7 @@ async function fixture(
         rootCap: policy.cap,
         workers: 2,
         workerCost: 0,
-        workerTokens: 0,
+        workerTokens: policy.workerTokens,
         effort: undefined,
         sessionId: root.sessionId,
       }),
@@ -248,6 +248,15 @@ function start(host: ComparisonHost, rows = table) {
   if (!(run instanceof ComparisonRun)) throw new Error('no comparison');
   return run;
 }
+it('allows the first reading with a recorded-token limit below the projected envelope', async () => {
+  const { host, requests, policy } = await fixture();
+  policy.workerTokens = 4096;
+  const run = start(host, 's0 member0 v2 ms 7 4');
+  await run.done;
+  expect(requests).toHaveLength(1);
+  expect(run.inspect()).toMatchObject({ complete: true, attempts: 1, remaining: 0 });
+  expect(run.inspect().spent).toBeGreaterThan(0);
+});
 it('fences further work on unknown usage while host release remains outstanding', async () => {
   let release = () => {};
   const pending = new Promise<void>((resolve) => {

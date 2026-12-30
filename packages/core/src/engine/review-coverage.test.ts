@@ -3,8 +3,15 @@ import { ReviewCoverage, type CoverageRequirement } from './review-coverage.js';
 
 const sequence = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 function control(mode: CoverageRequirement['reuse'] = 'incremental', size = 100) {
-  const reader = {},
-    criterion = {};
+  const reader = {};
+  const sources = { first: true, second: true, decisive: true };
+  const reading = { member: 'file-100-1', version: 'v1', unit: 'ms', value: 12 };
+  const contrary = { ...reading, value: 17 };
+  const criterion = {
+    first: { id: 'original', read: () => (sources.first ? reading : undefined) },
+    second: { id: 'other', read: () => (sources.second ? contrary : undefined) },
+    decisive: { id: 'verified', read: () => (sources.decisive ? reading : undefined) },
+  };
   const contributor = {};
   const pin = (n: number) => n === 42 || n === 97;
   const facts = (n: number) =>
@@ -77,6 +84,8 @@ function control(mode: CoverageRequirement['reuse'] = 'incremental', size = 100)
     offer,
     initial,
     criterion,
+    sources,
+    contrary,
     contributor,
     time: (n: number) => {
       now = n;
@@ -241,6 +250,30 @@ it('checks 1000 observations across independent pages and rejects a foreign or r
   other.time(300000);
   expect(() => other.inspect()).toThrow('Missing root review');
 });
+it.each(['whole', 'incremental'] as const)(
+  'requires both original sources and an eligible independent observation · %s',
+  (mode) => {
+    for (const revoke of ['first', 'second', 'decisive', 'report'] as const) {
+      const h = control(mode);
+      let current = true;
+      expect(h.bind(100)([])).toBe(false);
+      expect(h.inspect().contributors).toBe(0);
+      const input = [h.contrary, ...h.facts(100).slice(1)];
+      expect(h.bind(100, {}, () => current)(input)).toBe(true);
+      h.sources.decisive = false;
+      expect(h.bind(100, {})(h.facts(100), h.criterion)).toBe(true);
+      h.sources.decisive = true;
+      expect(h.inspect().rows.at(-1)?.state).toBe('disputed');
+      expect(h.bind(100, {})(h.facts(100), h.criterion)).toBe(true);
+      expect(h.inspect().rows.at(-1)?.state).toBe('equal');
+      const offer = h.offer();
+      if (revoke === 'report') current = false;
+      else h.sources[revoke] = false;
+      expect(h.group.accept(h.reader, offer, true, 1)).toBe(false);
+      expect(h.inspect().rows.at(-1)?.state).toBe('disputed');
+    }
+  },
+);
 it('refuses a self-review, a substitute decision token and a stale recheck', () => {
   const h = control();
   h.initial();

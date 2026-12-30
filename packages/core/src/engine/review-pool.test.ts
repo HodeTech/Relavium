@@ -6,7 +6,7 @@ function create(
   count = 6,
   seats = 2,
   replacement: string | undefined = 'p3',
-  chain = false,
+  chain: boolean | 'pair' = false,
   asks = 0,
   spread = false,
 ) {
@@ -30,7 +30,8 @@ function create(
         members: [id],
         method: 'independent',
         choice: { key: 'inherit' },
-        after: chain && i > 0 ? ['p0'] : [],
+        after:
+          chain === 'pair' ? (i > 1 ? ['p' + String(i - 2)] : []) : chain && i > 0 ? ['p0'] : [],
       })),
     },
     {
@@ -79,6 +80,17 @@ function take(pool: ReviewPool, now = 1) {
   if (!lease) throw new Error('No eligible work');
   return lease;
 }
+it.each([true, false])(
+  'breaks simultaneous dependency ties by the plan with reversed completion %s',
+  (reverse) => {
+    const pool = create(4, 2, 'p3', 'pair');
+    const initial = [take(pool), take(pool)];
+    for (const lease of reverse ? initial.reverse() : initial)
+      expect(pool.settle(lease, 'equal', 1)).toBe(true);
+    expect([take(pool).position, take(pool).position]).toEqual(['p2', 'p3']);
+  },
+);
+
 it.each([true, false])(
   'counts every required check once before a single replacement (consent %s)',
   (consent) => {
