@@ -1525,3 +1525,29 @@ uses non-questioning lanes only.
 | [Fifth read](../../../../apps/cli/src/chat/release-run.test.ts) after four successful reads | One lost grant in the scope, nested eligibility or physical read permitted a second request, including a thrown check | All three stop after one scripted send. Zero supported positions, no repair. The independent temporary read fault still permits repair |
 | Tool calls in reverse order | The saved evidence opened with the last two readings | Both inspections restore target order for two primaries and two rechecks. Proof still verifies the actual observations by member |
 | Section controls at 80×24 | Two 96-character names differed only at the hidden suffix | The reviewed ordinal remains visible in both popup origins and both renderers. Resuming the second section preserves the first hold |
+
+### I–K · Approval lifetime and delayed decisions
+
+On `2eee7e698` two fresh reviewers independently compared
+[pool](../../../../packages/core/src/engine/review-pool.ts)
+decisions with a reference. All decisions matched.
+
+| Check | Pools | Retained questions | Claim decisions |
+|---|---:|---:|---:|
+| Engine | 46,080 | 184,320 | 927,494 |
+| Host | 20,480 | 81,920 | 216,112 |
+
+The release check covered 320 scenarios, 240 repairs and 33,835
+settlements with one to twenty sections and one to four seats.
+Removing an original and nine dependants preserved 21 usage links
+and 147,000 microcents in the recovery check. These synthetic controls
+do not measure provider throughput. All comparison pilot positions
+remain non-questioning.
+
+| Regression | Observation and corrected behavior |
+|---|---|
+| [Release order](../../../../packages/core/src/engine/release-review.test.ts) | With the first section paused until the second drained, checked and differing rows appeared in opposite orders. Both now follow inventory order. Attempts retain their actual order. |
+| [Reader grant](../../../../apps/cli/src/chat/release-run.test.ts) | Five cases allowed a second send after one lost approval on the fifth read. A change to the host permission, policy, binding or retained connection, or a thrown lookup, now stops at one scripted send, zero verified positions and no repair. A temporary input read failure still permits review for repair. |
+| [Exchange](../../../../apps/cli/src/chat/comparison-host.test.ts) | Both a false check and a thrown lookup could be forgotten before the next use. The reviewed grant now stays withdrawn. |
+| Delayed confirmation | Six cases crossed completion, a gap or a repair generation. Stop now checks the outstanding work and original generation. Discard checks the revision. Both popup origins preserve the new result. |
+| Fast reader | The adapter sent all 40 requests before the queued stop could run. Yielding to the event loop between batches permits the stop before further admission. |

@@ -790,3 +790,21 @@ local retention choices independently disabled by default.
   cached. Packages passed 14,973 tests with 13 skipped. The CLI
   passed 39,855 with 92 skipped, including 109 release host
   tests. The final seven builds and migration sync passed.
+
+### 2026-12-30 · I–K review of approval lifetime and stop
+
+- Two fresh agents reviewed `0c19a9650..2eee7e698`. The mixed-route
+  references matched every claim. One high, two medium and one low
+  finding reproduced in [fourteen failing cases](qualification-results.md#ik--approval-lifetime-and-delayed-decisions).
+  A separate fast-reader control from L also failed before correction.
+- The focused checks passed 26 engine cases, five exchange cases,
+  53 release cases and three delayed discard and fast-reader checks.
+  Isolation, links, standards, 21 lint, type and formatting tasks,
+  engine dependency limits and CLI bundle closure passed. SHA-256
+  for the diff against `2eee7e698` was
+  `0a19ccb07b1e03db5b45049a344ec396be4cfc6e727b69ef2695c9adfefd0a6f`.
+- `51d357abd` and `434dbbe81` contain the corrections.
+  All 14 test and build tasks passed in 14m52.84s. Packages passed
+  14,973 tests with 13 skipped. The CLI passed 39,871 with 92
+  skipped, including 123 successful release host checks.
+  The final seven builds and migration sync passed.
