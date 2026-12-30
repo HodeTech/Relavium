@@ -82,7 +82,7 @@ function comparisonCoverage({ items, cases: examples }: ComparisonCases) {
   }
   items.forEach((item, index) => {
     for (const direction of [-1, 0, 1])
-      if (!coverage[index]?.has(direction)) missing.push(item.id + ' · direction ' + direction);
+      if (!coverage[index]?.has(direction)) missing.push(item.id + ' - direction ' + direction);
   });
   return missing;
 }
@@ -102,11 +102,11 @@ function decisionCoverage({ items: [decision], cases: examples }: JointApprovalC
   for (const first of ['approve', 'reject'])
     for (const second of ['approve', 'reject'])
       for (const order of ['first', 'second', 'concurrent'])
-        remaining.add([first, second, order].join(' · '));
+        remaining.add([first, second, order].join(' - '));
   for (const { first, second, order, expected } of examples) {
     if (expected !== Number(first === 'approve' && second === 'approve'))
       refuse('Only two approvals permit the guarded action.');
-    remaining.delete([first, second, order].join(' · '));
+    remaining.delete([first, second, order].join(' - '));
   }
   return [...remaining];
 }

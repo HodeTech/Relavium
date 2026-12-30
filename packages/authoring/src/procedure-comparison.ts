@@ -137,7 +137,7 @@ export function compareProcedures(prior: ProcedureObservation, current: Procedur
       return [
         { id, reason: unknown ? 'missing evidence' : 'new definition, objective or membership' },
       ];
-    if (obligations.has(id)) return [{ id, reason: 'changed objective · producer independence' }];
+    if (obligations.has(id)) return [{ id, reason: 'changed objective - producer independence' }];
     if (
       obligations.size &&
       plan.vertices.get(id)?.ancestors.some((parent) => obligations.has(parent))
