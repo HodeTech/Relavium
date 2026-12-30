@@ -1461,3 +1461,28 @@ Rebuild on local or external writes or a change to the reader's
 permissions. Recheck the audience and expiry on use. A changed
 revision cannot authorize removal. The stamp is local to one
 SQLite connection. It conveys no continuing permission.
+
+### I–K · Additional cumulative checks
+
+Two fresh reviewers inspected `0c19a9650..ac7526b94` together with
+the earlier review corrections. Each independently rechecked the
+[mixed-route rule](#mixed-route-capacity-under-question-pressure)
+against the scheduling source. One observed 53,172 matching decisions
+in 4,096 pools with six positions, four layouts, one through four
+residents and 12,288 retained questions. The other observed 3,079
+matching decisions in 216 pools with eight positions, one, two or four
+residents and rotating route availability. The probes are reviewer
+observations. Both confirmed the fixed pilot cannot reproduce the issue.
+
+| Control | Before | After |
+|---|---|---|
+| Hold Enter on starts, spending and section pause in each popup origin | Six unintended resumes | Keep the hold through five 350 ms repeats. Accept a fresh Enter after 2.3 seconds |
+| Hold immediately after the last physical send | A verified job stayed busy and held an unused conditional pair in all three cases | Wait for teardown, close with nine verified positions, eighteen sends, no resident and zero outstanding exposure. Refuse further resume |
+| Change root spend while an otherwise affordable launch or repair is displayed | Both old approvals could run | Refuse the old choice. A new review permits the remaining two readers and four requests |
+| Lose the exact execution after a successful use. Restore the same mapping before inspecting as operator | Five paths revived the prior use | Retire the affected edges through connection, queue or use. Losing the publisher invalidates both readers. Losing one reader preserves its sibling. A foreign caller has no effect |
+
+Reproduce with the [release host](../../../../apps/cli/src/chat/release-run.test.ts)
+and [exchange tests](../../../../packages/core/src/engine/review-exchange.test.ts).
+The key checks use the actual popup reducer, host and a controlled
+clock. The spending tests use an isolated chat governor and scripted
+streams. None of these controls requires an account.

@@ -715,3 +715,31 @@ local retention choices independently disabled by default.
   in 14m11.552s with five cache hits. The six packages passed 14,949
   tests with 13 skipped. The CLI passed 39,832 with 92 skipped.
   Seven final builds and the migration check passed.
+
+### 2026-12-30 · I–K cumulative review
+
+- Two fresh reviewers independently examined `0c19a9650..ac7526b94`.
+  Their [mixed-route probes](qualification-results.md#ik--additional-cumulative-checks)
+  agreed. Four further findings required corrections. Preserve the
+  original risk level of two high and two medium findings.
+- The six Enter controls failed on the original code. Five reader
+  revalidation cases and five hold and balance cases failed
+  independently before correction. The repeat passed all 20 exchange
+  tests, 16 displayed-action tests and five balance and settlement
+  controls. The release suite also exercises denied consent and
+  expiry on both origins. No limits were loosened.
+- Package coverage at the second-round correction passed 14,949
+  tests across 568 files with 13 skipped. It measured 94.30% lines
+  and 91.31% branches. The next application and package diff against
+  `ac7526b94` had SHA-256
+  `5c45e3e5b6fc611878aef70718b18d1b1c590341a937dd5258dfcd17dc35fadf`.
+  The 21 lint, type and format tasks, links, test isolation,
+  architecture, dependency and CLI closure checks passed.
+- `282604205` retires observed identity losses, `750cbfb59`
+  binds launch and repair to current balances, protects holds
+  against key repeats and closes fully verified work. All 14
+  test and build tasks passed with six cache hits in 14m42.682s.
+  The six packages passed 14,954 tests with 13 skipped.
+  The CLI passed 39,848 with 92 skipped, including all 102
+  release host tests. Seven final builds and the migration
+  check passed.
