@@ -1,17 +1,26 @@
 import { expect, it } from 'vitest';
 import { assessReview } from './review-admission.js';
 import { ReviewPool, type ReviewLease } from './review-pool.js';
+import { ReviewWindow } from './review-window.js';
+
+type Schedule = (i: number) => {
+  branch: number;
+  after: string[];
+  durationMs: number;
+  microcents: number;
+};
 
 function create(
   count = 6,
   seats = 2,
   replacement: string | undefined = 'p3',
-  chain: boolean | 'pair' = false,
+  chain: boolean | 'pair' | Schedule = false,
   asks = 0,
   spread = false,
 ) {
   const members = Array.from({ length: count }, (_, i) => 'p' + i);
   const estimate = { requests: 2, questions: 0, microcents: 10, evidenceBytes: 10, durationMs: 1 };
+  const schedule = members.map((_, i) => (typeof chain === 'function' ? chain(i) : undefined));
   const admitted = assessReview(
     {
       generation: 1,
@@ -31,7 +40,8 @@ function create(
         method: 'independent',
         choice: { key: 'inherit' },
         after:
-          chain === 'pair' ? (i > 1 ? ['p' + String(i - 2)] : []) : chain && i > 0 ? ['p0'] : [],
+          schedule[i]?.after ??
+          (chain === 'pair' ? (i > 1 ? ['p' + String(i - 2)] : []) : chain && i > 0 ? ['p0'] : []),
       })),
     },
     {
@@ -55,12 +65,20 @@ function create(
       now: 0,
       close: estimate,
       reviewed: () => true,
-      quote: (job, repair) => ({
-        permission: {},
-        scope: 'chat',
-        validThrough: 5000,
-        estimate: { ...estimate, questions: !repair && members.indexOf(job.id) < asks ? 1 : 0 },
-      }),
+      quote: (job, repair) => {
+        const i = members.indexOf(job.id);
+        return {
+          permission: {},
+          scope: 'chat',
+          validThrough: 5000,
+          estimate: {
+            ...estimate,
+            durationMs: schedule[i]?.durationMs ?? estimate.durationMs,
+            microcents: schedule[i]?.microcents ?? estimate.microcents,
+            questions: !repair && i < asks ? 1 : 0,
+          },
+        };
+      },
     },
   );
   if (admitted.state !== 'eligible') throw new Error('Expected eligible work');
@@ -68,7 +86,7 @@ function create(
     admitted,
     members.map((id, i) => ({
       id,
-      branch: 'section' + (!spread && asks ? i : Math.floor(i / 2)),
+      branch: 'section' + (schedule[i]?.branch ?? (!spread && asks ? i : Math.floor(i / 2))),
       mayAsk: i < asks,
       route: i % 2 ? 'b' : 'a',
     })),
@@ -350,5 +368,71 @@ it.each([1, 2, 4])(
             expect(pool.inspect(15)).toMatchObject({ attempts: 8, supported: 8, residents: 0 });
           }
     }
+  },
+);
+
+it.each([false, true])(
+  'preserves a one-seat rotation when two new sections wake (unequal costs %s)',
+  (unequal) => {
+    // The first three sections each have three ready jobs. Sections 3 and 4
+    // join only when p0 and p1 settle. Neither can cut into an active round.
+    const pool = create(11, 1, 'p3', (i) => ({
+      branch: i < 9 ? i % 3 : i - 6,
+      after: i < 9 ? [] : ['p' + (i - 9)],
+      microcents: unequal && i % 3 === 0 ? 50 : 10,
+      durationMs: i % 3 === 0 ? 30 : 1,
+    }));
+    let now = 1;
+    const grants: string[] = [];
+    for (let i = 0; i < 11; i++) {
+      const lease = take(pool, now);
+      const estimate = pool.reservation(lease);
+      if (!estimate) throw Error('Missing quote');
+      grants.push(lease.position);
+      now += estimate.durationMs;
+      // A wake immediately before teardown cannot spend the next turn.
+      expect(pool.claim({ ...open, now })).toBeUndefined();
+      expect(pool.settle(lease, 'equal', now)).toBe(true);
+      expect(pool.settle(lease, 'equal', now)).toBe(false);
+    }
+    expect(grants).toEqual(['p0', 'p1', 'p2', 'p3', 'p9', 'p4', 'p10', 'p5', 'p6', 'p7', 'p8']);
+    expect(pool.inspect(now)).toMatchObject({ attempts: 11, residents: 0, supported: 11 });
+  },
+);
+
+it.each(['success', 'cancelled'] as const)(
+  'keeps a saturated route in line until the root releases its only permit after %s',
+  (outcome) => {
+    const route = new ReviewWindow(1);
+    const request = { now: 1, deadline: 50, current: true, held: false, priced: true };
+    const root = route.acquire(request);
+    if (root.state !== 'ready') throw Error('No root permit');
+    const pool = create(4, 1);
+    const wake = (now: number, deadline = request.deadline) => {
+      const ready = route.inspect({ ...request, now, deadline }).state === 'ready';
+      return pool.claim({ ...open, now, routes: ready ? open.routes : new Set(['b']) });
+    };
+    for (const id of ['p1', 'p3']) {
+      const lease = wake(1);
+      if (!lease) throw Error('Idle while route B is free');
+      expect(lease.position).toBe(id);
+      expect(pool.settle(lease, 'different', 1)).toBe(true);
+    }
+    expect(wake(49)).toBeUndefined();
+    expect(route.active).toBe(1);
+    expect(pool.inspect(49)).toMatchObject({ residents: 0, attempts: 2, oldestReadyMs: 49 });
+    expect(route.release(root.permit, outcome)).toBe(true);
+    const first = wake(49);
+    expect(first?.position).toBe('p0');
+    if (!first) throw Error('Lost the first branch');
+    expect(wake(49)).toBeUndefined();
+    expect(pool.settle(first, 'equal', 49)).toBe(true);
+    expect(wake(50)).toBeUndefined();
+    expect(route.inspect({ ...request, now: 50 }).state).toBe('expired');
+    const next = wake(51, 100);
+    if (!next) throw Error('No work under the new request window');
+    expect(next.position).toBe('p2');
+    expect(pool.settle(next, 'equal', 51)).toBe(true);
+    expect(pool.inspect(51)).toMatchObject({ residents: 0, attempts: 4, supported: 4 });
   },
 );

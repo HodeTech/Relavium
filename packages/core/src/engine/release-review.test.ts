@@ -474,3 +474,59 @@ it('tracks unknown usage arriving after a stop, even after the evidence expires'
     history: [],
   });
 });
+
+it.each(['current', 'expired', 'withdrawn'] as const)(
+  'waits for the last decision before assigning a spare check · %s',
+  (outcome) => {
+    const plan = inventory(2, (s, c) => s === 0 && (c === 1 || c === 2));
+    const book = new ReleaseBook(plan, { ...limits, expires: 100, attempts: 20 });
+    let pending: ReleaseLease | undefined;
+    for (;;) {
+      const lease = book.claim(10);
+      if (!lease) break;
+      if (lease.subject === 's1-c8') pending = lease;
+      else expect(book.settle(lease, receipt(lease), 10)).toBe(true);
+    }
+    if (!pending) throw Error('Missing final comparison');
+    const before = book.progress(10);
+    expect(before).toMatchObject({
+      running: 1,
+      attempts: 19,
+      waiting: ['s1'],
+      selected: ['s0-c1'],
+      checked: ['s0-c1'],
+      uncovered: ['s0-c2'],
+      unassigned: 1,
+      remainingMs: 90,
+    });
+    expect(book.claim(99)).toBeUndefined();
+    const waiting = book.progress(99);
+    expect(waiting.elapsedMs - before.elapsedMs).toBe(89);
+    expect(waiting.remainingMs).toBe(1);
+    expect(waiting.selected).toEqual(before.selected);
+    if (outcome === 'withdrawn') book.stop('withdrawn');
+    const now = outcome === 'expired' ? 100 : 99;
+    expect(book.settle(pending, receipt(pending), now)).toBe(true);
+    expect(book.settle(pending, receipt(pending), now)).toBe(false);
+    const status = book.inspect(now);
+    expect(status).toMatchObject({ attempts: 19, running: 0, requests: 38, microcents: 133 });
+    const extra = book.claim(now);
+    if (outcome === 'current') {
+      if (!extra) throw Error('Spare check never released');
+      expect(extra).toMatchObject({ subject: 's0-c2', role: 'recheck' });
+      expect(book.settle(extra, receipt(extra), now)).toBe(true);
+      expect(book.inspect(now)).toMatchObject({ complete: true, attempts: 20, microcents: 140 });
+    } else {
+      expect(extra).toBeUndefined();
+      expect(status).toMatchObject({ reason: outcome, complete: false, selected: [], verified: 0 });
+      expect(book.progress(now).history).toEqual([]);
+      if (outcome === 'expired')
+        expect(status.expiredSummary).toMatchObject({
+          unresolvedSections: 1,
+          undecided: 1,
+          unchecked: 1,
+        });
+      else expect(status.expiredSummary).toBeUndefined();
+    }
+  },
+);
