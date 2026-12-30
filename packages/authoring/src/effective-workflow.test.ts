@@ -51,6 +51,7 @@ it('does not expose prompts, input values, keys or instructions in a route summa
         id: 'review',
         inputs: [
           { name: 'x', type: 'string', default: 'PRIVATE default' },
+          { name: 'literal', type: 'string' },
           { name: 'pass', type: 'secret', required: true },
         ],
         agents: [
@@ -58,7 +59,7 @@ it('does not expose prompts, input values, keys or instructions in a route summa
             id: 'worker',
             model: 'base',
             provider: 'openai',
-            system_prompt: 'PRIVATE system',
+            system_prompt: 'PRIVATE system {{inputs.literal}}',
             retry: { max: 3, backoff: 'linear' },
             fallback_chain: [{ provider: 'openai', model: 'reserve', max_attempts: 2 }],
           },
@@ -68,6 +69,7 @@ it('does not expose prompts, input values, keys or instructions in a route summa
             id: 'read',
             type: 'agent',
             agent_ref: 'worker',
+            system_prompt_append: 'literal {{inputs.literal}}',
             prompt_template: 'PRIVATE prompt {{inputs.x}}',
             model: 'selected',
             tools: [],
@@ -79,7 +81,7 @@ it('does not expose prompts, input values, keys or instructions in a route summa
     }),
   );
   const review = previewWorkflow(definition);
-  expect(review.inputs.map((s) => s.source)).toEqual(['default', 'missing']);
+  expect(review.inputs.map((s) => s.source)).toEqual(['default', 'optional', 'missing']);
   expect(review.graph.steps[0]).toMatchObject({
     read: { inputs: ['x'] },
     route: {
