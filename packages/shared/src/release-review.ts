@@ -40,7 +40,11 @@ export const ReleaseReviewSchema = z
       rows = new Set<string>(),
       members = new Set<string>();
     for (const section of plan.sections) {
-      if (sections.has(section.id)) return false;
+      if (
+        sections.has(section.id) ||
+        section.source.originals[0]?.value !== section.source.originals[1]?.value
+      )
+        return false;
       sections.add(section.id);
       for (const row of [section.source, ...section.comparisons]) {
         if (rows.has(row.id)) return false;
@@ -52,7 +56,7 @@ export const ReleaseReviewSchema = z
       }
     }
     return true;
-  }, 'Expected distinct sections, assignments and original members with matching units.');
+  }, 'Expected distinct sections, assignments and original members with matching units and an equal source pair.');
 export type ReleaseReview = z.infer<typeof ReleaseReviewSchema>;
 export type ReleaseRow = ReleaseReview['sections'][number]['source'];
 export type ReleaseObservation = ReleaseRow['originals'][number];
