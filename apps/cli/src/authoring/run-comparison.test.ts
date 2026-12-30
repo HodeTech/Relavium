@@ -283,6 +283,9 @@ async function gateHistory(
     | 'duplicate'
     | 'foreign'
     | 'pending'
+    | 'no decision'
+    | 'wrong pause'
+    | 'wrong decision'
     | 'timeout'
     | 'late',
 ) {
@@ -301,7 +304,7 @@ async function gateHistory(
     type: 'human_gate:resumed',
     nodeId: 'ask',
     ...(mode === 'legacy' ? {} : { gateId: mode === 'foreign' ? 'other' : 'approve' }),
-    decision: 'approved',
+    decision: mode === 'wrong decision' ? 'input_provided' : 'approved',
     decidedBy: 'user',
   } as const;
   await seedSnapshotRun(client.db, {
@@ -311,19 +314,31 @@ async function gateHistory(
     events: [
       ...(mode === 'early' ? [decision] : []),
       { type: 'node:started', nodeId: 'ask', nodeType: 'human_in_the_loop' },
-      {
-        type: 'human_gate:paused',
-        nodeId: 'ask',
-        gateId: 'approve',
-        gateType: 'approval',
-        message: 'Resume?',
-        timeoutMs: 1000,
-        timeoutAction: 'reject',
-      },
+      mode === 'no decision'
+        ? {
+            type: 'node:completed',
+            nodeId: 'ask',
+            output: {},
+            tokensUsed: { input: 0, output: 0 },
+            durationMs: 1,
+          }
+        : {
+            type: 'human_gate:paused',
+            nodeId: 'ask',
+            gateId: 'approve',
+            gateType: mode === 'wrong pause' ? 'review' : 'approval',
+            message: 'Resume?',
+            timeoutMs: 1000,
+            timeoutAction: 'reject',
+          },
       ...(mode === 'timeout' || mode === 'late'
         ? [{ type: 'node:failed' as const, nodeId: 'ask', error }]
         : []),
-      ...(mode === 'early' || mode === 'pending' || mode === 'cancelled' || mode === 'timeout'
+      ...(mode === 'early' ||
+      mode === 'pending' ||
+      mode === 'cancelled' ||
+      mode === 'timeout' ||
+      mode === 'no decision'
         ? []
         : mode === 'duplicate'
           ? [decision, decision]
@@ -351,6 +366,9 @@ it.each([
   'duplicate',
   'foreign',
   'pending',
+  'no decision',
+  'wrong pause',
+  'wrong decision',
   'timeout',
   'late',
 ] as const)('checks gate history in order - %s', async (mode) => {
@@ -367,3 +385,33 @@ it.each([
   } else if (mode === 'timeout') expect(report).toContain('Second selection - failed, 1 start');
   else expect(report).toBeUndefined();
 });
+
+it.each(['expired gate', 'failed attempt', 'retry pending'] as const)(
+  'refuses a completed run after %s',
+  async (mode) => {
+    if (mode === 'expired gate') {
+      await gateHistory(first, 'ordered');
+      await gateHistory(second, 'timeout');
+    } else {
+      await seed(first);
+      await seed(second, original, 'cancel');
+      if (mode === 'retry pending') {
+        client.sqlite
+          .prepare("DELETE FROM run_events WHERE run_id=? AND event_type='node:failed'")
+          .run(second);
+        client.sqlite
+          .prepare("UPDATE run_events SET seq=seq-1 WHERE run_id=? AND event_type='run:cancelled'")
+          .run(second);
+      }
+    }
+    client.sqlite.prepare("UPDATE runs SET status='completed' WHERE id=?").run(second);
+    client.sqlite
+      .prepare(
+        `UPDATE run_events SET event_type='run:completed',payload_json=json_set(payload_json,
+    '$.type','run:completed','$.sequenceNumber',seq,'$.outputs',json('{}'),'$.durationMs',2,'$.totalCostMicrocents',0,
+    '$.totalTokensUsed',json('{"input":0,"output":0}')) WHERE run_id=? AND event_type IN ('run:cancelled','run:failed')`,
+      )
+      .run(second);
+    expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+  },
+);

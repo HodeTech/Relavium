@@ -10,7 +10,7 @@ import {
   openReadOnlyClient,
   type Db,
 } from '@relavium/db';
-import { engineNodeType } from '@relavium/core';
+import { engineNodeType, gateAcceptsDecision } from '@relavium/core';
 import { WorkflowSnapshotSchema, type RunEvent } from '@relavium/shared';
 import { globalConfigDir, projectPathIsAllowed } from '../config/paths.js';
 import { fsPolicyCanonicalPath } from '../engine/tool-host/fs-policy.js';
@@ -29,7 +29,11 @@ type RecordedSteps = ReturnType<ReturnType<typeof createRunHistoryReader>['listS
 // Track dispatch order across pages separately from the writer's row
 // updates. A restart can reuse an ordinal. The writer closes every row
 // already present under that ordinal, including an earlier retry.
-function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps) {
+function attemptHistory(
+  types: ReadonlyMap<string, string>,
+  steps: RecordedSteps,
+  gates: ReadonlyMap<string, Parameters<typeof gateAcceptsDecision>[0]>,
+) {
   type Life = {
     ordinal: number;
     state: 'running' | 'retrying' | 'skipped' | 'completed' | 'failed' | 'paused' | 'decided';
@@ -47,15 +51,17 @@ function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps
       const type = types.get(event.nodeId);
       if (!type) return false;
       if (type !== 'human_in_the_loop') return true;
+      const gate = gates.get(event.nodeId);
       const attempt = last.get(event.nodeId);
-      if (!attempt) return false;
+      if (!attempt || !gate) return false;
       if (event.type === 'human_gate:paused') {
-        if (attempt.state !== 'running') return false;
+        if (attempt.state !== 'running' || gate !== event.gateType) return false;
         attempt.gate = event.gateId;
         attempt.state = 'paused';
       } else {
         if (
           attempt.state !== 'paused' ||
+          !gateAcceptsDecision(gate, event.decision) ||
           (event.gateId !== undefined && event.gateId !== attempt.gate)
         )
           return false;
@@ -64,12 +70,10 @@ function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps
       return true;
     }
     if (event.type === 'run:completed') {
-      for (const [id, attempt] of last)
-        if (
-          types.get(id) === 'human_in_the_loop' &&
-          (attempt.state === 'paused' || attempt.state === 'running')
-        )
-          return false;
+      // Definitions can contain unstarted nodes. Every observed
+      // execution must have reached a successful terminal or a skip.
+      for (const { state } of last.values())
+        if (state !== 'decided' && state !== 'completed' && state !== 'skipped') return false;
     }
     if (
       event.type !== 'node:started' &&
@@ -103,6 +107,9 @@ function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps
       return true;
     }
     if (!prior || prior.ordinal !== ordinal) return false;
+    // An authored gate can fail during preparation or expire. Only
+    // a matching decision above can classify it as completed.
+    if (gates.has(id) && event.type !== 'node:failed') return false;
     // Cancellation in backoff can finish a retry. A gate deadline
     // can fail its paused attempt directly, without a decision.
     if (prior.state !== 'running') {
@@ -175,7 +182,10 @@ function selected(db: Db, projectRoot: string, runId: string) {
   // model can collapse retries or supply a type from the snapshot.
   const types = new Map(workflow.nodes.map((node) => [node.id, engineNodeType(node)]));
   const steps = reader.listStepSummaries(runId);
-  const history = attemptHistory(types, steps);
+  const gates = new Map(
+    workflow.nodes.flatMap((n) => (n.type === 'human_gate' ? [[n.id, n.gate_type] as const] : [])),
+  );
+  const history = attemptHistory(types, steps, gates);
   let consistent = true;
   const loaded = readRunDetail({
     reader: {
