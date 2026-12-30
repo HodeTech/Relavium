@@ -330,6 +330,8 @@ four days after ADR-0220 was recorded.
 | 0275 | [Install a private CLI runtime per platform](0275-install-a-private-cli-runtime-per-platform.md) | Accepted | 2026-12-27 |
 | 0276 | [Authorize native releases and updates separately from npm](0276-authorize-native-releases-and-updates.md) | Accepted | 2026-12-27 |
 | 0277 | [Use tough and python-tuf for native delivery](0277-use-tough-and-python-tuf-for-native-delivery.md) | Accepted | 2026-12-27 |
+| 0278 | [Admit finite read-only review plans](0278-admit-finite-read-only-review-plans.md) | Accepted | 2026-12-30 |
+| 0279 | [Scope live assignment guidance and facts](0279-scope-live-assignment-guidance-and-facts.md) | Accepted | 2026-12-30 |
 
 ## Creating a new ADR
 
