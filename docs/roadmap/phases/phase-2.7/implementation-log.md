@@ -826,3 +826,21 @@ local retention choices independently disabled by default.
   14,976 tests with 13 skipped. The CLI passed 39,873 with 92
   skipped, including 125 successful release host checks.
   The final seven builds and migration sync passed.
+
+### 2026-12-30 · I–K review of conditional order and reservations
+
+- A fresh reviewer examined `0c19a9650..8a7ed04cd`. The route
+  reference agreed on every claim. Two medium findings affected
+  pending controls and the remaining allowance for a failed recheck.
+- [Six checks](qualification-results.md#ik--conditional-order-and-released-reservations)
+  failed against the previous code. The focused run passed 35 engine
+  and 16 host tests. The repeated 972 schedules and 57 repair trials
+  agreed with the expected work and spend. Isolation, links, standards,
+  21 lint, type and format tasks, engine dependencies and CLI closure
+  passed. SHA-256 for the diff against `8a7ed04cd` was
+  `f66fab24e49a72c8ab94eff5a42fe823fd8220dc1500952d555be941ce4f9de3`.
+- `c38e59c37` and `a1c6de42a` contain the corrections.
+  All 14 test and build tasks passed in 14m35.24s. Packages passed
+  14,982 tests with 13 skipped. The CLI passed 39,874 with 92
+  skipped, including 126 successful release host checks.
+  The final seven builds and migration sync passed.

@@ -1581,3 +1581,19 @@ settlements, 206 repairs and 146 partial acceptances in 288 scenarios.
   remain in the notice. The separate chat still completed in 40
   scripted requests. The failed writer retained zero verified results
   and the same cost as the chat ledger.
+
+### I–K · Conditional order and released reservations
+
+At `8a7ed04cd` the independent [pool](../../../../packages/core/src/engine/review-pool.ts)
+reference matched all 266,416 decisions across 16,384 pools, two
+and three routes, one to four seats and 65,536 retained questions.
+
+| [Release](../../../../packages/core/src/engine/release-review.test.ts) control | Before correction | After correction |
+|---|---|---|
+| Hold each of three sections in turn. Vary the first differences in each other section from zero through eight. Use one to four residents | 588 of 1,944 decisions allowed an action on a finished section. A stop could prevent the last section's repair | All 1,944 matched across 972 schedules. Reserve each known first difference before considering spare checks in order. The calculation of possible work issues no assignment. An eligible repair still works |
+| At one to twenty sections give one, half rounded up or all sections one difference each. Deduplicate identical sizes. Fail the first section's recheck | 37 of 57 offers required too many starts. At twenty sections and one difference, 181 spent starts led to a request for 201 | All 57 offered exactly one further start and completed on it. The jobs verified 5,971 positions in aggregate. With one difference at twenty sections, the new total was 182. Attempts and charges remained exact |
+| [Host](../../../../apps/cli/src/chat/release-run.test.ts) with sixteen seconds remaining and two sections | A failed independent check kept a second reservation after selection had settled | The spare reservation fell to zero. One reader and close fit in fifteen seconds. The 40 calls reconciled with the chat. A separate replacement followed by another check still needs twenty seconds and was refused |
+
+These controls used the built engine and synthetic observations.
+The full 199 to 201 case still needs two starts and fresh approval.
+An unsupported selected difference never becomes an unassigned place.
