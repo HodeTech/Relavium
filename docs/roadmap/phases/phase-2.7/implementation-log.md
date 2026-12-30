@@ -1309,3 +1309,52 @@ and the [remaining gates](README.md#what-remains-before-acceptance)
 open. This checkpoint submits the integrated implementation for
 review. Required CI, platform evidence, phase acceptance and release
 approval are separate.
+
+## 2026-12-31 · O · Integrated checks on PR #118
+
+[CI on `8ce16423c`](https://github.com/HodeTech/Relavium/actions/runs/52838244277)
+found drift in the source-only test inventories. Local collection
+reproduced all three differences. The command suites grew from 87
+to 98 cases for run and from 79 to 91 for gate. The permanent usage
+set grew from 671 to 672 with the cascading-reference refusal.
+Keep the independent counts, exact file sets, 141 controls, 556
+witnesses and 71 native children. The collector and provenance
+tests passed all 22 checks with the new counts.
+
+The two chat controls refused a 30-second case budget for the
+257-round replay. Repeating the run controls after correcting
+their inventories exposed the same issue with a 20-second budget
+for comparing real histories. Both tests now inherit the runner's
+budget. The isolated checks still require 15 seconds. No round,
+assertion, database operation or history check was removed.
+
+The first local workspace run had one CLI failure after 1,067 ms.
+The refused durability join case used a one-second wait for MCP
+cleanup. It now waits for one call with the same configured poll
+as the other cleanup cases in that file. The open database,
+outstanding owners, unresolved invocation, simulated deadline and
+exit code checks are unchanged.
+
+The [dock timing retest](qualification-results.md#o--dock-feedback-after-review)
+covers a separate rendering correction. The dock asks Ink to flush
+a new review label after commit. A failed flush provides no approval
+or evidence of visibility. The panel test failed with the old
+implementation and passed with the change. It checks rejection,
+unrelated updates, removal and a new label.
+
+All five affected controls passed individually. Both baselines and
+restored runs had zero failures. Changes to each control triggered
+its expected witnesses. The combined tool, app and package diff
+from `8ce16423c` had SHA-256
+`ee10676097715694deb3bb7eeb294cd5e1159ae6a74dfceccf99e7beea48532b`.
+The two reported regressions passed 109 core, 16 authoring and
+15 CLI tests. The focused CLI run passed 630 tests with 16 opt-in
+installed cases skipped. The ordinary workspace run passed all 28
+tasks with 55,207 tests passed and 122 skipped across seven suites,
+followed by seven builds and migration sync. Turbo reused 26 of 28
+and six of seven tasks. The CLI tests ran afresh.
+
+The initial Windows ARM64 installation job also timed out at
+35 seconds while starting the first PowerShell case. Its test
+and installer sources are unchanged. Check the next run of
+[PR #118](https://github.com/HodeTech/Relavium/pull/118) separately.

@@ -25,10 +25,10 @@ routing, automatic recovery or release is approved here.
 
 ### What remains before acceptance
 
-- Improve and repeat the [launch measurement](qualification-results.md#o--visible-partial-progress)
-  on the 200-position Home workload. The last run reached 111 ms
-  across all jobs at p95. Keep the 100 ms target. Verify stop feedback
-  and resource settlement separately.
+- Repeat the [dock feedback measurement](qualification-results.md#o--dock-feedback-after-review)
+  on actual terminals. After a 111 ms launch p95, the next 60 controlled
+  jobs reached 34 ms. Check cold Activity access, stop feedback and
+  resource settlement separately.
 - Keep the group, directed delivery and code integration controls in
   their reviewed profiles. Promotion needs complete end-to-end trials
   across capture, guidance, grant changes, pressure, withdrawal,

@@ -2690,3 +2690,43 @@ independent of the mounted display timings above.
 | Home | 200 | Clean | 33861 |
 | Standalone | 200 | Repair | 25964 |
 | Home | 200 | Repair | 33354 |
+
+### O · Dock feedback after review
+
+On 2026-12-31 repeat the [visible progress trials](#o--visible-partial-progress)
+using the [same command](#o--controlled-release-trials), 13 fps limit,
+80×24 simulated terminals and scripted responses. A probe on a separate
+copy timed notification and visible text. Advancing the notification
+alone left a frame of waiting on Home. The dock now asks Ink to flush
+when the review label appears or changes. Progress retains the normal
+clock. The source diff in `apps/cli/src` from `8ce16423c` had SHA-256
+`399fa8ffa6ebaa4320674ef9b80837d0f8039544c3f432eda3aad35aef7c73ab`.
+
+Nearest-rank p95 in milliseconds for each group of five follows
+the [same timing definitions](#o--host-frame-limit). All 60 trials
+passed. The 30 initial gaps and 30 repairs again reconciled 6,430
+attempts, 12,860 requests, 32,120 reads and 45,010,000 synthetic
+microcents.
+
+| Host | Positions | Arm | Launch | Key | First | Ten | Checked difference | Lag | Verified total | Inspect twice |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Home | 20 | Clean | 12 | 253 | 379 | 485 | 590 | 23 | 621 | 17 |
+| Standalone | 20 | Clean | 9 | 5 | 116 | 192 | 287 | 21 | 319 | 14 |
+| Home | 20 | Repair | 9 | 4 | 128 | 224 | 272 | 30 | 299 | 14 |
+| Standalone | 20 | Repair | 9 | 4 | 121 | 210 | 255 | 28 | 289 | 13 |
+| Home | 100 | Clean | 20 | 4 | 113 | 222 | 1205 | 103 | 1280 | 128 |
+| Standalone | 100 | Clean | 24 | 5 | 126 | 217 | 1187 | 101 | 1250 | 131 |
+| Home | 100 | Repair | 20 | 4 | 107 | 215 | 1195 | 92 | 1371 | 129 |
+| Standalone | 100 | Repair | 21 | 5 | 120 | 224 | 1155 | 57 | 1333 | 131 |
+| Home | 200 | Clean | 41 | 4 | 135 | 266 | 2690 | 133 | 2880 | 445 |
+| Standalone | 200 | Clean | 33 | 4 | 124 | 249 | 2578 | 125 | 2783 | 434 |
+| Home | 200 | Repair | 34 | 5 | 128 | 247 | 2593 | 132 | 2855 | 436 |
+| Standalone | 200 | Repair | 32 | 5 | 122 | 228 | 2527 | 125 | 2730 | 446 |
+
+Pooled p95 was 34 ms for launch, 5 ms for Activity, 128 ms to first
+result, 247 ms to ten, 2,593 ms to checked difference, 127 ms for
+warning lag, 2,843 ms to the full result and 439 ms to inspect twice.
+The ten 200-position Home launches took 31–41 ms. Launch and key
+feedback meet the 100 ms p95 target on this workload. One Activity
+key took 253 ms. Retain the cold case. No general terminal latency,
+stop feedback, resource settlement or unaided use claim follows.
