@@ -69,9 +69,8 @@ export class ComparisonCheck {
     return { busy: this.busy, ...this.#charge };
   }
   inspect(): CheckState | undefined {
-    if (this.#closed) return;
+    if (!this.authorized()) return;
     if (this.#control) return { state: this.#control.signal.aborted ? 'settling' : 'waiting' };
-    if (!this.#authorized()) return;
     const claim = this.#claim;
     if (claim && this.select(claim.id)?.user !== claim.user) {
       this.close();
@@ -79,7 +78,7 @@ export class ComparisonCheck {
     }
     return this.#result ? { ...this.#result } : { state: 'available' };
   }
-  #authorized() {
+  authorized() {
     if (this.#closed) return false;
     try {
       if (this.root.enabled()) return true;
@@ -94,7 +93,7 @@ export class ComparisonCheck {
   }
   preview(): CheckPreview | string {
     this.discard();
-    if (this.#closed || this.busy || this.#claim || !this.#authorized())
+    if (this.#closed || this.busy || this.#claim || !this.authorized())
       return 'This model check is unavailable.';
     if (!this.#fits()) return 'Less than 30 seconds remain. Inspect the readings locally.';
     const id = randomUUID();
@@ -179,7 +178,7 @@ export class ComparisonCheck {
     const { window, now, deadline } = host;
     const { id, user, ceiling, provider, model, inputBound } = view;
     const live = () => {
-      if (this.#closed || control.signal.aborted || !this.#authorized()) return;
+      if (this.#closed || control.signal.aborted || !this.authorized()) return;
       const fresh = this.select(id);
       return fresh && fresh.user === user && !control.signal.aborted ? fresh : undefined;
     };

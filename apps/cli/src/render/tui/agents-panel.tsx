@@ -278,6 +278,13 @@ export function AgentsPanel(
   const counts = (visible.length ? props.page?.counts : undefined) ?? countWorkers(visible);
   const summary = workerCountsText(counts, separator);
   const selected = visible[Math.max(0, Math.min(props.state.selected, visible.length - 1))];
+  const shortcut = legendItems(
+    [
+      { keys: '↓', verb: 'open' },
+      { keys: 'Ctrl+↓', verb: 'with draft' },
+    ],
+    plain,
+  );
   const workerHeadings = () => {
     const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
     const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
@@ -285,6 +292,7 @@ export function AgentsPanel(
     const detailed = props.review
       ? [
           'Activity',
+          ...(unresolved ? [alerts(unresolved)] : []),
           props.review,
           ...(visible.length ? [summary] : []),
           ...(workflows ? [workflowWords] : []),
@@ -299,8 +307,12 @@ export function AgentsPanel(
           ].join(separator);
     const attention =
       props.page?.attention ?? counts.waiting + (props.page?.unresolved ?? counts.failed);
+    const focus = ['Activity', ...(attention ? [alerts(attention)] : [])].join(separator);
+    const review = [focus, props.review].join(separator);
     const compact = props.review
-      ? ['Activity', props.review].join(separator)
+      ? review.length + (plain ? 12 : 9) <= (props.columns ?? 80)
+        ? review
+        : focus
       : [
           'Activity',
           ...(attention ? [alerts(attention)] : []),
@@ -315,19 +327,13 @@ export function AgentsPanel(
     if (
       visible.length &&
       !props.state.open &&
-      detailed.length + (plain ? 12 : 9) > (props.columns ?? 80)
+      detailed.length + (props.review ? shortcut.text.length + 3 : plain ? 12 : 9) >
+        (props.columns ?? 80)
     )
       return compact;
     return detailed;
   };
   const header = activityHeader();
-  const shortcut = legendItems(
-    [
-      { keys: '↓', verb: 'open' },
-      { keys: 'Ctrl+↓', verb: 'with draft' },
-    ],
-    plain,
-  );
   const hint = props.state.open
     ? legendItems(
         [

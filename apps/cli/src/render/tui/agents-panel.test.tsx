@@ -349,7 +349,7 @@ it.each([40, 80])(
       result: () => ({ status: 'ok', worker: row }),
     });
     p.recordDelivery(row.id, row.revision, 'Clipped', true);
-    const frame = () => {
+    const frame = (review?: 'Independent readings' | '2 reviews') => {
       const view = render(
         createElement(
           Box,
@@ -357,6 +357,7 @@ it.each([40, 80])(
           createElement(AgentsPanel, {
             workers: [],
             page: p.operator.snapshot(),
+            ...(review ? { review } : {}),
             state: { open: false, selected: 0 },
             nowMs: 70_000,
             color: false,
@@ -373,6 +374,16 @@ it.each([40, 80])(
     expect(text).toContain(columns === 80 ? '1 finished' : '1 worker');
     expect(text).toContain('Down open');
     expect(text.split('\n')).toHaveLength(1);
+    for (const label of ['Independent readings', '2 reviews'] as const) {
+      const combined = frame(label);
+      expect(combined).toContain('1 alert');
+      expect(combined).toContain('Down open');
+      if (columns === 80) {
+        expect(combined).toContain(label);
+        expect(combined).toContain('with draft');
+      }
+      expect(combined.split('\n')).toHaveLength(1);
+    }
     const alert = p.operator.alert?.(row.id);
     if (!alert) throw new Error('Expected delivery alert');
     expect(p.operator.acknowledge?.(alert)).toBe(true);

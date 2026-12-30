@@ -395,6 +395,9 @@ export function openComparison(
   let unsubscribe: (() => void) | undefined;
   let visibility: ReturnType<typeof setInterval> | undefined;
   let cleared = false;
+  let rootVisible = false;
+  const rootCurrent = (active: ComparisonRun) =>
+    !rootVisible || active.check?.authorized() === true;
   let text = '';
   let local: Local | undefined;
   let plan: ComparisonPreview | undefined;
@@ -460,6 +463,13 @@ export function openComparison(
       if (child.signal.aborted) return;
       const status = active.inspect();
       const step = child.stepIndex();
+      const lostRoot = rootVisible && !status.check;
+      rootVisible = !!status.check;
+      if (lostRoot) {
+        clean();
+        child.setContent(check, report([]));
+        child.setContent(cancelCheck, report([]));
+      }
       // Refresh on return from a decision. Off-screen updates must
       // neither reset its dwell nor retain evidence past withdrawal.
       if (!status.positions.length && !cleared) {
@@ -471,7 +481,8 @@ export function openComparison(
         child.setContent(live, report([]));
         cleared = true;
       }
-      if (step === live || !status.positions.length) child.setContent(live, progress(status));
+      if (step === live || lostRoot || !status.positions.length)
+        child.setContent(live, progress(status));
       if (announced && !status.differences.length) {
         child.discardNotices();
         announced = false;
@@ -480,9 +491,13 @@ export function openComparison(
         announced = true;
         child.notify('Checked difference available.');
       }
-      if (cleared && (step === stop || step === cancelCheck)) {
+      if ((cleared && step === stop) || ((cleared || lostRoot) && step === cancelCheck)) {
         child.goToStep(live);
-        child.notify('The readings are no longer available.');
+        child.notify(
+          cleared
+            ? 'The readings are no longer available.'
+            : 'The model check is no longer available.',
+        );
       }
       if (child.stepIndex() === check && !status.check) {
         clean();
@@ -502,7 +517,7 @@ export function openComparison(
     };
     visibility = setInterval(() => {
       if (owner.current !== active) child.close('The comparison changed.');
-      else if (!active.available() && !cleared) update();
+      else if ((!active.available() && !cleared) || !rootCurrent(active)) update();
     }, 1000);
     visibility.unref?.();
     unsubscribe = active.subscribe(update);
@@ -530,7 +545,8 @@ export function openComparison(
     timer.unref?.();
   };
   const result = parent.openChild(spec, {
-    stillVisible: () => !run || (owner.current === run && (cleared || run.available())),
+    stillVisible: () =>
+      !run || (owner.current === run && (cleared || run.available()) && rootCurrent(run)),
     enter: (child, row, input) => {
       const step = child.stepIndex();
       if (step === entry) {

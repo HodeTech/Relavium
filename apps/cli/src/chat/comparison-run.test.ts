@@ -576,7 +576,7 @@ it.each([
     run.close();
   }
 });
-it.each(['stop', 'expiry', 'timeout', 'withdraw', 'close'])(
+it.each(['stop', 'expiry', 'timeout', 'withdraw', 'root only', 'close'])(
   'keeps the permit through delayed release after %s',
   async (reason) => {
     let release = () => {};
@@ -589,41 +589,17 @@ it.each(['stop', 'expiry', 'timeout', 'withdraw', 'close'])(
       expect(input.signal.aborted).toBe(true);
       return { kind: 'unconfirmed', cost: 10 };
     });
-    const rig = setup({ check: consumer(execute), current: () => current });
+    let enabled = true;
+    const rig = setup({
+      check: { ...consumer(execute), enabled: () => enabled },
+      current: () => current,
+    });
     const run = rig.begin();
     await vi.advanceTimersByTimeAsync(200);
     run.check?.confirm(preview(run));
     await vi.advanceTimersByTimeAsync(1);
-    const r = reportRig();
-    const show = () => {
-      r.show();
-      r.clock.advance(2500);
-    };
-    const parent = r.host.openForUser({
-      id: 'activity',
-      title: 'Activity',
-      origin: 'chat',
-      steps: [{ name: 'Group', content: { kind: 'list', rows: [{ id: 'open', label: 'Open' }] } }],
-    });
-    if (!parent.opened) throw Error();
-    show();
-    openComparison(
-      parent.context,
-      'chat',
-      {
-        current: run,
-        maxReaders: 6,
-        review: vi.fn(),
-        confirm: vi.fn(),
-        decide: vi.fn(),
-        subscribe: (listener) => run.subscribe(listener),
-        dismiss: () => false,
-        discard: vi.fn(),
-      },
-      () => true,
-    );
-    show();
-    if (reason === 'withdraw' || reason === 'expiry') {
+    const { r, show } = openCheck(run);
+    if (reason === 'withdraw' || reason === 'root only' || reason === 'expiry') {
       const frame = () => r.host.getSnapshot().frame;
       for (let i = 0; i < 20; i++) {
         const live = frame();
@@ -633,6 +609,13 @@ it.each(['stop', 'expiry', 'timeout', 'withdraw', 'close'])(
       show();
       r.press('', { return: true });
       expect(r.words()).toContain('Stop the extra model check');
+    }
+    if (reason === 'root only') {
+      enabled = false;
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(run.inspect().supported).toBe(6);
+      expect(run.inspect().check).toBeUndefined();
+      enabled = true;
     }
     if (reason === 'stop') run.check?.stop();
     if (reason === 'close') run.close();
@@ -992,4 +975,88 @@ it.each(
     }
   },
   30000,
+);
+
+function openCheck(run: ComparisonRun) {
+  const r = reportRig();
+  const show = () => {
+    r.show();
+    r.clock.advance(2500);
+  };
+  const parent = r.host.openForUser({
+    id: 'activity',
+    title: 'Activity',
+    origin: 'chat',
+    steps: [{ name: 'Group', content: { kind: 'list', rows: [{ id: 'open', label: 'Open' }] } }],
+  });
+  if (!parent.opened) throw Error();
+  show();
+  openComparison(
+    parent.context,
+    'chat',
+    {
+      current: run,
+      maxReaders: 6,
+      review: vi.fn(),
+      confirm: vi.fn(),
+      decide: vi.fn(),
+      subscribe: (listener) => run.subscribe(listener),
+      dismiss: () => false,
+      discard: vi.fn(),
+    },
+    () => true,
+  );
+  show();
+  return { r, show };
+}
+it.each(['preview', 'complete'])(
+  'removes only the root check on withdrawal during %s',
+  async (phase) => {
+    let enabled = true,
+      reply = '';
+    const execute = vi.fn<RootCheckPort['execute']>(() =>
+      Promise.resolve({ kind: 'used', cost: 10, reply }),
+    );
+    const rig = setup({ check: { ...consumer(execute), enabled: () => enabled } });
+    const run = rig.begin();
+    await vi.advanceTimersByTimeAsync(200);
+    if (phase === 'complete') {
+      const view = preview(run);
+      reply = [
+        view.id,
+        ...Array.from(
+          { length: 6 },
+          (_, i) => 'm' + i + ' v1 ' + (i === 2 ? 'different' : 'equal'),
+        ),
+      ].join('\n');
+      run.check?.confirm(view);
+      await run.check?.done;
+    }
+    const { r, show } = openCheck(run);
+    try {
+      if (phase === 'preview') {
+        for (let i = 0; i < 15; i++) {
+          const f = r.host.getSnapshot().frame;
+          if (f && highlightedRow(f)?.id === 'check') break;
+          r.press('', { downArrow: true });
+        }
+        show();
+        r.press('', { return: true });
+        show();
+        expect(r.words()).toContain('Exact data');
+      } else expect(r.words()).toContain('Model agrees');
+      enabled = false;
+      await vi.advanceTimersByTimeAsync(1100);
+      enabled = true;
+      expect(run.inspect()).toMatchObject({ supported: 6, check: undefined });
+      expect(r.words()).not.toMatch(/Model agrees|Exact data|Review one model check/u);
+      expect(r.words()).toContain('6/6 supported');
+      expect(JSON.stringify(r.host.getSnapshot())).not.toMatch(/Model agrees|Exact data/u);
+      expect(execute).toHaveBeenCalledTimes(phase === 'complete' ? 1 : 0);
+      if (phase === 'complete') expect(run.inspect().checkUsage?.cost).toBe(10);
+    } finally {
+      run.close();
+      r.host.dispose();
+    }
+  },
 );
