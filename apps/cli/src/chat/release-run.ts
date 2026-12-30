@@ -218,6 +218,18 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       const quota = sharedWindow(provider, started, expires);
       const { window } = quota;
       if (window.limit < residents || !isDeepStrictEqual(plan, source.plan)) return;
+      // Resolve live configuration before acquiring a paid hold or
+      // activating a writer. A stale preview cannot own either.
+      let snapshot: DelegationSessionFactoryOptions;
+      let publish: ReleaseContext['publish'];
+      try {
+        snapshot = { ...host, providers: retainConnection(host.providers, provider, connection) };
+        if (Math.min(1024, snapshot.chat.maxTokens ?? 1024, price.maxOutputTokens) !== output)
+          return;
+        publish = context.publish;
+      } catch {
+        return;
+      }
       const funds = quote(positions, expires);
       if (!funds) return;
       let storage: ActiveReleaseStorage | undefined;
@@ -229,7 +241,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       }
       const port: Port = {
         storage,
-        host: { ...host, providers: retainConnection(host.providers, provider, connection) },
+        host: snapshot,
         tree,
         agent,
         source,
@@ -240,7 +252,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         perRequest,
         deadline: expires,
         window,
-        publish: context.publish,
+        publish,
       };
       const run = new ReleaseRun(port, book, funds);
       quota.commit();
@@ -263,6 +275,7 @@ export class ReleaseRun {
   readonly #paused = new Set<string>();
   #pause = false;
   #storageFailed = false;
+  #fenced = false;
   #stopped = false;
   #repair: ReleaseRepair | undefined;
   constructor(port: Port, book: ReleaseBook, funds: Funds) {
@@ -314,7 +327,12 @@ export class ReleaseRun {
     return this.#port.host.now();
   }
   #visible(lease?: ReleaseLease) {
+    if (this.#fenced) return false;
     try {
+      if (this.#now() >= this.#port.deadline) {
+        this.stop('expired');
+        return false;
+      }
       if (this.#port.current() && this.#port.source.current()) {
         if (this.#port.storage) this.#port.storage.ready(lease);
         return true;
@@ -390,6 +408,12 @@ export class ReleaseRun {
     return true;
   }
   stop(reason: 'stopped' | 'uncertain' | 'withdrawn' | 'expired' = 'stopped') {
+    // Stop accepting observations before signalling readers. Native
+    // cleanup can finish long after a chat's visible exit deadline.
+    if (!this.#fenced && (reason === 'withdrawn' || reason === 'expired')) {
+      this.#fenced = true;
+      this.#port.storage?.close();
+    }
     if (this.#stopped) {
       this.#book.stop(reason);
       return;
@@ -403,7 +427,6 @@ export class ReleaseRun {
   async close() {
     this.stop('withdrawn');
     await this.#done;
-    this.#port.storage?.close();
     this.#port.source.release();
   }
   repair() {
@@ -527,6 +550,7 @@ export class ReleaseRun {
       receipt = await runReleaseReader({
         session: host,
         begin: (child) => {
+          if (!current() || !this.#visible(lease)) throw Error('Reader withdrawn.');
           try {
             this.#port.storage?.begin(lease, child);
             registered = true;
@@ -564,6 +588,16 @@ export class ReleaseRun {
             calls >= 2
           )
             throw Error('Reader outside reviewed limits.');
+          // The answer belongs to the tool-result round. An engine
+          // retry of the opening prompt cannot consume this ticket.
+          const context = info.allowanceQuoteContext;
+          const last = context?.route === 'text' ? context.request.messages.at(-1) : undefined;
+          if (
+            calls === 0
+              ? last?.role !== 'user'
+              : last?.role !== 'tool' || !last.content.some((part) => part.type === 'tool_result')
+          )
+            throw Error('Reader outside the reviewed rounds.');
           try {
             this.#port.storage?.ready();
           } catch (error) {
@@ -606,9 +640,11 @@ export class ReleaseRun {
         );
       pair?.read.release();
       pair?.answer.release();
-      if (!this.#stopped) this.#visible();
-      this.#book.settle(lease, receipt, this.#now());
-      if (registered && this.#port.storage) {
+      this.#visible();
+      const now = this.#now();
+      if (now >= deadline) this.stop('expired');
+      this.#book.settle(lease, receipt, now);
+      if (!this.#fenced && registered && this.#port.storage) {
         const verdict = this.#book.disposition(lease);
         let committed = false;
         if (verdict) {

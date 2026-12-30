@@ -1498,9 +1498,11 @@ export function withContent(
       };
       // A form keeps the options the person chose, by id, when its content is replaced (a step that becomes a form opens on its initial options).
       if (content.kind === 'form') return { ...next, ...formChoices(content, state), offset: 0 };
-      // An inline node can settle while its operator reads a later page.
+      // A reader can settle during inspection. Only a live report
+      // keeps its place. A new confirmation starts at the top.
       const offset =
-        frame.spec.id.startsWith('activity-inline-') &&
+        (frame.spec.id.startsWith('activity-inline-') ||
+          (frame.spec.id === 'release-review' && index === 2)) &&
         state.content.kind === 'report' &&
         content.kind === 'report'
           ? Math.min(state.offset, Math.max(0, content.lines.length - 1))

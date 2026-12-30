@@ -1463,7 +1463,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   };
   // Never expose more of an expired page between the reader's timer
   // and a render. Keep command ownership until the frame closes.
-  const hidden: PopupHostSnapshot = { ...CLOSED, placement };
+  const hidden: PopupHostSnapshot = { ...CLOSED, open: true, placement };
   const host: PopupHost = {
     handoffFailed: (text) => {
       if (!disposed) notify(text);
@@ -1547,6 +1547,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (record === undefined || disposed) return false;
       const stamp = chord.stamp();
       chord.foreign(stamp);
+      if (!eligible(record)) {
+        chord.resolved(stamp);
+        if (top() === record) closeTop(1, 'escape');
+        return true;
+      }
       // A paste is typing, wherever it lands.
       record.typing = true;
       // A paste answers nothing: on a confirmation line it disarms it, seen or not (so it never has to be counted against an answer).

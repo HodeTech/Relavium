@@ -55,8 +55,8 @@ export function releaseProgress(s: ReleaseStatus) {
     ' undecided';
   const spending =
     formatUsdExact(s.microcents) +
-    ' settled · ' +
-    (s.reason === 'uncertain'
+    (s.unknownExposure ? ' known · ' : ' settled · ') +
+    (s.unknownExposure
       ? 'unknown exposure'
       : 'up to ' + formatUsdExact(s.remainingExposure) + ' open');
   const rows: PopupListRow[] = [];
@@ -80,7 +80,13 @@ export function releaseProgress(s: ReleaseStatus) {
     {
       id: 'cost',
       label: spending,
-      detail: s.attempts + '/' + s.ceiling + ' starts · ' + s.requests + ' settled calls',
+      detail:
+        s.attempts +
+        '/' +
+        s.ceiling +
+        ' starts · ' +
+        s.requests +
+        (s.unknownExposure ? ' calls · settlement uncertain' : ' settled calls'),
     },
     ...rows,
   ];
@@ -139,7 +145,8 @@ export function releaseAttempt(s: ReleaseStatus, n: number) {
     m
       ? (m.requests ?? 'Unknown') +
         ' requests · ' +
-        (m.microcents === undefined ? 'cost unresolved' : formatUsdExact(m.microcents))
+        (m.microcents === undefined ? 'cost unresolved' : formatUsdExact(m.microcents)) +
+        (row.state === 'uncertain' ? ' known · unknown exposure' : '')
       : 'Active reader. Sent requests can still incur charges.',
     ...(m?.missing.length ? ['Missing · ' + m.missing.join(', ')] : []),
     ...(gap(row)

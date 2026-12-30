@@ -9,7 +9,7 @@ import {
   createSessionUsageStore,
   runMigrations,
 } from '@relavium/db';
-import { priceModel, type LlmProvider, type LlmRequest } from '@relavium/llm';
+import { makeLlmError, priceModel, type LlmProvider, type LlmRequest } from '@relavium/llm';
 import type { ReleaseObservation } from '@relavium/shared';
 import { expect, it, afterEach, vi } from 'vitest';
 import { z } from 'zod';
@@ -23,7 +23,8 @@ import { DelegationTree } from '../delegation/host.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
-import { releaseProgress } from '../popups/release-progress.js';
+import { releaseAttempt, releaseProgress } from '../popups/release-progress.js';
+import { openRelease } from '../popups/release-session.js';
 import { reportRig } from '../popups/report.test-support.js';
 import { highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
@@ -89,7 +90,16 @@ async function rig(
   const store = createSessionStore(client.db);
   const provider = 'anthropic';
   const model = 'claude-haiku-4-5';
-  const policy = { enabled: true, cap: 5000000000, connection: true, time: 0, workerTokens: 0 };
+  const policy = {
+    enabled: true,
+    cap: 5000000000,
+    connection: true,
+    time: 0,
+    workerTokens: 0,
+    transport: false,
+    failRecheck: false,
+    reader: true,
+  };
   const requests: LlmRequest[] = [];
   const receipts: string[] = [];
   const adapter: LlmProvider = {
@@ -97,6 +107,16 @@ async function rig(
     stream: async function* (request) {
       await Promise.resolve();
       requests.push(request);
+      if (policy.transport && requests.length === 1) {
+        yield {
+          type: 'error',
+          error: {
+            ...makeLlmError({ provider, kind: 'transport', status: 500, message: 'Unavailable' }),
+            usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+          },
+        };
+        return;
+      }
       const results = request.messages.flatMap((message) =>
         message.role === 'tool'
           ? message.content.filter((part) => part.type === 'tool_result')
@@ -206,12 +226,20 @@ async function rig(
           toolHost: {
             fs: {
               ...fs,
-              readFile: (path, policy, signal) => {
+              readFile: (path, options, signal) => {
+                if (
+                  policy.failRecheck &&
+                  path === 's0-c1-m4.json' &&
+                  receipts.includes('s0-c1-m4')
+                ) {
+                  policy.failRecheck = false;
+                  return Promise.reject(Error('Temporary recheck failure'));
+                }
                 if (fail && path === 's0-c1-m4.json') {
                   fail = false;
                   return Promise.reject(Error('Temporary read failure'));
                 }
-                return fs.readFile(path, policy, signal);
+                return fs.readFile(path, options, signal);
               },
             },
           },
@@ -243,7 +271,8 @@ async function rig(
     selector: 'release',
     excluded: [],
     current: () => policy.enabled,
-    canRead: () => true,
+    canRead: (_path: string, _version: string, actor: object) =>
+      !('assignment' in actor) || policy.reader,
   };
   const input = releaseInput(plan, owner, {}, pages);
   if (!input) throw Error('No inventory');
@@ -990,3 +1019,316 @@ it('bounds visible shutdown while the original host still owns a delayed reader'
   expect(tree.active).toBe(0);
   expect(requests).toHaveLength(0);
 }, 10000);
+
+it('never spends the answer reservation retrying the read request', async () => {
+  const { policy, preview, requests, root, store } = await rig(1);
+  policy.transport = true;
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error();
+  cleanups.push(() => run.close());
+  await run.done;
+  expect(requests).toHaveLength(1);
+  expect(run.inspect()).toMatchObject({
+    requests: 1,
+    verified: 0,
+    reads: 0,
+    microcents: store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents,
+  });
+});
+
+it('withdraws live results when only the producing reader is no longer allowed', async () => {
+  const { preview, policy } = await rig(1);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error();
+  cleanups.push(() => run.close());
+  await run.done;
+  expect(run.evidence(1)).toBeDefined();
+  policy.reader = false;
+  expect(run.evidence(1)).toBeUndefined();
+  policy.reader = true;
+  expect(run.inspect()).toMatchObject({ reason: 'withdrawn', verified: 0, history: [] });
+});
+
+it('leaves the root free after a configuration getter fails at confirmation', async () => {
+  const { context, input, requests } = await rig(1);
+  let changed = false;
+  const preview = reviewRelease(
+    {
+      ...context,
+      host: {
+        ...context.host,
+        get chat() {
+          if (changed) throw Error('configuration unavailable');
+          return context.host.chat;
+        },
+      },
+    },
+    input,
+  );
+  if (!preview) throw Error();
+  changed = true;
+  expect(preview.confirm(preview.view)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+  const fresh = reviewRelease(context, input);
+  if (!fresh) throw Error();
+  const run = fresh.confirm(fresh.view);
+  if (!run) throw Error();
+  await run.close();
+});
+
+it.each(['join', 'mcp', 'store', 'stopped'])(
+  'retains known charges and shows uncertainty after a failed %s teardown',
+  async (mode) => {
+    const { context, input, requests, store, root } = await rig(1);
+    let stopReader = () => {};
+    const preview = reviewRelease(
+      {
+        ...context,
+        host: {
+          ...context.host,
+          buildSession: async (options) => {
+            const child = await context.host.buildSession(options);
+            return {
+              ...child,
+              whenHostSafeToClose: async () => {
+                await child.whenHostSafeToClose();
+                if (mode === 'stopped') stopReader();
+                if (mode === 'join' || mode === 'stopped') throw Error('Join failed');
+              },
+              closeMcp: async () => {
+                await child.closeMcp?.();
+                if (mode === 'mcp') throw Error('MCP close failed');
+              },
+              closeOutputStore: async () => {
+                await child.closeOutputStore?.();
+                if (mode === 'store') throw Error('Store close failed');
+              },
+            };
+          },
+        },
+      },
+      input,
+    );
+    if (!preview) throw Error();
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error();
+    stopReader = () => run.stop();
+    cleanups.push(() => run.close());
+    await run.done;
+    expect(requests).toHaveLength(2);
+    const cost = store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents;
+    expect(cost).toBeGreaterThan(0);
+    const s = run.inspect();
+    expect(s).toMatchObject({
+      reason: mode === 'stopped' ? 'stopped' : 'uncertain',
+      verified: 0,
+      requests: 2,
+      reads: 5,
+      microcents: cost,
+    });
+    expect(releaseProgress(s).summary[0]?.label).toContain('unknown exposure');
+    expect(releaseProgress(s).summary[0]?.detail).toContain('2 calls');
+    expect(releaseAttempt(s, 1)?.join(' ')).toContain('unknown exposure');
+  },
+);
+
+it.each(['exit', 'withdraw', 'expire', 'reader', 'pending', 'replacement'])(
+  'fences delayed captures on %s while joining the root ledger',
+  async (mode) => {
+    const { context, input, requests, client, root, store, policy } = await rig(1);
+    const access = {
+      sessionId: root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: context.host.now,
+    };
+    const reader = recoveryHistory(client.db, access);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const replacement = mode === 'replacement';
+    const recheck = mode === 'pending' || replacement;
+    const expected = replacement ? 11 : recheck ? 10 : 1;
+    policy.failRecheck = replacement;
+    let reached = false;
+    const preview = reviewRelease(
+      {
+        ...context,
+        storage: { db: client.db, access },
+        host: {
+          ...context.host,
+          buildSession: async (options) => {
+            const child = await context.host.buildSession(options);
+            return {
+              ...child,
+              whenHostSafeToClose: async () => {
+                await child.whenHostSafeToClose();
+                if (requests.length === expected * 2) {
+                  reached = true;
+                  await gate;
+                }
+              },
+            };
+          },
+        },
+      },
+      input,
+    );
+    if (!preview) throw Error();
+    const run = preview.confirm(preview.view, preview.view.storage);
+    if (!run) throw Error();
+    cleanups.push(() => run.close());
+    let closing: Promise<void> | undefined;
+    try {
+      if (replacement) {
+        await run.done;
+        const repair = run.repair();
+        if (!repair) throw Error('Expected recheck replacement');
+        expect(run.approve(repair, 11)).toBe(true);
+      }
+      await vi.waitFor(() => expect(reached).toBe(true), { timeout: 3000 });
+      if (mode === 'withdraw') policy.enabled = false;
+      else if (mode === 'expire') policy.time += 300000;
+      else if (mode === 'reader') policy.reader = false;
+      else closing = run.close();
+    } finally {
+      release();
+    }
+    await closing;
+    await run.done;
+    const [entry] = reader.list();
+    if (!entry) throw Error();
+    const view = reader.inspect(entry.key);
+
+    expect(requests).toHaveLength(expected * 2);
+    expect(run.inspect().microcents).toBe(
+      store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents,
+    );
+    expect(view.report.results[recheck ? 9 : 0]?.state).toBe('pending');
+    expect(view.attempts).toBe(expected);
+    expect(run.inspect().captured).toBe(expected - 1);
+    if (recheck) {
+      expect(view.affected(10)).toEqual([10]);
+      expect(view.affected(3)).toEqual([3]);
+      expect(view.affected(2)).toEqual(replacement ? [2, 10] : [2]);
+      expect(reader.remove(entry.key, view.revision, view.affected(3), () => true)).toBe(true);
+      const after = reader.inspect(entry.key);
+      expect(after.report.supported).toBe(8);
+      expect(after.attempts).toBe(expected);
+      expect(after.evidence(2)).toBeDefined();
+      if (replacement) {
+        expect(() => reader.remove(entry.key, after.revision, [2], () => true)).toThrow();
+        expect(reader.remove(entry.key, after.revision, after.affected(2), () => true)).toBe(true);
+        const removed = reader.inspect(entry.key);
+        expect(removed.report.results[9]?.state).toBe('withdrawn');
+        expect(removed.attempts).toBe(11);
+      }
+    }
+  },
+  10000,
+);
+
+it.each(['summary', 'cost', 'stop', 'stop/s0', 'read/1'])(
+  'keeps the displayed release action stable during live refreshes · %s',
+  async (id) => {
+    const { context, input, tree } = await rig(2);
+    let resume = () => {};
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const host = new ReleaseHost(
+      {
+        ...context,
+        host: {
+          ...context.host,
+          buildSession: async (options) => {
+            await gate;
+            return context.host.buildSession(options);
+          },
+        },
+      },
+      () => input,
+    );
+    const view = host.review();
+    if (!view) throw Error();
+    const active = host.confirm(view);
+    if (!active) throw Error();
+    const r = reportRig();
+    r.host.bindPageRows(() => 8);
+    const show = () => {
+      r.show();
+      r.clock.advance(1200);
+    };
+    const offset = () => r.host.getSnapshot().frame?.steps[2]?.offset;
+    try {
+      await vi.waitFor(() => expect(tree.active).toBe(2));
+      let refresh = () => {};
+      vi.spyOn(host, 'subscribe').mockImplementation((listener) => {
+        refresh = listener;
+        return () => true;
+      });
+      const parent = r.host.openForUser({
+        id: 'activity',
+        title: 'Activity',
+        origin: 'chat',
+        steps: [
+          {
+            name: 'Review',
+            content: { kind: 'list', rows: [{ id: 'release', label: 'Release' }] },
+          },
+        ],
+      });
+      if (!parent.opened) throw Error();
+      show();
+      openRelease(parent.context, 'chat', host, () => true);
+      show();
+      for (let i = 0; i < 24; i++) {
+        const frame = r.host.getSnapshot().frame;
+        if (frame && highlightedRow(frame)?.id === id) break;
+        r.press('', { downArrow: true });
+      }
+      const frame = r.host.getSnapshot().frame;
+      expect(frame && highlightedRow(frame)?.id).toBe(id);
+      show();
+      r.press('', { return: true });
+      show();
+      if (id === 'read/1') {
+        expect(r.words()).toContain('Active reader');
+        resume();
+        await active.done;
+        refresh();
+        expect(r.words()).toContain('s0-c0-m0@v1');
+        expect(r.words()).not.toContain('Active reader');
+      } else if (id.startsWith('stop')) {
+        r.press('', { return: true });
+        // The renderer acknowledges each new frame once.
+        r.show();
+        for (let i = 0; i < 22; i++) {
+          const shown = r.host.getSnapshot();
+          r.clock.advance(100);
+          refresh();
+          if (shown !== r.host.getSnapshot()) r.show();
+        }
+        r.press('y', { ctrl: true });
+        if (id === 'stop') expect(active.inspect().reason).toBe('stopped');
+        else expect(active.inspect().sections[0]?.state).toBe('stopped');
+      } else {
+        for (let i = 0; i < 4; i++) {
+          r.press('', { downArrow: true });
+          show();
+        }
+        const before = offset();
+        expect(before).toBeGreaterThan(0);
+        refresh();
+        expect(offset()).toBe(before);
+      }
+    } finally {
+      r.host.dispose();
+      resume();
+      await host.close();
+    }
+  },
+);

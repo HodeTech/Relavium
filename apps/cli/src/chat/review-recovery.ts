@@ -174,7 +174,26 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
   function inspect(key: ReviewKey) {
     visible();
     assertVisible(key, access);
+    const watched = store.watch();
+    const since = access.now();
     const snapshot = store.inspect(key);
+    const permissions: (() => boolean)[] = [];
+    function permits(row: ReviewRequirement, child?: string) {
+      const copy = structuredClone(row);
+      for (const item of copy.originals) Object.freeze(item);
+      Object.freeze(copy.originals);
+      Object.freeze(copy.after);
+      Object.freeze(copy);
+      const read = () => access.permits(copy, child);
+      const expected = read();
+      permissions.push(() => read() === expected);
+      return expected;
+    }
+    // A pending first capture has only a usage link. During a pending
+    // replacement the previous committed payload still needs removal
+    // with its target, even though neither can count toward support.
+    const dependencies = new Map<number, readonly number[]>();
+    const unknownTargets = new Set<number>();
     const raw: string[] = [];
     let release: boolean | undefined;
     const items: RecoveryItem[] = snapshot.items.map((entry): RecoveryItem => {
@@ -189,10 +208,14 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       if (release !== undefined && isRelease !== release) denied();
       release = isRelease;
       const committed = entry.committed;
-      if (!access.permits(structuredClone(requirement), committed?.childRunId))
-        return { position, state: 'withheld' };
-      if (state !== 'captured') return { position, requirement, state };
       const capture = entry.payload && parse<ReviewCapture>(entry.payload, ReviewCaptureSchema);
+      if (requirement.role === 'recheck' && committed && !capture) unknownTargets.add(position);
+      dependencies.set(
+        position,
+        capture ? [...requirement.after, capture.target] : requirement.after,
+      );
+      if (!permits(requirement, committed?.childRunId)) return { position, state: 'withheld' };
+      if (state !== 'captured') return { position, requirement, state };
       if (
         !capture ||
         !committed ||
@@ -212,8 +235,8 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       const original = snapshot.items[item.position - 1];
       if (
         !target ||
-        !access.permits(
-          structuredClone(target),
+        !permits(
+          target,
           original && 'committed' in original ? original.committed?.childRunId : undefined,
         )
       )
@@ -243,18 +266,48 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       attempts: snapshot.charges.length,
       expiresAt,
       revision,
+      unchanged: () => {
+        visible();
+        const time = access.now();
+        if (!Number.isSafeInteger(time) || time < since || time >= expiresAt) return false;
+        if (!permissions.every((check) => check())) return false;
+        visible();
+        return watched();
+      },
       affected: (position: number) => {
         if (!Number.isInteger(position) || position < 1 || position > items.length) denied();
         const affected = new Set([position]);
         for (const item of items) {
           if (item.state === 'withdrawn') continue;
-          if (item.state === 'withheld' || (release && item.state === 'lost')) denied();
-          if (
-            item.requirement?.after.some((p) => affected.has(p)) ||
-            (item.state === 'captured' && affected.has(item.capture.target))
-          )
+          const unavailable = item.state === 'withheld' || item.state === 'lost';
+          if (affected.has(item.position) && unavailable) denied();
+          if (dependencies.get(item.position)?.some((p) => affected.has(p))) {
+            if (unavailable) denied();
             affected.add(item.position);
-          if (item.requirement?.role === 'recheck' && item.state === 'pending') denied();
+          }
+          if (!release) continue;
+          // The manifest fixes each nine-position source group. A
+          // damaged comparison in a different group is independent.
+          const primary = (items.length * 9) / 10;
+          if (
+            item.state === 'lost' &&
+            item.position <= primary &&
+            affected.has(item.position - ((item.position - 1) % 9))
+          )
+            denied();
+          // A damaged recheck can retain material from a difference.
+          // Never leave a possible copy behind on selective removal.
+          if (
+            item.position > primary &&
+            (item.state === 'lost' || unknownTargets.has(item.position)) &&
+            [...affected].some((n) => {
+              const row = items[n - 1]?.requirement;
+              return (
+                row?.role === 'comparison' && row.originals[0]?.value !== row.originals[1]?.value
+              );
+            })
+          )
+            denied();
         }
         return Object.freeze([...affected]);
       },

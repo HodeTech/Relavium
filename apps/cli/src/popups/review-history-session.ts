@@ -99,11 +99,15 @@ export function openReviewHistory(
   const timers = new Set<ReturnType<typeof setInterval>>();
   const current = () => {
     if (!selected) return isDeepStrictEqual({ entries: list, next: more }, history.page(after));
+    if (selected.review.unchanged()) return true;
     const fresh = history.inspect(selected.entry.key);
-    return (
-      fresh.revision === selected.review.revision &&
-      isDeepStrictEqual(fresh.report, selected.review.report)
-    );
+    if (
+      fresh.revision !== selected.review.revision ||
+      !isDeepStrictEqual(fresh.report, selected.review.report)
+    )
+      return false;
+    selected.review = fresh;
+    return true;
   };
   const unavailable = 'The saved review changed or is no longer available.';
   function remove(child: PopupContext, position?: number) {

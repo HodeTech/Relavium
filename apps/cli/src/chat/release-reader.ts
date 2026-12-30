@@ -129,15 +129,20 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     failed = true;
   } finally {
     signal.removeEventListener('abort', stop);
-    stop();
-    try {
-      await child.whenHostSafeToClose();
-    } finally {
-      off();
+    // Keep the subscription through the join. A failed cleanup cannot
+    // erase already observed calls, cost or reads, or skip later cleanup.
+    for (const finish of [
+      stop,
+      () => child.whenHostSafeToClose(),
+      off,
+      () => child.closeMcp?.(),
+      () => child.closeOutputStore?.(),
+    ]) {
       try {
-        await child.closeMcp?.();
-      } finally {
-        await child.closeOutputStore?.();
+        await Promise.resolve(finish());
+      } catch {
+        failed = true;
+        markUnknown();
       }
     }
   }

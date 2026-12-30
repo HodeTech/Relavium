@@ -1039,3 +1039,20 @@ describe('what the host says fits one row of the popup at the floor (MVP-11 step
     expect(inPopup.endsWith('… cannot open now: another popup is open')).toBe(true);
   });
 });
+
+it.each(['key', 'paste'])(
+  'withholds a stale report and consumes its last %s before returning to the composer',
+  (mode) => {
+    let visible = true;
+    const { host, openSettled } = rig();
+    openSettled(spec(), { stillVisible: () => visible });
+    visible = false;
+    const before = host.getSnapshot();
+    expect(before.frame).toBeUndefined();
+    const taken =
+      before.open && (mode === 'paste' ? host.paste('confidential') : host.input('x', {}));
+    expect(taken).toBe(true);
+    expect(host.getSnapshot().open).toBe(false);
+    host.dispose();
+  },
+);

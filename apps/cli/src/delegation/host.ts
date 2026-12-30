@@ -2055,10 +2055,14 @@ export class DelegationHost {
    * It has no discovery, model selection or temporary assignment grant. */
   releasePolicy() {
     if (!this.#options.parentTools.includes('read_file')) return;
-    return this.comparisonPolicy();
+    return this.#reviewPolicy(true);
   }
 
   comparisonPolicy() {
+    return this.#reviewPolicy(false);
+  }
+
+  #reviewPolicy(tools: boolean) {
     const options = this.#options;
     if (
       this.#closed ||
@@ -2087,7 +2091,7 @@ export class DelegationHost {
         const binding = choices.admit(
           { key: 'inherit', ...(effort ? { effort } : {}) },
           'worker',
-          false,
+          tools,
           {},
         );
         if (

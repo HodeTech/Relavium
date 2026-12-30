@@ -212,7 +212,16 @@ export function openRelease(
       return parent.notify('Check the release inputs, read permissions and remaining budget.');
   }
   let consent: ReleaseView['storage'];
-  let reportMode: 'summary' | 'cost' | undefined;
+  let reportMode: 'summary' | 'cost' | number | undefined;
+  function attemptLines(status: Status, n: number) {
+    const lines = releaseAttempt(status, n);
+    if (!lines) return;
+    const result = run?.evidence(n);
+    if (result)
+      for (const o of result.lease.originals)
+        lines.push(o.member + '@' + o.version + ' · ' + o.value + ' ' + o.unit);
+    return lines;
+  }
   let action:
     | 'stop'
     | { readonly stop: string }
@@ -283,12 +292,9 @@ export function openRelease(
       if (id === 'cost') return show(child, detail, releaseProgress(state).detail);
       if (id.startsWith('read/') || id.startsWith('gap/') || id.startsWith('finding/')) {
         const n = Number(id.slice(id.indexOf('/') + 1));
-        const lines = releaseAttempt(state, n);
+        const lines = attemptLines(state, n);
         if (!lines) return child.notify('This attempt is no longer available.');
-        const result = run.evidence(n);
-        if (result)
-          for (const o of result.lease.originals)
-            lines.push(o.member + '@' + o.version + ' · ' + o.value + ' ' + o.unit);
+        reportMode = n;
         return show(child, detail, lines);
       }
       if (
@@ -432,7 +438,11 @@ export function openRelease(
         action = undefined;
         child.setContent(decision, report([]));
       }
-      if (from === detail) child.setContent(detail, report([]));
+      if (from === detail) {
+        reportMode = undefined;
+        child.setContent(detail, report([]));
+      }
+      if (to === live && run) child.setContent(live, dashboard(run.inspect()));
     },
     chordDenied: (child) => child.close('Cancelled. No action taken.'),
     closed: () => {
@@ -452,12 +462,18 @@ export function openRelease(
     const status = run.inspect();
     if (run !== owner.current || !status.remainingMs)
       return child.close('The live evidence is no longer available.');
-    if (draw) child.setContent(live, dashboard(status));
-    if (child.stepIndex() === detail && reportMode)
-      child.setContent(
-        detail,
-        report(reportMode === 'summary' ? statusLines(status) : releaseProgress(status).detail),
-      );
+    // Updating a hidden step would restart the visible confirmation's
+    // dwell. Refresh progress on return instead.
+    if (draw && child.stepIndex() === live) child.setContent(live, dashboard(status));
+    if (child.stepIndex() !== detail || reportMode === undefined) return;
+    const lines =
+      reportMode === 'summary'
+        ? statusLines(status)
+        : reportMode === 'cost'
+          ? releaseProgress(status).detail
+          : attemptLines(status, reportMode);
+    if (!lines) return child.close('This attempt is no longer available.');
+    child.setContent(detail, report(lines));
   };
   if (child.signal.aborted) return;
   cleanup.push(owner.subscribe(() => update(true)));

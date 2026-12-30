@@ -144,6 +144,6 @@ export async function runReviewPeer(trial: PeerTrial) {
     verified,
     cost: result.costMicrocents,
     usageComplete: result.usageComplete,
-    current: () => verified && current(),
+    current: () => verified && bound() && (!notice || exchange.retained(actor, notice, check)),
   };
 }

@@ -116,6 +116,10 @@ it.each(['stable', 'withdraw', 'race'])(
         .filter((r) => r.state === 'withheld' || r.state === 'gap')
         .map((r) => r.position),
     ).toEqual(mode === 'stable' ? [98, 99] : [42, 97, 98, 99]);
+    expect(earlier.unchanged()).toBe(false);
+    expect(latest.unchanged()).toBe(true);
+    expect(latest.affected(3)).toEqual([3]);
+    if (mode !== 'stable') expect(() => latest.affected(42)).toThrow();
     expect(earlier.evidence(42)).toBeUndefined();
     expect(latest.report.complete).toBe(false);
     writer.close();
@@ -127,13 +131,18 @@ it('reconstructs each of 186 supported positions twice and detects stale views, 
   writer.close();
   const reader = recoveryHistory(open().db, access);
   expect(reader.list()).toHaveLength(1);
+  const other = recoveryHistory(open().db, access);
   const first = reader.inspect(key);
-  const second = recoveryHistory(open().db, access).inspect(key);
+  const second = other.inspect(key);
   expect(first.report).toEqual(second.report);
+  expect(first.unchanged()).toBe(true);
+  expect(second.unchanged()).toBe(true);
   expect(second.report).toMatchObject({ supported: 186, observations: 186, complete: false });
   expect(second.report.results.slice(186).every((r) => r.state === 'unstarted')).toBe(true);
   expect(first.evidence(186)?.position).toBe(186);
   sqlite.exec("UPDATE session_artifacts SET payload='broken' WHERE position=1");
+  expect(first.unchanged()).toBe(false);
+  expect(second.unchanged()).toBe(false);
   expect(first.evidence(2)).toBeUndefined();
   const damaged = reader.inspect(key);
   expect(damaged.report.supported).toBe(185);

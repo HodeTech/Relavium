@@ -646,6 +646,7 @@ it.each(['current', 'revoked', 'foreign'] as const)(
     };
     const base = { member: 'member0', version: 'v2', unit: 'ms', value: 4 };
     const first = { ...base, origin: 'file', conclusive: true };
+    let retired = '';
     const exchange = new ReviewExchange(plan, {
       operator,
       profile: 'pilot',
@@ -655,7 +656,7 @@ it.each(['current', 'revoked', 'foreign'] as const)(
       questions: 0,
       qualify: (plan) => plan.chat === root.sessionId,
       identity: (p) => actors[Number(p.position.slice(1))],
-      check: (p, id) => id === p.position,
+      check: (p, id) => id === p.position && id !== retired,
       allow: () => allowed,
       originals: () => [first, { ...first, member: 'second', origin: 'test' }],
     });
@@ -721,6 +722,11 @@ it.each(['current', 'revoked', 'foreign'] as const)(
       }
       expect(new Set(messages).size).toBe(mode === 'current' ? 1 : 0);
       if (mode === 'current') {
+        retired = 'p1';
+        expect(results.map((r) => r?.current())).toEqual([true, false, true, true]);
+        retired = '';
+        expect(exchange.inspect(operator)).toMatchObject({ stale: ['p1'], exposures: 2 });
+        expect(results[1]?.current()).toBe(false);
         exchange.withdraw(producer, 'member0', 1);
         expect(results.map((r) => r?.current())).toEqual([true, false, false, true]);
         expect(exchange.inspect(operator)?.stale).toEqual(['p1', 'p2']);

@@ -5316,44 +5316,50 @@ it('uses the same root capacity and grant for attended readings and regular work
   expect(host.comparisonPolicy()).toBeUndefined();
 });
 
-it('keeps the original inherited comparison grant through a mode change and back', async () => {
-  const { WorkerChoices } = await import('./worker-choices.js');
-  let mode: 'ask' | 'plan' = 'ask';
-  const choices = new WorkerChoices({
-    catalog: {
-      load: () => ({
-        refreshedAt: undefined,
-        entries: [
-          {
-            modelId: 'claude-test',
-            provider: 'anthropic',
-            displayName: 'Claude',
-            available: true,
-            priceKnown: false,
-            pricingSource: 'none',
-            deprecated: false,
-          },
-        ],
-      }),
-      captureConnection: () => () => true,
-    },
-    parent: { provider: 'anthropic', model: 'claude-test' },
-    review: () => Promise.resolve(false),
-    capped: () => false,
-    mode: () => mode,
-    current: () => true,
-    parentCurrent: () => true,
-  });
-  const { host } = rig({ choices, onQuestion: () => {} });
-  try {
-    const original = host.comparisonPolicy()?.capture();
-    expect(original?.()).toBe(true);
-    mode = 'plan';
-    choices.observeMode();
-    mode = 'ask';
-    expect(original?.()).toBe(false);
-    expect(host.comparisonPolicy()?.capture()?.()).toBe(true);
-  } finally {
-    await host.close();
-  }
-});
+it.each([true, false])(
+  'checks release tool availability (%s) separately from comparison and retains the original grant',
+  async (toolsQualified) => {
+    const { WorkerChoices } = await import('./worker-choices.js');
+    let mode: 'ask' | 'plan' = 'ask';
+    const choices = new WorkerChoices({
+      catalog: {
+        load: () => ({
+          refreshedAt: undefined,
+          entries: [
+            {
+              toolsQualified,
+              modelId: 'claude-test',
+              provider: 'anthropic',
+              displayName: 'Claude',
+              available: true,
+              priceKnown: false,
+              pricingSource: 'none',
+              deprecated: false,
+            },
+          ],
+        }),
+        captureConnection: () => () => true,
+      },
+      parent: { provider: 'anthropic', model: 'claude-test' },
+      review: () => Promise.resolve(false),
+      capped: () => false,
+      mode: () => mode,
+      current: () => true,
+      parentCurrent: () => true,
+    });
+    const { host } = rig({ choices, onQuestion: () => {} });
+    try {
+      const grant = host.releasePolicy()?.capture();
+      expect(!!grant?.()).toBe(toolsQualified);
+      const original = host.comparisonPolicy()?.capture();
+      expect(original?.()).toBe(true);
+      mode = 'plan';
+      choices.observeMode();
+      mode = 'ask';
+      expect(original?.()).toBe(false);
+      expect(host.comparisonPolicy()?.capture()?.()).toBe(true);
+    } finally {
+      await host.close();
+    }
+  },
+);

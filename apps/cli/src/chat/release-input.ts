@@ -34,23 +34,30 @@ export function releaseInput(
     receiptCapacity: plan.sections.length * 50 + 5,
     readBytes: 8388608,
   });
+  // Keep the exact producing identity after its running scope closes.
+  // Only recheck eligibility here. Reading still needs a live scope.
+  const producers = new Set<ReleaseLease>();
+  const permitted = (lease: ReleaseLease) =>
+    lease.originals.every((o) => captured.eligible(o.member, lease));
   return Object.freeze({
     get plan() {
       return structuredClone(plan);
     },
-    current: captured.inventory.current,
+    current: () => captured.inventory.current() && [...producers].every(permitted),
     counts: () => reads.counts,
     release: () => {
+      producers.clear();
       reads.close();
     },
     scope(lease: ReleaseLease, live: () => boolean) {
+      producers.add(lease);
       const allowed = new Map(lease.originals.map((item) => [item.member + '.json', item]));
       const seen = new Set<string>();
       const successful: { item: Readonly<ReleaseObservation>; handle: object }[] = [];
       let invalid = false;
       const current = () =>
         live() &&
-        lease.originals.every((o) => captured.eligible(o.member, lease)) &&
+        permitted(lease) &&
         successful.every(
           ({ item, handle }) => reads.view(handle, lease)?.text === JSON.stringify(item),
         );
