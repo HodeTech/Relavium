@@ -288,3 +288,67 @@ it('considers newly ready dependants in the current window only', () => {
     expect(take(pool, 5).position).toBe(reachable ? 'p2' : 'p3');
   }
 });
+
+it.each([1, 2, 4])(
+  'agrees with least recently served eligible sections over changing routes at width %i',
+  (seats) => {
+    // Two alternating routes in each of four sections. Repeat every three-window
+    // sequence twice and then open both routes to drain the remaining positions.
+    const windows = [new Set<string>(), new Set(['a']), new Set(['b']), open.routes];
+    for (const asks of [1, 3, 7]) {
+      for (const first of windows)
+        for (const second of windows)
+          for (const third of windows) {
+            const pool = create(8, seats, 'p3', false, asks, true);
+            const pending = new Set(Array.from({ length: 8 }, (_, i) => i));
+            const active: ReviewLease[] = [];
+            const served = new Map<number, number>();
+            let grants = 0;
+            for (const [index, routes] of [
+              first,
+              second,
+              third,
+              first,
+              second,
+              third,
+              ...Array<Set<string>>(8).fill(open.routes),
+            ].entries()) {
+              const now = index + 1;
+              const returned = active.shift();
+              if (returned) {
+                if (returned.mayAsk) expect(pool.answer(returned, now)).toBe(true);
+                expect(pool.settle(returned, 'equal', now)).toBe(true);
+              }
+              for (;;) {
+                const eligible = [...pending].filter((i) => routes.has(i % 2 ? 'b' : 'a'));
+                const independent = eligible.filter((i) => i >= asks);
+                const candidates =
+                  active.length === seats - 1 && independent.length ? independent : eligible;
+                const age = (i: number) => served.get(Math.floor(i / 2)) ?? 0;
+                const expected =
+                  active.length === seats
+                    ? undefined
+                    : candidates.sort((a, b) => age(a) - age(b) || a - b)[0];
+                const lease = pool.claim({ now, routes, authorized: true });
+                if (expected === undefined) {
+                  expect(lease).toBeUndefined();
+                  break;
+                }
+                if (!lease || lease.position !== 'p' + expected)
+                  throw Error('Unexpected grant for width ' + seats + ' at ' + now);
+                if (lease.mayAsk) expect(pool.question(lease, now, 100)).toBe(true);
+                served.set(Math.floor(expected / 2), ++grants);
+                pending.delete(expected);
+                active.push(lease);
+              }
+            }
+            expect(grants).toBe(8);
+            for (const lease of active) {
+              if (lease.mayAsk) expect(pool.answer(lease, 15)).toBe(true);
+              expect(pool.settle(lease, 'equal', 15)).toBe(true);
+            }
+            expect(pool.inspect(15)).toMatchObject({ attempts: 8, supported: 8, residents: 0 });
+          }
+    }
+  },
+);

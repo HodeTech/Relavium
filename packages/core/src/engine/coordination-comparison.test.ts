@@ -1,3 +1,5 @@
+import { assessReview } from './review-admission.js';
+import { ReviewGrouping } from './review-grouping.js';
 import type { LlmProvider, LlmRequest } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema, type RunEvent } from '@relavium/shared';
 import { beforeAll, expect, it } from 'vitest';
@@ -169,6 +171,7 @@ async function investigate(
   response: unknown,
   sessionId = 'review',
   model = 'claude-opus-4-8',
+  charges?: number[],
 ) {
   const requests: LlmRequest[] = [];
   const events: SessionStreamEvent[] = [];
@@ -199,7 +202,10 @@ async function investigate(
       keyFor: () => 'fixture',
       sleep: () => Promise.resolve(),
       newAbortController: createAbortController,
-      emit: (event) => events.push(event),
+      emit: (event) => {
+        events.push(event);
+        if (event.type === 'cost:updated') charges?.push(event.costMicrocents);
+      },
     },
   });
   const question = JSON.stringify({ unit: Array.isArray(inputs) ? 'ms' : 'seconds', inputs });
@@ -860,4 +866,203 @@ it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
       outputs: { out: ['"long"', '"next"'] },
     });
   },
+);
+
+// A 200-item inventory can be divided only when per-reader independence
+// was not requested. Keep one schedule and one price model per arm.
+const directions = z.array(z.object({ id: z.string(), different: z.boolean() }).strict());
+function suppliedTrial(seed: number) {
+  const differences = new Set([0, 1, 97, 155, 199].map((i) => (i + 31 * seed) % 200));
+  const items = Array.from({ length: 200 }, (_, i) => ({
+    id: 'reading-' + i,
+    baseline: 10 + seed + i,
+    value: 10 + seed + i + (differences.has(i) ? (i % 2 ? -1 : 1) : 0),
+  }));
+  return { items, expected: items.map(({ id }, i) => ({ id, different: differences.has(i) })) };
+}
+
+async function localReadings(items: ReturnType<typeof suppliedTrial>['items']) {
+  const workflow = parseWorkflow(
+    JSON.stringify({
+      schema_version: '1.0',
+      workflow: {
+        id: 'review-readings',
+        inputs: [{ name: 'readings', type: 'string', required: true }],
+        nodes: [
+          { id: 'start', type: 'input' },
+          {
+            id: 'compare',
+            type: 'transform',
+            transform:
+              '({ log: JSON.parse(inputs.readings).map(function (row) { return { id: row.id, different: row.value !== row.baseline }; }) })',
+          },
+          { id: 'answer', type: 'output' },
+        ],
+        edges: [
+          { from: 'start', to: 'compare' },
+          { from: 'compare', to: 'answer' },
+        ],
+      },
+    }),
+  );
+  const engine = new WorkflowEngine({
+    host: createInMemoryHost(),
+    executor: createStandardNodeExecutor({ sandbox }),
+  });
+  const handle = engine.start({ workflow, inputs: { readings: JSON.stringify(items) } });
+  const events: RunEvent[] = [];
+  for await (const event of handle.events) events.push(event);
+  expect(await handle.depart()).toMatchObject({ kind: 'closed' });
+  expect(events.some((e) => e.type.startsWith('agent:'))).toBe(false);
+  const end = events.at(-1);
+  if (end?.type !== 'run:completed') throw Error('Missing comparison output.');
+  expect(end.totalCostMicrocents).toBe(0);
+  return z.object({ log: directions }).parse(end.outputs['answer']).log;
+}
+
+function allocate(items: ReturnType<typeof suppliedTrial>['items'], workers: number) {
+  const members = items.map((row) => row.id);
+  const sizes = items.map((row) => JSON.stringify(row).length);
+  const estimate = {
+    requests: 1,
+    questions: 0,
+    microcents: 3500,
+    evidenceBytes: 256,
+    durationMs: 5,
+  };
+  const accepted = assessReview(
+    {
+      operation: 'paired',
+      generation: 1,
+      objective: 'compare',
+      recipient: 'operator',
+      purpose: 'inspect',
+      source: 'supplied',
+      positions: members.map((id) => ({
+        id,
+        subject: id,
+        predicate: 'compare',
+        occurrence: 1,
+        members: [id],
+        role: 'reader',
+        choice: { key: 'inherit' },
+        method: 'supplied',
+        after: [],
+      })),
+    },
+    {
+      now: 0,
+      inventory: {
+        id: 'supplied',
+        members,
+        bytes: sizes.reduce((a, b) => a + b, 0),
+        sizes,
+        current: () => true,
+      },
+      reviewed: () => true,
+      preparationMicrocents: 0,
+      quote: () => ({ estimate, permission: {}, scope: 'task', validThrough: 5000 }),
+      close: { ...estimate, requests: 0, microcents: 0 },
+      allowance: {
+        attempts: 200,
+        residents: 4,
+        requests: 200,
+        questions: 0,
+        evidenceBytes: 65536,
+        microcents: 700000,
+        deadline: 5000,
+      },
+    },
+  );
+  if (accepted.state !== 'eligible') throw Error('Admission held for ' + accepted.state);
+  const width = 200 / workers;
+  const audience = {};
+  return new ReviewGrouping(
+    accepted,
+    {},
+    1,
+    new Map(members.map((id) => [id, audience])),
+    Array.from({ length: workers }, (_, i) => members.slice(i * width, (i + 1) * width)),
+  );
+}
+
+it.each([0, 1, 2, 3, 4])(
+  'compares every balanced team against local execution on inventory %i',
+  async (seed) => {
+    const { items, expected } = suppliedTrial(seed);
+    const membership = new Map(items.map((row) => [row.id, row]));
+    expect(await localReadings(items)).toEqual(expected);
+    for (const width of [1, 4])
+      for (const workers of [1, 4, 20, 100, 200]) {
+        const group = allocate(items, workers);
+        const window = {
+          stamp: {},
+          now: 1,
+          authorized: true,
+          pendingMicrocents: 700000,
+          closeMs: 10,
+        };
+        const reports = new Map<string, boolean>();
+        const sessions = new Set<string>();
+        let peak = 0;
+        for (let batch = 0; batch < workers; batch += width) {
+          const jobs = Array.from({ length: Math.min(width, workers - batch) }, () => {
+            const lease = group.claim(window);
+            if (!lease) throw Error('Missing balanced assignment');
+            const input = lease.batch.map((id) => {
+              const item = membership.get(id);
+              if (!item) throw Error('Outside assignment');
+              return item;
+            });
+            const answer = input.map(({ id, value, baseline }) => ({
+              id,
+              different: Math.abs(value - baseline) > 0,
+            }));
+            const charges: number[] = [];
+            const sessionId = ['trial', seed, width, workers, lease.attempt].join('-');
+            sessions.add(sessionId);
+            const result = investigate(input, answer, sessionId, 'claude-haiku-4-5', charges);
+            return { lease, result, charges };
+          });
+          peak = Math.max(peak, jobs.length);
+          if (width === 4) expect(group.claim(window)).toBeUndefined();
+          if (seed % 2 === 1) jobs.reverse();
+          for (const { lease, result, charges } of jobs) {
+            const observations = directions.parse(await result);
+            expect(observations.map((row) => row.id)).toEqual(lease.batch);
+            for (const { id, different } of observations) reports.set(id, different);
+            expect(charges).toEqual([3500]);
+            const durationMs = 3 + lease.batch.length;
+            expect(
+              group.settle(
+                lease,
+                new Set(observations.map((row) => row.id)),
+                {
+                  microcents: charges.reduce((a, b) => a + b, 0),
+                  durationMs,
+                  sharedInputs: 0,
+                  toolRounds: 0,
+                  communicationMicrocents: 0,
+                  verificationMicrocents: 0,
+                  peakBytes: JSON.stringify(observations).length,
+                },
+                window,
+              ),
+            ).toBe(true);
+          }
+          window.pendingMicrocents -= jobs.length * 3500;
+          window.now += 3 + 200 / workers;
+        }
+        expect(peak).toBe(Math.min(width, workers));
+        expect(sessions.size).toBe(workers);
+        expect(group.inspect()).toMatchObject({
+          attempts: workers,
+          sample: { microcents: 3500 * workers, items: 200, errors: 0 },
+        });
+        expect(reports.size).toBe(200);
+        expect(items.map(({ id }) => ({ id, different: reports.get(id) }))).toEqual(expected);
+        expect(window.now + window.closeMs).toBeLessThan(5000);
+      }
+  },
+  30000,
 );

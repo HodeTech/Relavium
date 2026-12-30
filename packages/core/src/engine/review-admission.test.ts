@@ -193,3 +193,53 @@ it('reserves actual input bytes for each occurrence and repair before the closin
     summary: { readBytes: 202 },
   });
 });
+
+it.each([199, 200, 201, 256, 257])(
+  'keeps %i short independent positions distinct from a replacement allowance',
+  (size) => {
+    const members = Array.from({ length: size }, (_, n) => 'row-' + n);
+    const cost = { ...estimate, questions: 0 };
+    const quote = vi.fn(() => ({
+      permission,
+      scope: 'chat' as const,
+      estimate: cost,
+      validThrough: 2000,
+    }));
+    const reviewed = vi.fn(host.reviewed);
+    const decision = assessReview(
+      {
+        ...plan,
+        positions: members.map(job),
+        replacement: members[0],
+      },
+      {
+        ...host,
+        inventory: { ...host.inventory, members, bytes: size, sizes: members.map(() => 1) },
+        allowance: {
+          attempts: 201,
+          residents: 4,
+          requests: 404,
+          questions: 0,
+          evidenceBytes: 20200,
+          microcents: 2025,
+          deadline: 2000,
+        },
+        close: cost,
+        quote,
+        reviewed,
+      },
+    );
+    if (size > 200) {
+      expect(decision).toEqual({ state: 'held', reason: 'proposal' });
+      expect(reviewed).not.toHaveBeenCalled();
+      expect(quote).not.toHaveBeenCalled();
+      return;
+    }
+    expect(decision).toMatchObject({
+      state: 'eligible',
+      summary: { positions: size, attempts: size + 1, residents: 4, observations: size },
+    });
+    expect(quote).toHaveBeenCalledTimes(size + 1);
+    expect(quote).toHaveBeenLastCalledWith(job('row-0'), true);
+  },
+);
