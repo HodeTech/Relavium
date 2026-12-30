@@ -768,3 +768,25 @@ local retention choices independently disabled by default.
   The six packages passed 14,969 tests with 13 skipped. The CLI
   passed 39,850 with 92 skipped, including all 104 release host
   tests. All seven final builds and migration synchronization passed.
+
+### 2026-12-30 · I–K review of authorization and displayed evidence
+
+- The next two independent agents examined `0c19a9650..2d2c3df5c`.
+  The previous correction passed package coverage with 14,969 tests,
+  13 skipped, 94.45% lines and 91.29% branches. The pool matched
+  the independent reference on all three routes. One high and
+  three medium findings affected the controlled profiles.
+- [Eleven reproductions](qualification-results.md#ik--reader-checks-and-section-controls)
+  failed with the previous runtime. After correction the focused
+  checks passed all 49 engine tests and the six affected CLI cases.
+  Isolation, links, standards, 21 lint, type and format tasks, engine
+  dependencies and CLI bundle closure passed. SHA-256 for the diff
+  against `2d2c3df5c` was
+  `c928c561c1151d3124fb1dd4922eb32a2d52b58b636f669313026293b1ba8942`.
+- The focused scheduler repeat passed 101 tests in the same nine
+  files, including 16 pool controls and 22 limit tests.
+- `e4b51853c` and `a3c33d852` contain the corrections. The
+  complete run passed 14 of 14 tasks in 13m39.259s, with six
+  cached. Packages passed 14,973 tests with 13 skipped. The CLI
+  passed 39,855 with 92 skipped, including 109 release host
+  tests. The final seven builds and migration sync passed.

@@ -1508,3 +1508,20 @@ five-second active work clock only during a deliberate hold at the
 dispatch boundary. Active streams and route pressure continue to
 consume time. The progress view counts acknowledged charges until
 the settlement joins. It never releases a reservation on that basis.
+
+### I–K · Reader checks and section controls
+
+The independent [pool](../../../../packages/core/src/engine/review-pool.ts)
+check on `2d2c3df5c` covered all 256 eight-position question masks,
+one to four seats, one, two, three, four or eight branches, flat
+and paired dependencies and three rotating routes, including a
+closed window. Across 30,720 pools and 122,880 retained questions
+all 738,132 claim decisions matched. The comparison pilot still
+uses non-questioning lanes only.
+
+| Scenario | Observed before the change | Corrected behavior |
+|---|---|---|
+| [Exchange](../../../../packages/core/src/engine/review-exchange.test.ts) and [rule](../../../../packages/core/src/engine/review-premise.test.ts) owner unavailable | Five checks failed. A prior use or a conclusion could return, or one reader prevented another from receiving a valid report | Clock and qualification close the exchange. Missing originals retire the affected reader’s uses and preserve the other reader. One exposure stays charged. A lost rule check invalidates prior completion |
+| [Fifth read](../../../../apps/cli/src/chat/release-run.test.ts) after four successful reads | One lost grant in the scope, nested eligibility or physical read permitted a second request, including a thrown check | All three stop after one scripted send. Zero supported positions, no repair. The independent temporary read fault still permits repair |
+| Tool calls in reverse order | The saved evidence opened with the last two readings | Both inspections restore target order for two primaries and two rechecks. Proof still verifies the actual observations by member |
+| Section controls at 80×24 | Two 96-character names differed only at the hidden suffix | The reviewed ordinal remains visible in both popup origins and both renderers. Resuming the second section preserves the first hold |
