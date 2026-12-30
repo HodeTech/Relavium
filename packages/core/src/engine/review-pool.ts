@@ -43,7 +43,6 @@ export class ReviewPool {
   readonly #ready = new Map<string, Set<Node>>();
   readonly #live = new Map<ReviewLease, Node>();
   readonly #waiting = new Map<ReviewLease, number>();
-  #independent = 0;
   #attempts = 0;
   #stopped = false;
   #replaced = false;
@@ -108,7 +107,6 @@ export class ReviewPool {
     const queue = this.#ready.get(branch) ?? new Set<Node>();
     queue.add(node);
     this.#ready.set(branch, queue);
-    if (!node.lane.mayAsk) this.#independent++;
   }
   #available(window: Window) {
     const summary = this.#admitted.summary;
@@ -120,14 +118,6 @@ export class ReviewPool {
       window.now < this.#admitted.expires &&
       this.#live.size < summary.residents &&
       this.#attempts < summary.attempts
-    );
-  }
-  #fits(node: Node, window: Window) {
-    if (!window.routes.has(node.lane.route)) return false;
-    return (
-      !node.lane.mayAsk ||
-      this.#independent === 0 ||
-      this.#live.size + 1 < this.#admitted.summary.residents
     );
   }
   #issue(node: Node, repair = false) {
@@ -152,21 +142,31 @@ export class ReviewPool {
    * Admission order breaks ties within a section. */
   claim(window: Window) {
     if (!this.#available(window)) return;
-    for (const [section, queue] of this.#ready) {
-      let chosen: Node | undefined;
+    const last = this.#live.size + 1 === this.#admitted.summary.residents;
+    // Keep the first eligible questioner in reserve while looking for
+    // independent work that can use this window. Only a grant rotates
+    // the queue. No route or readiness counts survive across windows.
+    let fallback: Node | undefined;
+    let chosen: Node | undefined;
+    for (const queue of this.#ready.values()) {
+      let asking: Node | undefined;
       for (const node of queue) {
-        if ((!chosen || node.index < chosen.index) && this.#fits(node, window)) chosen = node;
+        if (!window.routes.has(node.lane.route)) continue;
+        if (last && node.lane.mayAsk) {
+          if (!fallback && (!asking || node.index < asking.index)) asking = node;
+        } else if (!chosen || node.index < chosen.index) chosen = node;
       }
-      if (chosen) {
-        const node = chosen;
-        queue.delete(node);
-        this.#ready.delete(section);
-        if (queue.size) this.#ready.set(section, queue);
-        if (!node.lane.mayAsk) this.#independent--;
-        return this.#issue(node);
-      }
+      if (chosen) break;
+      fallback ??= asking;
     }
-    return;
+    const node = chosen ?? fallback;
+    if (!node) return;
+    const section = node.lane.branch;
+    const queue = this.#ready.get(section);
+    if (!queue?.delete(node)) return;
+    this.#ready.delete(section);
+    if (queue.size) this.#ready.set(section, queue);
+    return this.#issue(node);
   }
 
   /** Called only after the return owner checks and commits the evidence.
@@ -198,7 +198,7 @@ export class ReviewPool {
     if (!id || this.#replaced || this.#ready.size || this.#live.size || !this.#available(window))
       return;
     const node = this.#nodes.get(id);
-    if (!node || node.state !== 'missing' || !this.#fits(node, window)) return;
+    if (!node || node.state !== 'missing' || !window.routes.has(node.lane.route)) return;
     this.#replaced = true;
     return this.#issue(node, true);
   }
@@ -253,7 +253,6 @@ export class ReviewPool {
     if (this.#stopped) return [];
     this.#stopped = true;
     this.#ready.clear();
-    this.#independent = 0;
     this.#waiting.clear();
     const stop: ReviewLease[] = [];
     for (const [lease, node] of this.#live) {

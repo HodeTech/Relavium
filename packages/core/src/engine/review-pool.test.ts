@@ -216,3 +216,75 @@ it('lets the available route progress without claiming the entire queue', () => 
   expect(pool.inspect(1)).toMatchObject({ residents: 0, attempts: 100, supported: 100 });
   expect(take(pool).route).toBe('a');
 });
+
+it.each([false, true])(
+  'reserves the sole resident only for reachable independent work (same section %s)',
+  (together) => {
+    const pool = create(2, 1, 'p1', false, 1, together);
+    const a = { ...open, routes: new Set(['a']) };
+    expect(pool.claim({ ...open, routes: new Set() })).toBeUndefined();
+    const ask = pool.claim(a);
+    expect(ask).toMatchObject({ position: 'p0', route: 'a', mayAsk: true, attempt: 1 });
+    if (!ask) throw Error('No questioner');
+    expect(pool.question(ask, 1, 10)).toBe(true);
+    expect(pool.claim(open)).toBeUndefined();
+    expect(pool.inspect(2)).toMatchObject({
+      residents: 1,
+      waiting: 1,
+      attempts: 1,
+      oldestReadyMs: 2,
+    });
+    expect(pool.answer(ask, 2)).toBe(true);
+    expect(pool.settle(ask, 'equal', 2)).toBe(true);
+    expect(pool.claim({ ...a, now: 3 })).toBeUndefined();
+    expect(take(pool, 4)).toMatchObject({ position: 'p1', route: 'b', mayAsk: false, attempt: 2 });
+
+    const both = create(2, 1, 'p1', false, 1, together);
+    expect(take(both)).toMatchObject({ position: 'p1', route: 'b', mayAsk: false });
+  },
+);
+it('rechecks route feasibility on the last of two seats while a question retains its resident', () => {
+  const pool = create(4, 2, 'p3', false, 3);
+  const a = { ...open, routes: new Set(['a']) };
+  const first = take(pool);
+  expect(pool.question(first, 1, 10)).toBe(true);
+  const next = pool.claim(a);
+  expect(next).toMatchObject({ position: 'p2', route: 'a', mayAsk: true });
+  if (!next) throw Error('Lost reachable work');
+  expect(pool.claim(open)).toBeUndefined();
+  expect(pool.settle(next, 'equal', 2)).toBe(true);
+  const priority = take(pool, 2);
+  expect(priority).toMatchObject({ position: 'p3', route: 'b', mayAsk: false, attempt: 3 });
+  expect(pool.settle(priority, 'equal', 3)).toBe(true);
+  expect(take(pool, 3)).toMatchObject({ position: 'p1', route: 'b', mayAsk: true, attempt: 4 });
+  expect(pool.stop()).toHaveLength(2);
+  expect(pool.claim({ ...open, now: 4 })).toBeUndefined();
+});
+it('protects an open independent route even if another independent route is closed', () => {
+  const pool = create(6, 1, 'p3', false, 3);
+  const a = { ...open, routes: new Set(['a']) };
+  const job = pool.claim(a);
+  expect(job).toMatchObject({ position: 'p4', route: 'a', mayAsk: false });
+  if (!job) throw Error();
+  expect(pool.settle(job, 'equal', 1)).toBe(true);
+  expect(pool.claim(a)).toMatchObject({ position: 'p0', route: 'a', mayAsk: true });
+});
+
+it('considers newly ready dependants in the current window only', () => {
+  for (const reachable of [true, false]) {
+    // The two chains are p0→p2 on A and p1→p3 on B.
+    const pool = create(4, 1, 'p3', 'pair', 3);
+    for (const position of ['p0', 'p1']) {
+      const lease = take(pool);
+      expect(lease.position).toBe(position);
+      expect(pool.settle(lease, 'equal', 1)).toBe(true);
+    }
+    expect(pool.claim({ ...open, now: 2, routes: new Set() })).toBeUndefined();
+    expect(pool.inspect(2)).toMatchObject({ residents: 0, attempts: 2, oldestReadyMs: 1 });
+    const next = pool.claim({ ...open, now: 3, routes: new Set(reachable ? ['a', 'b'] : ['a']) });
+    expect(next?.position).toBe(reachable ? 'p3' : 'p2');
+    if (!next) throw Error('No ready dependant');
+    expect(pool.settle(next, 'equal', 4)).toBe(true);
+    expect(take(pool, 5).position).toBe(reachable ? 'p2' : 'p3');
+  }
+});
