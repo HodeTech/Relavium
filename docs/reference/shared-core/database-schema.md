@@ -268,6 +268,27 @@ erDiagram
         integer pending_invocations
         integer unknown_calls
     }
+    session_children {
+        text session_id FK
+        text child_run_id PK
+        text worker_id
+        text parent_child_run_id FK
+        integer depth
+    }
+    session_child_usage {
+        text child_run_id PK,FK
+        integer assignment PK
+        integer cost_microcents
+        integer pending_invocations
+        integer unknown_calls
+    }
+    session_child_invocations {
+        text session_id FK
+        text producer_id FK
+        integer ordinal FK
+        text child_run_id FK
+        integer assignment FK
+    }
     session_usage_invocations {
         text session_id FK
         text producer_id
@@ -344,6 +365,10 @@ erDiagram
     agent_sessions ||--o{ session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_costs : "session_id CASCADE"
     agent_sessions ||--o{ session_usage_coverage : "session_id CASCADE"
+    agent_sessions ||--o{ session_children : "session_id CASCADE"
+    session_children ||--o{ session_child_usage : "child_run_id CASCADE"
+    session_child_usage ||--o{ session_child_invocations : "child and assignment"
+    session_usage_invocations ||--o| session_child_invocations : "receipt CASCADE"
     agent_sessions ||--o{ session_usage_invocations : "session_id CASCADE"
     media_objects ||--o{ media_references : "handle CASCADE"
 ```
@@ -1587,6 +1612,42 @@ reading it neither grants a receipt nor permits an over-bound new invocation.
 CREATE UNIQUE INDEX idx_session_usage_coverage_model
   ON session_usage_coverage (session_id, model);
 ```
+
+#### Child attribution
+
+Migration 0067 adds the following views of acknowledged root charges
+([ADR-0280](../../decisions/0280-correlate-delegated-costs-and-nested-workflow-runs.md)). The host registers a child
+before starting its session. A read of any of these tables grants no
+admission or settlement authority. No row contains the assignment text,
+a worker response, a provider key or a model prompt.
+
+- `session_children` has a text primary key `child_run_id`, an owning
+  `session_id` referencing `agent_sessions(id)` with cascading deletion,
+  a `worker_id` unique per session and a nullable `parent_child_run_id`.
+  The composite parent reference stays in that session. A direct child
+  has depth one and no child parent. A descendant adds one to its
+  registered parent's depth up to the three-worker limit. Activity
+  identifiers and child identifiers are nonempty and at most 256
+  characters. Only the live child owner may admit an attributed call.
+- `session_child_usage` has a composite primary key of `child_run_id`
+  referencing the child with cascading deletion and positive integer
+  `assignment`. The nonnegative safe integer counters `input_tokens`,
+  `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+  `cost_microcents`, `calls`, `unpriced_calls`, `pending_invocations`
+  and `unknown_calls` default to zero. These are contributions already
+  included in the root. Never sum them into the total again.
+- `session_child_invocations` uses the root receipt identity
+  `(session_id, producer_id, ordinal)` as its primary key and cascading
+  reference. It joins that receipt to the exact child and assignment.
+  Pending, incomplete, released and late complete transitions update
+  both projections in one transaction. Retiring a receipt removes this
+  join and leaves any outstanding coverage on both projections.
+
+Hiding the session or its activity preserves this accounting. A worker
+reference is visible only for a matching current Activity row. After
+removal or eviction show its direct charge without the reference.
+Independently visible descendants keep their own labels. Historical charges
+without a child relationship stay unattributed.
 
 #### `session_usage_invocations`
 

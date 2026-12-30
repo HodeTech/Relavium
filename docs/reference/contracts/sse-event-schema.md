@@ -140,6 +140,9 @@ later turn on the same model. Absence of the field cannot establish a
 title request. The [durable association](../shared-core/database-schema.md#title-requests)
 governs attribution after a restart. No event includes an excerpt or name.
 
+See [child and nested-run attribution](#child-and-nested-run-attribution)
+for the optional origin of a delegated receipt or a child workflow.
+
 Persisted session hosts publish one `cost:updated` after the direct actual writer acknowledges.
 Its amount, unpriced-call count and coverage come from one atomic durable breakdown, including
 historical receipts settled since construction or resume. Pending/disposition and session lifecycle
@@ -764,15 +767,21 @@ Historical contexts containing `variables` remain readable. See the
 ### Child and nested-run attribution
 
 [ADR-0280](../../decisions/0280-correlate-delegated-costs-and-nested-workflow-runs.md)
-reserves two optional identifiers. A delegated session `cost:updated`
-with an invocation may name the producing child session in `childRunId`.
-Pending and incomplete receipts use the same association by invocation.
-Only a nested run's `run:*` lifecycle events may name its immediate
-parent workflow run in `parentRunId`. Retain the child's primary run
-key and sequence. Never expand a session or a strict usage envelope
-with a parent run identifier. The fields cannot authorize replay.
-The owning store and the reader must both support the relationship
-before emission. A historical event without ancestry cannot establish it.
+adds two optional display fields, each a nonempty identifier of at most 256
+characters. A delegated session `cost:updated` can name the producing
+`childRunId`. It requires `delegated: true`, an invocation and a distinct
+root `sessionId`. A forwarded receipt keeps its original child. A title
+or workflow charge cannot carry this field. An older unlabelled charge
+has no known child. Resolve outstanding usage through the
+[child association](../shared-core/database-schema.md#child-attribution).
+
+Only a nested run's `run:*` lifecycle events can name its immediate
+`parentRunId`, distinct from the child's `runId`. Keep each stream's
+sequence and accounting separate. Keep parent run identifiers out of
+session and strict usage envelopes. The owning store and reader must
+both support the relationship before emission. A display reader can omit this field.
+Continuation requires compatible durable parentage and a matching
+dispatch attempt. Event text alone cannot establish either.
 
 ## Workflow governance and reserved events
 

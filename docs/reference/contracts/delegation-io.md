@@ -471,6 +471,11 @@ records without this field. The root chat retains the durable receipts.
 | Tokens (worker) | no cap by default; `[chat].delegation_child_max_total_tokens`, checked before each follow-up turn | host |
 
 The root chat owns every worker's durable usage receipt, including for nested workers.
+It registers a worker with its immediate parent before session start. Each
+attempt keeps its original [child and assignment](../shared-core/database-schema.md#child-attribution),
+including when an earlier result settles during a follow-up. An unavailable
+registration refuses the launch. The relationship alone cannot activate a
+worker or disclose its result.
 Each request must pass the root spending policy and any separate worker cap. A reviewed
 route with a USD cap must supply a verified USD estimate. The parent ledger holds
 unresolved route exposure across restart. Settled amounts appear once in `/cost` and
@@ -603,8 +608,9 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
 - **No durable child transcript.** A worker has no `agent_sessions` row, no full history and no private artifact
   store. Its result is delivered into the parent's session (or its parent worker's), which is the durable record.
   The session activity journal keeps only the bounded operator summary (status, task, spend, tokens and the same
-  bounded result) that `/activity` can name after a resume; recovery of a live child across a restart, lineage
-  events and per-child cost attribution remain 2.6.N work.
+  bounded result) that `/activity` can name after a resume. The separate
+  [cost association](../shared-core/database-schema.md#child-attribution)
+  survives journal rotation. It cannot restart a worker.
 
 ## Viewing workers
 
@@ -629,9 +635,8 @@ journal confers no live grant. See [Activity and attachment](../cli/chat-session
 ## What is not in this increment
 
 - Child approvals, write/command/egress/MCP tools inside a child, and durable child effect identities.
-- Durable child transcripts, recovery of a live child across restart, `childRunId` cost events and the full
-  run-tree UI. The session activity journal keeps only the bounded operator summary a resumed `/activity` needs;
-  it is not a child transcript and never enters model context.
+- Durable child transcripts, recovery of a live child across restart and the full
+  run-tree UI. The bounded operator summary stays outside model context.
 
 Model-authored workflow authoring and inline generated execution are separate 2.6.O work, described in
 [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md); they are not part
