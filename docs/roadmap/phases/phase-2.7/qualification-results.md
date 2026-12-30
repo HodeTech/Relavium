@@ -1747,3 +1747,129 @@ missing package on macOS in both schedules. Restoring only the missing
 package still fails on late completion. Both changes together pass
 both platforms and both schedules. These are scripted platform names.
 The native tests ran on macOS only.
+
+### L–N · First review corrections
+
+Three independent reviewers examined the controls, workflow evidence
+and root editor at `a1143f5b9`. The reporting reproduction also came
+from a separate sample of the same tree. Run the following checks
+after building the workspace.
+
+```sh
+pnpm --dir packages/authoring exec vitest run src/procedure-comparison.test.ts src/effective-workflow.test.ts
+pnpm --dir apps/cli exec vitest run src/authoring/{procedure-flow,procedure-rehearsal,procedure-store,run-comparison,ci-diagnosis}.test.ts
+pnpm --dir apps/cli exec vitest run src/popups/integration-session.test.ts src/engine/tool-host/integration-{review,recovery}.test.ts
+RELAVIUM_INTEGRATION_QUALIFICATION=1 pnpm --dir apps/cli exec vitest run src/engine/tool-host/integration-scenarios.test.ts --maxWorkers=1 --minWorkers=1
+```
+
+#### L · Card and control ownership
+
+The [four mounts](../../../../apps/cli/src/render/tui/home-flow-popups-hosts.test.tsx)
+combine Home and standalone chat with inline and alternate screens.
+While a card is pinned, open Activity, paste an answer and try a
+confirmation. Neither reaches the card. Return and check that the
+question, approval or checkpoint fits. Use the second numbered answer
+after the typing guard clears. Preserve the draft. In a separate test,
+repeat Enter 550 ms after closing Activity with Enter. No answer is
+selected. Move to the second answer and confirm deliberately.
+Keep the question overview's page during the overlay. An actual resize
+still requires fresh inspection.
+
+With the first correction, skipping all measurements without keyboard
+control broke both [external suspension tests](../../../../apps/cli/src/render/tui/tool-review-host.test.tsx).
+Restrict the exception to layout hidden by the parent. Reacquire
+visibility after a measured flush. All 18 focused checks passed.
+
+Open the [release dashboard](../../../../apps/cli/src/chat/release-run.test.ts)
+over a draft using Ctrl+Down. Keep the first section selected until it
+drains while the next section stays paused. A disappearing action
+cannot move approval to the next section. The [200-position
+comparison](../../../../apps/cli/src/chat/comparison-run.test.ts)
+uses a popup test host with two origin labels. The six cases retain
+the selected reading and its scroll offset during settlement. Withdraw
+access after the final return. Neither the immutable frame description
+nor the active snapshot retains the old observation on inspection.
+This check covers popup behavior. Use the mounted controls and the
+[operator study](operator-study.md) for terminal and human evidence.
+
+#### M · Changed obligations and historical evidence
+
+In the supplied comparison change just the independence requirement on
+A. Keep `baseline`, every input, the same definition and the other two
+pairs. Reverse the comparison as a second test. Both [cases](../../../../packages/authoring/src/procedure-comparison.test.ts)
+failed before correction with an empty advisory list. The earlier result
+stays historical, with reason `objective` and an unverifiable finding.
+The overall comparison remains ineligible. The definition is unchanged
+and there are no changed inputs. The affected steps in execution order
+are `al`, `ar`, `combine`, `check` and `answer`. Add a change to `br`
+and require the additional input dependency. With missing evidence,
+changed membership or ambiguous bindings require the full plan.
+The [CLI](../../../../apps/cli/src/authoring/procedure-comparison.ts)
+shows the two bindings, units and rules. A rehearsal still executes
+the full graph. All eight comparison tests passed. The two focused
+authoring files passed 15 checks and the five CLI files passed 66.
+
+Repeat after warming the rehearsal sandbox. A pending abort can now
+interrupt the suite. Check elapsed time independently at each boundary.
+Preserve prior failures when rechecking only one example. Distinguish
+a saved workflow from a failed refresh or separate companion write.
+Offer the composition owner before resolving a child. Count actual
+template reads and check every durable start against its frozen
+definition and attempt before collapsing history rows. The local
+read uses bounded summaries. Label the last terminal and omitted
+activity explicitly.
+
+#### N · One root, independent checks
+
+In the [isolated editor](../../../../apps/cli/src/chat/integration-editor.ts)
+one existing session supplies a current candidate and observes separate
+file and command decisions. The registry, policy, native adapter,
+SQLite journal and undo owner retain their normal responsibilities.
+Bind the observer to that session, turn, slot and tool. Require a fresh
+prepared claim at dispatch, a committed disposition on return and the
+matching full candidate. Independently check actual selection. A
+missing receipt, refusal, intervening edit or lost ownership cannot
+support success. Keep command uncertainty and denial visible after a
+later edit. The [popup](../../../../apps/cli/src/popups/integration-session.test.ts)
+requires reading the proposal and separate deliberate agreement.
+Approval grants no tool rights. The injection is limited to controlled
+hosts. Nothing enables general autonomous integration.
+
+The [two-file controls](../../../../apps/cli/src/engine/tool-host/integration-recovery.test.ts)
+exercise both reader arrangements. Before the second write, edit its
+target and an unrelated file, also trying different bytes of the same
+length. Both edits survive. Interrupt separately after the first and
+second publication before acknowledgement. Preserve the originals.
+Report the unconfirmed outcome and do not replay it. Only the complete
+control can verify. The [native fixture](../../../../apps/cli/src/engine/tool-host/integration-review.test.ts)
+also runs a different passing test and an empty selection. Neither
+establishes the claim. Restore the fault in a separate project to check
+the observer. The [26 resolver cases](../../../../apps/cli/src/config/resolve.test.ts)
+also exercise the display source, actual admission, unchanged depth and
+budget. Two missing artifact observations alone leave the cause open.
+
+#### N · Matched runs after review
+
+Replace the earlier timing comparison for the revised fixtures.
+Alternate the first method on successive repetitions after one paired
+warmup per case and fault state. Measure five trials of each of ten
+scenarios in both states per method. Retain the timings returned by the
+committed test. Use median and nearest-rank p95 in milliseconds.
+
+| Readers | Trials | Analysis median | Analysis p95 | Total median | Total p95 | Maximum total | Escaped | Unneeded edits | Scripted decisions |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| One | 100 | 1.6208 | 2.3480 | 25.8809 | 67.7705 | 73.9697 | 0 | 0 | 110 |
+| Four | 100 | 1.0404 | 1.4388 | 24.3582 | 67.6661 | 69.8939 | 0 | 0 | 110 |
+
+Each method records 50 proposed edits, 50 independent verification
+decisions and ten clarifications. No paid calls. Native tests ran
+on macOS arm64. OS names in the fixture are synthetic. In the
+separate read-count trial after five warmups, alternate cold and
+warm inputs for 30 jobs. Each cold job includes ten distinct misses.
+The original took 2,000 reads, the corrected version 1,000. Warm
+inputs needed zero in both versions. Every output matched. The
+median and p95 were 0.0453 and 0.0929 ms before the change on cold
+inputs and 0.0416 and 0.0596 ms after it. Warm values were 0.0175
+and 0.0447 ms before and 0.0154 and 0.0254 ms after. Grade work
+and correctness here. These local timing samples cannot establish a
+speed advantage or platform qualification.

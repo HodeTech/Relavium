@@ -913,3 +913,40 @@ local retention choices independently disabled by default.
   The 14 test and build tasks passed in 13m13.785s. Packages passed
   15,063 tests with 13 skipped. The CLI passed 39,994 with 92
   skipped. The final seven builds and migration sync passed.
+
+## 2026-12-30 · L–N · First integrated review
+
+- Three reviewers independently checked `e83d8c7ee..a1143f5b9`.
+  [Reproduction and results](qualification-results.md#ln--first-review-corrections)
+  cover custody, history, cancellation, approval and evidence. The
+  separate reporting reproduction matched the workflow finding.
+- [M · Review scope](qualification-results.md#m--changed-obligations-and-historical-evidence)
+  changed at `0f6365118`. Both directions of an independence change
+  on identical inputs and graph failed before correction. Keep both
+  producers and every downstream check in the advisory list. No
+  rehearsal selection or execution permission changes. CLI
+  `a3fceb4da` reports the bindings and obligations. Effective
+  input checks use `b49ec69c1` and `990b16325`.
+- [L](qualification-results.md#l--card-and-control-ownership) changed
+  at `2492481bb`. The first workspace run exposed two failures
+  recovering from terminal suspension. Stop that run, restrict the
+  measurement exception to hidden layout and repeat both checks
+  with the 16 Activity cases.
+- [N](qualification-results.md#n--one-root-independent-checks) uses
+  `b49ec69c1` and `106604ee0`. Check the whole expected candidate
+  and retain uncertain outcomes independently of freshness. Bind a
+  controlled root editor to both hosts and existing journal and
+  permission owners. [Five measured repetitions](qualification-results.md#n--matched-runs-after-review)
+  on each of 40 combinations produced 200 observations. The initial
+  read counter reused the same absent ID ten times, masking nine
+  misses. Use distinct missing IDs in each job.
+- Against `a1143f5b9`, the final code diff covered 48 files, SHA-256
+  `d3b2381b05843f2b7cdf4cf37ae39f039da98354a4ed4526104880105be0a244`.
+  The four type search matches were comments. Test isolation, link
+  checks, all 21 static tasks, dependencies and CLI closure passed.
+  The repeated 14 test and prerequisite tasks passed in 12m51.808s.
+  Packages passed 15,071 tests with 13 skipped. CLI passed 40,040
+  with 93 skipped. The opt-in coding measurement also passed
+  separately. The seven builds and migration check passed.
+  Reran the [mixed-route control](qualification-results.md#mixed-route-capacity-under-question-pressure)
+  with its eight companion suites. All 101 passed.
