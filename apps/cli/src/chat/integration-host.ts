@@ -65,7 +65,8 @@ export function integrationHost(
         const preview = review.preview();
         const state = review.inspect(scope, candidate);
         const lines = integrationReport(review, scope, candidate);
-        const pending = !state.sealed && state.current && !state.stopped;
+        const pending =
+          !state.sealed && state.current && !state.stopped && !review.missingSupport().length;
         const accept = () => {
           if (!pending || !visible()) return false;
           const now = read();

@@ -150,3 +150,23 @@ it.each(
     r.host.dispose();
   }
 });
+it.each(['missing', 'opposed'])('prevents agreement when supporting evidence is %s', (mode) => {
+  const { binding } = fixture();
+  const host = integrationHost(
+    () => ({
+      ...binding,
+      findings:
+        mode === 'missing' ? [] : binding.findings.map((row) => ({ ...row, proposal: 'other' })),
+    }),
+    'root',
+    'here',
+    () => true,
+    { recordsFor: () => [] },
+  );
+  for (let i = 0; i < 2; i++) {
+    const view = host?.open();
+    expect(view?.pending).toBe(false);
+    expect(view?.lines.join(' ')).toContain('Missing supporting evidence - resolver');
+    expect(view?.accept()).toBe(false);
+  }
+});

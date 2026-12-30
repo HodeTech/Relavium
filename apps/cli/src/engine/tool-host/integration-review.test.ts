@@ -467,8 +467,11 @@ it.each([
       }
       await write;
       stamp = {};
-      if (mode === 'in flight')
+      if (mode === 'in flight') {
         expect(host.open()?.state).toMatchObject({ current: true, files: [{ effect: 'pending' }] });
+        expect(observer.check({ turn, slot: 1 }, f.command)).toBeUndefined();
+        expect(host.open()?.state.current).toBe(true);
+      }
       expect(edit.settle('applied')).toBe(true);
       expect(edit.settle('applied')).toBe(false);
       expect(host.open()?.state.files).toEqual([{ file: 'limit.mjs', effect: 'applied' }]);

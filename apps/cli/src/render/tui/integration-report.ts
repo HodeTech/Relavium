@@ -10,6 +10,7 @@ export function integrationReport(job: IntegrationReview, scope: string, candida
     scope,
     candidate,
   );
+  const missing = job.missingSupport();
   const uncertain = files.some((row) => row.effect === 'uncertain') || disposition === 'uncertain';
   const next = uncertain
     ? 'Reconcile the original operation before any further action.'
@@ -21,13 +22,15 @@ export function integrationReport(job: IntegrationReview, scope: string, candida
           ? 'Review the changed inputs before another check.'
           : stopped
             ? 'Work stopped. Review each file and any pending effects.'
-            : !sealed
-              ? 'Review the proposal. Each edit and command needs its own permission.'
-              : check === 'verified'
-                ? 'Selected checks verified. Publication requires a separate decision.'
-                : check === 'pending'
-                  ? 'Check the remaining file decisions and test selection.'
-                  : 'Check the recorded outcome. No automatic retry or alternate reader.';
+            : missing.length
+              ? 'Obtain supporting evidence for each proposed change before review.'
+              : !sealed
+                ? 'Review the proposal. Each edit and command needs its own permission.'
+                : check === 'verified'
+                  ? 'Selected checks verified. Publication requires a separate decision.'
+                  : check === 'pending'
+                    ? 'Check the remaining file decisions and test selection.'
+                    : 'Check the recorded outcome. No automatic retry or alternate reader.';
   const lines = [
     'Integration · ' + check,
     next,
@@ -35,6 +38,7 @@ export function integrationReport(job: IntegrationReview, scope: string, candida
     'Reviewed scope · ' + plan.scope,
     'Baseline · ' + plan.baseline,
     'Existing edits · ' + plan.operatorEdits,
+    ...(missing.length ? ['Missing supporting evidence · ' + missing.join(', ')] : []),
     'Known failures · ' + (plan.failures.join(', ') || 'none recorded'),
     'Conflicting recommendations · ' + (disagreements.join(', ') || 'none recorded'),
     ...files.flatMap(({ file, effect }, i) => {
