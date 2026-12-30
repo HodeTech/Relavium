@@ -31,6 +31,7 @@ an incomplete review. Show both outcomes and the evidence for each.
 
 **Start here** — [Operator journeys](#operator-journeys) · [Scope](#scope) ·
 [Dependencies](#dependencies-and-phase-ownership) · [Delivery order](#delivery-order) ·
+[First comparison](#first-comparison-across-both-entry-points) · [First group](#first-integrated-test) ·
 [Decisions](#decisions-before-implementation) · [Orchestration](#choosing-an-orchestration-model) ·
 [Workstreams](#workstreams) · [Workflow lifecycle](#p27-m) ·
 [Recovery levels](#recovery-levels) · [Coding scenarios](#coding-scenarios) ·
@@ -48,6 +49,7 @@ an incomplete review. Show both outcomes and the evidence for each.
 | Give every item its own fresh reviewer | See how many distinct agents will start and how many can be active. Observe progress while the root is silent | Every required occurrence has a distinct identity. A smaller physical window preserves the requested independence |
 | Investigate an unfamiliar project | Discover the scope first. Watch a new dependency change only the affected assignments | Every addition has an admitted purpose, cost and exit rule. No hidden expansion |
 | Coordinate a review across 20 sections | A shared fact can release specific dependants. A blind reviewer sees original evidence only | A correction reaches exactly its authorized consumers. No peer opinion reaches the blind assignment |
+| Finish a review with three missing results and one dispute | Inspect the four exceptions, the proposed remedies and the additional cost in one place | The [repair trial](#selective-repair-trial) preserves the other 96 positions. Rejecting extra work leaves a truthful partial result |
 | Fix the confirmed issue | Inspect the proposed change and affected tests, keep local edits and see what was actually applied | One approved owner integrates the change and verifies the resulting candidate |
 | Run the procedure next release | Inspect what can be saved, try a changed input and see what will need a new decision | A validated, versioned workflow behaves as advertised. Unrepresentable live behavior is identified before save |
 | Change priorities mid-review | Hold one branch, finish an urgent section, check the cost of a wider scope and reject it | The accepted revision and existing work survive. A spending pause prevents further paid dispatch |
@@ -208,11 +210,34 @@ policy inside this phase.
 
 ## Delivery order
 
+**First priority — make one answer checkable.** Start with one investigator
+and a small authored comparison. Establish what each input must change,
+how the agent checks its answer and how an operator can find a mistake.
+Use the same expected findings in both paths. Establish the cost of the
+simplest eligible method before proposing a team.
+
+**Second priority — protect results before starting more workers.**
+Design the minimum evidence, permitted uses and independent closing check
+in A and B. Exercise them with synthetic returns while E and F develop
+the pool and resource controls. Bring the real paths together in G and H.
+The first group must finish, explain one gap and repair it selectively
+before a larger group or an adaptive plan becomes eligible.
+
+**Third priority — prove when coordination pays.** Try changes to pending
+work, then targeted exchange against an independent comparison. Exercise
+recovery before general availability at either large size. Complete the
+workflow lifecycle and coding journey before qualifying operating limits.
+The [milestones](#milestones) govern promotion. These priorities leave
+every workstream and the [predecessor order](#dependencies-and-phase-ownership)
+in force.
+
 ```mermaid
 flowchart TD
     A["A · Baseline and controls"] --> B["B · Intent, admission and identities"]
+    A --> Early["Early comparison · one question, six inputs"]
     B --> C["C · Individual agent and tools"]
     C --> D["D · Instructions, skills and task records"]
+    D --> Early
     B --> E["E · Shared pool and progress"]
     E --> F["F · Capacity, models and accounting"]
     D --> G["G · Protected collection"]
@@ -224,15 +249,18 @@ flowchart TD
     J --> L["L · Integrated operator experience"]
     K --> L
     L --> M["M · Repeatable workflows"]
+    Early -->|"Verify the individual result first"| G
+    Early -->|"Reuse the cases"| M
     L --> N["N · Coding and integration"]
     M -->|"Repeat the diagnosis"| N
     M --> O["O · Qualification and rollout"]
     N --> O
 ```
 
-Each letter is a workstream with its own acceptance checks. A line means
-the upstream behavior is required for integration. Build a working vertical
-slice at each milestone. Include the relevant operator controls and tests
+Letters A through O identify workstreams with their own acceptance checks.
+Arrows show integration dependencies. A supplies the fixtures for the early
+comparison and D completes the agent side. Build a working vertical slice
+at each milestone. Include the relevant operator controls and tests
 with each slice. L completes cross-surface behavior. Waiting for L to add a
 stop action would make the earlier pilots unusable. M and N can develop
 in parallel after L. Only the final conversion of a coding diagnosis in
@@ -277,7 +305,7 @@ ADR numbers.
 |---|---|---|
 | Group admission | Keep one finite group under one originating chat. Separate conditional obligations from actual starts. Preserve ordinary tool response limits. Decide how a person authorizes a change in count, audience, cost or deadline under [ADR-0200](../../decisions/0200-chat-delegation-runs-on-independent-read-only-child-sessions.md), [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) and [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) | B public input and any real group start |
 | Assignment and return lifetimes | Prove that each planned send and return fits an existing permission under [ADR-0240](../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) and the [delegation contract](../../reference/contracts/delegation-io.md). A new group permission would need its own reviewed cardinality, eligible readers, deadline, consumption and revocation rules. A plan reservation alone confers no such permission | B admission, F physical start and G later use |
-| Worker limits | Resolve the difference between an absent preference and an explicit 20. Propose a ceiling of 20 when the operator preference is absent, even if the project sets 100 or 0. An explicit operator 0 removes only that ceiling. A project 4 still limits the tree to 4. Compare the [observed and proposed cases](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#confirm-what-controls-the-number-of-live-workers) and document compatibility under [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) | B configuration change |
+| Worker limits | Resolve the difference between an absent preference and an explicit 20. Decide whether a project value still takes precedence over the workspace value using the [worker limit cases](#worker-limit-cases). Document compatibility under [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) | B configuration change |
 | Guidance for children | Permit a reviewed selection from applicable sources. Decide eligible roles, source classes, recipients, withdrawal, tool availability and history. A change to the existing child exclusion in [ADR-0151](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) and [ADR-0205](../../decisions/0205-relavium-ships-a-product-owned-built-in-skill-library.md) requires an explicit decision | D child projection or child skill access |
 | Working memory | Separate live, owner-scoped task facts from persistent knowledge. Decide exposure to the model, operator and reviewers, memory-disabled behavior and deletion under [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md), [ADR-0153](../../decisions/0153-relavium-keeps-project-and-global-notes.md) and [ADR-0245](../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md) | D new projection and K retention |
 | Fairness and accounting | Use one tree budget, a bounded admission window and a separate return reservation. Decide scope across chats and processes, stopped occupants and hard limits under [ADR-0203](../../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md), [ADR-0214](../../decisions/0214-delegated-attempts-use-the-root-chat-ledger.md), [ADR-0233](../../decisions/0233-check-token-budgets-against-recorded-usage.md) and [ADR-0257](../../decisions/0257-bound-local-chat-requests-and-wait-for-route-capacity.md) | E and F enforcement |
@@ -287,7 +315,7 @@ ADR numbers.
 | Saving and action | Preserve the separate meanings of a scaffold, a repeatable plan, a saved definition, a launch and a verified effect under [ADR-0026](../../decisions/0026-session-export-to-workflow.md), [ADR-0194](../../decisions/0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) and [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md) | M and N any change in authority or export |
 | Source acquisition | Choose a host-owned, bounded read path for fixed revisions and for explicitly included local edits. Decide exclusions, custody, evidence lifetime, supported platforms and revalidation under the [built-in tool rules](../../reference/shared-core/built-in-tools.md#git_inspect--read-only-typed-git) | B before promising a coherent review or sharing a read |
 | Questions and pauses | Preserve [ADR-0203](../../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md) for ordinary workers. Settle group question eligibility, returning a live slot, any direct host relay, scope of a spending hold and treatment of in-flight work under 2.6.N | E before changing residency or relay, F before controlling dispatch, K and L before exposing controls |
-| Verification and revision | Decide permitted grouping of obligations, preauthorized conditional selection, independence and sampling, who can accept a shared decision and which changes require a fresh review | B for the plan, H through J for runtime changes |
+| Verification and revision | Decide permitted grouping of obligations, preauthorized conditional selection, independence and sampling, who can accept a shared decision and which changes require a fresh review. Decide the [one missing-input repair](#first-integrated-test) separately from general replanning | B for admission, H before the first real repair in M2.7-2, I and J for broader changes |
 | Workflow evidence and tests | Decide where a reviewed objective, expected results and sanitized examples live, who can write or run them, how they bind to exact definitions, retention and compatibility. Keep the [workflow format](../../reference/contracts/workflow-yaml-spec.md) and [machine output](../../reference/cli/commands.md) unchanged unless separately versioned | M before persistence, new execution or exposure to automation |
 
 A blocked decision leaves the affected capability unavailable. A documented
@@ -512,8 +540,46 @@ gate, set a supported worker count or substitute for a 100 or 200 worker run.
    results, critical exceptions, acceptable methods, user actions, cost
    ceilings and repeat counts independently of candidate output.
 
+#### First comparison across both entry points
+
+Demonstrate this in M2.7-1. Use the [three pairs](#a-workflow-that-survives-the-next-release)
+as supplied inputs for one agent and an ordinary authored 1.0 graph.
+Freeze the expected inputs, pair identities, units, direction and
+exceptions outside both candidates. Check each result against that
+expectation before comparing the two. Agreement alone can hide a shared
+mistake. Keep the graph's execution status separate from the review result.
+
+1. Start with A at 5 and 5, B at 21 and 12, C at 0 and 0. Show a local
+   read-only preview of each input, its producer, the join and its consumer
+   in the test harness. Opening the preview makes no request or run.
+2. Keep all six output labels but have B's first producer read B's second
+   input. The graph can complete with 12 and 12. Show the expected 21,
+   the observed 12 and the first wrong producer. Present the same wrong
+   assertion with a valid source reference to the agent checker.
+3. Repeat the wrong binding on A. The equal pair hides it. Change only
+   the left input to 7. The correct result now includes A and B. Reset,
+   change only the right input and verify direction. Change an unrelated
+   pair and check that A's result stays fixed. Test both a wrong binding
+   and a correct binding with identical initial values.
+4. Have an operator trace the error, choose the corrected fixture and
+   repeat the isolated check. Retain the failing case for [M3](#workflow-regression-tests).
+   Record what the operator saw and which check distinguished the versions.
+
+This early demonstration uses controlled fixtures and the existing reader
+and engine. A supplies the cases, C and D the single-agent path. It creates
+no new save or launch authority. M still owns product authoring, rehearsal,
+portable tests, actual execution, recovery and comparison.
+
 **Acceptance**
 
+- [ ] Prepare both paths of the [first comparison](#first-comparison-across-both-entry-points)
+  with scripted answers. Reject an incorrect answer with six distinct labels.
+  The corrected graph passes with zero model calls. Remove a required
+  value and distinguish a missing input from an equal pair.
+- [ ] Establish failing controls for [combined delivery limits](#combined-delivery-limits)
+  and [coverage at both scales](#verifying-coverage-at-both-scales).
+  Show which boundary first loses a required identity or its eligibility
+  even when later drop counters stay at zero.
 - [ ] Reproduce or explain the first divergence from the recorded controls
   on the chosen revision. Account for all requested identities, including
   refused starts and missing reports. The checker fails when the only
@@ -544,6 +610,11 @@ Build on [work mandates](../../../apps/cli/src/chat/work-mandate.ts),
    adaptive discovery or an existing graph. Explain the choice only when
    useful. Treat a dependent chain as one job unless a separable part has
    a measurable benefit. Avoid a paid planning request on a simple task.
+   Before splitting, identify which work can overlap and how to check the
+   combined answer independently. If either is unknown, keep a capable
+   individual or offer a bounded comparison. Explain the benefit, extra
+   recipients, expected time and cost in one short proposal. Identify
+   unknowns and the evidence that would justify changing course.
 3. Verify the inventory under the actual read authority. Check selection,
    aliases, duplicate names, exact multiplicity, changed files, exclusions
    and pagination. Seal the complete admitted set before the first group
@@ -573,6 +644,31 @@ Build on [work mandates](../../../apps/cli/src/chat/work-mandate.ts),
    requests separately. Check the last required use with [F](#p27-f) and
    [G](#p27-g). Until those owners are wired, use simulated capacity in
    tests and leave group dispatch disabled.
+
+#### Worker limit cases
+
+Compare the [current resolver](../../../apps/cli/src/config/resolve.ts)
+with the [observed cases](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#confirm-what-controls-the-number-of-live-workers).
+The proposal keeps project precedence over workspace and applies a ceiling
+of 20 when the operator preference is absent. An explicit operator zero
+removes only that ceiling. A dash means absent. Zero in the result means
+this live-worker limit is unbounded. Other limits still apply.
+
+| Operator | Project | Workspace | Current | Proposed |
+|---:|---:|---:|---:|---:|
+| — | — | — | 20 | 20 |
+| — | 100 | — | 100 | 20 |
+| — | 0 | — | 0 | 20 |
+| 20 | 100 | — | 20 | 20 |
+| 0 | 4 | — | 4 | 4 |
+| — | — | 4 | 4 | 4 |
+| — | 0 | 4 | 0 | 20 |
+| 20 | 0 | 4 | 20 | 20 |
+
+Making workspace 4 an independent ceiling would change the last two
+results to 4. Record the compatibility impact before deciding. Show
+which layer supplied the value and which capped it. Keep request slots,
+depth and spending separate. Use the accepted cases in B, J and N.
 
 #### Source and dependency checks
 
@@ -613,12 +709,16 @@ A changed domain invalidates the absence even when no old item changed.
 - [ ] Test 15, 16, 17 and 100 ordinary calls in a response and a later
   refusal after earlier success. No call from a rejected response dispatches.
   Earlier successful work remains available.
-- [ ] Exercise omitted, zero, lower and higher project, workspace and
-  operator settings. An impossible group fails before creating a child.
+- [ ] Exercise the [worker limit cases](#worker-limit-cases) and lower
+  and higher overrides. Compare the resolved, displayed and enforced
+  values. An impossible group fails before creating a child.
   A changed scope requires a new admission and leaves the original visible.
 - [ ] Compare a sequential diagnosis, mixed review and stable workflow with
   identical constraints. Explain different section choices locally. A
   single explicit reviewer cannot turn into a team. Count planning calls.
+  Remove the independent check for the join and verify the proposer
+  withdraws the unsupported split. Restore it and compare the alternatives
+  at equal scope, including an eligible local computation.
 - [ ] Move a branch name, change an uncommitted file, replace a target with
   a link and deny a page of the inventory. Inspect the actual worker bytes
   against each source promise. Only a complete authorized search can prove
@@ -690,6 +790,12 @@ A changed domain invalidates the absence even when no old item changed.
   and missing return cannot establish success. A deliberate second page can.
   Repeated empty reads terminate at an explicit bound. A productive
   uncapped search can continue beyond the same number of rounds.
+- [ ] Ask whether 10 passes a strict limit of 10. Locate the effective
+  rule and test 9, 10 and 11. Change only the documentation to an inclusive
+  limit. Report both sources and the disagreement at 10 without guessing
+  intent. Change the active override, then an unrelated profile. Check
+  exactly which answer changes. Repeat in English and Turkish, including
+  a reversed verdict with the same numbers and a valid citation.
 - [ ] Refuse the same prohibited action through command, MCP, alternate
   spelling, reassignment and automatic follow-up. A queued automatic send,
   report or question answer cannot release a pause. A new deliberate user
@@ -805,6 +911,14 @@ decisions. Start at the [child factory](../../../apps/cli/src/delegation/session
 - [ ] Compact after a failed hypothesis. Avoid repeating the same check
   while its inputs stand. Change one premise and allow the justified retry
   within the remaining budget. A sibling cannot read the rejected claim.
+- [ ] Complete the [first comparison](#first-comparison-across-both-entry-points)
+  with one investigator. Move a decisive exception to the beginning,
+  middle and end of otherwise equivalent input. Check its presence in
+  the actual request separately from its correct use in the answer.
+  Compare the required context alone, one relevant optional procedure
+  and the same procedure with redundant permitted material. Repeat with
+  persistent memory off. Inspect task facts, remaining questions and
+  the next permitted check without exposing another role's private notes.
 
 <a id="p27-e"></a>
 
@@ -908,6 +1022,14 @@ Neither optimization is a prerequisite for honest bounded scheduling.
   priority. Measure time until every branch starts, worst ready age, last
   delivery, missed deadlines and idle capacity. An earlier first result
   alone cannot change the default.
+- [ ] Offer 200 ready positions with four live places and two routes.
+  Block the first route. No waiting descriptor constructs a session,
+  prepares a private prompt or occupies a connection before its claim.
+  Eligible work on the second route advances without moving the blocked
+  work to a new recipient. Slow collection until the next return cannot
+  fit, restore capacity and verify that work resumes exactly once.
+  Measure peak constructed sessions, oldest wait and time to first
+  verified finding alongside total completion time.
 
 <a id="p27-f"></a>
 
@@ -1018,13 +1140,21 @@ independent reads within the existing response rules.
   against them, then raise the required cost mid-run. No optional grant
   consumes the protected amount. Report local evidence without a paid
   fallback when the revised close cannot be funded.
+- [ ] Compare a stronger eligible reviewer with one extra local check on
+  the same disputed claim and budget. Show the proposed and actual model,
+  effort, permitted audience and choice lifetime. A cheaper ineligible
+  route remains excluded. Under the serial cost example above, compare
+  caps of `$10.50` and `$10.51`. With `$9.4525` settled before start 200,
+  only the latter clears the direct-launch check. Neither case changes
+  the cap automatically or bypasses the physical send check.
 
 <a id="p27-g"></a>
 
 ### 2.7.G — Keep every promised result usable until its real consumer
 
-**Owners** — CLI delegation and core. **Requires** — [2.7.D](#p27-d), [2.7.F](#p27-f) and proof
-decision. Trace [delivery batches](../../../apps/cli/src/delegation/delivery-batch.ts),
+**Owners** — CLI delegation and core. **Requires** — [2.7.D](#p27-d), the
+[first comparison](#first-comparison-across-both-entry-points), [2.7.F](#p27-f)
+and the proof decision. Trace [delivery batches](../../../apps/cli/src/delegation/delivery-batch.ts),
 [retention](../../../apps/cli/src/delegation/agent-retention.ts),
 [history](../../../apps/cli/src/delegation/report-history.ts) and
 [evidence grants](../../../apps/cli/src/chat/evidence-grants.ts).
@@ -1046,6 +1176,9 @@ decision. Trace [delivery batches](../../../apps/cli/src/delegation/delivery-bat
    the protected minimum or full body as promised. Commit its index and
    handoff together before freeing capture space. Pause launches when the
    next reservation would fail. A clipped preview leaves a visible gap.
+   A notification only wakes the reader. Rebuild the current view from
+   the protected records if every notification is lost. A failed hold
+   before enqueue needs its own disposition even with an empty inbox.
 4. Give each handoff a receipt tied to position, attempt, report revision,
    content version, recipient, purpose and consumption boundary. Keep
    captured, stored, selected, delivered, used and verified distinct.
@@ -1083,6 +1216,36 @@ decision. Trace [delivery batches](../../../apps/cli/src/delegation/delivery-bat
    over eligible material. It cannot revive a withdrawn source. If no such
    profile is approved, narrow the promise or refuse the affected launch.
 
+#### Combined delivery limits
+
+Use the [chat comparison](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#test-the-actual-parent-input)
+in both hosts. Give each synthetic report a unique prefix and suffix
+around 900 characters. Run a second variant with five distinct local
+file markers per worker. Release the same identities together, in groups
+of eight and in reverse groups. Record actual batch membership. A release
+group need not become one message.
+
+At each boundary compare **sets**, including the union of new deliveries,
+the final automatic request, the next ordinary summary request and local
+inspection. Identify the first missing item, any lost exception and the
+reason. Reproduce or explain the following controlled observations on
+the chosen baseline. These are diagnostic cases. The required outcome
+for the new path follows the promise made to the consumer.
+
+| Controlled release | Failure to look for |
+|---|---|
+| 80 then 81 reports, eight at a time | The summary falls from 80 full reports to 73. Losing one old record can exclude an entire message |
+| 100 reports, eight at a time | All 100 appear across requests, 84 in the final delivery request and 76 in the next summary |
+| 200 reports, five file markers each, eight at a time in either order | 1,000 markers delivered across requests, 400 in the next summary. Both summaries contain 80 full reports but the two sets have no member in common |
+
+Keep independent facts separately attributable before batching. Where
+policy allows, rebuild a permitted view from the surviving originals.
+An inseparable message or derivative retains every contributing restriction.
+Never split restricted prose after the fact or weaken the [origin check](../../../packages/core/src/engine/session-evidence.ts).
+An operator asking for a checked comparison may need only the exact
+findings and accessible references. A promise to supply full reports to
+a model requires the corresponding full deliveries.
+
 #### Return expiry control
 
 Use a virtual clock with 50 waves of four workers. Within a wave each worker
@@ -1112,6 +1275,22 @@ separately. Treat these as illustrative minimums, never production limits.
   in both orders, a burst and a slow drain. Record exact membership at
   capture, delivery, final input and later summary. No first or last page
   silently disappears. Closing a result pane cannot acknowledge it.
+- [ ] Exercise [combined delivery limits](#combined-delivery-limits) at
+  79, 80, 81, 82, 100, 199 and 200. At 81 compare release widths 1, 2,
+  4 and 8. Isolate history eviction from expiry. Separately withdraw one
+  source in the first, middle and last batch. Check the exact remaining
+  eligible set and blocked derivatives. Repeat after compaction and with
+  all notifications lost. Two inspections in opposite order must agree.
+- [ ] For 100 reports of 3,500 repeated characters plus an end marker,
+  compare ASCII, Turkish, CJK and JSON-escaped quotes. Drain one batch per
+  eight returns, then repeat with a full drain. Include an oversized single
+  item. Account separately for failed holds, queue losses, clipping and
+  absent tails. Pause producers before a promised return can be lost.
+- [ ] Test 255, 256 and 257 distinct contributions and the last free
+  combination at 4,096. Build the same eligible set in different orders
+  and group sizes. Measure intermediate combinations. Reuse an existing
+  scope at capacity and refuse an unrepresentable new one. Compare any
+  bulk calculation with the full restriction set for every recipient.
 - [ ] In Auto and Accept Edits, verify automatic returns, explicit report
   attachments and adaptive work use Ask at most. Keep Plan in Plan and
   ignore standing grants on protected turns. Check the next ordinary user
@@ -1196,8 +1375,59 @@ separately. Treat these as illustrative minimums, never production limits.
    bounded escalation decision. It cannot certify unsampled work. No sample
    replaces a mandatory check or silently uses a conditional start.
 
+#### Verifying coverage at both scales
+
+The existing [review deliverable](../../../packages/core/src/engine/deliverable.ts)
+bounds a single list by the [node ceiling](../../../packages/core/src/limits.ts).
+Five observation identities per position reach 500 at 100 positions and
+1,000 at 200. Keep this guard. Verify each position against its frozen
+requirements, then independently check the complete set of positions
+against the accepted inventory. Recompute from the original observations
+at close. A child total or a page total cannot prove either level.
+
+Keep each finding traceable to its observations and contrary evidence.
+Check the union of applicable restrictions for any combined result.
+Positions, observations and distinct contributors are different counts.
+Paging must preserve all three and cannot grant a larger audience.
+Use the same pure comparison where chat and an authored workflow have
+the same objective. Each engine retains its own execution and failure rules.
+
+Show separately what was observed, what a deterministic check established,
+what a reviewer inferred and what the person accepted as an exception.
+An accepted exception leaves the underlying discrepancy intact.
+
+#### Selective repair trial
+
+In a separate 100-position control require a definite answer per position.
+Keep positions 1–96 supported. Withhold one required observation from
+each of 97–99 and give position 100 two conflicting current sources.
+Show exactly four unresolved positions. Freeze the criteria that can
+settle the dispute. Run the refusal case separately from the repairs.
+
+| Choice or change | Expected result |
+|---|---|
+| Inspect and decline further work | Preserve 96, explain the three gaps and the dispute. No paid sends or implied partial acceptance |
+| Repair only the missing evidence | With eligible incremental reuse recover one existing observation locally and acquire the other two through approved reads. Show 99 supported and one dispute. Under a fresh-attempt rule repeat only the three affected assignments |
+| After the three repairs, approve an independent check | Give a fresh reviewer the eligible original sources. With a decisive source verify all 100. With an inconclusive check retain 99 and the dispute. Record any additional starts and charges |
+| Change a premise during repair | Recompute only the affected evidence and selection dependencies. Reject late superseded work. Preserve every unaffected result and all actual usage |
+
+The independent check is a targeted review. Keep it separate from the
+blind sample. Use controlled schedules here and repeat the operator
+journey at the authorized 100-position pilot.
+
 **Acceptance**
 
+- [ ] Test single lists of 499, 500, 501 and 1,000 distinct valid IDs.
+  Under the current guard only the first two fit. Verify all 1,000
+  observations through the [two checks](#verifying-coverage-at-both-scales).
+  Remove one ID on a page and repeat another on a different page. With
+  1,000 entries require 999 distinct expected observations, 199 fully
+  supported positions and the exact gap. Reject a foreign position too.
+- [ ] Run every [selective repair](#selective-repair-trial) choice.
+  Repeated inspection, duplicate reports and a denied repair leave the
+  required set intact. Verify zero restarts of the 96 unchanged positions.
+  Repeat the [six-position repair](#first-integrated-test) before leaving
+  M2.7-2. Require the specific admission decision for its seventh start.
 - [ ] Port the [reduction controls](../../analysis/agent-workflow-improvement/reduction-trial-2026-12-29.md#experiment). Omit each
   of 500 observations and duplicate another. Expect 499 keys, 99 complete
   rows and recovery only with the correct current fact. Move the sole 21
@@ -1211,6 +1441,11 @@ separately. Treat these as illustrative minimums, never production limits.
   limits, reversed attribution, stale documentation, conflicting sources
   and unsupported claims with valid references. A well-formed report alone
   fails the semantic test.
+- [ ] In 100 otherwise eligible reports change a strict comparison to
+  inclusive in every tenth claim. Keep valid references and vary the
+  position of the evidence. The independent semantic check identifies
+  the ten wrong conclusions even if all 100 pass structural validation.
+  Repeat the boundary case in C and the model-backed workflow in M.
 - [ ] Add a file, remove one, and edit the first input while the last
   input is being rechecked. Verify the immutable control retains its
   original inventory and content. A live scan cannot assert atomic
@@ -1223,13 +1458,17 @@ separately. Treat these as illustrative minimums, never production limits.
   For all 512 mismatch patterns flip each of nine bits separately. Compare
   incremental selection with an independent full allocation across 4,608
   directed changes. Exactly 900 alter another section's selected set, 450
-  removing a selection there. Run incomplete inputs separately. An unknown
-  section cannot donate its slot.
+  removing a selection there. Run the [incomplete cases](#selection-with-missing-inputs)
+  separately. An unknown section cannot donate its slot.
 - [ ] Seed three missed discrepancies among 140 apparently clean results
   alongside 20 reported ones. Confirming all 20 cannot establish recall.
   Include a fixed blind sample that catches an error and one that misses
   all three. Score both against all 23. With no extra approved capacity
   show the missing audit or hold required work. Record false alarms too.
+  For a separate sensitivity calculation, sampling 20 uniformly from
+  those 140 without replacement misses all three with probability
+  `C(137,20) / C(140,20)`, about 62.75%, even with perfect detection.
+  This retrospective calculation cannot qualify a blind review.
 
 <a id="p27-i"></a>
 
@@ -1247,9 +1486,10 @@ and [live project ownership](../../../apps/cli/src/chat/adaptive-project.ts).
    evade a limit. Keep graph depth and worker depth separate.
 2. Implement discover, propose, validate, commit, execute, check and close.
    Under [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) only the root proposes a plan revision and the host commits
-   it. Within a pre-admitted conditional rule the scheduler may activate
-   named work on verified facts. This optimization needs an explicit
-   decision for the group profile. Other suggestions go to the root.
+   it. Reuse H's [narrow repair decision](#first-integrated-test) only
+   for its approved case. Activating other named work on verified facts
+   requires its own pre-admitted conditional rule and an explicit decision
+   for the group profile. Other suggestions go to the root.
 3. Select existing definitions first where suitable. For a new specialist
    validate purpose, role, method, tool floor, dependencies, reader, model
    and exit rule. Explain why another participant is needed. Use the same
@@ -1279,8 +1519,35 @@ and [live project ownership](../../../apps/cli/src/chat/adaptive-project.ts).
    reversing one. The host rejects a change that loses a required fresh
    reader, mixes incompatible audiences or leaves no feasible close.
 
+#### Selection with missing inputs
+
+Use the [release rule](#a-release-review-that-must-work-end-to-end).
+A complete section may use its reserved first check. Until every section
+has settled its selection, keep spare allowances unassigned. Show which
+section is waiting, the missing evidence, remaining time and unaffected
+work. At the deadline disclose the gap and undecided targets. No late
+activation or silent reduction in scope is permitted.
+
+Extend H's three-section control with `?` for an unknown comparison, `0`
+for agreement and `1` for a mismatch. Enumerate the 19,171 incomplete
+patterns (`3^9 − 2^9`). For each pattern complete every unknown in both
+ways and intersect the independently allocated target sets across all
+completions. Consider only sections already complete in the pattern.
+
+| Pattern | What the checker must distinguish |
+|---|---|
+| `110 / 1?? / 00?` | Treating unknowns as agreements selects A's second difference too soon. A later difference in C can displace it |
+| `000 / 00? / 011` | Both differences in C survive every completion. The initial policy still waits to spend the spare allowance |
+
 **Acceptance**
 
+- [ ] Across 261,632 completions, treating unknowns as agreements gives
+  an unsafe selection in a complete section in 3,378 patterns. Only 264
+  patterns have an additional selection guaranteed beyond the completed
+  sections' first checks. Compare actual selection with the conservative
+  policy above, including reversed arrivals, timeout and withdrawal.
+  Measure waiting time separately. The counts describe this finite
+  exercise and confer no permission to start early.
 - [ ] Reproduce the [team fixture](../../analysis/agent-workflow-improvement/team-trial-2026-12-29.md) with actual receipts.
   Compare ten and twenty sections, no differences, twenty differences and
   twenty-one differences. Exceeding the conditional allowance creates a
@@ -1379,6 +1646,18 @@ decision. Use [cooperation patterns](../../analysis/agent-workflow-improvement/c
 - [ ] Pilot one publisher, two permitted readers and one blind reviewer.
   A blocked parent does not delay the two eligible readers. Withhold the
   blind opinion until commitment. Test a targeted recheck as a distinct case.
+- [ ] Give 99 reports one common source and one report a contrary
+  independent measurement. Preserve both origins and the dissent in
+  either order. Correct a shared unit from seconds to minutes. Reopen
+  both readers' affected conclusions. Keep the blind reviewer isolated
+  throughout. If its own original source changes, revalidate that source
+  separately without revealing the correction or the other verdicts.
+- [ ] At matched extra budget compare private revision, a fresh independent
+  review, a directed challenge and an owner relay. Commit each initial
+  verdict first. Count wrong-to-right changes, right-to-wrong changes
+  and agreement without new support. Apply the [promotion criteria](#promotion-criteria)
+  before enabling automatic sharing for a workload. Retain independent
+  work if a benefit is unproven. An audience violation blocks promotion.
 - [ ] After separate audience and capacity review, run the
   [20-section routing control](../../analysis/agent-workflow-improvement/directed-communication-2026-12-29.md#a-routing-experiment).
   For 21 versions expect 168 targeted deliveries, 189 relay hops and 4,179
@@ -1483,6 +1762,11 @@ Reconcile charges separately even when content is removed or unreadable.
   acknowledgement boundary, after expiry, with one corrupt record and
   after selective deletion. Distinguish intentional withholding from loss.
   A level 3 trial must also fence a second owner and avoid redoing the 186.
+- [ ] Repeat the [repair trial](#selective-repair-trial) at level 2.
+  Reopen before repair and after a single correction. Recover the exact
+  eligible sets, preserve the remaining dispute and show unresolved cost.
+  Revoke a source between views. Neither the cached summary nor a billing
+  record can restore the removed content. Opening either view sends nothing.
 
 <a id="p27-l"></a>
 
@@ -1523,6 +1807,21 @@ and [surface language](../../reference/cli/surface-language.md).
    affects. Prefer the next safe action over a list of workers. Separate a
    change to the denominator from progress. Keep every attempt reachable.
 
+#### What the operator sees first
+
+Use one trusted view in both hosts. Keep the current goal, verified work,
+main blocker, spend and next safe action visible before the worker list.
+Expand a finding to its source, applicable rule, attempt, competing evidence
+and remaining uncertainty. Keep the distinction between an agent's proposed
+answer and the host's verified state when text is shortened.
+
+| Moment | First view | Inspect before acting |
+|---|---|---|
+| Before the release review | 180 planned, up to 20 conditional checks, four concurrent workers in this example | Why parallel work helps, who receives which data, limits and unknown charges |
+| Fifth read fails | 198 supported, one gap, one conditional target undecided. 199 of 200 starts spent. Two more needed to finish | Identify the missing read and affected selection. Explain the one extra start, price, deadline and reader before any approval |
+| Repair is declined | Five supported in the [small group](#first-integrated-test) or 96 in the [selective repair trial](#selective-repair-trial) | Inspect usable results, request a narrower outcome or stop. Dismissal never accepts a partial answer |
+| Prepare a repeat | Three supplied pairs are portable. Discovery and dynamic review selection remain outside this procedure | Inspect what was tested, what a substitute supplied and what still needs a live decision |
+
 #### Controls during work
 
 Expose distinct local actions with an explicit target and acknowledgement.
@@ -1559,6 +1858,11 @@ Reject a stale confirmation and refresh the difference.
   partial cases in Home and standalone chat. At 80 × 24, after resize and
   with long Turkish or English labels, all critical decisions remain
   available by keyboard. Use text equivalents and bounded announcements.
+- [ ] Exercise the [first views](#what-the-operator-sees-first) at narrow
+  width without color. Navigate from the gap to its evidence, return to
+  the same selection after reordering and open the cost difference with
+  zero approvals or new sends. Announce new decisions without reading
+  every progress event. Verify the actual remaining work after refusal.
 - [ ] Present identical questions from two workers. Do not guess an owner.
   Withdraw one between display and submission. A stale card cannot answer
   the surviving question. Require a newly matched card. Test a timeout
@@ -1594,8 +1898,9 @@ profile. Use [workflow design](../../analysis/agent-workflow-improvement/workflo
 and the [export serializer](../../../packages/core/src/export/serializer.ts).
 
 Use one procedure throughout the [release-to-release journey](#a-workflow-that-survives-the-next-release).
-Build the controls in A and the first working vertical slice on an
-ordinary authored graph. Deliver the following stages in order. Qualify
+Start with A's [first comparison](#first-comparison-across-both-entry-points).
+Reuse that fixture and its counterexamples in the integrated authoring
+experience. Deliver the following stages in order. Qualify
 each additional producer against the same applicable cases. A rehearsal
 cannot activate a launch path.
 
@@ -1695,6 +2000,10 @@ write. Identify the first unsafe assumption and affected outputs.
    collisions. Preserve [ancestor-only visibility](../../decisions/0093-an-expression-sees-only-what-it-is-ordered-after.md).
    If dynamic access prevents proof, show uncertainty and require a test
    or a narrower claim. Parsing alone does not evaluate an expression.
+   For each material output identify the expected input fields, the
+   fields the producer reads where known and which decisions should change
+   when each input changes. Separate data origin from execution order and
+   recipient permission. A label alone provides no evidence of origin.
 3. Highlight destructive merges, positional comparisons after a skip,
    missing required outputs, implicit defaults, unit mismatches and a gate
    whose rejection would still reach an effect. Trace an example through
@@ -1705,6 +2014,11 @@ write. Identify the first unsafe assumption and affected outputs.
    waits and priced versus unpriced work. Check the [admission ceilings](../../reference/contracts/workflow-yaml-spec.md#admission-ceilings)
    including implicit edges, and [runtime limits](../../reference/contracts/workflow-yaml-spec.md#runtime-limits).
    Do not translate a 200-session request into a graph beyond its limits.
+   Test both cumulative state and the next join. For ordinary serialized
+   outputs, 200 × 24 KiB exceeds the 4 MiB state limit. Even at 2 KiB
+   each, a join copying all 200 bodies would exceed 256 KiB. Flag a known
+   breach before offering an equivalent conversion. Label estimates and
+   retain runtime checks when the size is unknown.
 5. For supported composition, preview the transitive definitions, mapped
    inputs and outputs, aggregate limits, gate and cancellation ownership
    and child cost. Reject recursion and identity ambiguity. Preserve the
@@ -1757,6 +2071,8 @@ file, importing cases or inspecting a failure cannot execute the suite.
 | Change or fault | Expected check |
 |---|---|
 | All pairs match, then one differs | Exact membership and direction of the one difference. A constant success or reversed comparison fails |
+| Right labels, wrong source, including an initially equal pair | Run the [one-input changes](#first-comparison-across-both-entry-points). Detect the masked mismatch, isolate the first incorrect producer and keep the previous passing record historical |
+| Swap both producers, retaining the correct labelled values | Distinguish a required independent producer from a value-only objective. Show the changed origin and reject only an unmet requirement |
 | Missing required source, valid empty set, optional branch skipped | Distinguish refusal, verified empty and legitimate skip. A required gap cannot count as a match |
 | Configuration override, zero, changed units or boundary | Preserve the active profile and comparator. Recheck affected decisions even when source text is unchanged |
 | Conflicting observations or a lost value | Retain both sources or disclose the gap. A successful merge alone cannot prove agreement |
@@ -1765,6 +2081,7 @@ file, importing cases or inspecting a failure cannot execute the suite.
 | Missing template value, invalid expression or malformed structured output | Identify the relevant validation or execution boundary. No dependent claim can use invalid data |
 | Changed audience, wider grant, denied effect or unsupported host | Refuse the ineligible action before dispatch. A test double cannot confer authority |
 | Two gates, declined budget, exhausted retry, interrupted run | Check the exact decision, recorded usage, eligible continuation and terminal disposition |
+| Approve A, reject B, then reverse the order on a fresh run | Both decisions can be recorded in a completed run. An action requiring both approvals remains unreachable. Re-answering a resolved gate records no new decision |
 | Altered test expectations or a missing substitute | Invalidate the previous result. Show an unverified case and prevent live fallback |
 
 #### M4 Launch and observe
@@ -1838,6 +2155,10 @@ and cancellation with child completion. Kill the host before and after
 checkpoint commit. On repeated reopen require the same disposition, no
 duplicate charge or effect and no invented approval. Repeat with unreadable
 history and an older reader. Preserve existing compatibility refusals.
+In the two-gate case also edit the definition while parked. Resolve each
+gate by identity. Compare the original admitted behavior on resume with a
+separately admitted new run. Verify the decision events and actual route
+even when the command returns a successful exit code.
 
 #### M6 Compare runs and improve the procedure
 
@@ -1988,9 +2309,15 @@ resources. Require the final integration checks on the exact candidate.
 **Acceptance**
 
 - [ ] Exercise the worker-limit example against an independently specified
-  expectation table. Include absent, positive, zero, workspace and project
+  expectation table covering the [worker limit cases](#worker-limit-cases).
+  Include absent, positive, zero, workspace and project
   combinations. Confirm that an unrelated budget or depth setting stays
   unchanged. Use the reviewed decision as the oracle.
+- [ ] Reproduce a failure before editing. Make a test filter select a
+  different passing test, then select none. Neither verifies the fix.
+  Show the intended check passing on the exact integrated candidate and
+  failing again when the fault is restored in an isolated copy. Keep
+  diagnosis, write approval and any later publication separate.
 - [ ] Introduce an overlapping recommendation, a user edit during review,
   metadata refusal, interrupted write and stale verification result. No
   unrelated work is lost. No earlier result proves a changed candidate.
@@ -2044,6 +2371,11 @@ owners. **Requires** — [2.7.M](#p27-m) and [2.7.N](#p27-n). Follow the
 - [ ] Every claimed profile has a completed comparison and recorded
   limits. Operators can find those limits in the product and support
   documentation. No unmeasured capacity is advertised.
+- [ ] Reconcile every [claim](#qualification-by-claim) with the planned
+  trials, actual attempts and spend. A missing combination, exhausted
+  trial budget or inconclusive comparison withholds the affected claim.
+  Record a pass, restricted pilot or hold for each profile and identify
+  the last supported configuration.
 - [ ] Reproduce the [whole-task results](#whole-task-reliability) and
   [workflow comparison](#m6-compare-runs-and-improve-the-procedure)
   from sanitized fixtures and recorded decisions. Account for unsuccessful
@@ -2059,30 +2391,41 @@ usable. The phase number does not schedule these changes ahead of the
 
 | Milestone | Workstreams | Demonstration and decision |
 |---|---|---|
-| M2.7-1 · One reliable investigator | [A](#p27-a), [B](#p27-b), [C](#p27-c), [D](#p27-d) | Explain routing, apply a scoped rule, skill and scratchpad, verify the answer and compare tool use. Establish the six risk controls and workflow baselines. Keep production delegation unchanged |
-| M2.7-2 · One complete group | [E](#p27-e), [F](#p27-f), [G](#p27-g), [H](#p27-h) | Six assignments, two slots, silent parent, one gap. Repair only that position in both hosts. Prove a consistent source, feasible budget, valid return window, fair progress through questions and exact selection. Scale to 20 before a wider pilot |
-| M2.7-3 · An adaptive team | [I](#p27-i), [J](#p27-j), [K](#p27-k) | Regroup pending work, displace a selection, correct a shared decision for two readers and protect a blind reviewer. Exercise stop, lost notification, reopen, accounting and deletion. Review a 100-position pilot before widening fan-out |
-| M2.7-4 · Finish and repeat | [L](#p27-l), [M](#p27-m), [N](#p27-n) | Steer 100 positions in both hosts and recover eligible results. Verify one authorized integration across the coding suite. Build from scratch and from chat, refuse unrepresentable work, test, save, operate, recover and compare a changed workflow through M1–M6 |
-| M2.7-5 · Qualified operating limits | [O](#p27-o) with the integrated set | Demonstrate 200 positions, the 201-attempt repair, level 2 recovery at both large sizes, repeated whole-task quality, bounded pressure, packaged workflow and agent comparisons, compatibility and rollback. Record a go, narrower pilot or hold for each profile |
+| M2.7-1 · One reliable investigator | [A](#p27-a), [B](#p27-b), [C](#p27-c), [D](#p27-d) | Explain routing, apply a scoped rule, skill and scratchpad, verify the answer and compare tool use. Establish the six risk controls and workflow baselines. Diagnose and correct the [masked input error](#first-comparison-across-both-entry-points) before group work. Keep production delegation unchanged |
+| M2.7-2 · One complete group | [E](#p27-e), [F](#p27-f), [G](#p27-g), [H](#p27-h) | Pass both [repair decisions](#first-integrated-test) on six positions with two slots and a silent parent in both hosts. Prove consistent sources, feasible budget, authorized final use, fair progress through questions and exact selection. Test larger evidence sets in isolation. Qualify 20 before a wider pilot |
+| M2.7-3 · An adaptive team | [I](#p27-i), [J](#p27-j), [K](#p27-k) | Regroup pending work, test [incomplete selections](#selection-with-missing-inputs), displace a selection, correct a shared decision for two readers and protect a blind reviewer. Compare sharing with independent work. Exercise stop, lost notification, reopen, accounting and deletion. Review the 100-position pilot before widening fan-out |
+| M2.7-4 · Finish and repeat | [L](#p27-l), [M](#p27-m), [N](#p27-n) | Steer 100 positions in both hosts, [repair the exceptions](#selective-repair-trial) and recover eligible results. Verify one authorized integration across the coding suite. From scratch and from chat, refuse unrepresentable work, reuse the early counterexamples, test, save, operate, recover and compare a changed workflow through M1–M6 |
+| M2.7-5 · Qualified operating limits | [O](#p27-o) with the integrated set | Show 200 distinct workers, 1,000 current observations, the 201-attempt repair and level 2 recovery at both large sizes. Require repeated whole-task quality, bounded pressure, packaged workflow and agent comparisons, compatibility and rollback. Decide availability [per measured profile](#qualification-by-claim) |
 
 ### First integrated test
 
 Use three independent sections with two read-only checks each. Keep the
 root model unavailable after admission. Start at most two workers at a time.
 After dispatch withhold the last observation of the second section. Let
-the third finish first. Inspect the first result twice. Inject a duplicate return. Use a
-silent root with no occupied route permit. Keep it unavailable through
-the local gap display and preauthorized repair. Record zero additional
+the third finish first. Inspect the first result twice. Inject a duplicate
+return. The silent root holds no route permit. Keep it unavailable through
+the local gap display and either repair decision. Record zero additional
 parent requests up to that point.
+
+**Who can start attempt seven?** In B the root proposes a single bounded
+replacement for a missing observation on the unchanged source. The host
+records whether the person authorized that exact contingency. In H the
+local check can activate it once under the [reviewed rule](#decisions-before-implementation).
+E and F recheck identity, claim, start allowance, time, cost and live
+permission at the applicable boundaries. G requires an eligible return
+path. No change of role, source, recipient or plan is implicit. If this
+decision is pending, run the positive case only in simulation and keep
+the real repair gate open. General plan changes remain in [I](#p27-i).
 
 | Boundary | Expected observation |
 |---|---|
 | Admission | Six required positions, six initial starts allowed, two resident slots, one missing-input repair separately authorized or explicitly held |
 | First two settlements | Two free slots can be reused while the parent is silent. No model turn is needed to count completed work |
 | Initial close | Five supported, one gap, six attempted. The duplicate and two inspections add no coverage. The operator can see the gap before the root returns |
-| Repair | Issue one newly eligible attempt. Keep the other five positions. An older return arriving afterwards cannot supersede the repair |
-| Compaction | Release the parent. Exercise [measured compaction](../../reference/contracts/agent-session-spec.md#measured-compaction-and-one-shot-recovery) with adequate eligible history and permission before synthesis. Verify and account for its separate model request. Confirm all six records remain eligible. If blocked, show local results |
-| Consumer | Six current observations, seven accounted worker attempts. Show the one correction, actual usage and remaining restrictions. Repeat with a rejected repair and verify that the gap remains |
+| Held repair | With no rule, declined repair, spent one-task permission, expired or withdrawn replacement authority, missing seventh start or insufficient closing budget, hold at six attempts. Vary one cause at a time without changing rights to the five results. Increasing a budget cannot grant a new audience. Keep the gap visible |
+| Authorized repair | With the rule and all checks satisfied, claim one replacement despite duplicate wakeups. Keep the other five positions. An older return arriving afterwards cannot supersede the repair |
+| Compaction | Release the parent. Exercise [measured compaction](../../reference/contracts/agent-session-spec.md#measured-compaction-and-one-shot-recovery) with adequate eligible history and permission before synthesis. Verify and account for its separate model request. Confirm the five or six supported records remain eligible as applicable. If blocked, show local results |
+| Consumer | Compare five current observations in six attempts with six in seven. Show the gap or correction, actual usage and remaining restrictions. Neither reopening the result nor a rejected repair starts work |
 
 A position ending with a gap is settled for slot accounting. It remains
 unresolved for the final answer. Verify both views after each transition.
@@ -2104,7 +2447,8 @@ distinct evidence columns. A success in one column cannot fill another.
 | Entry and regression | Home, standalone, inline, applicable machine output, ordinary single turn, direct children, current adaptive work, authored graph | Same permissions and behavior when disabled. Opening a local preview, lookup, status check or inspection costs no extra model call. Account separately for any requested planning turn |
 | Work and concurrency | 6 on 2, 20, 100 and 200 distinct sessions with 1 and 5 checks each. Use four request slots for both large targets. Also test widths one and two, 256 short positions and one beyond an admitted bound | Exact identities at every boundary. A safe refusal at 256 can document a limit. Refusing 100 or 200 fails that target |
 | Shape and independence | Serial diagnosis, flat inventory, ten by ten sections, dependent discoveries, repeated sources, overt recheck, blind judgment, simultaneous roots and one hot branch | Correct obligation set, no false independence, no lost wake, service to ready branches while the manager is silent |
-| Delivery and authority | Bursts and reversed order. Cross 8/9 frames, 32/33 returns, 64/65 records, 100/101 visible rows, 256/257 contributors and 4,096/4,097 combinations | Retention and interface limits cannot remove required evidence or a restriction. An impossible admission names its limiting resource |
+| Delivery and authority | Bursts and reversed order. Cross 8/9 frames, 32/33 returns, 64/65 records, 100/101 visible rows, 256/257 contributors and 4,096/4,097 combinations. Exercise [combined limits](#combined-delivery-limits) | Retention and interface limits cannot remove required evidence or a restriction. An impossible admission names its limiting resource |
+| Verification and repair | [Two levels of coverage](#verifying-coverage-at-both-scales), wrong comparator with valid evidence, duplicate across pages, missing input and unresolved dispute | Exact missing, contradicted and supported sets. A repair replaces only eligible work. Verify the result in the actual final consumer and the next permitted inspection |
 | Guidance and tools | Absent, optional, changed, too large, withdrawn or shadowed sources. Omitted, empty and explicit tool lists. Denied, missing, partial and uncertain outcomes | Inspect the exact request and verified effect. No reliance on a catalog listing, unverified excerpt or a stale result |
 | Corrections and consent | Reorder, duplicate, inject an older reply, switch model, change one source, withdraw a recipient, reopen partial review and compact during handoff | Exact affected claims invalidated. No stale answer, audience expansion, cross-session exposure or repeat of an uncertain action |
 | Cost and pressure | Deadline while queued, slow drain, throttling, unpriced request, last affordable call, exhausted closing space, cancelled stream and late settlement | Record admitted and refused sends, actual usage, unsettled exposure, resource release and safe final state |
@@ -2115,6 +2459,35 @@ distinct evidence columns. A success in one column cannot fill another.
 | Workflow improvement | Same file with different inputs, same inputs with different outcome, changed membership, removed review, smaller equivalent candidate | Correct attribution, unknowns preserved, no hidden execution or skipped work. Performance compared on equivalent fresh runs |
 | Coding | [All ten scenarios](#coding-scenarios), pre-existing edits, failed test, unsupported command and unavailable undo | Preserved user work, exact candidate, independent check, accurate verification gaps and effects |
 | Repetition and recovery | Fresh trials at 20, 100 and 200. Correlated errors, missed findings, interruption, unavailable storage and late costs | Entire job graded. Required level 2 evidence at 100 and 200. No excluded failures or credit for duplicated evidence |
+
+### Qualification by claim
+
+Before using holdouts, map each proposed claim to the required rows
+above. Record the build, host, platform, route and model, profile,
+language, workload, concurrency, comparison method, independent sampling
+unit, repeats, deadline, recovery level and spending ceiling. Mark the
+evidence required from each controlled and real-model path. Name the
+owner and the consequence of a missing result. Preserve the entire
+matrix for phase exit. Use the following minimum comparisons to decide
+which claims the results support.
+
+| Claim | Required comparison |
+|---|---|
+| The investigator improved | Current and candidate loops on the same serial tasks, grants and tools. Include the agent side of the early comparison, with and without optional guidance |
+| A team helps | Strongest eligible individual, small team and applicable local or workflow control at equal scope. Compare whole-task quality, deadlines, cost and time through verification |
+| Cooperation helps | J's matched review alternatives, including independent correction and blind isolation. Report both newly introduced and corrected errors |
+| A large job is supported | For **each** packaged chat host at **each** of 100 and 200, run controlled cases and at least one qualified real model profile with five required observations per position and four request slots. Demonstrate level 2 recovery at both sizes. Keep each host, size and route result distinct |
+| A procedure is repeatable | From scratch and from accepted chat work, compare supported objectives on new inputs, including wrong bindings and a changed decision. Qualify the local graph and a real model-backed graph separately under their actual producer profiles |
+| A code change is verified | Reproduce the original failure, show the actual integrated candidate, selected checks, preserved user edits and independent verification. Repeat only the portable diagnosis as a workflow |
+
+Estimate the trial budget before approving sends. For one candidate and
+one task per size, two hosts × (100 + 200) positions × five repeats ×
+two worker requests give 6,000 worker requests and 15,000 reads at five
+reads per position. Add comparison arms, other workloads, planning,
+retries, review and synthesis separately. This example covers neither
+the paired pilot nor all qualification costs. Test permission and cost
+at dispatch. A real model may run locally. Live-account use always
+requires separate authorization.
 
 ### Evidence and scoring
 
@@ -2223,6 +2596,9 @@ measured host, route, workload and capacity.
   compute the nearest rank over all comparable submissions. Treat a missing
   supported answer by the deadline as infinite latency. If the percentile
   or a required ratio is undefined, withhold the improvement claim.
+  Check the scorer with 30 submissions. Rank 29 is the p95. With one
+  missing answer the percentile can remain finite, while two missing
+  answers make it infinite. Both reduce the on-time success rate.
 - **Speed or cost.** Use at least 30 warmed-up pairs per cell as a pilot.
   Before opening holdouts fix the sample size, primary endpoint (submission
   to supported answer p95 or cost per supported unit), comparison baseline
@@ -2261,6 +2637,7 @@ measured host, route, workload and capacity.
 | A saved procedure promises more than the graph can express | Changed input follows yesterday's selected branch | Authoring owner blocks faithful promotion and displays the missing decision |
 | A large job hides the user's controls | Input lag rises, status jumps focus or a pending decision disappears | CLI prioritizes stable controls, reduces optional updates and pauses new admissions when necessary |
 | A saved test makes a false promise | Cases pass on a substitute provider while the real route or file differs | Authoring owner shows the exact tested profile and invalidates stale evidence. Require a fresh qualified run |
+| A plausible result hides a wrong input | Every label matches but changing one source has no effect on its claimed consumer | Authoring and core trace the first incorrect producer using the [paired input changes](#first-comparison-across-both-entry-points) |
 | A cheaper procedure drops a safety check | Fewer calls coincide with fewer mandatory observations or decisions | Core and quality owners reject the revision and retain the last independently verified version |
 | A long job loses completed work | Durably acknowledged items cannot be inspected within the promised window | Storage owner fences admissions, reconciles losses and suspends the affected capacity claim |
 
@@ -2324,7 +2701,9 @@ not establish measured capacity or independent acceptance of this revision.
    existing configuration ownership. No implicit opt-in
    through a repository file. Preserve existing defaults until accepted.
 2. Qualify a read-only pilot at six and twenty. Widen to 100 and then 200
-   only on profiles with passing evidence. Approve the communication audience
+   only on profiles with passing evidence. Require both [repair outcomes](#first-integrated-test)
+   before leaving six and a reviewed [selective repair](#selective-repair-trial)
+   at 100 before the 200 pilot. Approve the communication audience
    separately. Maintain explicit limits for sessions, requests and retained
    evidence. Before general availability at either large size require
    [level 2](#recovery-levels) or higher on that profile. Qualify workflow
@@ -2363,8 +2742,14 @@ configured limit leaves the missing qualification open.
 - [ ] Both packaged chat hosts demonstrate single-agent work, the six-job
   repair, 100 and 200 distinct coordinated sessions at the declared window,
   five observations per position, selective repair and the exact final
-  consumer outcome. Record at least one qualified real model profile in
-  addition to controlled tests. Separate approval governs live spending.
+  consumer outcome. Record controlled and real-model evidence for each
+  [required host and size](#qualification-by-claim). Separate approval
+  governs live spending.
+- [ ] Pass both [first group](#first-integrated-test) decisions, the
+  96-position preservation check, order and withdrawal controls and
+  independent closure over 1,000 observations. No reported success rests
+  on a structural check alone. Confirm the conservative selection rule
+  with incomplete inputs and keep uncovered work visible.
 - [ ] Role-specific guidance, private records, effective tools, independent
   and addressed work, operator control, stop, accounting and recovery meet
   the matrix. Show the cost of routing and skill selection, a corrected
@@ -2378,6 +2763,9 @@ configured limit leaves the missing qualification open.
   checkpoint recovery, eligible composition and version comparison. Include
   a deterministic control and a qualified model-backed workflow. Preserve
   existing files, machine consumers and producer-specific admission.
+  Carry the [first comparison](#first-comparison-across-both-entry-points)
+  through both entry paths. Reopening and changing one input exposes
+  the bad binding even when the recorded example looked correct.
 - [ ] The [coding suite](#coding-scenarios) preserves user changes,
   verifies the integrated candidate and reproduces planted failures.
   A read-only workflow repeats an eligible diagnosis with new inputs.
@@ -2398,6 +2786,10 @@ configured limit leaves the missing qualification open.
   and MCP. Verify applicable native and platform checks, including Windows,
   package smoke tests, compatibility and required CI on the integrated
   change. A local pass cannot override a failed required check.
+- [ ] Verify strict TypeScript, import zones, platform independence of
+  core and the provider seam. Check canonical [event names and sequenceNumber](../../reference/contracts/sse-event-schema.md)
+  per run or session, including recovery after a gap. No secrets enter
+  events, logs or retained test evidence.
 - [ ] Canonical contracts, operator instructions, troubleshooting and
   rollout status agree with verified behavior. Keep any pending qualification
   explicit. Phase acceptance cannot authorize publication. Production
