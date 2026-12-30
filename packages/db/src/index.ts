@@ -439,3 +439,9 @@ export {
   type SessionArtifactKey,
   type SessionArtifactSlot,
 } from './session-artifacts.js';
+export {
+  createSessionReviewStore,
+  reviewRetentionBytes,
+  type ReviewAudience,
+  type ReviewKey,
+} from './session-review.js';

@@ -2398,3 +2398,89 @@ export const sessionChildContinuations = sqliteTable(
     ),
   ],
 );
+
+/** ADR-0290. Reader 2 uses the original private artifact lifetime.
+ * The candidate index contains no receipt or display text. */
+export const sessionReviewOwners = sqliteTable(
+  'session_review_owners',
+  {
+    operation: text('operation').primaryKey().notNull(),
+    sessionId: text('session_id').notNull(),
+    project: text('project').notNull(),
+    recipient: text('recipient').notNull(),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.sessionId, t.operation],
+      foreignColumns: [sessionArtifactSets.sessionId, sessionArtifactSets.operation],
+    }).onDelete('cascade'),
+    index('idx_review_candidates').on(t.sessionId, t.project, t.recipient, t.operation),
+    check(
+      'review_owner_hashes',
+      sql`length(${t.project})=64 and length(${t.recipient})=64 and length(${t.digest})=64`,
+    ),
+  ],
+);
+
+/** A replacement leaves the earlier capture intact until promotion.
+ * Removing the requirement and its capture is a single transaction. */
+export const sessionReviewPositions = sqliteTable(
+  'session_review_positions',
+  {
+    sessionId: text('session_id').notNull(),
+    operation: text('operation').notNull(),
+    position: integer('position').notNull(),
+    requirement: text('requirement'),
+    allowance: integer('allowance').notNull(),
+    pending: text('pending'),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.operation, t.position] }),
+    foreignKey({
+      columns: [t.sessionId, t.operation],
+      foreignColumns: [sessionArtifactSets.sessionId, sessionArtifactSets.operation],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.pending],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    index('idx_review_pending').on(t.sessionId, t.pending),
+    check(
+      'review_position_bounds',
+      sql`typeof(${t.position})='integer' and ${t.position} between 1 and 200 and
+ length(${t.digest})=64 and typeof(${t.allowance})='integer' and ${t.allowance} between 1 and 262144 and
+ ((${t.requirement} is null and ${t.pending} is null) or (typeof(${t.requirement})='text' and length(cast(${t.requirement} as blob)) between 1 and 262144))`,
+    ),
+  ],
+);
+
+/** Opaque attribution belongs to the session usage lifetime, including
+ * when the observation and its private operation have been removed. */
+export const sessionReviewLinks = sqliteTable(
+  'session_review_links',
+  {
+    sessionId: text('session_id').notNull(),
+    childRunId: text('child_run_id').primaryKey().notNull(),
+    operation: text('operation').notNull(),
+    position: integer('position').notNull(),
+    revision: integer('revision').notNull(),
+    assignment: integer('assignment').notNull(),
+    attempt: integer('attempt').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.sessionId, t.childRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    uniqueIndex('idx_review_attempt').on(t.sessionId, t.operation, t.attempt),
+    uniqueIndex('idx_review_version').on(t.sessionId, t.operation, t.position, t.revision),
+    check(
+      'review_link_bounds',
+      sql`length(${t.operation})=36 and typeof(${t.position})='integer' and ${t.position} between 1 and 200 and
+ typeof(${t.revision})='integer' and ${t.revision} between 1 and 201 and typeof(${t.assignment})='integer' and ${t.assignment} between 1 and 32 and
+ typeof(${t.attempt})='integer' and ${t.attempt} between 1 and 201`,
+    ),
+  ],
+);

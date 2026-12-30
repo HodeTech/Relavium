@@ -299,7 +299,13 @@ export function createSessionArtifactStore(db: Db, now: () => number) {
       });
     },
     remove(key: SessionArtifactKey) {
-      return write((tx) => tx.delete(sets).where(keyOf(key)).run().changes);
+      return write(
+        (tx) =>
+          tx
+            .delete(sets)
+            .where(and(keyOf(key), eq(sets.reader, 1)))
+            .run().changes,
+      );
     },
     collect() {
       const time = now();
