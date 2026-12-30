@@ -51,6 +51,7 @@ import {
 } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
 import { projectFixture } from '../chat/adaptive-fixture.test-support.js';
+import { deliveryBaseline } from './coordination-delivery.test-support.js';
 import { createChatLineHandler } from './chat.js';
 
 let cwd: string;
@@ -95,6 +96,7 @@ async function openChat(
   racing = false,
   withdrawn = false,
   launches?: {
+    readonly maxActive?: number;
     readonly adaptive?: boolean;
     readonly workOwner?: SessionWorkOwner;
     readonly rootTools?: string[];
@@ -186,6 +188,7 @@ async function openChat(
       doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
       delegation: {
         port: delegation,
+        ...(launches?.maxActive === undefined ? {} : { maxActive: launches.maxActive }),
         buildSession: createDelegationSessionFactory({
           parentUsage: built.delegatedUsage,
           buildSession: buildChatSession,
@@ -222,6 +225,7 @@ async function openChat(
     persister,
     policies,
     handler,
+    savedWorkerIds: () => loadSessionActivity(client.db, built.sessionId).workers.map((w) => w.id),
     withdraw: () => {
       accepted = undefined;
     },
@@ -2845,4 +2849,11 @@ it.each(
     }
   },
   20000,
+);
+
+deliveryBaseline(
+  (providers, children, inline, maxActive) =>
+    openChat(providers, false, false, { inline, children, maxActive }),
+  workerToolRound,
+  latch,
 );

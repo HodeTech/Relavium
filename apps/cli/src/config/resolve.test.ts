@@ -9,6 +9,55 @@ import { describe, expect, it } from 'vitest';
 import { resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
+  // Measured before the ADR-0202 correction. Keep the same inputs when
+  // applying the operator's default ceiling in 2.7.B.
+  it.each([
+    [undefined, undefined, undefined, 20],
+    [undefined, 100, undefined, 100],
+    [undefined, 0, undefined, 0],
+    [undefined, 4, undefined, 4],
+    [0, undefined, undefined, 0],
+    [0, 4, undefined, 4],
+    [0, 100, undefined, 100],
+    [0, 0, undefined, 0],
+    [8, undefined, undefined, 8],
+    [8, 4, undefined, 4],
+    [8, 100, undefined, 8],
+    [8, 0, undefined, 8],
+    [20, undefined, undefined, 20],
+    [20, 4, undefined, 4],
+    [20, 100, undefined, 20],
+    [20, 0, undefined, 20],
+    [undefined, undefined, 4, 4],
+    [undefined, 0, 4, 0],
+    [20, 0, 4, 20],
+  ])(
+    '2.7.A live workers with operator %s, project %s and workspace %s',
+    (operator, project, workspace, expected) => {
+      const layer = (limit: number | undefined) =>
+        ProjectConfigSchema.parse({
+          chat: limit === undefined ? {} : { delegation_max_active: limit },
+        });
+      const global = GlobalConfigSchema.parse({
+        preferences: {
+          ...(operator === undefined ? {} : { delegation_max_active: operator }),
+          delegation_max_depth: 2,
+          chat_max_cost_microcents: 35000,
+        },
+      });
+      const { chat } = resolveConfig({
+        global,
+        project: layer(project),
+        workspace: layer(workspace),
+      });
+      expect([chat.delegationMaxActive, chat.delegationMaxDepth, chat.maxCostMicrocents]).toEqual([
+        expected,
+        2,
+        35000,
+      ]);
+    },
+  );
+
   it.each(['web_searches_per_turn', 'web_page_reads_per_turn'] as const)(
     'accepts only operator counts in range for %s',
     (key) => {

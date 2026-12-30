@@ -1,0 +1,309 @@
+import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import { expect, it, vi } from 'vitest';
+
+import type { SessionPersister } from '../chat/persister.js';
+import type { BuiltChatSession } from '../chat/session-host.js';
+import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { WorkerInbox } from '../delegation/delivery-batch.js';
+import * as activity from '../chat/session-activity.js';
+import type { ChatLineHandler } from './chat.js';
+
+type Resolver = ReturnType<typeof scriptedResolver>;
+type Open = (
+  parent: Resolver,
+  children: Resolver,
+  inline: boolean,
+  maxActive: number,
+) => Promise<{
+  handler: ChatLineHandler;
+  built: BuiltChatSession;
+  persister: SessionPersister;
+  close: () => Promise<void>;
+  savedWorkerIds: () => string[];
+}>;
+
+const range = (size: number) => Array.from({ length: size }, (_, index) => index);
+const sorted = (ids: number[]) => ids.sort((a, b) => a - b);
+
+// The direct-worker path only. A future group must preserve the full promised
+// set. These are measurements of the legacy path, never thresholds for a group.
+const controls = [
+  { size: 80, width: 8, last: 80, next: 80 },
+  { size: 81, width: 8, last: 81, next: 73 },
+  { size: 100, width: 8, last: 84, next: 76 },
+  { size: 100, width: 8, last: 84, next: 76, reverse: true },
+  { size: 100, width: 4, last: 84, next: 80 },
+  { size: 100, width: 10, last: 82, next: 80 },
+  { size: 100, width: 100, last: 32, next: 32 },
+  { size: 200, width: 8, last: 88, next: 80 },
+  { size: 200, width: 8, last: 88, next: 80, reverse: true },
+];
+
+function report(index: number, markers: boolean) {
+  const label = String(index).padStart(2, '0');
+  const facts = markers
+    ? range(5)
+        .map((k) => '[file-' + index + '-' + k + ']')
+        .join('')
+    : '';
+  return 'report-' + label + '-begin' + 'x'.repeat(900) + facts + '-end-' + label;
+}
+
+export function deliveryBaseline(
+  open: Open,
+  launch: (...calls: [string, string, unknown][]) => StreamChunk[],
+  latch: () => { promise: Promise<void>; resolve(): void },
+) {
+  it.each([true, false])(
+    '2.7.A ordinary chat, inline %s',
+    async (inline) => {
+      const requests: LlmRequest[] = [];
+      const providers = scriptedResolver(
+        range(35).map((i) => textTurn('Answer ' + i)),
+        'openai',
+        (q) => requests.push(q),
+      );
+      const { handler, persister, built, close } = await open(
+        providers,
+        scriptedResolver([]),
+        inline,
+        20,
+      );
+      const times: number[] = [];
+      const answers: string[] = [];
+      const detach = built.handle.subscribe((event) => {
+        if (event.type === 'agent:token') answers.push(event.token);
+      });
+      try {
+        persister.start();
+        built.session.start();
+        for (const i of range(35)) {
+          const start = performance.now();
+          await handler.processLine('Explain item ' + i);
+          if (i >= 5) times.push(performance.now() - start);
+          expect(built.session.completedTurnCount).toBe(i + 1);
+          expect(requests).toHaveLength(i + 1);
+          expect(answers.at(-1)).toBe('Answer ' + i);
+        }
+        expect(persister.durabilityFailure).toBeUndefined();
+        expect(handler.delegationHost?.list()).toEqual([]);
+        if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1') {
+          times.sort((a, b) => a - b);
+          console.info('Ordinary turn (ms)', {
+            inline,
+            samples: times.length,
+            p50: times[14],
+            p95: times[28],
+          });
+        }
+      } finally {
+        detach();
+        await close();
+      }
+    },
+    30_000,
+  );
+
+  it.each(
+    [true, false].flatMap((inline) => controls.map((row) => ({ inline, reverse: false, ...row }))),
+  )(
+    '2.7.A direct reports $size width $width reversed $reverse inline $inline',
+    async ({ inline, size, width, reverse, last, next }) => {
+      const ids = range(size);
+      const reports = ids.map((i) => report(i, size === 200));
+      const children = scriptedResolver(reports.map(textTurn), 'openai');
+      const worker = children.resolveProvider('openai');
+      if (!worker) throw new Error('Scripted provider unavailable');
+      const gates = range(Math.ceil(size / width)).map(latch);
+      const send = worker.stream.bind(worker);
+      let started = 0;
+      const sent = vi.spyOn(worker, 'stream').mockImplementation((...args) => {
+        const chunks = send(...args);
+        const i = started++;
+        const gate = gates[Math.floor((reverse ? size - 1 - i : i) / width)];
+        if (!gate) throw new Error('Unexpected worker');
+        return (async function* () {
+          await gate.promise;
+          yield* chunks;
+        })();
+      });
+      const requests: LlmRequest[] = [];
+      const launches = range(Math.ceil(size / 10)).map((n) =>
+        launch(
+          ...ids
+            .slice(n * 10, n * 10 + 10)
+            .map((i): [string, string, unknown] => [
+              'launch-' + i,
+              'delegate_task',
+              { name: 'Same', task: 'Read this', tools: [] },
+            ]),
+        ),
+      );
+      const parent = scriptedResolver(
+        [...launches, textTurn('All started.'), ...ids.map(() => textTurn('Received'))],
+        'openai',
+        (q) => requests.push(q),
+      );
+      const captured = new Map<string, number>();
+      const receipts: activity.WorkerDeliveryUpdate[] = [];
+      const createJournal = activity.createActivityJournal;
+      const observer = vi.spyOn(activity, 'createActivityJournal').mockImplementation((...args) => {
+        const journal = createJournal(...args);
+        return {
+          ...journal,
+          worker: (settlement) => {
+            captured.set(settlement.worker.id, reports.indexOf(settlement.result ?? ''));
+            journal.worker(settlement);
+          },
+          delivery: (update) => {
+            receipts.push(update);
+            journal.delivery(update);
+          },
+        };
+      });
+      const { handler, built, persister, close, savedWorkerIds } = await open(
+        parent,
+        children,
+        inline,
+        size,
+      )
+        .catch((error: unknown) => {
+          sent.mockRestore();
+          throw error;
+        })
+        .finally(() => observer.mockRestore());
+      const queue = vi.spyOn(WorkerInbox.prototype, 'enqueue');
+      try {
+        persister.start();
+        built.session.start();
+        await handler.processLine('review');
+        await vi.waitFor(() => expect(started).toBe(size), { timeout: 30_000 });
+        const host = handler.delegationHost;
+        if (!host) throw new Error('No worker host');
+        const admitted = new Set(host.list().map((w) => w.id));
+        expect(admitted.size).toBe(size);
+        expect(requests).toHaveLength(launches.length + 1);
+
+        // Wait for every terminal worker receipt, including a failed hold
+        // before enqueue. No amount of quiet time proves the inbox has drained.
+        const terminal = () =>
+          receipts.filter((entry) => entry.state === 'sent' || entry.state === 'dropped');
+        for (const [n, gate] of gates.entries()) {
+          gate.resolve();
+          const released = Math.min(size, (n + 1) * width);
+          await vi.waitFor(() => expect(terminal()).toHaveLength(released), {
+            timeout: 20_000,
+            interval: 15,
+          });
+          const expectedIds = reverse ? ids.slice(-released) : ids.slice(0, released);
+          expect(sorted(terminal().map((entry) => captured.get(entry.id) ?? -1))).toEqual(
+            expectedIds,
+          );
+        }
+        expect(new Set(terminal().map((entry) => entry.id))).toEqual(admitted);
+        expect(new Set(captured.keys())).toEqual(admitted);
+        expect(sorted([...captured.values()])).toEqual(ids);
+        const sentIds = terminal()
+          .filter((entry) => entry.state === 'sent')
+          .map((entry) => entry.id);
+        const dropped = terminal()
+          .filter((entry) => entry.state === 'dropped')
+          .map((entry) => entry.id);
+        for (const receipt of terminal()) {
+          if (receipt.state !== 'sent') continue;
+          expect(receipt).toMatchObject({ response: 'finished', frame: 'saved' });
+          expect(receipt.clipped).not.toBe(true);
+        }
+        expect(dropped.length).toBeLessThanOrEqual(width === size ? 68 : 0);
+        expect(new Set(queue.mock.calls.map(([item]) => item.worker.id))).toEqual(new Set(sentIds));
+        const enqueued = queue.mock.calls.map(([item]) => {
+          if (!('result' in item)) throw new Error('Unexpected question');
+          const position = reports.indexOf(item.result ?? '');
+          expect(position).toBe(captured.get(item.worker.id));
+          return position;
+        });
+        const members = (messages: unknown) => {
+          const encoded = JSON.stringify(messages) ?? '';
+          return reports.flatMap((body, i) => (encoded.includes(body) ? [i] : []));
+        };
+        const deliveries = requests.slice(launches.length + 1);
+        const batches = deliveries.map((q) => members(q.messages.at(-1)));
+        const union = sorted(batches.flat());
+        expect(union).toEqual(sorted(enqueued));
+        expect(union).toHaveLength(size - dropped.length);
+        expect(new Set(union).size).toBe(union.length);
+        expect(batches.every((batch) => batch.length > 0 && batch.length <= 8)).toBe(true);
+        const expected = (count: number) => (reverse ? union.slice(0, count) : union.slice(-count));
+        const finalRequest = members(deliveries.at(-1)?.messages);
+        // Allow a strict improvement to the legacy result. Each identity
+        // previously usable must still be present for that consumer.
+        expect(finalRequest).toEqual(expect.arrayContaining(expected(last)));
+        // Local inspection is distinct from model eligibility. Reading
+        // the same retained bodies twice must never enqueue another turn.
+        const before = requests.length;
+        const inspect = () =>
+          host.list().map(({ id }) => {
+            const read = host.result(id);
+            if (read.status !== 'ok') throw new Error('Worker unavailable');
+            const position = reports.indexOf(read.result ?? '');
+            expect(position).toBe(captured.get(id));
+            return position;
+          });
+        const retained = inspect();
+        // Pending deliveries can pin earlier rows. Settlement order alone
+        // cannot predict eviction in a burst.
+        expect(retained.length).toBeGreaterThanOrEqual(80);
+        expect(ids).toEqual(expect.arrayContaining(retained));
+        expect(new Set(retained).size).toBe(retained.length);
+        expect(inspect()).toEqual(retained);
+        expect(requests).toHaveLength(before);
+        await handler.processLine('Summarize the reviews.');
+        expect(requests).toHaveLength(before + 1);
+        const summary = requests.at(-1)?.messages;
+        const saved = savedWorkerIds().map((id) => captured.get(id) ?? -1);
+        expect(saved.length).toBeGreaterThanOrEqual(32);
+        expect(new Set(saved).size).toBe(saved.length);
+        expect(ids).toEqual(expect.arrayContaining(saved));
+        const summaryIds = members(summary);
+        expect(retained).toEqual(expect.arrayContaining(summaryIds));
+        expect(summaryIds).toEqual(expect.arrayContaining(expected(next)));
+        if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1') {
+          console.info('Direct report IDs', {
+            inline,
+            size,
+            width,
+            reverse,
+            trace: JSON.stringify({
+              batches,
+              saved,
+              bytes: deliveries.reduce(
+                (sum, q) => sum + Buffer.byteLength(JSON.stringify(q.messages)),
+                0,
+              ),
+              dropped: dropped.map((id) => captured.get(id)),
+              finalRequest,
+              retained,
+              summaryIds,
+            }),
+          });
+        }
+        if (size === 200) {
+          const markers = (data: unknown) =>
+            new Set(JSON.stringify(data).match(/\[file-\d+-\d+\]/gu) ?? []);
+          expect(markers(deliveries.map((q) => q.messages.at(-1))).size).toBe(1000);
+          expect(markers(summary).size).toBe(summaryIds.length * 5);
+        }
+        expect(persister.durabilityFailure).toBeUndefined();
+      } finally {
+        gates.forEach((gate) => gate.resolve());
+        try {
+          await close();
+        } finally {
+          sent.mockRestore();
+          queue.mockRestore();
+        }
+      }
+    },
+    90_000,
+  );
+}

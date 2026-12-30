@@ -539,6 +539,23 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it.each([
+    { cap: 1_000_000_000, spent: 899_999_999, expected: 'accepted' },
+    { cap: 1_000_000_000, spent: 900_000_000, expected: 'refused' },
+    { cap: 1_000_000_000, spent: 902_500_000, expected: 'refused' },
+    { cap: 1_050_000_000, spent: 945_250_000, expected: 'refused' },
+    { cap: 1_051_000_000, spent: 945_250_000, expected: 'accepted' },
+  ])('2.7.A root launch with $spent spent of $cap', async ({ cap, spent, expected }) => {
+    const { host, built } = rig({ maxCostMicrocents: cap, parentCost: spent });
+    try {
+      const launch = await host.delegateTask({ name: 'required', task: 'review' });
+      expect(launch.status).toBe(expected);
+      expect(built).toHaveLength(expected === 'accepted' ? 1 : 0);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('refuses a launch near the parent budget', async () => {
     const { host } = rig({ maxCostMicrocents: 1_000, parentCost: 950 });
     const launch = await host.delegateTask({ name: 'late', task: 'work' });
