@@ -31,8 +31,9 @@ export class ReleaseHost {
   #watch: ReturnType<typeof setInterval> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   // A quick group may finish between two ordinary progress frames.
-  // Give the first eight updates a shorter coalescing window, then
-  // return to the steady rate. No polling while the job is quiet.
+  // Publish the launch on the next tick so it can make the next
+  // terminal frame. Coalesce seven more updates at a shorter interval
+  // before returning to the steady rate. No polling while quiet.
   #earlyFrames = 0;
   constructor(
     private readonly context: Omit<ReleaseContext, 'publish'>,
@@ -96,7 +97,7 @@ export class ReleaseHost {
           }
         }
       },
-      this.#earlyFrames ? 24 : 80,
+      this.#earlyFrames === 8 ? 1 : this.#earlyFrames ? 24 : 80,
     );
     this.#timer.unref?.();
   }
@@ -153,10 +154,13 @@ export class ReleaseHost {
     if (!pending || this.#active || !this.currentView(view)) return;
     this.#pending = undefined;
     try {
-      this.#earlyFrames = 8;
       this.#active = pending.offer.confirm(pending.offer.view, consent);
       const active = this.#active;
       if (active) {
+        // Replace any queued dismissal frame with the new job's first update.
+        clearTimeout(this.#timer);
+        this.#timer = undefined;
+        this.#earlyFrames = 8;
         this.#expired = undefined;
         this.#storageFailed = false;
         this.#watch = setInterval(() => {

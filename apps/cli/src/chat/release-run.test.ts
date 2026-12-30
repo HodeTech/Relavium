@@ -1647,7 +1647,9 @@ it('returns to the inspected attempt when another gap takes priority', async () 
 
 it('coalesces the first progress frames promptly and bounds later updates', async () => {
   const { context, input, requests } = await rig(2);
-  const host = new ReleaseHost(context, () => input);
+  const second = await rig(2);
+  const inputs = [input, second.input];
+  const host = new ReleaseHost(context, () => inputs.shift());
   cleanups.push(() => host.close());
   const offer = host.review();
   if (!offer) throw Error('Missing offer');
@@ -1661,7 +1663,7 @@ it('coalesces the first progress frames promptly and bounds later updates', asyn
     for (let i = 1; i <= 8; i++) {
       run.hold('spending', true);
       run.hold('spending', false);
-      vi.advanceTimersByTime(24);
+      vi.advanceTimersByTime(i === 1 ? 1 : 24);
       expect(observed).toHaveBeenCalledTimes(i);
     }
     run.hold('spending', true);
@@ -1669,8 +1671,18 @@ it('coalesces the first progress frames promptly and bounds later updates', asyn
     expect(observed).toHaveBeenCalledTimes(8);
     vi.advanceTimersByTime(1);
     expect(observed).toHaveBeenCalledTimes(9);
+    await host.dismiss(run);
+    const again = host.review();
+    if (!again) throw Error('Missing next offer');
+    const next = host.confirm(again);
+    if (!next) throw Error('Missing next run');
+    next.hold('starts', true);
+    vi.advanceTimersByTime(1);
+    expect(observed).toHaveBeenCalledTimes(10);
+    vi.advanceTimersByTime(80);
+    expect(observed).toHaveBeenCalledTimes(10);
     expect(requests).toHaveLength(0);
-    run.stop();
+    next.stop();
   } finally {
     vi.useRealTimers();
   }
