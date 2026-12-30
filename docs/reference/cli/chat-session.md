@@ -1741,6 +1741,9 @@ Reopen `/create` or `/author` after changing them.
    to check `baseline` against `change-bl`. B now compares 12 with 12.
    In `omit-cl` a missing input should prevent a start. For a revision
    choose **Compare another saved workflow** after a full pass.
+   The first page shows how many steps need review. Follow the
+   list to see why each step is included. A fresh rehearsal still
+   runs the whole graph, even when no steps are flagged.
    An added or removed check changes the obligations. If a pair starts
    or stops requiring independent readings, review both producers and
    the dependent checks even if the values did not change. See
