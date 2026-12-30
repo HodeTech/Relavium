@@ -1502,6 +1502,7 @@ export function withContent(
       // keeps its place. A new confirmation starts at the top.
       const offset =
         (frame.spec.id.startsWith('activity-inline-') ||
+          (frame.spec.id === 'activity-comparison' && index === 6) ||
           (frame.spec.id === 'release-review' && index === 2)) &&
         state.content.kind === 'report' &&
         content.kind === 'report'

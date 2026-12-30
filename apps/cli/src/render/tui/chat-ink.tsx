@@ -2992,7 +2992,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           discard.restored();
       },
       onRevoke: () => {
-        props.store.invalidateToolReview();
+        props.store.invalidateToolReview('overlay');
         nativeAcknowledgement?.invalidate();
       },
       // A sheet that ARRIVES over a popup wins: the popup closes unanswered.
@@ -4895,6 +4895,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // predicate takes the cursor out of the composer and the notification off the hint row while a popup is drawn.
   const drawing = slotDrawing(slotProps, popupSnapshot);
   const dimmed = dimsBackdrop(drawing, color);
+  const hiddenCards = !!discardPrompt || occupiesRows(renderedOverlays);
   const inspectionOverlay = drawing?.source === 'inspection';
   useLayoutEffect(() => {
     if (inspectionOverlay) acknowledgement.clearViewport();
@@ -4928,7 +4929,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           />
         )}
         <Box
-          display={discardPrompt || occupiesRows(renderedOverlays) ? 'none' : 'flex'}
+          display={hiddenCards ? 'none' : 'flex'}
           flexDirection="column"
           width={layoutColumns(windowSize.columns)}
           {...(viewport === undefined ? {} : { height: viewport.rows })}
@@ -4997,9 +4998,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             terminalRows={windowSize.rows}
           />
           {/* Approval remains docked or in-flow; read-only inspection is drawn only by the slot in the alternate screen. */}
-          {!inspectionOverlay && <ToolReviewHost {...reviewHost} />}
+          {!inspectionOverlay && <ToolReviewHost {...reviewHost} hidden={hiddenCards} />}
           {/* The docked `ask_user` question card (ADR-0132): where the approval card sits, and never both at once. */}
           <QuestionCardHost
+            hidden={hiddenCards}
             store={props.store}
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
@@ -5008,6 +5010,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           />
           {/* The docked continue checkpoint (ADR-0136 §4): the same place, and never together with another card. */}
           <CheckpointCardHost
+            hidden={hiddenCards}
             store={props.store}
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}

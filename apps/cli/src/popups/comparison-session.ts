@@ -376,6 +376,8 @@ export function openComparison(
 ) {
   let run = owner.current;
   let unsubscribe: (() => void) | undefined;
+  let visibility: ReturnType<typeof setInterval> | undefined;
+  let cleared = false;
   let text = '';
   let local: Local | undefined;
   let plan: ComparisonPreview | undefined;
@@ -420,7 +422,7 @@ export function openComparison(
       decision('Extra call', plans, 'start'),
       {
         name: 'Readings',
-        content: run ? progress(run.inspect()) : report([]),
+        content: report([]),
         exitVerb: 'close',
         enter: 'select',
       },
@@ -443,6 +445,15 @@ export function openComparison(
       const step = child.stepIndex();
       // Refresh on return from a decision. Off-screen updates must
       // neither reset its dwell nor retain evidence past withdrawal.
+      if (!status.positions.length && !cleared) {
+        clearInterval(visibility);
+        selected = undefined;
+        reviewed = undefined;
+        for (const index of [check, inspect, cancelCheck, stop])
+          child.setContent(index, report([]));
+        child.setContent(live, report([]));
+        cleared = true;
+      }
       if (step === live || !status.positions.length) child.setContent(live, progress(status));
       if (announced && !status.differences.length) {
         child.discardNotices();
@@ -459,8 +470,20 @@ export function openComparison(
         child.notify('Review expired. Nothing sent.');
       }
       if (child.stepIndex() === inspect)
-        child.setContent(inspect, selected ? detail(active, selected, status) : overview(status));
+        child.setContent(
+          inspect,
+          cleared
+            ? report(['This reading is no longer available.'])
+            : selected
+              ? detail(active, selected, status)
+              : overview(status),
+        );
     };
+    visibility = setInterval(() => {
+      if (owner.current !== active) child.close('The comparison changed.');
+      else if (!active.available() && !cleared) update();
+    }, 1000);
+    visibility.unref?.();
     unsubscribe = active.subscribe(update);
     update();
   };
@@ -486,6 +509,7 @@ export function openComparison(
     timer.unref?.();
   };
   const result = parent.openChild(spec, {
+    stillVisible: () => !run || (owner.current === run && (cleared || run.available())),
     enter: (child, row, input) => {
       const step = child.stepIndex();
       if (step === entry) {
@@ -668,6 +692,7 @@ export function openComparison(
     },
     chordDenied: (child) => child.notify('Cancelled. No action taken.'),
     closed: () => {
+      clearInterval(visibility);
       clean();
       unsubscribe?.();
     },

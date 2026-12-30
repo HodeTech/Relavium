@@ -234,6 +234,10 @@ export class ComparisonRun {
     this.close('withdrawn');
     return false;
   }
+  /** Recheck a displayed page without rebuilding the delivery report. */
+  available(): boolean {
+    return this.#eligible();
+  }
   #select(id: string): Selection | undefined {
     if (
       !this.#finished ||

@@ -310,7 +310,7 @@ export interface ChatStoreController extends ChatStore {
   toggleToolGroup: (id: string) => void;
   openDetails: (callId?: string) => void;
   closeDetails: () => void;
-  invalidateToolReview: () => void;
+  invalidateToolReview: (reason?: 'overlay') => void;
   /**
    * The key history the store's guards read (the previous key, the last foreign key, the last resolution): the one given in
    * {@link ChatStoreOptions.history}, or its own. A popup host of the same terminal host stamps it too (ADR-0148 §2: one key history per host).
@@ -1515,11 +1515,11 @@ export function createChatStore(
     closeDetails: () => {
       if (dismissDetails()) flush();
     },
-    invalidateToolReview: () => {
+    invalidateToolReview: (reason) => {
       invalidateQueueFrame();
       // A resize or a resume from suspend: the open question's frame must be measured and flushed again.
       if (question !== undefined) {
-        if (question.reviewPage) question = { ...question, reviewPage: 0 };
+        if (reason !== 'overlay' && question.reviewPage) question = { ...question, reviewPage: 0 };
         mintQuestionFrame();
         flush();
       }

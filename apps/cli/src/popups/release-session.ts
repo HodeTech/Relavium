@@ -103,7 +103,7 @@ function terms(view: ReleaseView) {
   }
   return lines;
 }
-function dashboard(s: Status): PopupContent {
+function dashboard(s: Status, preserveChoice = false): PopupContent {
   const view = releaseProgress(s);
   const rows: PopupListRow[] = [
     {
@@ -159,7 +159,12 @@ function dashboard(s: Status): PopupContent {
   }
   if (!s.busy) rows.push({ id: 'discard', label: 'Discard live readings' });
   rows.push(...view.attempts);
-  return { kind: 'list', lead: view.lead, rows };
+  return {
+    kind: 'list',
+    lead: view.lead,
+    rows,
+    ...(preserveChoice ? { preserveChoice: true } : {}),
+  };
 }
 function statusLines(s: Status) {
   const sections = s.sections.map((row, index) => ({
@@ -252,12 +257,12 @@ export function openRelease(
     steps: [
       {
         ...approval('Original inputs', 0),
-        content: report(offer ? terms(offer) : []),
+        content: report([]),
         exitVerb: 'close',
       },
       {
         name: 'Progress',
-        content: run ? dashboard(run.inspect()) : report([]),
+        content: report([]),
         exitVerb: 'close',
         enter: 'select',
       },
@@ -490,7 +495,7 @@ export function openRelease(
       );
     // Updating a hidden step would restart the visible confirmation's
     // dwell. Refresh progress on return instead.
-    if (draw && child.stepIndex() === live) child.setContent(live, dashboard(status));
+    if (draw && child.stepIndex() === live) child.setContent(live, dashboard(status, true));
     if (child.stepIndex() !== detail || reportMode === undefined) return;
     const lines =
       reportMode === 'summary'
@@ -502,6 +507,8 @@ export function openRelease(
     child.setContent(detail, report(lines));
   };
   if (child.signal.aborted) return;
+  if (offer) child.setContent(summary, report(terms(offer)));
+  else update(true);
   cleanup.push(owner.subscribe(() => update(true)));
   const timer = setInterval(() => update(false), 1000);
   timer.unref?.();

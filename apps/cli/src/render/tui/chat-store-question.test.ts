@@ -160,6 +160,8 @@ describe('requestQuestion (ADR-0132 §3, §4)', () => {
     store.handleReviewInput('', { downArrow: true });
     expect(store.getSnapshot().question?.reviewPage).toBe(1);
     expect(store.getSnapshot().questionFrame).not.toBe(overview);
+    store.invalidateToolReview('overlay');
+    expect(store.getSnapshot().question?.reviewPage).toBe(1);
     store.invalidateToolReview();
     store.handleReviewInput('', { return: true });
     expect(store.getSnapshot().question?.reviewPage).toBe(0);

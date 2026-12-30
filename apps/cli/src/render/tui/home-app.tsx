@@ -337,6 +337,7 @@ function ChatRegion(
   const viewport = props.viewport;
   // The rows the region is bounded to: the viewport's own, else the room a native card leaves, else none.
   const boundedRows = viewport === undefined ? props.promptHeight : viewport.rows;
+  const hidden = props.discardOpen || boundedRows === 0;
   // A sheet's wait clock ticks in the alternate screen (the viewport is present exactly there) and is static inline (ADR-0147 §2).
   const waitClock = waitClockForm(viewport !== undefined);
   const body = (
@@ -344,7 +345,7 @@ function ChatRegion(
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
       flexDirection="column"
-      display={props.discardOpen || boundedRows === 0 ? 'none' : 'flex'}
+      display={hidden ? 'none' : 'flex'}
       width={layoutColumns(props.cols)}
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
@@ -413,6 +414,7 @@ function ChatRegion(
         <ToolReviewHost
           store={props.store}
           size={props.reviewSize}
+          hidden={hidden}
           hasCustody={props.reviewCustody}
           clipboard={props.reviewClipboard}
           writeControl={props.writeApprovalControl}
@@ -424,6 +426,7 @@ function ChatRegion(
       <QuestionCardHost
         store={props.store}
         size={props.reviewSize}
+        hidden={hidden}
         hasCustody={props.reviewCustody}
         color={color}
         waitClock={waitClock}
@@ -432,6 +435,7 @@ function ChatRegion(
       <CheckpointCardHost
         store={props.store}
         size={props.reviewSize}
+        hidden={hidden}
         hasCustody={props.reviewCustody}
         color={color}
         waitClock={waitClock}
@@ -787,7 +791,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         homeFrame.invalidate();
         cardFrame.invalidate();
         nativeAcknowledgement?.invalidate();
-        controller.getSnapshot().session?.store.invalidateToolReview();
+        controller.getSnapshot().session?.store.invalidateToolReview('overlay');
       },
       // A sheet that ARRIVES over a popup wins: the popup closes unanswered (ADR-0148 §2). Each source is watched for a sheet that was not
       // there before: a card of the live chat, a native card, the exit guard, a gate card.

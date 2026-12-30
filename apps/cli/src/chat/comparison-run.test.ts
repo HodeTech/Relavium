@@ -687,7 +687,8 @@ it.each(
 )(
   'surfaces difference $at while another position stays active · $origin',
   async ({ origin, at }) => {
-    const rig = setup({ delay: 1 });
+    let available = true;
+    const rig = setup({ delay: 1, current: () => available });
     const root = new BudgetGovernor({
       budget: { max_cost_microcents: seat * 240, on_exceed: 'fail' },
       emit: () => Promise.resolve(),
@@ -779,6 +780,10 @@ it.each(
       expect(r.words()).toContain('Observed 2');
       expect(r.words()).toContain(at + '/200 supported');
       expect(rig.requests).toHaveLength(before);
+      r.host.bindPageRows(() => 3);
+      r.press('', { downArrow: true });
+      const offset = () => r.host.getSnapshot().frame?.steps[6]?.offset;
+      expect(offset()).toBe(1);
       await vi.advanceTimersByTimeAsync(409 - 2 * at);
       expect(run.inspect()).toMatchObject({ supported: 199, active: 1, complete: false });
       expect(r.words()).toContain('199/200 supported');
@@ -790,7 +795,12 @@ it.each(
       expect(run.inspect()).toMatchObject({ supported: 200, active: 0, complete: true });
       expect(r.words()).toContain('200/200 supported');
       expect(rig.requests).toHaveLength(200);
-      run.close();
+      expect(offset()).toBe(1);
+      available = false;
+      const stale = JSON.stringify(r.host.getSnapshot());
+      expect(stale).not.toContain('row/m');
+      expect(stale).not.toContain('Observed 2');
+      await vi.advanceTimersByTimeAsync(1100);
       expect(r.words()).toContain('no longer available');
       expect(r.notifications.getSnapshot().current?.text).not.toBe('Checked difference available.');
       expect(JSON.stringify(r.host.getSnapshot())).not.toContain('Observed 2');

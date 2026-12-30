@@ -563,8 +563,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     const at = now();
     if (
       !key[returnKey] ||
-      key.eventType === 'press' ||
-      (key.eventType === undefined && at - returnedAt >= APPROVAL_LOCKOUT_MS)
+      (key.eventType === 'press' && returnKey !== 'return') ||
+      ((key.eventType === undefined || key.eventType === 'press') &&
+        at - returnedAt >= APPROVAL_LOCKOUT_MS)
     ) {
       returnedAt = undefined;
       return false;
@@ -1534,7 +1535,16 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (openingKeyOf(action) === 'answer') record.typed += 1;
       // Typing, or a person choosing a row, seen or not: what a control letter of a popup with a line answered by `Enter` is armed against.
       record.typing = typingOf(action) ?? record.typing;
-      if (admitKey(record, action, stamp)) dispatchKey(record, action, stamp, typedBefore);
+      if (admitKey(record, action, stamp)) {
+        const activity = stack[0]?.frame.spec.id === 'activity';
+        dispatchKey(record, action, stamp, typedBefore);
+        // Close can return directly to an answerable card. Some keyboards
+        // mark the first repeat as a press, even in enhanced input mode.
+        if (activity && key.return && !stack.length) {
+          returnKey = 'return';
+          returnedAt = now();
+        }
+      }
       // An `Enter` that reaches a GUARDED form inside its lockout restarts it even when the key was not admitted (a frame nobody has seen yet,
       // the opening guard): a key held at a slow rate, one repeat of which lands in the moment before a new frame is acknowledged, must not
       // let the lockout run out under it. An admitted one restarts it in `applyForm`.

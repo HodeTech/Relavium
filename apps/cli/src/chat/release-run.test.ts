@@ -1359,6 +1359,7 @@ it.each(
       'stop after gap',
       'stop during replacement',
       'long sections',
+      'drained first section',
       'summary',
       'cost',
       'stop',
@@ -1375,7 +1376,16 @@ it.each(
     const discard = id === 'discard during replacement';
     const delayed = discard || id.startsWith('stop ');
     const sectionStop = id === 'stop after section drains';
-    const target = sectionStop ? 'stop/s1' : discard ? 'discard' : delayed ? 'stop' : id;
+    const drained = id === 'drained first section';
+    const target = drained
+      ? 'pause/s0'
+      : sectionStop
+        ? 'stop/s1'
+        : discard
+          ? 'discard'
+          : delayed
+            ? 'stop'
+            : id;
     const long = ['a', 'b'].map((suffix) => 'section_' + 'x'.repeat(87) + suffix);
     const { context, input, tree } = await rig(
       2,
@@ -1414,6 +1424,7 @@ it.each(
     const offset = () => r.host.getSnapshot().frame?.steps[2]?.offset;
     try {
       await vi.waitFor(() => expect(tree.active).toBe(2));
+      if (drained) expect(active.branch('s1', 'paused')).toBe(true);
       if (sectionStop) expect(active.branch('s0', 'paused')).toBe(true);
       if (discard) {
         resume();
@@ -1471,6 +1482,17 @@ it.each(
       const frame = r.host.getSnapshot().frame;
       expect(frame && highlightedRow(frame)?.id).toBe(target);
       show();
+      if (drained) {
+        resume();
+        await vi.waitFor(() => expect(active.inspect().sections[0]?.pending).toBe(false), {
+          timeout: 5000,
+        });
+        refresh();
+        show();
+        r.press('', { return: true });
+        expect(active.inspect().sections[1]?.state).toBe('paused');
+        return;
+      }
       r.press('', { return: true });
       if (id === 'starts' || id === 'spending' || id === 'pause/s0') {
         const held = () =>
@@ -1742,7 +1764,8 @@ it.each(
       run.hold('starts', true);
       await vi.waitFor(() => expect(m.text()).toContain('Release review'), { timeout: 4000 });
       expect(m.text()).toContain('Ctrl+Down');
-      await press(KEYS.down);
+      await press('taslak');
+      await press('\u001b[1;5B');
       await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
       expect(m.text()).not.toContain('No delegated workers');
       await press(KEYS.enter);
@@ -1758,6 +1781,8 @@ it.each(
       await press(KEYS.enter);
       await press(KEYS.ctrlY);
       await vi.waitFor(() => expect(run.inspect().reason).toBe('stopped'));
+      for (let i = 0; i < 4 && m.popupFrame(); i++) await press(KEYS.escape);
+      await vi.waitFor(() => expect(m.text()).toContain('taslak'));
       expect(requests).toHaveLength(0);
       expect(m.submitted).toEqual([]);
     } finally {
