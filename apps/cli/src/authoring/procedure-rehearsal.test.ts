@@ -175,22 +175,61 @@ it('processes a pending operator cancellation during a warmed batch', async () =
     clearTimeout(timer);
   }
 });
-it('rechecks obligations when just the expected independence changes', async () => {
+it('compares every subset of independence requirements after full baseline execution', async () => {
   const { reviewProcedure, compareProcedures } = await import('@relavium/authoring');
   const cases = suppliedExamples('compare', 'trial');
   const source = procedureDraft(cases, 'trial');
-  const first = reviewProcedure(source, cases);
-  const second = reviewProcedure(
-    source,
-    cases.replaceAll('"independent":true', '"independent":false'),
-  );
-  const sample = { example: 'baseline', state: 'passed' } as const;
-  const diff = compareProcedures({ ...sample, review: first }, { ...sample, review: second });
-  expect(diff.comparable).toBe(false);
-  expect(diff.affected.map((r) => r.id)).toEqual(
-    second.plan.order.filter((id) => id !== 'start' && id !== 'split'),
-  );
-});
+  const pairs = ['a', 'b', 'c'];
+  const baselines = [];
+  for (let mask = 0; mask < 8; mask++) {
+    const { suite } = parseWorkflowCases(cases, 'trial');
+    if (suite.objective !== 'compare') throw Error('Expected a comparison');
+    expect(suite.items.map((item) => item.id)).toEqual(pairs);
+    for (const [index, item] of suite.items.entries())
+      item.independent = Boolean(mask & (1 << index));
+    const companion = canonicalJson(suite) + '\n';
+    const review = reviewProcedure(source, companion);
+    const result = await rehearseProcedure(
+      source,
+      companion,
+      new AbortController().signal,
+      new Set(['baseline']),
+    );
+    const sample = result.results.find((entry) => entry.id === 'baseline');
+    if (!sample || sample.state !== 'passed') throw Error('Expected a passing baseline');
+    expect(sample.steps).toHaveLength(11);
+    expect(sample.steps.toSorted()).toEqual(review.plan.order.toSorted());
+    baselines.push({ mask, review, example: sample.id, state: sample.state });
+  }
+  for (const prior of baselines) {
+    for (const current of baselines) {
+      const diff = compareProcedures(prior, current);
+      const changes = pairs.filter((_, i) => Boolean((prior.mask ^ current.mask) & (1 << i)));
+      const affected = changes.flatMap((pair) => [pair + 'l', pair + 'r']);
+      if (changes.length) affected.push('combine', 'check', 'answer');
+      expect(diff).toMatchObject({
+        changed: [],
+        added: [],
+        removed: [],
+        revised: false,
+        comparable: !changes.length,
+        objectivesChanged: Boolean(changes.length),
+      });
+      const inReviewOrder = current.review.plan.order.filter((id) => affected.includes(id));
+      expect(inReviewOrder).toHaveLength(affected.length);
+      expect(diff.affected.map((row) => row.id)).toEqual(inReviewOrder);
+      expect(diff.shared.filter((row) => row.historical).map((row) => row.id)).toEqual(changes);
+      expect(
+        diff.shared
+          .filter(
+            (row) =>
+              row.historical && row.finding === 'unverifiable' && row.reasons.includes('objective'),
+          )
+          .map((row) => row.id),
+      ).toEqual(changes);
+    }
+  }
+}, 15000);
 it('guides the operator to composition review before loading a child', async () => {
   const { authoredGraph } = await import('./procedure-preview.js');
   const source = JSON.stringify({

@@ -1,0 +1,211 @@
+import { expect, it, vi } from 'vitest';
+import { createDelegationsActivityPort } from '../home/hosted-activity.js';
+import { WorkerProjection } from '../delegation/worker-activity.js';
+import { recoveryHistory } from './review-recovery.js';
+import { ReleaseHost } from './release-host.js';
+import { rig, cleanups } from './release-run.test-support.js';
+
+const qualification = process.env['RELAVIUM_RELEASE_QUALIFICATION'] === '1';
+
+const trials = ([2, 10, 20] as const).flatMap((sections) =>
+  [false, true].flatMap((repair) =>
+    [1, 2, 3, 4, 5].flatMap((trial) =>
+      (['home-chat', 'standalone-chat'] as const).map((surface) => ({
+        surface,
+        sections,
+        repair,
+        trial,
+      })),
+    ),
+  ),
+);
+
+it.each(
+  qualification
+    ? trials
+    : trials.filter((row) => row.sections === 10 && row.trial === 1 && !row.repair),
+)(
+  'measures $sections sections in $surface repair=$repair repeat $trial',
+  async ({ surface, sections, repair, trial }) => {
+    const { mountHostedChat, mountStandaloneChat } =
+      await import('../render/tui/surface-matrix/chat-host.js');
+    const { KEYS } = await import('../render/tui/surface-matrix/home-host.js');
+    const { context, input, requests, receipts, root, store, sessions, tree, client, policy } =
+      await rig(sections, repair, undefined, trial % 2 === 0);
+    policy.reverseReads = trial === 3;
+    const access = {
+      sessionId: root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: context.host.now,
+    };
+    const release = new ReleaseHost(
+      { ...context, storage: { db: client.db, access } },
+      () => input,
+    );
+    cleanups.push(() => release.close());
+    const operator = { ...new WorkerProjection().operator, release };
+    const activity = createDelegationsActivityPort({
+      operator,
+      list: () => [],
+      stop: () => false,
+      result: operator.result,
+    });
+    const setup = { reports: { surface, activity } };
+    const variant = { renderer: 'inline' as const, color: false, size: { cols: 80, rows: 24 } };
+    const m =
+      surface === 'home-chat'
+        ? await mountHostedChat(variant, setup)
+        : mountStandaloneChat(variant, setup);
+    const press = async (key: string) => {
+      m.skip(2300);
+      m.key(key);
+      await m.settle();
+    };
+    const size = sections * 10;
+    let watch: ReturnType<typeof setInterval> | undefined;
+    try {
+      await m.settle();
+      const start = performance.now();
+      const elapsed = () => Math.round(performance.now() - start);
+      let confirmed: number | undefined;
+      const view = release.review(true);
+      if (!view?.storage) throw Error('No storage terms');
+      const run = release.confirm(view, view.storage);
+      if (!run) throw Error();
+      run.hold('starts', true);
+      await vi.waitFor(() => expect(m.text()).toContain('Release review'), { timeout: 4000 });
+      const feedback = elapsed();
+      const inspect = elapsed();
+      await press(KEYS.down);
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      const activityMs = elapsed() - inspect;
+      await press(KEYS.enter);
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('release-review'));
+      expect(requests).toHaveLength(0);
+      let first: number | undefined,
+        partial: number | undefined,
+        critical: number | undefined,
+        gap: number | undefined;
+      let occupancy = 0;
+      policy.onSend = () => {
+        occupancy = Math.max(occupancy, tree.active);
+      };
+      const observe = () => {
+        if (confirmed === undefined && run.inspect().checked.length) confirmed = elapsed();
+        const text = m.text();
+        occupancy = Math.max(occupancy, tree.active);
+        const verified = Number(/(\d+)\/\d+ verified/u.exec(text)?.[1]);
+        if (verified >= 1) first ??= elapsed();
+        if (verified >= 10 && text.includes('running')) partial ??= elapsed();
+        if (text.includes('Checked difference')) critical ??= elapsed();
+        if (text.includes('s0-c1-m4')) gap ??= elapsed();
+      };
+      watch = setInterval(observe, 20);
+      const released = elapsed();
+      expect(run.hold('starts', false)).toBe(true);
+      await run.done;
+      const initial = elapsed();
+      if (repair) {
+        expect(run.inspect()).toMatchObject({
+          complete: false,
+          verified: size - 2,
+          attempts: size - 1,
+        });
+        await vi.waitFor(() => expect(m.text()).toContain('s0-c1-m4'), { timeout: 4000 });
+        observe();
+        const offer = run.repair();
+        if (!offer) throw Error('No repair');
+        expect(run.approve(offer, size + 1)).toBe(true);
+        await run.done;
+      }
+      await vi.waitFor(() => expect(m.text()).toContain(size + '/' + size + ' verified'), {
+        timeout: 4000,
+      });
+      observe();
+      clearInterval(watch);
+      const answered = elapsed();
+      const status = run.inspect();
+      const attempts = size + Number(repair);
+      expect(status).toMatchObject({
+        complete: true,
+        attempts,
+        verified: size,
+        storageFailed: false,
+        microcents: 7000 * attempts,
+        requests: 2 * attempts,
+        observations: size * 5,
+        reads: size * 5 + Number(repair) * 4,
+      });
+      expect(sessions.size).toBe(attempts);
+      expect(tree.active).toBe(0);
+      expect(occupancy).toBe(4);
+      expect(receipts).toHaveLength(status.reads);
+      expect(new Set(receipts).size).toBe(45 * sections);
+      expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
+        status.microcents,
+      );
+      await release.close();
+      const closed = elapsed();
+      for (let i = 0; i < 2; i++) {
+        const history = recoveryHistory(client.db, access);
+        const [entry] = history.list();
+        if (!entry) throw Error('Missing review');
+        const saved = history.inspect(entry.key);
+        expect(saved.report).toMatchObject({
+          complete: true,
+          supported: size,
+          observations: size * 5,
+          unchecked: [],
+        });
+        expect(saved.cost).toBe(status.microcents);
+        expect(saved.uncertain).toBe(0);
+        expect(saved.evidence(2)?.revision).toBe(repair ? 2 : 1);
+      }
+      const recovered = elapsed();
+      expect(requests).toHaveLength(2 * attempts);
+      expect(m.submitted).toEqual([]);
+      if (qualification)
+        process.stdout.write(
+          'Release measurements ' +
+            JSON.stringify({
+              surface,
+              size,
+              repair,
+              trial,
+              feedback,
+              activityMs,
+              released,
+              first,
+              partial,
+              confirmed,
+              critical,
+              gap,
+              initial,
+              answered,
+              closed,
+              recovered,
+              occupancy,
+              attempts,
+              reads: status.reads,
+              cost: status.microcents,
+            }) +
+            '\n',
+        );
+      expect(confirmed).toBeDefined();
+      expect(critical).toBeDefined();
+      if (repair) expect(gap).toBeDefined();
+      if (qualification || size >= 100) {
+        expect(first).toBeLessThan(initial);
+        expect(partial).toBeLessThan(initial);
+      }
+      if (qualification) expect(answered).toBeLessThanOrEqual(60000);
+    } finally {
+      clearInterval(watch);
+      m.unmount();
+    }
+  },
+  90000,
+);
