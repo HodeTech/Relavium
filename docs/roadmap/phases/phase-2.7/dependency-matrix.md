@@ -41,3 +41,15 @@ Changes to a shared owner land in dependency order.
 The CLI owns consent, storage adapters and display. Core owns pure checks.
 Run the same accepted and refused cases across both when these meet.
 Revisit this matrix on every change to the [predecessors](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership).
+
+### E–H · Prerequisite reconciliation
+
+The [child work record](implementation-log.md#2026-12-30--eh--operator-control-and-retained-observations)
+and [authored calls](implementation-log.md#eh--authored-workflow-calls)
+cover direct ownership, retained results, the D52 decision and P.
+The [attended text pilot](qualification-results.md#eh--attended-text-pilot)
+covers the dedicated generation sitting and its tested profile.
+The [sibling contract](../../../decisions/0284-review-generated-work-and-join-independent-children.md#waiting-for-siblings)
+keeps the immediate parent and model consumption rules. Use those
+owners in the comparison pilot. No new peer grant, model tool or
+dynamic workflow invocation follows from these prerequisites.

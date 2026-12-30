@@ -194,3 +194,18 @@ Record the slowest failure separately. Measure with actual generation
 before claiming provider latency. Exclude reading time. A local
 generator with a simulated destination measures draft production only.
 It does not qualify that destination, launch, or a deployment.
+
+### Attended comparisons within E–H
+
+Apply [ADR-0286](../../../decisions/0286-review-supplied-comparisons-in-the-foreground-chat.md)
+and the [comparison contract](../../../reference/contracts/delegation-io.md#attended-comparison).
+Keep local comparison available without a reader. Check the two costs
+and coverage measures independently. Use the small integrated trial
+first. Roll back by fencing new approvals and preserving existing
+charge owners until settlement.
+
+| Owner | Integration | Acceptance controls |
+|---|---|---|
+| Shared input, core pool and delivery | Freeze all rows. Rotate sections. Verify returned values against an independent local answer. | Reject ambiguous integers, duplicate keys and extra fields. Keep six local results when only five independent checks were supported. |
+| Root budget governor, worker tree and route gate | Reserve the remaining upper bounds once. Convert a reviewed share into a physical admission. Release the live slot only on host closure. | Race a foreground request before admission and during dispatch. Test exact thresholds, a cancelled queue entry, a delayed release and two chats sharing a route. |
+| CLI foreground owner and both hosts | Show the exact reviewed table, local comparison, additional audience and charges. Offer independent inspection, hold, stop and withdrawal. Keep the optional replacement separate. | No call on preview or on an old key. Show an omission outside the approved position. Repeat with the correct position and one replacement, duplicate returns, missed notifications and expiry. Check input preservation and terminal size. |

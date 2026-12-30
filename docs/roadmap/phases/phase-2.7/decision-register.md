@@ -80,3 +80,10 @@ Preserve the original clock and the recorded spending state. A private
 gate cannot restart an unfinished sibling without exact evidence. The
 [writer guard](../../../reference/shared-core/database-schema.md#temporary-workflow-custody)
 applies for the entire delivery period, including after release.
+
+[ADR-0286](../../../decisions/0286-review-supplied-comparisons-in-the-foreground-chat.md)
+covers the first operator review of a complete supplied collection.
+One vote on the initial plan cannot activate a replacement. Show the
+local calculation separately from independent coverage. Protect the
+remaining spend on the same governor as foreground work and use the
+originating worker tree. Keep live model admission gated by profile.

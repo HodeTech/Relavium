@@ -338,6 +338,7 @@ four days after ADR-0220 was recorded.
 | 0283 | [Compose authored workflows under the root run](0283-compose-authored-workflows-under-the-root-run.md) | Accepted | 2026-12-30 |
 | 0284 | [Review generated work and join independent children](0284-review-generated-work-and-join-independent-children.md) | Accepted | 2026-12-30 |
 | 0285 | [Resume a started private attempt before provider entry](0285-resume-a-started-private-attempt-before-provider-entry.md) | Accepted | 2026-12-30 |
+| 0286 | [Review supplied comparisons in the foreground chat](0286-review-supplied-comparisons-in-the-foreground-chat.md) | Accepted | 2026-12-30 |
 
 ## Creating a new ADR
 

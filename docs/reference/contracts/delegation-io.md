@@ -621,6 +621,65 @@ are separate facts. A repair needs a fresh start for the approved
 position. A dependent position waiting on that repair cannot delay it.
 Keep other completed work. Reopening a result has no dispatch effect.
 
+### Attended comparison
+
+[ADR-0286](../../decisions/0286-review-supplied-comparisons-in-the-foreground-chat.md)
+governs a foreground pilot. Accept a complete ordered list. Each row
+names a section, a unique member within the collection, a version, a
+unit, an expected integer and an observed integer. Check identifiers,
+safe integers, lengths, duplicate keys and the complete row count.
+Bound the input to 64 KiB and 200 rows of at most 256 ASCII characters.
+Use one row per line,
+with six fields separated by horizontal whitespace in the order above.
+Use lowercase ASCII identifiers beginning with a letter or digit and
+continuing with letters, digits, underscores or hyphens, up to 32
+characters in total. Accept canonical
+signed decimal integers without fractions, exponents, leading zeros or
+negative zero. Check syntax before numeric conversion. Reject partial
+and extra fields. An explicit `[]` is an empty collection with zero
+launches. Absent or malformed input fails. Never resolve paths or interpolate these fields into instructions.
+Bind the exact reviewed order and byte content to a fresh capture.
+The local answer compares the two integers using the stated unit and
+version. No reader starts during preview.
+
+If the operator separately requires independent readings, describe
+each assignment and show the maximum additional starts, calls and
+charge. Name the exact row and extra cost of any proposed replacement.
+Use fresh Ctrl+Y decisions after a complete display for the group and
+for the optional replacement. Declining the latter leaves the original
+review eligible. A stale or repeated action authorizes neither. Use
+a binding positive root cap and a positively priced, verified official
+text connection for the first model profile. Require Ask mode and a
+current root grant for `delegate_task` with the inherited effort ceiling.
+Do not spend an individual task grant. Keep the original worker limits.
+Discard an unaccepted proposal after five minutes or any change to
+its terms. Keep work within its reviewed clock and allow at most five
+minutes from admission for the live comparison, including local review.
+Use the earlier expiry of any contributing permission. Reserve all
+eligible calls once under the same governor as foreground work. Recheck
+the unchanged owner, plan, rights, capacity, complete inventory, original
+deadline and reviewed pricing before admission.
+Each new reader receives just its own data and the fixed procedure.
+The recipient for the join is the local operator. Keep raw replies
+out of chat. Require a complete answer with the exact member, version,
+value, unit and matching conclusion. Only one well-formed omission
+can activate a separately reviewed replacement for that position.
+A malformed reply or disagreement is disputed. An uncertain effect
+is never a replacement candidate. A prompt, usage record or verified
+local result gives no additional model access.
+
+Show local equality separately from independent evidence. Five supported
+readings and a missing row remain partial even if all six local comparisons
+agree. Closing the detail view leaves active work alone. On withdrawal
+fence new use and invalidate the affected view. A spending
+hold fences new and queued sends while the clock continues. Receive
+prior charges and eligible results during the hold. Stopping additionally
+cancels outstanding work and awaits resource release. On expiry
+or chat closure discard live inputs and outputs. Preserve the existing charge
+record and stop outstanding work. Never infer consumer use from
+projection. A model join requires a separate current selection and
+acknowledgement of the actual input after any compaction.
+
 ## Saving a specialist
 
 `save_agent({ id, destination: 'project' | 'library' })` saves one **completed ephemeral** specialist:
