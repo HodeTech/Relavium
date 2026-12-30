@@ -6,6 +6,7 @@ import { WorkerChoiceSchema } from './delegation.js';
 export const REVIEW_LIMITS = Object.freeze({
   positions: 200,
   observations: 1_000,
+  membersPerPosition: 32,
   members: 1_000,
   edges: 2_000,
   predecessors: 32,
@@ -24,7 +25,7 @@ const id = z
   .max(96)
   .regex(/^[a-z0-9][a-z0-9_-]*$/u);
 const count = (max: number) => z.number().int().positive().max(max);
-const memberList = z.array(id).min(1).max(32);
+const memberList = z.array(id).min(1).max(REVIEW_LIMITS.membersPerPosition);
 const position = z
   .object({
     id,
