@@ -1833,6 +1833,102 @@ export const sessionUsageInvocations = sqliteTable(
   ],
 );
 
+/** ADR-0280. Live chat identities, independent of the rotating activity display. */
+export const sessionChildren = sqliteTable(
+  'session_children',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    childRunId: text('child_run_id').primaryKey().notNull(),
+    parentChildRunId: text('parent_child_run_id'),
+    workerId: text('worker_id').notNull(),
+    depth: integer('depth').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_session_children_ref').on(t.sessionId, t.workerId),
+    uniqueIndex('idx_session_children_owner').on(t.sessionId, t.childRunId),
+    index('idx_session_children_parent').on(t.sessionId, t.parentChildRunId, t.childRunId),
+    foreignKey({
+      columns: [t.sessionId, t.parentChildRunId],
+      foreignColumns: [t.sessionId, t.childRunId],
+    }),
+    check(
+      'session_children_identity',
+      sql`length(${t.childRunId}) between 1 and 256
+      and length(${t.workerId}) between 1 and 256
+      and ${t.childRunId} <> ${t.sessionId} and ${t.childRunId} <> ${t.workerId}
+      and typeof(${t.depth}) = 'integer'
+      and ((${t.depth} = 1 and ${t.parentChildRunId} is null) or
+        (${t.depth} between 2 and 3 and ${t.parentChildRunId} is not null
+          and ${t.childRunId} <> ${t.parentChildRunId}))`,
+    ),
+  ],
+);
+
+export const sessionChildUsage = sqliteTable(
+  'session_child_usage',
+  {
+    childRunId: text('child_run_id')
+      .notNull()
+      .references(() => sessionChildren.childRunId, { onDelete: 'cascade' }),
+    assignment: integer('assignment').notNull(),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+    cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+    costMicrocents: integer('cost_microcents').notNull().default(0),
+    calls: integer('calls').notNull().default(0),
+    unpricedCalls: integer('unpriced_calls').notNull().default(0),
+    pendingInvocations: integer('pending_invocations').notNull().default(0),
+    unknownCalls: integer('unknown_calls').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.childRunId, t.assignment] }),
+    check(
+      'session_child_usage_counts',
+      sql`${safeCount(t.assignment)} and ${t.assignment} > 0
+      and ${safeCount(t.inputTokens)} and ${safeCount(t.outputTokens)}
+      and ${safeCount(t.cacheReadTokens)} and ${safeCount(t.cacheWriteTokens)}
+      and ${safeCount(t.costMicrocents)} and ${safeCount(t.calls)}
+      and ${safeCount(t.unpricedCalls)} and ${t.unpricedCalls} <= ${t.calls}
+      and ${safeCount(t.pendingInvocations)} and ${safeCount(t.unknownCalls)}`,
+    ),
+  ],
+);
+
+/** Exactly one current charge owner per unresolved, attributed receipt. */
+export const sessionChildInvocations = sqliteTable(
+  'session_child_invocations',
+  {
+    sessionId: text('session_id').notNull(),
+    producerId: text('producer_id').notNull(),
+    ordinal: integer('ordinal').notNull(),
+    childRunId: text('child_run_id').notNull(),
+    assignment: integer('assignment').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.producerId, t.ordinal] }),
+    index('idx_session_child_invocations_usage').on(t.childRunId, t.assignment),
+    foreignKey({
+      columns: [t.sessionId, t.producerId, t.ordinal],
+      foreignColumns: [
+        sessionUsageInvocations.sessionId,
+        sessionUsageInvocations.producerId,
+        sessionUsageInvocations.ordinal,
+      ],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.childRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.childRunId, t.assignment],
+      foreignColumns: [sessionChildUsage.childRunId, sessionChildUsage.assignment],
+    }).onDelete('cascade'),
+  ],
+);
+
 // --- 12. media_objects (no FK; the host-owned media retention/GC store, ADR-0042) ---
 // The FIRST persisted mutable state outside the ADR-0003 derived-from-run_events model — a retention
 // store, NOT a checkpoint store. The content-addressed `media://sha256-<64hex>` handle is the integrity

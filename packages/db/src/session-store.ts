@@ -35,6 +35,7 @@ import {
   type SessionUsageReceipt,
 } from './session-usage-receipt.js';
 import { titleSubtotals, type TitleSubtotals } from './chat-title-accounting.js';
+import { workerContributions } from './session-child-usage.js';
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
 import { acknowledgeRouteSessionCost } from './route-spend-store.js';
@@ -623,9 +624,14 @@ export interface SessionStore extends ReturnType<typeof createSessionExportStore
    */
   loadSessionCostBreakdown: (
     sessionId: string,
-    options?: { readonly includeSaved?: boolean; readonly includeTitles?: boolean },
+    options?: {
+      readonly includeSaved?: boolean;
+      readonly includeTitles?: boolean;
+      readonly includeWorkers?: boolean;
+    },
   ) => {
     readonly titles?: TitleSubtotals;
+    readonly workers?: ReturnType<typeof workerContributions>;
     /** Saved chat limit counters, never inferred from receipts. Hidden,
      * deleted or absent accounting owners cannot admit a chat turn. */
     readonly saved?: { readonly input: number; readonly output: number };
@@ -1146,6 +1152,9 @@ export function createSessionStore(db: Db): SessionStore {
             ),
             ...(options?.includeSaved && owner?.deletedAt === null
               ? { saved: { input: owner.input, output: owner.output } }
+              : {}),
+            ...(options?.includeWorkers && owner?.deletedAt === null
+              ? { workers: workerContributions(tx, sessionId) }
               : {}),
             ...(options?.includeTitles && owner?.deletedAt === null
               ? { titles: titleSubtotals(tx, sessionId) }

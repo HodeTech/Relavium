@@ -142,6 +142,12 @@ export {
   type SessionUsageSnapshot,
   type SessionUsageStore,
 } from './session-usage-store.js';
+export type {
+  ChildAssignment,
+  ChildCostQuery,
+  SessionChildInput,
+  SessionChildOwner,
+} from './session-child-usage.js';
 export { SessionUsageError } from './session-usage-write.js';
 export type { SessionSummary } from './session-summaries.js';
 

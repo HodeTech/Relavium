@@ -88,18 +88,21 @@ export class SessionUsageQueryGuard implements Logger {
     const plans = select === null ? this.#mutationPlans : this.#plans;
     if (!plans.has(query)) {
       const plan = this.#sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params);
+      const details = plan.map((row) =>
+        typeof row === 'object' && row !== null && 'detail' in row && typeof row.detail === 'string'
+          ? row.detail
+          : '',
+      );
+      // Migration 0067. SQLite checks the cascading receipt link on DELETE.
+      // Pin both exact point lookups and reject a scan or any additional operation.
       if (
-        plan.length !== 1 ||
-        !plan.every(
-          (row) =>
-            typeof row === 'object' &&
-            row !== null &&
-            'detail' in row &&
-            typeof row.detail === 'string' &&
-            /^SEARCH session_usage_invocations USING (?:COVERING )?INDEX idx_session_usage_invocations_identity \(session_id=\? AND producer_id=\? AND ordinal=\?\)$/.test(
-              row.detail,
-            ),
-        )
+        details.length !== (deletion ? 2 : 1) ||
+        !/^SEARCH session_usage_invocations USING (?:COVERING )?INDEX idx_session_usage_invocations_identity \(session_id=\? AND producer_id=\? AND ordinal=\?\)$/.test(
+          details[0] ?? '',
+        ) ||
+        (deletion &&
+          details[1] !==
+            'SEARCH session_child_invocations USING COVERING INDEX sqlite_autoindex_session_child_invocations_1 (session_id=? AND producer_id=? AND ordinal=?)')
       )
         throw new Error(REFUSAL);
       plans.add(query);
