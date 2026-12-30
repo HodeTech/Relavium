@@ -76,8 +76,9 @@ when evidence is incomplete. Its witness distinguishes that zero from a
 confirmed zero estimate.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 671 cases and 71 joined native children, including Wave 2's two DB readiness
-controls. The mixed denial and skipped search case in
+cohort pins 672 cases and 71 joined native children, including Wave 2's two DB readiness
+controls. Phase 2.7 adds one cascading-reference refusal in
+`session-usage-query` without a native child. The mixed denial and skipped search case in
 `render/tui/session-view-model` adds one case without a native child
 ([ADR-0260](../../docs/decisions/0260-finish-chat-after-a-failed-search.md)).
 CLI UAT F07 adds four cases in `render/tui/session-view-model` for
