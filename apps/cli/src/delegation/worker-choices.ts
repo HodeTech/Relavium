@@ -1062,16 +1062,24 @@ export class WorkerChoices {
 
   /** Compare choices without claiming a task, creating a route or exposing
    * the grant. The host still needs fresh admission for the actual start. */
-  reviewPermission(choice: WorkerChoice, tools: boolean) {
+  reviewPermission(choice: WorkerChoice, tools: boolean, check: object = {}) {
     const offered = this.#offer(choice, 'worker', tools, {});
-    if ('reason' in offered || !offered.current()) return;
+    if ('reason' in offered) return;
+    const current = (inspection: object) => {
+      try {
+        return offered.current(this.#page(inspection));
+      } catch {
+        return false;
+      }
+    };
+    if (!current(check)) return;
     const key = offered.grant ?? this;
     let permission = this.#permissionIds.get(key);
     if (!permission) {
       permission = Object.freeze({});
       this.#permissionIds.set(key, permission);
     }
-    return { permission, scope: offered.scope };
+    return { permission, scope: offered.scope, current };
   }
 
   admit(
@@ -1099,7 +1107,7 @@ export class WorkerChoices {
     | { reason: string }
     | {
         readonly bindRoute: () => WorkerRoute | { reason: string };
-        readonly current: () => boolean;
+        readonly current: (page?: InventoryPage) => boolean;
         readonly grant: Grant | undefined;
         readonly scope: WorkerRoute['scope'];
       } {
@@ -1235,12 +1243,15 @@ export class WorkerChoices {
         bindRoute,
         scope,
         grant,
-        current: () => {
+        current: (page?: InventoryPage) => {
           try {
             return (
               !this.#closed &&
               !grant?.expired &&
-              current() &&
+              !grant?.revoked &&
+              (!grant || this.#grants.get(grant.key) === grant) &&
+              current(page) &&
+              !reason(entry, inquiry, this.#host.capped(purpose), this.#parent(entry)) &&
               (inherited || this.#available(grant, purpose, owner))
             );
           } catch {

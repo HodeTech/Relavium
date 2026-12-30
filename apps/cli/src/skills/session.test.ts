@@ -6,7 +6,7 @@ import { ReviewRecord, unwrapUntrusted } from '@relavium/core';
 import type { SessionActiveContextCommit, SessionActiveContextItem } from '@relavium/db';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { recommendReviewMethod } from '../chat/review-method.js';
+import { catalogMethod, recommendReviewMethod } from '../chat/review-method.js';
 import { captureReviewContext, type ReviewGuidance } from '../chat/review-guidance.js';
 import { createChatRequestContext } from '../chat/request-context-port.js';
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
@@ -255,6 +255,10 @@ it.each(['root', 'review-worker'] as const)(
       reader,
       audience,
       active: actor,
+      method: (item) =>
+        item === body
+          ? catalogMethod(actor, { body, audience, readOnly: true, requiredTools: [] })
+          : undefined,
       record,
       targets: ['candidate'],
       enabled: () => true,
@@ -268,21 +272,22 @@ it.each(['root', 'review-worker'] as const)(
       reservedTokens: 2048,
     };
     const candidate = { body, audience, readOnly: true, requiredTools: [] };
-    const select = (terms: string[]) => recommendReviewMethod(host, actor, terms, [candidate]);
+    const select = (terms: string[]) => recommendReviewMethod(host, terms);
     const chosen = select(['release']);
     if (chosen.state !== 'suggested') throw new Error(chosen.state);
     expect(select(['duration']).state).toBe('no-match');
-    expect(
-      recommendReviewMethod(host, actor, ['release'], [{ ...candidate, readOnly: false }]).state,
-    ).toBe('no-match');
-    expect(
-      recommendReviewMethod(
-        host,
-        actor,
-        ['release'],
-        [{ ...candidate, requiredTools: ['read_file'] }],
-      ).state,
-    ).toBe('no-match');
+    for (const denied of [
+      { ...candidate, readOnly: false },
+      { ...candidate, requiredTools: ['read_file'] },
+    ]) {
+      const unavailable = { ...host, method: () => catalogMethod(actor, denied) };
+      expect(recommendReviewMethod(unavailable, ['release']).state).toBe('no-match');
+      expect(
+        captureReviewContext(unavailable, [
+          { body, mandatory: true, targets: host.targets, requiredTools: [] },
+        ]).state,
+      ).toBe('held');
+    }
     const plain = captureReviewContext(host, []);
     const suggested = captureReviewContext(host, [chosen.selection]);
     const explicit = captureReviewContext(host, [

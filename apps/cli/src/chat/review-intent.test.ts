@@ -9,6 +9,8 @@ it.each([
   ['Projeyi bir incelemeciyle incele', 'review', 'exact', 1],
   ['Continue with the same reviewer', 'continue'],
   ['Aynı incelemeciyle devam et', 'continue'],
+  ['AYNI İNCELEMECİYLE DEVAM ET', 'continue'],
+  ['DOSYALARI EN FAZLA 4 İNCELEMECİYLE İNCELE.', 'review', 'maximum', 4],
   ['Use a fresh reviewer', 'replace'],
   ['Yeni bir incelemeci kullan', 'replace'],
   ['Do not review the files', 'preview'],

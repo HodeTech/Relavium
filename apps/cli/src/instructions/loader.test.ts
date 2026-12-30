@@ -81,7 +81,7 @@ describe('instruction build and reload decisions', () => {
     writeFileSync(join(project, 'guide.md'), 'See https://example.org/changed for the rule.\n');
     await load.load(options, signal, true);
     expect(ask.mock.lastCall?.[0].questions[0]?.source.path).toBe('guide.md');
-    expect(sources.projection().filter((body) => body.path === 'AGENTS.md')).toEqual([]);
+    expect(sources.projection().map((body) => body.path)).toEqual(['AGENT.md']);
   });
 
   it('keeps the renewal decision and discloses changes since the expired approval', async () => {

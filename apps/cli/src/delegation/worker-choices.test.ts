@@ -910,7 +910,7 @@ it.each(['task', 'chat'] as const)(
 it.each(['task', 'chat'] as const)(
   'checks two assignments before binding a %s choice on one slot',
   async (scope) => {
-    const { choices } = inventory(scope);
+    const { choices, load } = inventory(scope);
     const mandate = new WorkMandate();
     const release = mandate.begin('user');
     const end = choices.beginTurn(mandate.turn);
@@ -993,11 +993,45 @@ it.each(['task', 'chat'] as const)(
       reason: 'scope',
     });
     expect(check().state).toBe(scope === 'task' ? 'held' : 'proposal');
+    if (scope === 'chat') {
+      load.mockClear();
+      const preview = check();
+      expect(load.mock.calls.length).toBeLessThanOrEqual(2);
+      if (preview.state !== 'proposal') throw new Error('Missing preview');
+      expect(Object.isFrozen(preview.route.chosen)).toBe(true);
+      expect(Object.isFrozen(preview.summary)).toBe(true);
+      const [a, b] = plan.positions;
+      expect(
+        considerReview(host, {
+          ...plan,
+          positions: [
+            { ...a, members: ids },
+            { ...b, after: ['a'], when: { position: 'a', outcome: 'equal' } },
+          ],
+        }),
+      ).toEqual({ state: 'held', reason: 'scope' });
+      expect(
+        considerReview({ ...host, inventory: { ...host.inventory, current: () => false } }, plan),
+      ).toEqual({ state: 'held', reason: 'inventory' });
+    }
     const first = choices.admit({ key }, 'worker', true, {});
     if ('reason' in first) throw new Error(first.reason);
     first.releaseClaim();
     if (scope === 'chat') {
-      choices.withdraw();
+      let forecasts = 0;
+      const changed = considerReview(
+        {
+          ...host,
+          estimate: () => {
+            if (++forecasts === 2) choices.withdraw();
+            return host.estimate();
+          },
+        },
+        plan,
+      );
+      expect(changed).toEqual({ state: 'held', reason: 'permission' });
+      expect(forecasts).toBe(2);
+      expect(load).toHaveBeenCalled();
       expect(check()).toEqual({ state: 'held', reason: 'permission' });
     }
     end();

@@ -1,23 +1,37 @@
 /** ADR-0278. Text explicitly supplied to the foreground operation.
  * No filesystem lookup, path expansion or implicit workspace snapshot. */
+import { z } from 'zod';
 import type { AdaptiveEvidence } from './adaptive-evidence.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 import { randomUUID } from 'node:crypto';
 import { REVIEW_LIMITS as cap, isAdaptiveReadPath } from '@relavium/shared';
 import type { ReviewInventory } from '@relavium/core';
 
-export interface SuppliedMember {
-  readonly id: string;
-  readonly path: string;
-  readonly version: string;
-  readonly text: string;
-}
-export interface SuppliedPage {
-  readonly offset: number;
-  readonly total: number;
-  readonly final: boolean;
-  readonly items: readonly SuppliedMember[];
-}
+const identifier = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,95}$/u);
+const memberSchema = z
+  .object({
+    id: identifier,
+    path: z.string().min(1).max(512),
+    version: identifier,
+    text: z.string().max(cap.sourceBytes),
+  })
+  .strict();
+const pageSchema = z
+  .object({
+    offset: z.number().int().min(0).max(cap.members),
+    total: z.number().int().min(0).max(cap.members),
+    final: z.boolean(),
+    items: z.array(memberSchema).max(cap.members),
+  })
+  .strict();
+export type SuppliedMember = Readonly<z.infer<typeof memberSchema>>;
+const metadata = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1024)
+  .refine((text) => !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(text));
+
 export interface ReviewSourceOwner {
   readonly project: string;
   readonly selector: string;
@@ -34,21 +48,26 @@ const literal = (path: string) =>
   normalized(path)
     .split('/')
     .every((part) => !/[. ]$/u.test(part));
-const identifier = /^[a-z0-9][a-z0-9_-]{0,95}$/u;
 
-export function captureSuppliedReview(
-  owner: ReviewSourceOwner,
-  reader: object,
-  pages: readonly SuppliedPage[],
-) {
+function exclusionsValid(paths: readonly string[]) {
+  return (
+    Array.isArray(paths) &&
+    paths.length <= cap.members &&
+    paths.every((item) => typeof item === 'string' && literal(item))
+  );
+}
+
+export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, pages: unknown) {
   if (
     !owner.current() ||
-    !owner.project ||
-    !owner.selector ||
+    !metadata.safeParse(owner.project).success ||
+    owner.project.length > 1024 ||
+    !metadata.safeParse(owner.selector).success ||
+    owner.selector.length > 1024 ||
+    !Array.isArray(pages) ||
     !pages.length ||
     pages.length > cap.members ||
-    owner.excluded.length > cap.members ||
-    !owner.excluded.every(literal)
+    !exclusionsValid(owner.excluded)
   )
     return;
   const omitted = new Set(owner.excluded.map(normalized));
@@ -56,11 +75,22 @@ export function captureSuppliedReview(
   const entries = new Map<string, SuppliedMember>();
   const paths = new Set<string>();
   const folders = new Set<string>();
-  const total = pages[0]?.total;
-  if (total === undefined || !Number.isSafeInteger(total) || total < 0 || total > cap.members)
-    return;
+  let total: number | undefined;
   let bytes = 0;
-  for (const [n, page] of pages.entries()) {
+  for (let n = 0; n < pages.length; n++) {
+    const raw: unknown = pages[n];
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      !('items' in raw) ||
+      !Array.isArray(raw.items) ||
+      entries.size + raw.items.length > cap.members
+    )
+      return;
+    const parsed = pageSchema.safeParse(raw);
+    if (!parsed.success) return;
+    const page = parsed.data;
+    total ??= page.total;
     if (
       page.offset !== entries.size ||
       page.total !== total ||
@@ -71,14 +101,7 @@ export function captureSuppliedReview(
       return;
     for (const item of page.items) {
       const { id, path, version } = item;
-      if (
-        !identifier.test(id) ||
-        entries.has(id) ||
-        !literal(path) ||
-        !identifier.test(version) ||
-        !owner.canRead(path, version, reader)
-      )
-        return;
+      if (entries.has(id) || !literal(path) || !owner.canRead(path, version, reader)) return;
       const key = normalized(path);
       if (paths.has(key) || folders.has(key) || omitted.has(key)) return;
       for (let i = key.indexOf('/'); i >= 0; i = key.indexOf('/', i + 1)) {
@@ -147,7 +170,14 @@ export function observedReview(
     readonly now: () => number;
   },
 ) {
-  if (source !== 'worktree' || !owner.finished() || !owner.current() || witness.prior) return;
+  if (
+    source !== 'worktree' ||
+    !owner.finished() ||
+    !owner.current() ||
+    witness.prior ||
+    !witness.literalOnly
+  )
+    return;
   const { tools, inputs } = witness.assignment;
   if (
     !inputs.length ||
@@ -174,6 +204,7 @@ export function observedReview(
     !closed &&
     owner.current() &&
     owner.finished() &&
+    witness.literalOnly &&
     JSON.stringify(witness.assignment) === assignment;
   return Object.freeze({
     async recheck(signal: AbortSignal) {

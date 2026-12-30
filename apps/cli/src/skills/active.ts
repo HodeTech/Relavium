@@ -24,6 +24,7 @@ export interface ActiveBody extends ActiveSource {
   readonly tokens: number;
   readonly cut: boolean;
   readonly totalTokens: number;
+  readonly incomplete?: true;
   readonly included: readonly {
     readonly label: string;
     readonly from: string;
@@ -71,6 +72,7 @@ export function activeBody(
   maxFileTokens: number,
   projection?: {
     readonly model: InstructionSource['model'];
+    readonly incomplete?: true;
     readonly children: readonly InstructionSource[];
   },
 ): ActiveBody {
@@ -97,6 +99,9 @@ export function activeBody(
   });
   return {
     ...source,
+    ...(projection?.incomplete || (!projection && body.includes('@include '))
+      ? { incomplete: true as const }
+      : {}),
     text: clipped.text,
     tokens: clipped.textTokens,
     cut: clipped.cut,

@@ -56,13 +56,10 @@ export function reviewIntent(work: WorkMandate, instruction: string): ReviewInte
   if (!work.user || work.targeted || work.textOnly || work.adaptive || instruction.length > 16_000)
     return;
   const turn = work.turn;
-  const text = instruction
-    .normalize('NFKC')
-    .toLowerCase()
-    .replaceAll('i\u0307', 'i')
-    .trim()
-    .replace(/[.!]$/u, '')
-    .replace(/\s+/gu, ' ');
+  const clean = instruction.normalize('NFKC').trim().replace(/[.!]$/u, '').replace(/\s+/gu, ' ');
+  const english = clean.toLowerCase().replaceAll('i\u0307', 'i');
+  const turkish = clean.toLocaleLowerCase('tr');
+  const text = purpose(english) ? english : turkish;
   const action = purpose(text);
   if (!action) return;
   const count =

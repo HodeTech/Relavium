@@ -10,6 +10,7 @@ type Inspection = {
   readonly digest: string;
   readonly input?: string;
   readonly empty: boolean;
+  readonly literal?: boolean;
   seen: boolean;
 };
 
@@ -120,6 +121,9 @@ export class AdaptiveEvidence {
         digest: fingerprint(value),
         seen: false,
         empty: empty?.(value) === true,
+        literal:
+          (tool === 'read_file' || tool === 'list_directory') &&
+          Object.values(opts).every((value) => value === false || value === undefined),
         ...(item ? { input: item.id } : {}),
       };
       this.#retained += 512 + Buffer.byteLength(JSON.stringify([tool, path, opts]));
@@ -185,6 +189,13 @@ export class AdaptiveEvidence {
   // Consult only after a confirmed, complete response from this attempt.
   get examined() {
     return [...new Set(this.#inspections.flatMap((r) => (r.seen && r.input ? [r.input] : [])))];
+  }
+  /** A filtered, ranged or recursive request has a different domain.
+   * Keep the general adaptive examination contract separate. */
+  get literalOnly() {
+    return this.#inspections.every(
+      (item) => item.literal === true && item.seen && item.input !== undefined,
+    );
   }
   get empty() {
     return (

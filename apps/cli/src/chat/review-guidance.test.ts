@@ -1,17 +1,23 @@
 import { expect, it } from 'vitest';
 import {
   AgentSession,
+  BUILTIN_TOOLS,
+  markUntrusted,
   createAbortController,
   ReviewRecord,
   checkReviewLimit,
   unwrapUntrusted,
   type SessionStreamEvent,
 } from '@relavium/core';
-import type { LlmRequest } from '@relavium/llm';
+import { ToolDefSchema, type LlmRequest } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
+import { captureSuppliedReview } from './review-source.js';
+import { ReviewReads } from './review-reads.js';
+import { projectIncludes } from '../instructions/includes.js';
+import { recommendReviewMethod } from './review-method.js';
 import { activeBody } from '../skills/active.js';
-import { scriptedProvider, textTurn } from './test-support.js';
-import { captureReviewContext, type ReviewGuidance } from './review-guidance.js';
+import { scriptedProvider, textTurn, stop } from './test-support.js';
+import { reviewContextPort, captureReviewContext, type ReviewGuidance } from './review-guidance.js';
 
 const method = (description: string, origin = 'project') =>
   activeBody(
@@ -66,6 +72,13 @@ function setup(audience: 'root' | 'review-worker' = 'root') {
     instructions: () => true,
     skills: () => true,
     memory: () => true,
+    method: (item) => ({
+      body: item,
+      audience,
+      requiredTools: [],
+      readOnly: true,
+      description: 'Check duration',
+    }),
     authorized: (_, owner) => owner === reader,
     current: () => valid,
     tools: [],
@@ -119,7 +132,7 @@ it('excludes unrelated procedures, missing grants, incomplete methods and mismat
   expect(captureReviewContext(host, [{ ...selected, body: cut }]).state).toBe('held');
   expect(captureReviewContext(host, [{ ...selected, mandatory: false, body: cut }])).toMatchObject({
     state: 'ready',
-    omitted: ['skill'],
+    omitted: [{ kind: 'skill', index: 0, reason: 'missing' }],
   });
   active.shift();
   expect(preview.project(host.reader)).toBeUndefined();
@@ -151,7 +164,7 @@ it.each(['root', 'review-worker'] as const)(
         subject: 'duration',
         unit: 's',
       };
-      const responses = [true, false].map((passes) =>
+      const responses = [true, false, true, false].map((passes) =>
         textTurn(
           JSON.stringify({ ...premise, threshold: 10, operator: '<', span: clause, passes }),
         ),
@@ -177,11 +190,7 @@ it.each(['root', 'review-worker'] as const)(
             dispatch: () => Promise.reject(new Error('Unexpected dispatch')),
           },
           tools: [],
-          requestContext: () => {
-            const capture = projection.project(host.reader);
-            if (!capture) throw new Error('Projection expired');
-            return capture;
-          },
+          ...reviewContextPort(projection, host.reader, { ...agent, current: host.current }),
           reserveEffectTurnKey: () => ++key,
           keyFor: () => 'fixture',
           sleep: () => Promise.resolve(),
@@ -191,7 +200,12 @@ it.each(['root', 'review-worker'] as const)(
       });
       try {
         session.start();
-        for (const [n, question] of ['Does 10 pass?', '10 sınırı geçer mi?'].entries()) {
+        for (const [n, question] of [
+          'Does 10 pass?',
+          'Does 10 pass?',
+          '10 sınırı geçer mi?',
+          '10 sınırı geçer mi?',
+        ].entries()) {
           const start = events.length;
           await session.sendMessage(question);
           const end = events.at(-1);
@@ -213,12 +227,18 @@ it.each(['root', 'review-worker'] as const)(
               .join(''),
           );
           expect(checkReviewLimit({ ...premise, clause }, 10, answer).state).toBe(
-            n === 0 ? 'reversed' : 'verified',
+            n % 2 === 0 ? 'reversed' : 'verified',
           );
         }
-        expect(requests).toHaveLength(2);
+        expect(requests).toHaveLength(4);
         host.record.changed('guide', 'v2');
         expect(projection.project(host.reader)).toBeUndefined();
+        await session.sendMessage('Check again');
+        expect(events.at(-1)).toMatchObject({
+          type: 'session:turn_completed',
+          stopReason: 'error',
+        });
+        expect(requests).toHaveLength(4);
       } finally {
         session.cancel();
         host.record.close();
@@ -226,3 +246,171 @@ it.each(['root', 'review-worker'] as const)(
     }
   },
 );
+
+it('holds incomplete active companions and excludes a nested local instruction', () => {
+  const { host, body, selected, active } = setup();
+  const projection = projectIncludes(
+    {
+      source: { ...body, depth: 0 },
+      lines: ['@include exceptions.md'],
+      includes: new Map([[0, 'not found']]),
+    },
+    () => false,
+  );
+  const incomplete = activeBody(body, '@include exceptions.md', 4096, projection);
+  expect(incomplete).toMatchObject({ cut: false, incomplete: true, included: [] });
+  active.splice(0, active.length, incomplete);
+  expect(recommendReviewMethod(host, ['duration'])).toEqual({ state: 'no-match' });
+  expect(captureReviewContext(host, [{ ...selected, body: incomplete }]).state).toBe('held');
+  const local = activeBody(
+    { ...body, kind: 'nested_instruction', layer: 'nested', path: 'sub/AGENTS.local.md' },
+    'LOCAL_ONLY',
+    4096,
+  );
+  active.push(local);
+  expect(captureReviewContext(host, [{ ...selected, body: local }]).state).toBe('held');
+  expect(
+    captureReviewContext(host, [{ ...selected, body: local, mandatory: false }]),
+  ).toMatchObject({
+    state: 'ready',
+    omitted: [{ index: 0, kind: 'nested_instruction', reason: 'missing' }],
+  });
+});
+
+it.each([
+  'before',
+  'route',
+  'after-read',
+  'before-send',
+  'source',
+  'scope',
+  'recipient',
+  'current',
+])('keeps the reviewed recipient and method through a tool round (%s)', async (change) => {
+  const { host, selected, withdraw } = setup('review-worker');
+  const read = BUILTIN_TOOLS.find((tool) => tool.id === 'read_file');
+  if (!read) throw new Error('Missing read definition');
+  const tools = [
+    ToolDefSchema.parse({
+      name: read.id,
+      description: read.description,
+      parameters: read.llmVisibleParams,
+    }),
+  ];
+  let grant = true,
+    scoped = true;
+  const source = captureSuppliedReview(
+    { project: 'p', selector: 'guide', excluded: [], current: () => scoped, canRead: () => grant },
+    host.reader,
+    [
+      {
+        offset: 0,
+        final: true,
+        total: 1,
+        items: [{ id: 'guide', path: 'guide.txt', version: 'v1', text: 'PRIVATE_BOUNDARY' }],
+      },
+    ],
+  );
+  if (!source) throw new Error('Missing source');
+  const receipts = new ReviewReads(source);
+  const receipt = receipts.observe('guide', { reader: host.reader, current: host.current });
+  const prepared = () =>
+    !!receipt && receipts.view(receipt, host.reader)?.text === 'PRIVATE_BOUNDARY';
+  const view = captureReviewContext({ ...host, tools, current: prepared }, [selected]);
+  if (view.state !== 'ready') throw new Error(view.reason);
+  const sent: LlmRequest[] = [];
+  const provider = scriptedProvider(
+    [
+      [
+        { type: 'tool_call_start', name: 'read_file', id: 'read' },
+        {
+          type: 'tool_call_delta',
+          id: 'read',
+          argsJsonDelta: JSON.stringify({ path: 'guide.txt' }),
+        },
+        { type: 'tool_call_end', id: 'read' },
+        stop('tool_use'),
+      ],
+      textTurn('Done'),
+    ],
+    'anthropic',
+    (q) => sent.push(q),
+  );
+  const agent = AgentSchema.parse({
+    id: 'reader',
+    provider: provider.id,
+    model: 'claude-opus-4-8',
+    system_prompt: 'Check the rule.',
+    tools: ['read_file'],
+  });
+  const events: SessionStreamEvent[] = [];
+  const binding = reviewContextPort(view, host.reader, {
+    provider: agent.provider,
+    model: change === 'route' ? 'different' : agent.model,
+    current: host.current,
+  });
+  let reads = 0;
+  const session = new AgentSession({
+    sessionId: 'private',
+    agentRef: agent.id,
+    agent,
+    context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
+    deps: {
+      ...binding,
+      tools: [read],
+      registry: {
+        has: () => true,
+        list: () => ['read_file'],
+        dispatch: (call) => {
+          expect(call.args).toEqual({ path: 'guide.txt' });
+          reads++;
+          if (change === 'after-read') withdraw();
+          return Promise.resolve({
+            output: '10',
+            mediaAttachments: markUntrusted([]),
+            toolResult: markUntrusted({
+              type: 'tool_result' as const,
+              toolCallId: call.id,
+              result: '10',
+            }),
+            truncated: false,
+            events: {
+              call: { toolId: call.name, toolInput: {} },
+              result: { toolId: call.name, success: true, outputSummary: '10' },
+            },
+          });
+        },
+      },
+      resolveProvider: () => provider,
+      keyFor: () => 'fixture',
+      sleep: () => Promise.resolve(),
+      reserveEffectTurnKey: () => 1,
+      newAbortController: createAbortController,
+      emit: (e) => events.push(e),
+      preEgress: () => {
+        if (change === 'before-send') withdraw();
+        if (change === 'scope') scoped = false;
+        if (change === 'recipient') grant = false;
+        if (change === 'source') source.release();
+      },
+    },
+  });
+  try {
+    session.start();
+    if (change === 'before') withdraw();
+    await session.sendMessage('Read the rule');
+    expect(sent).toHaveLength(change === 'current' ? 2 : change === 'after-read' ? 1 : 0);
+    expect(reads).toBe(change === 'after-read' || change === 'current' ? 1 : 0);
+    expect(events.at(-1)).toMatchObject({
+      type: 'session:turn_completed',
+      stopReason: change === 'current' ? 'stop' : 'error',
+    });
+    for (const request of sent) expect(request.tools).toEqual(tools);
+    for (const request of sent)
+      expect(JSON.stringify(request.messages)).toContain('PRIVATE_BOUNDARY');
+  } finally {
+    session.cancel();
+    receipts.close();
+    host.record.close();
+  }
+});

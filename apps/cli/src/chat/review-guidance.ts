@@ -1,12 +1,20 @@
 /** ADR-0279. A selected projection is local to one reviewed assignment.
  * No discovery, skill activation, file loading or durable writes here. */
 import { randomBytes } from 'node:crypto';
-import { markUntrusted, type ReviewRecord, type RequestContextCapture } from '@relavium/core';
+import {
+  markUntrusted,
+  type SessionDeps,
+  type ReviewRecord,
+  type RequestContextCapture,
+} from '@relavium/core';
 import { estimateTextTokens, type ToolDef } from '@relavium/llm';
 import { sanitizeModelBoundText } from '@relavium/shared';
+import { LiveEvidence } from './live-evidence.js';
+import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 import type { ActiveBody } from '../skills/active.js';
 import type { ChatSkills } from '../skills/session.js';
 import { BUILTIN_SKILL_ROOT } from '../skills/builtin.js';
+import { completeReviewBody, reviewedMethod, type ReviewedMethod } from './review-method.js';
 import { frameActive, frameRequestContext } from './request-context-port.js';
 
 interface Selection {
@@ -28,6 +36,7 @@ export interface ReviewGuidance {
   readonly memory: () => boolean;
   /** Current permission, including all sources, companions, recipients,
    * route and scope, at capture and at every physical use. */
+  readonly method: (body: ActiveBody) => ReviewedMethod | undefined;
   readonly authorized: (body: ActiveBody, reader: object) => boolean;
   readonly current: () => boolean;
   readonly tools: readonly ToolDef[];
@@ -66,7 +75,8 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
   );
   const nonce = randomBytes(16).toString('hex');
   const record = sanitizeModelBoundText(JSON.stringify(view));
-  if (record.truncated || record.findings.length) return hold('missing');
+  if (record.truncated || record.findings.length || untrustedSecretMaskRanges(record.text).length)
+    return hold('missing');
   const first = frameRequestContext(
     nonce,
     'active context',
@@ -79,7 +89,11 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
   const sectionTokens = [estimateTextTokens(first)];
   let tokens = sectionTokens[0] ?? 0;
   if (tokens > available) return hold('space');
-  const omitted: string[] = [];
+  const omitted: {
+    kind: ActiveBody['kind'];
+    index: number;
+    reason: 'space' | 'missing' | 'tools';
+  }[] = [];
   const accepted = new Map<ActiveBody, { frame: string; estimate: number; version: string }>();
   const version = (body: ActiveBody) =>
     JSON.stringify([
@@ -87,6 +101,7 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
       body.relPath,
       body.sha256,
       body.realDigest,
+      body.kind === 'skill' ? reviewedMethod(host, body)?.requiredTools : undefined,
       body.included.map((item) => [item.sha256, item.realDigest]),
     ]);
   const sources = new Set<ActiveBody>();
@@ -96,8 +111,10 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
     host.instructions() &&
     (body.kind !== 'skill' || host.skills()) &&
     host.active.projection().includes(body) &&
-    !body.cut &&
-    !body.included.some((part) => part.cut) &&
+    completeReviewBody(body) &&
+    !untrustedSecretMaskRanges(body.text).length &&
+    body.included.every((part) => !untrustedSecretMaskRanges(part.text).length) &&
+    (body.kind !== 'skill' || !!reviewedMethod(host, body)) &&
     host.authorized(body, reader);
   for (const selection of selected) {
     const { body } = selection;
@@ -117,14 +134,18 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
     const missingTool = requiredTools.some((name) => !names.has(name));
     if (!eligible(body) || missingTool) {
       if (mandatory) return hold(missingTool ? 'tools' : 'missing');
-      omitted.push(body.kind);
+      omitted.push({
+        kind: body.kind,
+        index: selected.indexOf(selection),
+        reason: missingTool ? 'tools' : 'missing',
+      });
       continue;
     }
     const frame = frameActive(nonce, body);
     const estimate = estimateTextTokens(frame);
     if (tokens + estimate > available) {
       if (mandatory) return hold('space');
-      omitted.push(body.kind);
+      omitted.push({ kind: body.kind, index: selected.indexOf(selection), reason: 'space' });
       continue;
     }
     accepted.set(body, { frame, estimate, version: version(body) });
@@ -194,7 +215,42 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
       required: selected.some((item) => item.body === body && item.mandatory),
       layer: body.rootKey === BUILTIN_SKILL_ROOT ? 'builtin' : body.layer,
       version: body.sha256,
+      companions: body.included.map((item) => ({ label: item.label, version: item.sha256 })),
     })),
     project: (recipient: object) => (recipient === reader && current() ? capture : undefined),
   } as const;
+}
+
+/** Dedicated in-memory review only. Use the engine's existing attempt
+ * and recipient checks even after capture. Never overlay a live parent's
+ * evidence port or install this on an ordinary delegated session. */
+export function reviewContextPort(
+  view: Extract<ReturnType<typeof captureReviewContext>, { state: 'ready' }>,
+  reader: object,
+  route: { readonly model: string; readonly provider: string; readonly current: () => boolean },
+): Pick<SessionDeps, 'requestContext' | 'requiresRequestContext' | 'liveEvidence'> {
+  const { model, provider } = route;
+  let expired = false;
+  const current = () => {
+    if (expired) return false;
+    try {
+      expired =
+        !view.current() || !route.current() || model !== route.model || provider !== route.provider;
+    } catch {
+      expired = true;
+    }
+    return !expired;
+  };
+  const liveEvidence = new LiveEvidence({ model, provider }, current, () => {});
+  liveEvidence.grants.restrictToChat();
+  liveEvidence.bindParent(current);
+  return {
+    liveEvidence,
+    requiresRequestContext: () => true,
+    requestContext: () => {
+      const projection = current() ? view.project(reader) : undefined;
+      if (!projection) throw new Error('Required review material is unavailable.');
+      return projection;
+    },
+  };
 }

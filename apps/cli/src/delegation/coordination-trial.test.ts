@@ -6,7 +6,12 @@ import type { SessionTurnCompletedEvent } from '@relavium/shared';
 import { estimateRequestTokens, type LlmRequest, type StreamChunk } from '@relavium/llm';
 import { captureSuppliedReview } from '../chat/review-source.js';
 import { ReviewReads } from '../chat/review-reads.js';
-import { createInMemoryHost, parseWorkflow, type AgentDefinition } from '@relavium/core';
+import {
+  BUILTIN_TOOLS,
+  createInMemoryHost,
+  parseWorkflow,
+  type AgentDefinition,
+} from '@relavium/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -737,6 +742,11 @@ workflow:
     for (const request of requests) {
       const tools = request.tools ?? [];
       expect(tools.map((tool) => tool.name).sort()).toEqual([...agent.tools].sort());
+      for (const actual of tools) {
+        const definition = BUILTIN_TOOLS.find((def) => def.id === actual.name);
+        if (!definition) throw new Error('Missing tool definition');
+        expect(actual.parameters).toEqual(definition.llmVisibleParams);
+      }
       expect(tools.find((tool) => tool.name === 'read_file')?.parameters).toMatchObject({
         type: 'object',
         properties: { path: { type: 'string' } },

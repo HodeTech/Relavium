@@ -84,3 +84,18 @@ it('binds supplied bytes and requires both live readers, including after capture
   allowed = true;
   expect(capture.read('a', root)).toBeUndefined();
 });
+
+it('requires literal, fully typed page data and bounded source metadata', () => {
+  const page = { offset: 0, total: 1, final: true, items: [first] };
+  for (const shape of [
+    null,
+    [{ ...page, truncated: true }],
+    [{ ...page, items: null }],
+    ...[{ kind: 'directory' }, { id: 123 }, { version: undefined }, { text: undefined }].map(
+      (fields) => [{ ...page, items: [{ ...first, ...fields }] }],
+    ),
+  ])
+    expect(captureSuppliedReview(source, root, shape)).toBeUndefined();
+  for (const metadata of [{ project: 'x'.repeat(1025) }, { selector: 'x'.repeat(1025) }])
+    expect(captureSuppliedReview({ ...source, ...metadata }, root, [page])).toBeUndefined();
+});

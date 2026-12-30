@@ -1,13 +1,14 @@
 /** Read the existing approved inventory and active bodies. A recommendation
  * never activates a skill or approves a companion. */
+import { LOCAL_INSTRUCTION_FILE } from '../instructions/path-names.js';
 import type { InstructionLoader, InstructionSnapshot } from '../instructions/loader.js';
 import { activeBody, activeSource, sameActiveVersion, type ActiveBody } from '../skills/active.js';
 import type { ChatSkills } from '../skills/session.js';
 import type { ReviewGuidance } from './review-guidance.js';
 
 function projectBodies(snapshot: InstructionSnapshot): ActiveBody[] {
-  const { budget, off, chainCut, includeIssues } = snapshot;
-  if (off || chainCut || includeIssues || !budget) return [];
+  const { budget, off, chainCut } = snapshot;
+  if (off || chainCut || !budget) return [];
   const files = budget.parts.filter(
     ({ source }) => source.layer !== 'global' && source.layer !== 'local',
   );
@@ -58,24 +59,66 @@ export function reviewSources(
   };
 }
 
-interface Candidate {
+export interface ReviewedMethod {
   readonly body: ActiveBody;
   readonly audience: ReviewGuidance['audience'];
   readonly requiredTools: readonly string[];
-  /** Supplied by the host after checking the procedure and its companions. */
   readonly readOnly: boolean;
+  readonly description: string;
 }
 
-export function recommendReviewMethod(
-  host: ReviewGuidance,
+function local(path: string) {
+  return (
+    path.split('/').at(-1)?.normalize('NFKC').toLowerCase() === LOCAL_INSTRUCTION_FILE.toLowerCase()
+  );
+}
+
+export function completeReviewBody(body: ActiveBody) {
+  return (
+    !body.cut &&
+    !body.incomplete &&
+    (body.kind === 'skill' ||
+      (body.layer !== 'global' && body.layer !== 'local' && !local(body.path))) &&
+    body.included.every((item) => !item.cut && !local(item.subject.path))
+  );
+}
+
+export function catalogMethod(
   skills: Pick<ChatSkills, 'inventory'>,
-  checks: readonly string[],
-  reviewed: readonly Candidate[],
-) {
+  review: Omit<ReviewedMethod, 'description'>,
+): ReviewedMethod | undefined {
   const inventory = skills.inventory;
+  if (!inventory || inventory.skillsLimited || !review.readOnly || !completeReviewBody(review.body))
+    return;
+  for (const entry of [...inventory.builtins, ...inventory.skills]) {
+    if (
+      entry.status !== 'available' ||
+      entry.ledgerPath !== review.body.relPath ||
+      !sameActiveVersion(review.body, entry)
+    )
+      continue;
+    return { ...review, description: entry.header.description };
+  }
+  return;
+}
+
+export function reviewedMethod(host: ReviewGuidance, body: ActiveBody) {
+  const method = host.method(body);
   if (
-    !inventory ||
-    inventory.skillsLimited ||
+    !method ||
+    method.body !== body ||
+    !method.readOnly ||
+    method.audience !== host.audience ||
+    !completeReviewBody(body)
+  )
+    return;
+  const names = new Set(host.tools.map((tool) => tool.name));
+  if (!method.requiredTools.every((name) => names.has(name))) return;
+  return method;
+}
+
+export function recommendReviewMethod(host: ReviewGuidance, checks: readonly string[]) {
+  if (
     !host.enabled() ||
     !host.memory() ||
     !host.instructions() ||
@@ -83,43 +126,27 @@ export function recommendReviewMethod(
     !host.current() ||
     !checks.length ||
     checks.length > 16 ||
-    checks.some((word) => !/^\p{L}{2,40}$/u.test(word)) ||
-    reviewed.length > 32
+    checks.some((word) => !/^\p{L}{2,40}$/u.test(word))
   )
     return { state: 'unavailable' } as const;
-  const offered = new Set(host.tools.map((tool) => tool.name));
   const active = host.active.projection();
-  const candidates = reviewed.filter(({ body, audience, requiredTools, readOnly }) => {
-    if (
-      !readOnly ||
-      body.kind !== 'skill' ||
-      audience !== host.audience ||
-      body.cut ||
-      body.included.some((part) => part.cut) ||
-      !active.includes(body) ||
-      !host.authorized(body, host.reader) ||
-      !requiredTools.every((name) => offered.has(name))
-    )
-      return false;
-    return [...inventory.builtins, ...inventory.skills].some((entry) => {
-      if (
-        entry.status !== 'available' ||
-        entry.ledgerPath !== body.relPath ||
-        !sameActiveVersion(body, entry)
-      )
-        return false;
-      const words = new Set(
-        entry.header.description
-          .normalize('NFKC')
-          .toLowerCase()
-          .split(/[^\p{L}]+/u),
-      );
-      return checks.every((word) => words.has(word.normalize('NFKC').toLowerCase()));
-    });
-  });
-  if (!candidates.length) return { state: 'no-match' } as const;
-  const [selected] = candidates;
-  if (!selected || candidates.length !== 1) return { state: 'conflict' } as const;
+  if (active.length > 32) return { state: 'unavailable' } as const;
+  let selected: ReviewedMethod | undefined;
+  for (const body of active) {
+    if (body.kind !== 'skill' || !host.authorized(body, host.reader)) continue;
+    const method = reviewedMethod(host, body);
+    if (!method) continue;
+    const words = new Set(
+      method.description
+        .normalize('NFKC')
+        .toLowerCase()
+        .split(/[^\p{L}]+/u),
+    );
+    if (!checks.every((word) => words.has(word.normalize('NFKC').toLowerCase()))) continue;
+    if (selected) return { state: 'conflict' } as const;
+    selected = method;
+  }
+  if (!selected) return { state: 'no-match' } as const;
   return {
     state: 'suggested',
     selection: {

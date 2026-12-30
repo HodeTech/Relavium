@@ -22,13 +22,22 @@ export class ReviewReads {
   readonly #cache = new Map<object, Map<string, Readonly<SuppliedMember>>>();
   readonly #receipts = new Map<object, Receipt>();
   readonly #byMember = new Map<string, Set<object>>();
+  readonly #capacity: number;
   #released = false;
   #physical = 0;
   #rechecked = 0;
   #logical = 0;
   #bytes = 0;
 
-  constructor(source: Source) {
+  // Capacity includes the receipts of the single admitted replacement.
+  // A reservation is never a grant. Every consumer still needs current().
+  constructor(source: Source, receiptCapacity: number = REVIEW_LIMITS.observations) {
+    this.#capacity =
+      Number.isSafeInteger(receiptCapacity) &&
+      receiptCapacity >= 0 &&
+      receiptCapacity <= REVIEW_LIMITS.observations + REVIEW_LIMITS.membersPerPosition
+        ? receiptCapacity
+        : 0;
     this.#source = source;
   }
 
@@ -50,9 +59,14 @@ export class ReviewReads {
     );
   }
 
-  observe(id: string, consumer: ReviewConsumer) {
-    if (this.#logical >= REVIEW_LIMITS.observations || !this.#eligible(id, consumer)) return;
-    const group = consumer.equivalence;
+  observe(id: string, owner: ReviewConsumer) {
+    const reader = owner.reader;
+    const group = owner.equivalence;
+    const consumer = {
+      reader,
+      current: () => owner.reader === reader && group === owner.equivalence && owner.current(),
+    };
+    if (this.#logical >= this.#capacity || !this.#eligible(id, consumer)) return;
     const cache = group
       ? (this.#cache.get(group) ?? new Map<string, Readonly<SuppliedMember>>())
       : undefined;
@@ -71,7 +85,7 @@ export class ReviewReads {
       }
     }
     const handle = Object.freeze({});
-    this.#receipts.set(handle, { id, member, consumer: { ...consumer } });
+    this.#receipts.set(handle, { id, member, consumer });
     const dependants = this.#byMember.get(id) ?? new Set<object>();
     dependants.add(handle);
     this.#byMember.set(id, dependants);

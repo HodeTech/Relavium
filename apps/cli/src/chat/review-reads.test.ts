@@ -1,3 +1,4 @@
+import { assessReview } from '@relavium/core';
 import { expect, it } from 'vitest';
 import { captureSuppliedReview } from './review-source.js';
 import { ReviewReads } from './review-reads.js';
@@ -22,7 +23,7 @@ function setup(count: number) {
     [{ total: count, offset: 0, final: true, items }],
   );
   if (!source) throw new Error('Missing snapshot');
-  return { revoked, items, reads: new ReviewReads(source) };
+  return { source, revoked, items, reads: new ReviewReads(source) };
 }
 
 it.each([20, 100, 200])('rechecks disjoint evidence linearly for %i positions', (size) => {
@@ -76,4 +77,98 @@ it('keeps independent and revoked reads apart even when immutable bytes match', 
   expect(reads.view(third.handle, third.reader)?.text).toBe('item 0');
   reads.close();
   expect(reads.view(third.handle, third.reader)).toBeUndefined();
+});
+
+it('rechecks the live consumer, including a method on its prototype', () => {
+  const { reads } = setup(1);
+  class Consumer {
+    reader = {};
+    active = true;
+    current() {
+      return this.active;
+    }
+  }
+  for (const client of [
+    new Consumer(),
+    {
+      reader: {},
+      active: true,
+      current() {
+        return this.active;
+      },
+    },
+  ]) {
+    const handle = reads.observe('item-0', client);
+    if (!handle) throw new Error('Missing observation');
+    expect(reads.view(handle, client.reader)?.text).toBe('item 0');
+    client.active = false;
+    expect(reads.view(handle, client.reader)).toBeUndefined();
+  }
+  reads.close();
+});
+
+it('fits all five replacement receipts after 999 reads without adding obligations', () => {
+  const { source, items } = setup(1000);
+  const positions = Array.from({ length: 200 }, (_, i) => ({
+    id: 'p' + i,
+    subject: 's' + i,
+    occurrence: 1,
+    predicate: 'compare',
+    role: 'reader',
+    method: 'supplied',
+    choice: { key: 'inherit' },
+    after: [],
+    members: items.slice(5 * i, 5 * i + 5).map((item) => item.id),
+  }));
+  const estimate = { requests: 1, questions: 0, durationMs: 1, evidenceBytes: 100, microcents: 1 };
+  const proposal = assessReview(
+    {
+      operation: 'job',
+      source: source.inventory.id,
+      objective: 'check',
+      generation: 1,
+      purpose: 'inspect',
+      recipient: 'root',
+      replacement: 'p199',
+      positions,
+    },
+    {
+      inventory: source.inventory,
+      now: 1,
+      preparationMicrocents: 0,
+      allowance: {
+        attempts: 201,
+        residents: 2,
+        requests: 202,
+        questions: 0,
+        evidenceBytes: 20200,
+        microcents: 202,
+        deadline: 1000,
+      },
+      close: estimate,
+      reviewed: () => true,
+      quote: () => ({ estimate, permission: {}, scope: 'chat', validThrough: 1000 }),
+    },
+  );
+  if (proposal.state !== 'eligible') throw new Error('Missing reservation');
+  expect(proposal.summary).toMatchObject({
+    observations: 1000,
+    receiptCapacity: 1005,
+    attempts: 201,
+  });
+  const reads = new ReviewReads(source, proposal.summary.receiptCapacity);
+  const owners = new Map<string, object>();
+  try {
+    for (const entry of [...items.slice(0, 999), ...items.slice(-5)]) {
+      const reader = {};
+      const handle = reads.observe(entry.id, { reader, current: () => true });
+      if (!handle) throw new Error('Missing receipt');
+      expect(reads.view(handle, reader)).toEqual(entry);
+      owners.set(entry.id, reader);
+    }
+    expect(reads.counts.logical).toBe(1004);
+    expect(owners.size).toBe(1000);
+  } finally {
+    reads.close();
+  }
 });

@@ -293,7 +293,13 @@ export function includeIssueCount(
 export function projectIncludes(
   tree: IncludeTree,
   isApproved: (source: InstructionSource) => boolean,
-): { model: InstructionSource['model']; tokens: number; children: InstructionSource[] } {
+): {
+  model: InstructionSource['model'];
+  tokens: number;
+  children: InstructionSource[];
+  incomplete?: true;
+} {
+  let incomplete = false;
   const children: InstructionSource[] = [];
   const model = sanitizeModelBoundText(
     tree.lines
@@ -301,9 +307,12 @@ export function projectIncludes(
         const child = tree.includes.get(index);
         if (child === undefined) return line;
         const reason = typeof child === 'string' ? child : 'not approved';
-        if (typeof child === 'string' || !isApproved(child.source))
+        if (typeof child === 'string' || !isApproved(child.source)) {
+          incomplete = true;
           return `[relavium: include not loaded: ${reason}]`;
+        }
         const projected = projectIncludes(child, isApproved);
+        if (projected.incomplete) incomplete = true;
         children.push(
           { ...child.source, model: projected.model, tokens: projected.tokens },
           ...projected.children,
@@ -312,5 +321,10 @@ export function projectIncludes(
       })
       .join('\n'),
   );
-  return { model, tokens: estimateTextTokens(model.text), children };
+  return {
+    model,
+    tokens: estimateTextTokens(model.text),
+    children,
+    ...(incomplete ? { incomplete: true as const } : {}),
+  };
 }

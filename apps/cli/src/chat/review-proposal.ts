@@ -48,18 +48,30 @@ export function considerReview(host: ProposalHost, value: unknown) {
     host.alternatives,
   );
   const option = route.chosen;
-  if (!option || option.kind !== 'parallel') return { state: 'route', route } as const;
+  if (!hint.current()) return { state: 'inactive', purpose: hint.purpose } as const;
+  if (!option) return { state: 'held', reason: 'route', route } as const;
+  if (!host.inventory.current()) return { state: 'held', reason: 'inventory' } as const;
+  // Other paths have their own admission. No local suggestion is an eligibility decision.
+  if (option.kind !== 'parallel') return { state: 'suggestion', verified: false, route } as const;
+  const inspection = {};
+  const permissions = new Map<string, NonNullable<ReturnType<WorkerChoices['reviewPermission']>>>();
+
   const candidate = assessReview(value, {
     ...host,
     allowance: limits,
     reviewed: (plan) =>
       plan.positions.length === option.assignments &&
+      (exact === undefined || plan.positions.every((job) => !job.when)) &&
       plan.positions.length + Number(plan.replacement !== undefined) === option.starts &&
       host.reviewed(hint.instruction, plan) &&
       hint.current(),
     quote: (job, repair) => {
-      const permission = host.choices.reviewPermission(job.choice, job.method !== 'supplied');
+      const tools = job.method !== 'supplied';
+      const key = JSON.stringify([job.choice.key, job.choice.effort, tools]);
+      const permission =
+        permissions.get(key) ?? host.choices.reviewPermission(job.choice, tools, inspection);
       if (!permission) return;
+      permissions.set(key, permission);
       const quote = host.estimate(job, repair);
       if (quote) return { ...permission, ...quote };
       return;
@@ -67,7 +79,12 @@ export function considerReview(host: ProposalHost, value: unknown) {
   });
   if (!hint.current()) return { state: 'inactive', purpose: hint.purpose } as const;
   if (candidate.state !== 'eligible') return candidate;
-  const { summary } = candidate;
+  const finalInspection = {};
+  for (const permission of permissions.values())
+    if (!permission.current(finalInspection))
+      return { state: 'held', reason: 'permission' } as const;
+  if (!hint.current()) return { state: 'inactive', purpose: hint.purpose } as const;
+  const summary = Object.freeze(candidate.summary);
   if (
     summary.microcents - host.preparationMicrocents > option.microcents ||
     summary.durationMs > option.durationMs

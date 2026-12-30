@@ -196,3 +196,27 @@ it.each(['edit', 'replace', 'permission', 'membership', 'cancel'])(
     view.close();
   },
 );
+
+it.each([{ glob: '*.md' }, { recursive: true }])(
+  'keeps a narrowed or recursive scan separate from the immediate directory %o',
+  async (options) => {
+    const { evidence, result } = await run(
+      {
+        ...task,
+        inputs: [{ id: 'files', kind: 'directory', path: 'docs' }],
+        tools: ['list_directory'],
+      },
+      read('docs', 'list_directory', options),
+    );
+    expect(result.status).toBe('completed');
+    expect(evidence.examined).toEqual(['files']);
+    expect(
+      observedReview('worktree', evidence, {
+        current: () => true,
+        finished: () => true,
+        startedAt: 0,
+        now: () => 10,
+      }),
+    ).toBeUndefined();
+  },
+);
