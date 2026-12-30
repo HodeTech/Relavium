@@ -252,6 +252,8 @@ export interface NodeExecContext {
    * attempt is gated before egress.
    */
   readonly preEgress?: import('./agent-turn.js').PreEgressHook;
+  /** Synchronous final dispatch check after key lookup and accounting. */
+  readonly admitProviderRequest?: import('./agent-turn.js').AgentTurnParams['admitProviderRequest'];
   readonly maxTokensEstimate?: number;
   /**
    * The run's money-durability port (ADR-0076 / ADR-0077) — the realized-cost ledger's START hook and the

@@ -1,4 +1,5 @@
 import {
+  pendingPrivateRelease,
   restorePrivateReview,
   verifyPrivateOwner,
   type PrivateResumeReview,
@@ -408,12 +409,12 @@ export async function resumeRun(
   const { db, workflow, snapshot } = parked;
   const hold =
     request.kind === 'private-dispatch' ? parked.checkpoint.pendingDispatchHold : undefined;
+  const released = request.kind === 'private-dispatch' && pendingPrivateRelease(parked.checkpoint);
   if (
     request.kind === 'private-dispatch' &&
-    (!hold ||
-      !ports.privateReview ||
+    (!ports.privateReview ||
       parked.liveLease ||
-      hold.sequenceNumber !== ports.privateReview.lastSequenceNumber)
+      (!released && (!hold || hold.sequenceNumber !== ports.privateReview.lastSequenceNumber)))
   )
     throw new CliError(
       'invalid_invocation',
@@ -546,6 +547,7 @@ export async function resumeRun(
     workflow,
     inputs,
     ...(hold === undefined ? {} : { dispatchHoldSequenceNumber: hold.sequenceNumber }),
+    ...(released ? { releasedDispatchSequenceNumber: parked.checkpoint.lastSequenceNumber } : {}),
     // A media continue names neither: the engine then re-attaches the parked jobs and refuses a run that also waits on a gate.
     ...(answer === undefined ? {} : { gateId: answer.gateId, decision: answer.request.decision }),
   });

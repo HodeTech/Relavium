@@ -306,6 +306,8 @@ export const RunDispatchBlockedEventSchema = z.object({
         .object({
           nodeId: nonEmptyString,
           nextAttemptNumber: positiveInt.max(Number.MAX_SAFE_INTEGER),
+          /** ADR-0285. Resume this exact durable start only after proof of no provider entry. */
+          startedSequenceNumber: positiveInt.max(Number.MAX_SAFE_INTEGER).optional(),
           /** Original absolute deadline, when an attempt has already consumed its start basis. */
           deadlineAt: z.string().datetime({ offset: true }).optional(),
         })

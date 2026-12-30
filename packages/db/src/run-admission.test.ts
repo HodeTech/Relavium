@@ -199,6 +199,9 @@ describe('durable run admission contract', () => {
     retained(true);
     store.armCatalogAdmission(admission);
     await store.persistEvent(event);
+    expect(() =>
+      previous.sqlite.prepare('INSERT INTO run_admission_writes(run_id) VALUES (?)').run(id),
+    ).toThrow(/private delivery/);
     const entered = { ...pending, state: 'entered' } as const;
     expect(custody.pending('chat')).toEqual([entered]);
     await expect(custody.retire(pending, 'cancel-start', () => undefined)).rejects.toThrow(

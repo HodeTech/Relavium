@@ -286,7 +286,7 @@ export interface FallbackChainOptions {
    */
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
-  readonly admitRequest?: (request: LlmRequest) => boolean;
+  readonly admitRequest?: (request: LlmRequest, provider: ProviderId) => boolean;
   /** Only while a previously admitted request is still unsent. A
    * resumed hold revalidates the same attempt without a second charge.
    * Return undefined synchronously when ready. Never reset deadlines. */
@@ -2190,7 +2190,7 @@ export class FallbackChain {
   }
 
   #assertCurrentRequest(request: LlmRequest, provider: ProviderId): void {
-    if (this.#options.admitRequest?.(request) === false)
+    if (this.#options.admitRequest?.(request, provider) === false)
       throw new LlmProviderError(
         makeLlmError({
           provider,

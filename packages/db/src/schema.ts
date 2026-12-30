@@ -1202,6 +1202,8 @@ export const runEvents = sqliteTable(
  */
 export const runAdmissionWrites = sqliteTable('run_admission_writes', {
   runId: text('run_id').primaryKey(),
+  // ADR-0285. Pre-private writers can still insert the older witness.
+  privateDelivery: boolFlag('private_delivery', false),
 });
 
 /** ADR-0283. Creation and lease witnesses live for one IMMEDIATE transaction. */

@@ -2754,3 +2754,11 @@ one database revision across charge and event inspection through the
 immediate write transaction. It checks the definition snapshot, source
 digest and admission barrier, allowing a failure or cancellation
 directly after the starter when no node could have run.
+
+[Migration 0073](../../../packages/db/drizzle/0073_private_admission_writer.sql)
+requires a transaction-local `private_delivery` witness while a private run
+is in custody. Earlier version 2 writers supply only the profile witness.
+The additional check covers the gap after a durable release and before
+the next dispatch, including startup reconciliation and terminal outbox
+replay. It remains active until retirement. See
+[ADR-0285](../../decisions/0285-resume-a-started-private-attempt-before-provider-entry.md).

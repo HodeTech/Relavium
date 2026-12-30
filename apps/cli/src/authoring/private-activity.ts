@@ -235,8 +235,8 @@ async function showWorkflow(
   row: PrivateRunReceipt,
 ) {
   const { runId } = row;
-  const { detail, parked, lastSequenceNumber } = work.inspect(row);
-  const gates = parked?.degraded || !parked ? [] : cardGatesOf(parked);
+  const { detail, parked, released, afterRelease, unsafe, lastSequenceNumber } = work.inspect(row);
+  const gates = unsafe || parked?.degraded || !parked ? [] : cardGatesOf(parked);
   const hold = parked?.dispatchHold;
   const terminal = detail && ['failed', 'cancelled', 'completed'].includes(detail.status);
   const reader = createRunHistoryReader(work.db);
@@ -256,13 +256,19 @@ async function showWorkflow(
         ? 'File cleanup is pending.'
         : hold
           ? 'Dispatch blocked - ' + hold.reason
-          : parked?.degraded
-            ? 'Pending decisions unavailable.'
-            : gates.length
-              ? String(gates.length) + ' pending decisions'
-              : terminal
-                ? 'History remains after closing delivery.'
-                : 'Refresh to check the original run.';
+          : unsafe
+            ? 'Request may have been sent. Check usage.'
+            : released
+              ? 'Interrupted after release. Check before continuing.'
+              : detail?.status === 'paused' && !parked
+                ? 'Restore the original workspace to review.'
+                : parked?.degraded
+                  ? 'Pending decisions unavailable.'
+                  : gates.length
+                    ? String(gates.length) + ' pending decisions'
+                    : terminal
+                      ? 'History remains after closing delivery.'
+                      : 'Refresh to check the original run.';
   while (!signal.aborted) {
     const selected = await flow.at(2).select({
       message: label('Workflow - ' + (detail?.status ?? row.state)),
@@ -279,6 +285,8 @@ async function showWorkflow(
           value: 'gate-' + String(i),
           label: label((isBudgetGate(gate) ? 'Budget - ' : 'Question - ') + gate.nodeId),
         })),
+        ...(afterRelease ? [{ value: 'abandon', label: 'Cancel interrupted workflow' }] : []),
+        ...(released ? [{ value: 'continue', label: 'Resume interrupted dispatch' }] : []),
         ...(hold
           ? [
               { value: 'continue', label: 'Review continuation' },
@@ -352,16 +360,20 @@ async function showWorkflow(
       );
       await flow.done({ message: 'Temporary files released.', lines: [] });
       return;
-    } else if ((selected === 'abandon' || selected === 'continue') && hold) {
+    } else if (
+      ((selected === 'abandon' && (hold || afterRelease)) ||
+        (selected === 'continue' && (hold || released))) &&
+      lastSequenceNumber !== undefined
+    ) {
       const stop = selected === 'abandon';
       if (
         !(await decision(
           flow,
           signal,
-          stop ? 'Abandon this blocked workflow?' : 'Resume this workflow?',
+          stop ? 'End this workflow?' : 'Resume this workflow?',
           [
             label(runId),
-            label(hold.reason),
+            label(hold?.reason ?? 'Interrupted after release.'),
             stop
               ? 'Ends the run without a model call.'
               : 'Original inputs, routes and limits apply.',
@@ -371,10 +383,10 @@ async function showWorkflow(
         ))
       )
         continue;
-      if (stop) await work.abandon(row, hold.sequenceNumber, signal);
-      else work.resume(row, hold.sequenceNumber, { kind: 'private-dispatch' });
+      if (stop) await work.abandon(row, lastSequenceNumber, signal, afterRelease);
+      else work.resume(row, lastSequenceNumber, { kind: 'private-dispatch' });
       await flow.done({
-        message: stop ? 'Blocked workflow abandoned.' : 'Continuation submitted.',
+        message: stop ? 'Workflow cancelled.' : 'Continuation submitted.',
         lines: ['Reopen Private work to check delivery.'],
       });
       return;

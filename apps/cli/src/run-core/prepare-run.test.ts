@@ -18,6 +18,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { abandonProtectedDispatch } from './abandon-dispatch.js';
 
 import { detectAndParse, serializeAuthored } from '@relavium/authoring';
 import {
@@ -1147,7 +1148,61 @@ describe('host-issued private text source admission', () => {
     });
   });
 
-  it.each(['approval', 'hold'] as const)(
+  it('holds the original start across a lost route during key resolution, then sends exactly once', async () => {
+    const { privateText, requests, r, providers, launchPolicy } = setup();
+    const { runId, store } = privateText;
+    let sequence = -1;
+    let acquiring = false;
+    const key = vi.spyOn(providers, 'keyFor').mockImplementation(() => {
+      if (acquiring) launchPolicy.allowed = false;
+      return 'fixture';
+    });
+    try {
+      const prepared = await r.prepare(request, privateText);
+      acquiring = true;
+      const handle = prepared.start();
+      for await (const event of handle.events) {
+        if (event.type === 'run:dispatch_blocked') {
+          sequence = event.sequenceNumber;
+          expect(event.nodes[0]?.startedSequenceNumber).toBeGreaterThan(1);
+          await handle.depart();
+          break;
+        }
+      }
+    } finally {
+      key.mockRestore();
+      await r.cleanup();
+    }
+    const read = () => createRunHistoryReader(client.db).loadRunEventLogForReplay(runId);
+    expect(requests).toHaveLength(0);
+    expect(read().map((e) => e.type)).toContain('run:dispatch_blocked');
+    expect(read().filter((e) => e.type === 'cost:usage_disposition')).toMatchObject([
+      { disposition: { kind: 'not_invoked' } },
+    ]);
+    const [receipt] = createPrivateRunCustody(client.db).pending('owner-private');
+    if (!receipt) throw new Error('No pending delivery');
+    launchPolicy.allowed = true;
+    const next = rig(providers);
+    try {
+      const resumed = await next.resume({ kind: 'private-dispatch', runId }, undefined, {
+        store,
+        receipt,
+        lastSequenceNumber: sequence,
+      });
+      if (resumed.kind !== 'resumed') throw new Error('Missing leg');
+      await drain(resumed.handle);
+      const events = read();
+      expect(requests).toHaveLength(1);
+      expect(
+        events.filter((e) => e.type === 'node:started' && e.nodeId === 'summarize'),
+      ).toHaveLength(1);
+      expect(reconstructCheckpointState(events)?.runStatus).toBe('completed');
+    } finally {
+      await next.cleanup();
+    }
+  });
+
+  it.each(['approval', 'hold', 'released', 'cancel released'] as const)(
     'reopens an exact private %s with one remaining send',
     async (kind) => {
       const { privateText, requests, r, providers, launchPolicy } = setup(kind === 'approval');
@@ -1156,11 +1211,11 @@ describe('host-issued private text source admission', () => {
       let gate: string | undefined;
       try {
         const handle = (await r.prepare(request, privateText)).start();
-        if (kind === 'hold') launchPolicy.allowed = false;
+        if (kind !== 'approval') launchPolicy.allowed = false;
         for await (const event of handle.events) {
           if (event.type === 'human_gate:paused') gate = event.gateId;
           if (event.type === 'run:paused' || event.type === 'run:dispatch_blocked') {
-            expect(event.type).toBe(kind === 'hold' ? 'run:dispatch_blocked' : 'run:paused');
+            expect(event.type).toBe(kind !== 'approval' ? 'run:dispatch_blocked' : 'run:paused');
             sequence = event.sequenceNumber;
             expect(await handle.depart()).toMatchObject({ kind: 'detached' });
             break;
@@ -1176,13 +1231,57 @@ describe('host-issued private text source admission', () => {
       runMigrations(client.db);
       const [receipt] = createPrivateRunCustody(client.db).pending('owner-private');
       if (!receipt) throw new Error('missing receipt');
+      if (kind === 'released' || kind === 'cancel released') {
+        const history = createRunHistoryStore(client.db, {
+          workflow: {
+            slug: 'short-summary',
+            name: 'short-summary',
+            definitionJson: privateText.source.definitionJson,
+          },
+          uuid: randomUUID,
+          now: Date.now,
+        });
+        const lease = history.leases.acquire(runId, 'exiting', 1000);
+        if (!lease) throw new Error('missing exit lease');
+        const fence = { ownerId: lease.ownerId, generation: lease.generation };
+        await history.persistEvent(
+          {
+            type: 'run:dispatch_released',
+            runId,
+            timestamp: new Date().toISOString(),
+            sequenceNumber: sequence + 1,
+            blockedSequenceNumber: sequence,
+            disposition: 'continue',
+          },
+          { fence, expectedLastSequenceNumber: sequence },
+        );
+        history.leases.release(runId, fence.ownerId, fence.generation);
+        sequence++;
+      }
       const restore = {
         receipt,
         store: new PrivateRunSourceStore(store.options),
         lastSequenceNumber: sequence,
       };
+      if (kind === 'cancel released') {
+        launchPolicy.allowed = false;
+        const cancel = (lastSequenceNumber: number) =>
+          abandonProtectedDispatch(
+            client.db,
+            { runId, released: { ...restore, lastSequenceNumber } },
+            new AbortController().signal,
+          );
+        await expect(cancel(sequence - 1)).rejects.toThrow();
+        await cancel(sequence);
+        await expect(cancel(sequence)).rejects.toThrow();
+        const events = createRunHistoryReader(client.db).loadRunEventLogForReplay(runId);
+        expect(events.at(-1)?.type).toBe('run:cancelled');
+        expect(events.filter((event) => event.type === 'run:dispatch_released')).toHaveLength(1);
+        expect(requests).toHaveLength(0);
+        return;
+      }
       const decision =
-        kind === 'hold'
+        kind !== 'approval'
           ? ({ kind: 'private-dispatch', runId } as const)
           : ({
               kind: 'human',
@@ -1211,6 +1310,12 @@ describe('host-issued private text source admission', () => {
             for await (const event of leg.handle.events) events.push(event);
             expect(events.at(-1)).toMatchObject({ type: 'run:completed', runId });
             expect(requests).toHaveLength(1);
+            if (kind === 'released')
+              expect(
+                createRunHistoryReader(client.db)
+                  .loadRunEventLogForReplay(runId)
+                  .filter((e) => e.type === 'run:dispatch_released'),
+              ).toHaveLength(1);
             expect(next.services.buildEngine.mock.calls[0]?.[0]?.toolEnv).toBeUndefined();
           } else {
             await expect(attempt).rejects.toThrow();

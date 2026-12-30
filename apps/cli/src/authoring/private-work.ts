@@ -1,3 +1,5 @@
+import { readHistoryCheckpoint } from '../engine/checkpointer.js';
+import { pendingPrivateRelease } from '../run-core/private-resume.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ArtifactDraft } from './draft.js';
 import { preparePrivateDraft } from './private-drafts.js';
@@ -323,16 +325,25 @@ export class PrivateWork {
         detail?.status === 'paused'
           ? readRunGates(reader, projectRootOf(this.#ctx.host.cwd), runId)
           : undefined;
-      let lastSequenceNumber: number | undefined;
-      if (parked)
-        reader.visitRunEventsForReplay(
-          runId,
-          (event) => {
-            lastSequenceNumber = event.sequenceNumber;
-          },
-          { streamingIncluded: true },
-        );
-      return { receipt: current, detail, parked, lastSequenceNumber };
+      const checkpoint =
+        detail?.status === 'paused' || detail?.status === 'running'
+          ? readHistoryCheckpoint(reader, runId)
+          : undefined;
+      const afterRelease =
+        !!checkpoint?.releasedDispatchBasis?.length &&
+        !checkpoint.pendingDispatchHold &&
+        (reader.loadRunLeases([runId]).get(runId)?.expiresAt ?? 0) <= Date.now();
+      const unsafe = checkpoint?.unsafeReleasedDispatch === true;
+      const released = afterRelease && !unsafe && pendingPrivateRelease(checkpoint);
+      return {
+        receipt: current,
+        detail,
+        parked,
+        released,
+        afterRelease,
+        unsafe,
+        lastSequenceNumber: checkpoint?.lastSequenceNumber,
+      };
     });
   }
   resume(
@@ -350,10 +361,16 @@ export class PrivateWork {
       host.resumePrivate({ ...answer, runId, signal }, review),
     );
   }
-  async abandon(row: PrivateRunReceipt, sequence: number, signal: AbortSignal) {
+  async abandon(row: PrivateRunReceipt, sequence: number, signal: AbortSignal, released = false) {
     this.#idle();
     const { runId } = this.#current(row);
-    await abandonProtectedDispatch(this.db, { runId, reviewedBlockedSequence: sequence }, signal);
+    await abandonProtectedDispatch(
+      this.db,
+      released
+        ? { runId, released: { store: this.#store, receipt: row, lastSequenceNumber: sequence } }
+        : { runId, reviewedBlockedSequence: sequence },
+      signal,
+    );
   }
   async finish(row: PrivateRunReceipt, reason: Parameters<PrivateRunSourceStore['settle']>[2]) {
     this.#idle();

@@ -38,7 +38,7 @@ export function createHistoryCheckpointer(
 
 /** Synchronous so a caller can read the lease and spending receipts in the same SQLite snapshot. */
 export function readHistoryCheckpoint(
-  store: RunHistoryStore,
+  store: Pick<RunHistoryStore, 'visitRunEventsForReplay'>,
   runId: string,
   reviewed?: ReviewedGate,
 ): CheckpointState | undefined {

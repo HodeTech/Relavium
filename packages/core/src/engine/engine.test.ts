@@ -1169,7 +1169,7 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
         checkDispatchAdmission: () => (++checks <= 2 ? true : 'authority_changed'),
       },
     );
-    const events = await drain(
+    const events = await untilHold(
       engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 }),
     );
     expect(checks).toBe(3);
@@ -1177,8 +1177,100 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
     expect(events.some((event) => event.type === 'node:started' && event.nodeId === 'work')).toBe(
       true,
     );
-    expect(events.some((event) => event.type === 'run:dispatch_blocked')).toBe(false);
-    expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:dispatch_blocked',
+      nodes: [
+        {
+          nodeId: 'work',
+          nextAttemptNumber: 1,
+          startedSequenceNumber: events.find(
+            (event) => event.type === 'node:started' && event.nodeId === 'work',
+          )?.sequenceNumber,
+        },
+      ],
+    });
+    expect(terminalsIn(events)).toEqual([]);
+    expect(
+      reconstructCheckpointState(events)?.pendingDispatchHold?.nodes[0]?.startedSequenceNumber,
+    ).toBeGreaterThan(1);
+  });
+
+  it('reuses a proven unsent start at the dispatch ceiling and refuses the next fresh vertex', async () => {
+    const limit = ADMISSION_CEILINGS.nodeDispatchesPerRun;
+    const ids = Array.from({ length: limit - 3 }, (_, i) => 'n' + i);
+    const definition = workflow(
+      AGENT.replace(
+        "prompt_template: 'go'",
+        "prompt_template: 'go', retry: { max: 2, backoff: linear, backoff_ms: 100 }",
+      )
+        .replace(
+          '  edges:',
+          [
+            ...ids.map((id) => '    - { id: ' + id + ", type: transform, transform: 'g' }"),
+            '  edges:',
+          ].join('\n'),
+        )
+        .replace(
+          '    - { from: start, to: work }',
+          [...ids, 'work']
+            .map((id, i) => '    - { from: ' + (ids[i - 1] ?? 'start') + ', to: ' + id + ' }')
+            .join('\n'),
+        ),
+    );
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const attempts: number[] = [];
+    let retry = false;
+    let checks = 0;
+    const first = engineWith(
+      {
+        work: (ctx) => {
+          attempts.push(ctx.attemptNumber);
+          retry = true;
+          return {
+            kind: 'failed',
+            error: { code: 'provider_unavailable', message: 'fixture', retryable: true },
+          };
+        },
+      },
+      host,
+      { checkDispatchAdmission: () => (retry && ++checks > 1 ? 'authority_changed' : true) },
+    ).start({ workflow: definition, catalogAdmissionVersion: 2 });
+    let hold: Extract<RunEvent, { type: 'run:dispatch_blocked' }> | undefined;
+    for await (const event of first.events) {
+      if (event.type === 'node:retrying') await fireBackoff(host);
+      if (event.type === 'run:dispatch_blocked') {
+        hold = event;
+        await first.depart();
+        break;
+      }
+    }
+    if (!hold) throw new Error('missing hold');
+    expect(hold.nodes[0]?.startedSequenceNumber).toBeGreaterThan(1);
+    expect(reconstructCheckpointState(store.eventsFor(first.runId))?.nodeDispatches).toBe(limit);
+    const resumed = await engineWith(
+      {
+        work: (ctx) => {
+          attempts.push(ctx.attemptNumber);
+          return { kind: 'completed', output: 'done' };
+        },
+      },
+      host,
+      { checkDispatchAdmission: () => true, checkPrivateContinuation: () => true },
+    ).resumeFromCheckpoint({
+      runId: first.runId,
+      workflow: definition,
+      dispatchHoldSequenceNumber: hold.sequenceNumber,
+    });
+    const events = await drain(resumed);
+    expect(attempts).toEqual([1, 2]);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'node:completed', nodeId: 'work', attemptNumber: 2 }),
+    );
+    expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'turn_limit' } });
+    expect(store.eventsFor(first.runId).filter((e) => e.type === 'node:started')).toHaveLength(
+      limit,
+    );
   });
 
   it('rechecks the actual text route at the attempt-boundary hook even without a budget', async () => {
@@ -1216,7 +1308,7 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
         },
       },
     );
-    const events = await drain(
+    const events = await untilHold(
       engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 }),
     );
     expect(observedCandidate).toEqual({
@@ -1226,7 +1318,10 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
       route: 'text',
     });
     expect(sends).toBe(0);
-    expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+    expect(terminalsIn(events)).toEqual([]);
+    expect(
+      reconstructCheckpointState(events)?.pendingDispatchHold?.nodes[0]?.startedSequenceNumber,
+    ).toBeGreaterThan(1);
   });
 
   it('waits for entered siblings and retained receipt scopes before publishing a clean dispatch hold', async () => {
@@ -1366,6 +1461,113 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
           ),
         ).toMatchObject({ attemptNumber: 2, evidence: last });
       }
+    },
+  );
+
+  it.each([false, true])(
+    'recovers an unentered second dispatch after a release interruption (sibling gate %s)',
+    async (sibling) => {
+      const retry = AGENT.replace(
+        "prompt_template: 'go'",
+        "prompt_template: 'go', timeout_ms: 5000, retry: { max: 3, backoff: linear, backoff_ms: 100 }",
+      );
+      const definition = workflow(
+        sibling
+          ? retry
+              .replace(
+                '    - { id: work,',
+                '    - { id: review, type: human_gate, gate_type: approval }\n    - { id: work,',
+              )
+              .replace(
+                '  edges:',
+                '  edges:\n    - { from: start, to: review }\n    - { from: review, to: done }',
+              )
+          : retry,
+      );
+      let now = Date.parse('2026-01-01T00:00:00.000Z');
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const timers = createInMemoryHost({ store });
+      const host = { ...timers, clock: { now: () => new Date(now).toISOString() } };
+      let ready = true;
+      const first = engineWith(
+        {
+          review: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+          work: () => ({
+            kind: 'failed',
+            error: { code: 'provider_unavailable', message: 'fixture', retryable: true },
+          }),
+        },
+        host,
+        { checkDispatchAdmission: () => (ready ? true : 'authority_changed') },
+      ).start({ workflow: definition, catalogAdmissionVersion: 2 });
+      const runId = first.runId;
+      let gateId: string | undefined;
+      let released = -1;
+      for await (const event of first.events) {
+        if (event.type === 'human_gate:paused') gateId = event.gateId;
+        if (event.type === 'node:retrying') {
+          ready = false;
+          now += 100;
+          await fireBackoff(host);
+        }
+        if (event.type === 'run:dispatch_blocked') {
+          await first.depart();
+          released = event.sequenceNumber + 1;
+          await store.persistEvent({
+            type: 'run:dispatch_released',
+            runId,
+            sequenceNumber: released,
+            blockedSequenceNumber: event.sequenceNumber,
+            disposition: 'continue',
+            timestamp: host.clock.now(),
+          });
+          break;
+        }
+      }
+      expect(released).toBeGreaterThan(0);
+      expect(Boolean(gateId)).toBe(sibling);
+      now += 1500;
+      const delays: number[] = [];
+      const attempts: number[] = [];
+      const restore = () =>
+        engineWith(
+          {
+            work: (ctx) => {
+              attempts.push(ctx.attemptNumber);
+              return { kind: 'completed', output: 'done' };
+            },
+          },
+          {
+            ...host,
+            setTimer: (...args: Parameters<ExecutionHost['setTimer']>) => {
+              if (args[2] === 'deadline') delays.push(args[0]);
+              return host.setTimer(...args);
+            },
+          },
+          { checkDispatchAdmission: () => true, checkPrivateContinuation: () => true },
+        );
+      await expect(
+        restore().resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          releasedDispatchSequenceNumber: released - 1,
+        }),
+      ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+      const resumed = await restore().resumeFromCheckpoint({
+        runId,
+        workflow: definition,
+        ...(gateId
+          ? { gateId, decision: { decision: 'approved', decidedBy: 'operator' } as const }
+          : { releasedDispatchSequenceNumber: released }),
+      });
+      const events = await drain(resumed);
+      expect(events.at(-1)?.type).toBe('run:completed');
+      expect(attempts).toEqual([2]);
+      expect(delays).toEqual([3400]);
+      expect(store.eventsFor(runId).filter((e) => e.type === 'run:dispatch_released')).toHaveLength(
+        1,
+      );
+      expect(reconstructCheckpointState(store.eventsFor(runId))?.runStatus).toBe('completed');
     },
   );
 

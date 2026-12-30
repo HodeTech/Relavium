@@ -427,6 +427,7 @@ export interface AgentTurnParams {
   readonly limits: AgentTurnLimits;
   /** Pre-egress budget hook (default no-op; 1.AC fills it). */
   readonly preEgress?: PreEgressHook;
+  readonly admitProviderRequest?: (provider: ProviderId, model: string) => boolean;
   /**
    * Required accounting ACKs for persisted hosts, independent of budget presence. Workflows append
    * the realized ledger; sessions attach their sole transactional cost writer directly. Volatile
@@ -3449,6 +3450,7 @@ async function driveAgentTurn(
           },
         }),
     ...(catalogDraft === undefined &&
+    !params.admitProviderRequest &&
     !params.adaptiveAttempt &&
     !params.dispatchContext.adaptive &&
     params.captureToolAdvertisement === undefined &&
@@ -3456,7 +3458,7 @@ async function driveAgentTurn(
     !params.evidence
       ? {}
       : {
-          admitRequest: (request: LlmRequest) => {
+          admitRequest: (request: LlmRequest, provider: ProviderId) => {
             const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
             if (guard && !guard.current()) refuseAdmission(WORKFLOW_UNAVAILABLE);
             if (catalogDraft !== undefined) {
@@ -3490,7 +3492,7 @@ async function driveAgentTurn(
               if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
             }
             if (params.evidence) checkRecipient(request);
-            return true;
+            return params.admitProviderRequest?.(provider, request.model) ?? true;
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),

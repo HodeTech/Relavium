@@ -1985,7 +1985,8 @@ export function createRunHistoryStore(
     verifyAdmissionAppend(tx, event, runId, ctx, version);
     const dispatchStatus = verifyDispatchTransition(tx, event, runId, ctx, abandon);
     const compatibleWriter = version === CATALOG_ADMISSION_VERSIONS.textData;
-    if (compatibleWriter) tx.insert(runAdmissionWrites).values({ runId }).run();
+    if (compatibleWriter)
+      tx.insert(runAdmissionWrites).values({ runId, privateDelivery: true }).run();
     try {
       // The DB guard derives the active suspension from the immutable event log.
       // A verified release appends before updating the row, atomically; all other

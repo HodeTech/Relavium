@@ -27,6 +27,18 @@ export interface PrivateResumeReview {
   readonly lastSequenceNumber: number;
 }
 
+export function pendingPrivateRelease(checkpoint: CheckpointState) {
+  return (
+    checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+    checkpoint.runStatus === 'running' &&
+    !checkpoint.pendingDispatchHold &&
+    !!checkpoint.releasedDispatchBasis?.length &&
+    !checkpoint.pendingGates.length &&
+    !checkpoint.pendingMediaJobs.length &&
+    !checkpoint.budgetRejections.length
+  );
+}
+
 export function verifyPrivateOwner(
   db: Db,
   review: PrivateResumeReview,
@@ -75,7 +87,8 @@ export function restorePrivateReview(
     receipt.runId !== runId ||
     receipt.state !== 'entered' ||
     receipt.ownerSessionId !== store.options.ownerSessionId ||
-    checkpoint.runStatus !== 'paused' ||
+    (checkpoint.runStatus !== 'paused' &&
+      !(request.kind === 'private-dispatch' && pendingPrivateRelease(checkpoint))) ||
     checkpoint.executionMode !== 'local' ||
     review.lastSequenceNumber !== checkpoint.lastSequenceNumber ||
     snapshot.catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||

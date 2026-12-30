@@ -1,3 +1,4 @@
+import { verifyPrivateOwner, type PrivateResumeReview } from './private-resume.js';
 import { randomUUID } from 'node:crypto';
 import { createRunHistoryStore, loadRunSnapshot, type Db } from '@relavium/db';
 import {
@@ -23,7 +24,9 @@ export interface AbandonDispatchRequest {
  */
 export async function abandonProtectedDispatch(
   db: Db,
-  request: AbandonDispatchRequest,
+  request:
+    | AbandonDispatchRequest
+    | { readonly runId: string; readonly released: PrivateResumeReview },
   signal: AbortSignal,
 ): Promise<void> {
   signal.throwIfAborted();
@@ -63,6 +66,38 @@ export async function abandonProtectedDispatch(
       throw new CliError('invalid_invocation', 'The frozen run changed. Review it again.');
     verifyResumeCatalogContract(current, checkpoint, false);
     const hold = checkpoint.pendingDispatchHold;
+    if ('released' in request) {
+      verifyPrivateOwner(db, request.released, request.runId, checkpoint.lastSequenceNumber);
+      if (
+        hold ||
+        !checkpoint.releasedDispatchBasis?.length ||
+        (checkpoint.runStatus !== 'paused' && checkpoint.runStatus !== 'running') ||
+        checkpoint.executionMode !== 'local' ||
+        checkpoint.pendingMediaJobs.length
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'The interrupted dispatch changed. Review it again.',
+        );
+      signal.throwIfAborted();
+      if (!store.leases.heartbeat(request.runId, lease.ownerId, lease.generation, RUN_LEASE_TTL_MS))
+        throw new CliError('run_owned_elsewhere', 'Run ownership changed. Review it again.');
+      // Continuation already released this hold. Cancel the exact remainder
+      // under its lease. No second release, source read or authority lookup.
+      await store.persistEvent(
+        {
+          type: 'run:cancelled',
+          runId: request.runId,
+          sequenceNumber: checkpoint.lastSequenceNumber + 1,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          fence: { ownerId: lease.ownerId, generation: lease.generation },
+          expectedLastSequenceNumber: checkpoint.lastSequenceNumber,
+        },
+      );
+      return;
+    }
     if (
       hold === undefined ||
       checkpoint.runStatus !== 'paused' ||

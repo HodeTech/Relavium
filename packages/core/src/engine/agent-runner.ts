@@ -711,6 +711,9 @@ async function prepareDispatch(
             nodeId: node.id,
             emit: execution.emit,
             workflowTrace: true,
+            ...(execution.admitProviderRequest
+              ? { admitProviderRequest: execution.admitProviderRequest }
+              : {}),
             signal: execution.signal,
             registry: deps.registry,
             dispatchContext: makeAgentDispatchContext(execution, node.id, grantedToolIds, deps),

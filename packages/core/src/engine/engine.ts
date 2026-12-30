@@ -68,6 +68,7 @@ import {
   type Retry,
   type RunDurability,
   type RunEvent,
+  PrivateAttemptEvidence,
   type RunDispatchBlockedEvent,
   type RunFence,
   type RunStatus,
@@ -400,6 +401,8 @@ export interface ResumeFromCheckpointInput {
   readonly decision?: GateDecision;
   /** Explicit continuation of this exact durable v2 admission hold (not a gate answer). */
   readonly dispatchHoldSequenceNumber?: number;
+  /** Exact checkpoint after release, before an unentered private dispatch. Never emit a second release. */
+  readonly releasedDispatchSequenceNumber?: number;
 }
 
 function hasBlockedDispatch(checkpoint: CheckpointState): boolean {
@@ -473,6 +476,20 @@ function bindMediaRecovery(
  */
 function assertValidResumeInput(input: ResumeFromCheckpointInput): void {
   if (
+    input.releasedDispatchSequenceNumber !== undefined &&
+    (!Number.isSafeInteger(input.releasedDispatchSequenceNumber) ||
+      input.releasedDispatchSequenceNumber < 0 ||
+      input.dispatchHoldSequenceNumber !== undefined ||
+      input.gateId !== undefined ||
+      input.decision !== undefined)
+  ) {
+    throw new EngineStateError(
+      'invalid_decision',
+      'A released dispatch requires its own exact checkpoint.',
+      { runId: input.runId },
+    );
+  }
+  if (
     input.dispatchHoldSequenceNumber !== undefined &&
     (!Number.isSafeInteger(input.dispatchHoldSequenceNumber) ||
       input.dispatchHoldSequenceNumber < 0 ||
@@ -536,15 +553,17 @@ function restoredNodeClockBases(
 /** Merge an intervening re-hold with still-unentered bases from earlier releases. */
 function heldResumeNodes(
   checkpoint: CheckpointState,
-  hold: RunDispatchBlockedEvent,
+  hold: RunDispatchBlockedEvent | undefined,
   runId: string,
 ): readonly RunDispatchBlockedEvent['nodes'][number][] {
   const bases = new Map<string, RunDispatchBlockedEvent['nodes'][number]>();
-  for (const node of [...(checkpoint.releasedDispatchBasis ?? []), ...hold.nodes]) {
+  for (const node of [...(checkpoint.releasedDispatchBasis ?? []), ...(hold?.nodes ?? [])]) {
     const prior = bases.get(node.nodeId);
     if (
       prior !== undefined &&
-      (prior.nextAttemptNumber !== node.nextAttemptNumber || prior.deadlineAt !== node.deadlineAt)
+      (prior.startedSequenceNumber !== node.startedSequenceNumber ||
+        prior.nextAttemptNumber !== node.nextAttemptNumber ||
+        prior.deadlineAt !== node.deadlineAt)
     )
       throw new EngineStateError(
         'admission_record_unreadable',
@@ -554,6 +573,9 @@ function heldResumeNodes(
     bases.set(node.nodeId, {
       nodeId: node.nodeId,
       nextAttemptNumber: node.nextAttemptNumber,
+      ...(node.startedSequenceNumber === undefined
+        ? {}
+        : { startedSequenceNumber: node.startedSequenceNumber }),
       ...(node.deadlineAt === undefined ? {} : { deadlineAt: node.deadlineAt }),
     });
   }
@@ -565,7 +587,7 @@ function restoredDispatchClockBases(
   runId: string,
   plan: RunPlan,
   checkpoint: CheckpointState,
-  hold: RunDispatchBlockedEvent,
+  hold: RunDispatchBlockedEvent | undefined,
   nowMs: number,
 ): ReadonlyMap<string, number> {
   const clocks = new Map(restoredNodeClockBases(runId, plan, checkpoint));
@@ -579,14 +601,14 @@ function restoredDispatchClockBases(
   if (
     !Number.isFinite(nowMs) ||
     !Number.isFinite(checkpoint.startedAtMs) ||
-    nowMs < Date.parse(hold.timestamp) ||
+    nowMs < (hold ? Date.parse(hold.timestamp) : checkpoint.startedAtMs) ||
     (plan.timeoutMs !== undefined && nowMs >= checkpoint.startedAtMs + plan.timeoutMs)
   )
     refuse();
   for (const node of heldResumeNodes(checkpoint, hold, runId)) {
     const vertex = plan.vertices.get(node.nodeId);
     if (vertex?.config.kind !== 'agent') return refuse();
-    if (node.nextAttemptNumber === 1) {
+    if (node.nextAttemptNumber === 1 && node.startedSequenceNumber === undefined) {
       if (node.deadlineAt !== undefined || checkpoint.nodeLifeClocks.has(node.nodeId)) refuse();
       continue;
     }
@@ -606,8 +628,7 @@ function restoredRetryClock(
   const retry = config.node.retry ?? config.resolvedAgent?.retry;
   const life = checkpoint.nodeLifeClocks.get(node.nodeId);
   if (
-    retry === undefined ||
-    node.nextAttemptNumber > retry.max ||
+    node.nextAttemptNumber > (retry?.max ?? 1) ||
     life?.kind !== 'valid' ||
     !Number.isFinite(life.startedAtMs) ||
     life.startedAtMs < checkpoint.startedAtMs
@@ -988,6 +1009,7 @@ class RunExecution {
   // A paused vertex frees a dispatch slot before its authority/companions finish writing.
   // Aggregate pause must keep the writer's lease until every such publication is acknowledged.
   #publishingPauses = 0;
+  readonly #privateEntries = new Map<string, PrivateAttemptEvidence>();
   #dispatchAdmissionBlocked:
     | {
         readonly reason: RunDispatchBlockedEvent['reason'];
@@ -2202,6 +2224,11 @@ class RunExecution {
         cached.preparation,
         cached.gateId,
       );
+    if (
+      this.#checkpoint?.releasedDispatchBasis?.length &&
+      activeTextProfile(this.#catalogAdmissionVersion)
+    )
+      this.#restoreDispatchBases(this.#checkpoint);
     this.#resumeAdmitted = true;
     return true;
   }
@@ -2230,7 +2257,11 @@ class RunExecution {
     // Refuse unresolved effect history even though this profile grants no effects.
     // Unlike the generic resume refusal, a held refusal does not settle the run.
     if (!(await this.#effectResumeGateOrFail())) refuse();
-    for (const node of heldResumeNodes(checkpoint, hold, this.runId)) {
+    this.#restoreDispatchBases(checkpoint);
+  }
+
+  #restoreDispatchBases(checkpoint: CheckpointState): void {
+    for (const node of heldResumeNodes(checkpoint, checkpoint.pendingDispatchHold, this.runId)) {
       const vertex = this.#plan.vertices.get(node.nodeId);
       if (
         vertex?.config.kind !== 'agent' ||
@@ -2238,9 +2269,19 @@ class RunExecution {
         !this.#allDepsSettled(vertex) ||
         !this.#hasLiveEdge(vertex)
       )
-        refuse();
+        throw new EngineStateError(
+          'admission_record_unreadable',
+          'An unentered dispatch no longer matches the pending work.',
+          { runId: this.runId },
+        );
       this.#continuationDispatchBases.set(node.nodeId, { ...node });
-      if (node.nextAttemptNumber > 1)
+      if (node.startedSequenceNumber !== undefined) {
+        this.#privateEntries.set(
+          node.nodeId,
+          new PrivateAttemptEvidence(node.startedSequenceNumber),
+        );
+        this.#lastAttemptByVertex.set(node.nodeId, node.nextAttemptNumber);
+      } else if (node.nextAttemptNumber > 1)
         this.#lastAttemptByVertex.set(node.nodeId, node.nextAttemptNumber - 1);
     }
   }
@@ -2374,6 +2415,7 @@ class RunExecution {
   async beginResumeWaits(): Promise<void> {
     await this.#startUsageCoverage('legacy_unverified');
     if (
+      !this.#continuationDispatchBases.size &&
       !(this.#composition && this.#pendingGates.size) &&
       !this.#childWaits.size &&
       (this.#checkpoint?.pendingMediaJobs.length ?? this.#pendingMediaJobs.size) === 0
@@ -3116,8 +3158,8 @@ class RunExecution {
       return;
     }
 
-    // A pre-start refusal stops new scheduler claims. This initial suspension
-    // path is only for a clean pending attempt, never for an entered attempt.
+    // Stop claims until every admitted sibling drains. The publisher also
+    // checks the joined evidence for a start interrupted before provider entry.
     if (this.#dispatchAdmissionBlocked !== undefined) {
       if (running === 0 && this.#publishingPauses === 0) this.#beginDispatchHold();
       return;
@@ -3132,6 +3174,9 @@ class RunExecution {
     // nodes each retry 10 times is 5000 attempts, every one a real provider call.
     if (
       !this.#childWaits.size &&
+      ![...this.#continuationDispatchBases.values()].some(
+        (node) => node.startedSequenceNumber !== undefined,
+      ) &&
       this.#nodeDispatches >= ADMISSION_CEILINGS.nodeDispatchesPerRun &&
       !this.#settled
     ) {
@@ -3203,13 +3248,14 @@ class RunExecution {
         const firstAttempt = wait ?? continuation?.nextAttemptNumber ?? 1;
         unstarted.delete(vertex.id);
         this.#unstartedClaims.delete(vertex.id);
-        if (wait === undefined) this.#nodeDispatches += 1;
+        const fresh = wait === undefined && continuation?.startedSequenceNumber === undefined;
+        if (fresh) this.#nodeDispatches += 1;
         // An approved redispatch opens attempt 1 before its start append can yield to grace.
         this.#lastAttemptByVertex.set(vertex.id, firstAttempt);
         // A fresh attempt starts a fresh tool trace (ADR-0140 §4).
         this.#toolActivity.reset(vertex.id);
         try {
-          if (wait === undefined)
+          if (fresh)
             await this.#emitDurable({
               type: 'node:started',
               runId: this.runId,
@@ -3376,7 +3422,9 @@ class RunExecution {
       if (running >= cap) {
         break;
       }
-      const rejoining = this.#childWaits.has(vertexId);
+      const rejoining =
+        this.#childWaits.has(vertexId) ||
+        this.#continuationDispatchBases.get(vertexId)?.startedSequenceNumber !== undefined;
       if (fresh >= headroom && !rejoining) continue;
       const vertex = this.#plan.vertices.get(vertexId);
       const state = this.#states.get(vertexId);
@@ -3460,6 +3508,31 @@ class RunExecution {
   }
 
   /** An already entered attempt cannot be announced as an unentered first-attempt hold. */
+  /** An already-started attempt can wait only while the operator can
+   * safely resume that same attempt. Receipt checks finish before handoff. */
+  #refuseBeforeSend(
+    vertex: PlanVertex,
+    attempt: number,
+    reason: RunDispatchBlockedEvent['reason'],
+  ): NodeFailure {
+    const entry = this.#privateEntries.get(vertex.id);
+    if (!entry || this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData)
+      return this.#failEnteredDispatchAdmission(vertex.id);
+    const timeout = vertex.config.kind === 'agent' ? vertex.config.node.timeout_ms : undefined;
+    const start = this.#nodeDeadlineStartMs.get(vertex.id);
+    if (timeout !== undefined && start === undefined)
+      return this.#failEnteredDispatchAdmission(vertex.id);
+    this.#recordBlockedDispatch(reason, {
+      nodeId: vertex.id,
+      nextAttemptNumber: attempt,
+      startedSequenceNumber: entry.startedSequenceNumber,
+      ...(timeout === undefined || start === undefined
+        ? {}
+        : { deadlineAt: new Date(this.#startEpochMs + start + timeout).toISOString() }),
+    });
+    return this.#dispatchAdmissionFailure();
+  }
+
   #failEnteredDispatchAdmission(vertexId: string): NodeFailure {
     const error = this.#dispatchAdmissionFailure();
     this.#failure ??= { nodeId: vertexId, error };
@@ -3531,10 +3604,9 @@ class RunExecution {
       this.#retiringHost
     )
       return;
-    // An unentered first dispatch or a completed attempt with a durable retry
-    // record can hold its exact next-attempt basis. An already-entered next
-    // start or media job requires separate transition support. Genuine gate
-    // pauses keep their separate durable identities and absolute deadlines.
+    // Unstarted dispatches need an exact next-attempt basis. A durable
+    // start also needs joined proof of non-entry. Media jobs remain separate.
+    // Gate pauses keep their durable identities and absolute deadlines.
     if (
       this.#pendingMediaJobs.size > 0 ||
       [...this.#pendingGates.keys()].some((id) => this.#resolvedGates.has(id)) ||
@@ -3547,7 +3619,7 @@ class RunExecution {
     }
     // Seal fresh timer/cancel/admission paths before the asynchronous barrier.
     // A durable hold has its own release protocol; no ordinary gate or
-    // terminal append may follow it. The current foundation cannot release one.
+    // terminal append may follow it directly.
     this.#publishingDispatchHold = true;
     this.#disarmRunTimeout();
     for (const id of this.#nodeDeadlineDisarm.keys()) this.#disarmNodeDeadline(id);
@@ -3578,9 +3650,14 @@ class RunExecution {
     const priorAttempt = this.#lastAttemptByVertex.get(node.nodeId);
     return (
       this.#states.get(node.nodeId)?.status === 'pending' &&
-      (node.nextAttemptNumber === 1
-        ? priorAttempt === undefined
-        : priorAttempt === node.nextAttemptNumber - 1)
+      (node.startedSequenceNumber !== undefined
+        ? priorAttempt === node.nextAttemptNumber &&
+          this.#privateEntries.get(node.nodeId)?.startedSequenceNumber ===
+            node.startedSequenceNumber &&
+          this.#privateEntries.get(node.nodeId)?.unsent === true
+        : node.nextAttemptNumber === 1
+          ? priorAttempt === undefined
+          : priorAttempt === node.nextAttemptNumber - 1)
     );
   }
 
@@ -4005,10 +4082,9 @@ class RunExecution {
     let attempt = firstAttempt;
     // The node holds its slot from the FIRST attempt's node:started; the terminal durationMs measures the
     // whole node (all attempts + backoffs), not just the final attempt — consistent with that first start.
-    const startedAtMs =
-      activeTextProfile(this.#catalogAdmissionVersion) && firstAttempt > 1
-        ? (this.#nodeDeadlineStartMs.get(vertex.id) ?? this.#elapsedMs())
-        : this.#elapsedMs();
+    const startedAtMs = activeTextProfile(this.#catalogAdmissionVersion)
+      ? (this.#nodeDeadlineStartMs.get(vertex.id) ?? this.#elapsedMs())
+      : this.#elapsedMs();
     for (;;) {
       this.#lastAttemptByVertex.set(vertex.id, attempt);
       const firstPreparation = preparation;
@@ -4021,6 +4097,29 @@ class RunExecution {
       // a possibly-billed call recorded nowhere. Awaited (not fire-and-forget) so a failed write fails the node
       // loudly; the conservative amount keeps consuming capacity either way.
       await this.#joinMoneyDurability(vertex.id);
+      const blocked = this.#dispatchAdmissionBlocked?.nodes.get(vertex.id);
+      if (blocked?.startedSequenceNumber !== undefined) {
+        const state = this.#states.get(vertex.id);
+        if (
+          state?.status === 'running' &&
+          !this.#failure &&
+          !this.#abort.signal.aborted &&
+          this.#privateEntries.get(vertex.id)?.unsent === true &&
+          !this.#v2DeadlineFailure(vertex)
+        ) {
+          this.#activeDispatchByVertex.delete(vertex.id);
+          state.status = 'pending';
+          this.#schedule();
+          return;
+        }
+        await this.#onOutcome(
+          vertex,
+          { kind: 'failed', error: this.#failEnteredDispatchAdmission(vertex.id) },
+          startedAtMs,
+          attempt,
+        );
+        return;
+      }
       const willRetry =
         outcome.kind === 'failed' &&
         !this.#settled &&
@@ -4209,6 +4308,12 @@ class RunExecution {
         const effects =
           rawEffects === undefined ? undefined : this.#effectHealth.bind(rawEffects, correlation);
         const receipts = this.#receiptContext(scope, vertex.id, dispatchId, effects);
+        let candidate:
+          | Pick<
+              import('./agent-turn.js').PreEgressInfo,
+              'provider' | 'model' | 'route' | 'endpoint'
+            >
+          | undefined;
         const ctx: NodeExecContext = {
           ...(vertex.type === 'subworkflow' &&
           this.#ownership === 'held' &&
@@ -4293,16 +4398,17 @@ class RunExecution {
                       { runId: this.runId },
                     );
                   if (activeTextProfile(this.#catalogAdmissionVersion)) {
-                    if (
-                      this.#dispatchAdmissionBlocked !== undefined ||
-                      this.#dispatchRefusal(vertex, {
-                        provider: info.provider,
-                        model: info.model,
-                        endpoint: info.endpoint,
-                        route: info.route,
-                      }) !== undefined
-                    ) {
-                      this.#failEnteredDispatchAdmission(vertex.id);
+                    candidate = {
+                      provider: info.provider,
+                      model: info.model,
+                      endpoint: info.endpoint,
+                      route: info.route,
+                    };
+                    const refusal =
+                      this.#dispatchAdmissionBlocked?.reason ??
+                      this.#dispatchRefusal(vertex, candidate);
+                    if (refusal) {
+                      this.#refuseBeforeSend(vertex, attemptNumber, refusal);
                       throw new EngineStateError(
                         'invalid_decision',
                         'dispatch admission is unavailable at the provider-request boundary',
@@ -4325,6 +4431,31 @@ class RunExecution {
                   return preEgress?.(info);
                 },
               }),
+          ...(activeTextProfile(this.#catalogAdmissionVersion) && vertex.config.kind === 'agent'
+            ? {
+                admitProviderRequest: (provider: string, model: string) => {
+                  scope.assertActive();
+                  if (!this.#isLive(vertex.id, dispatchId) || this.#abort.signal.aborted)
+                    return false;
+                  const refusal =
+                    this.#dispatchAdmissionBlocked?.reason ??
+                    (candidate?.provider === provider && candidate.model === model
+                      ? this.#dispatchRefusal(vertex, candidate)
+                      : 'route_changed');
+                  if (
+                    this.#v2DeadlineFailure(vertex) ||
+                    !this.#isLive(vertex.id, dispatchId) ||
+                    this.#abort.signal.aborted
+                  )
+                    return false;
+                  if (refusal) {
+                    this.#refuseBeforeSend(vertex, attemptNumber, refusal);
+                    return false;
+                  }
+                  return true;
+                },
+              }
+            : {}),
           money: receipts.money,
           // The durable effect journal (ADR-0080), with the RUN correlation closed over. Only the run loop
           // knows the `runId` and the node-retry attempt — exactly the reasoning that puts the ledger here.
@@ -4337,16 +4468,13 @@ class RunExecution {
         // Context factories may synchronously cancel too. Preserve method/receiver and exact raw Promise.
         const stoppedBeforeExecute = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
         if (stoppedBeforeExecute !== undefined) return Promise.resolve(stoppedBeforeExecute);
-        if (
-          activeTextProfile(this.#catalogAdmissionVersion) &&
-          vertex.config.kind === 'agent' &&
-          (this.#dispatchAdmissionBlocked !== undefined ||
-            this.#dispatchRefusal(vertex) !== undefined)
-        ) {
-          return Promise.resolve<NodeOutcome>({
-            kind: 'failed',
-            error: this.#failEnteredDispatchAdmission(vertex.id),
-          });
+        if (activeTextProfile(this.#catalogAdmissionVersion) && vertex.config.kind === 'agent') {
+          const refusal = this.#dispatchAdmissionBlocked?.reason ?? this.#dispatchRefusal(vertex);
+          if (refusal)
+            return Promise.resolve<NodeOutcome>({
+              kind: 'failed',
+              error: this.#refuseBeforeSend(vertex, attemptNumber, refusal),
+            });
         }
         const stoppedAfterAdmission = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
         if (stoppedAfterAdmission !== undefined) return Promise.resolve(stoppedAfterAdmission);
@@ -6871,6 +6999,18 @@ class RunExecution {
       }
       if (acknowledgement.kind === 'persisted') {
         if (event.type === 'run:admission_contract') this.#markedBarrierPersisted = true;
+        if (
+          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+          'nodeId' in event &&
+          event.nodeId
+        ) {
+          if (event.type === 'node:started' && event.nodeType === 'agent')
+            this.#privateEntries.set(
+              event.nodeId,
+              new PrivateAttemptEvidence(event.sequenceNumber),
+            );
+          else this.#privateEntries.get(event.nodeId)?.observe(event);
+        }
         // In the marked profile the durable first node start is the unique
         // absolute timeout basis: a restart cannot grant extra time.
         if (
@@ -7600,6 +7740,20 @@ export class WorkflowEngine {
         { runId: input.runId },
       );
     }
+    if (
+      checkpoint.unsafeReleasedDispatch &&
+      !(
+        input.decision?.decision === 'rejected' &&
+        checkpoint.pendingGates.some((g) => g.isBudgetGate && g.gateId === input.gateId)
+      )
+    ) {
+      await this.#releaseReconcileClaim(input.runId, fence);
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'A released provider attempt may have entered. Inspect its original usage before cancellation.',
+        { runId: input.runId },
+      );
+    }
     const held = heldSequence === undefined ? undefined : checkpoint.pendingDispatchHold;
     if (
       heldSequence !== undefined &&
@@ -7638,16 +7792,33 @@ export class WorkflowEngine {
       checkpoint.pendingDispatchHold === undefined &&
       input.decision?.decision === 'rejected' &&
       checkpoint.pendingGates.some((gate) => gate.gateId === input.gateId && gate.isBudgetGate);
+    const released = input.releasedDispatchSequenceNumber !== undefined;
+    if (
+      released &&
+      (checkpoint.catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+        checkpoint.lastSequenceNumber !== input.releasedDispatchSequenceNumber ||
+        !checkpoint.releasedDispatchBasis?.length ||
+        checkpoint.pendingDispatchHold ||
+        checkpoint.pendingGates.length ||
+        checkpoint.runStatus !== 'running')
+    ) {
+      await this.#releaseReconcileClaim(input.runId, fence);
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'The selected release has changed. Inspect the original run.',
+        { runId: input.runId },
+      );
+    }
     const privateDecision =
       checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
-      isGateResume &&
+      (isGateResume || released) &&
       !rejectsPendingBudget &&
       checkpoint.executionMode === 'local' &&
-      checkpoint.runStatus === 'paused' &&
+      (released || checkpoint.runStatus === 'paused') &&
       !checkpoint.pendingDispatchHold &&
       checkpoint.pendingMediaJobs.length === 0 &&
       !checkpoint.budgetRejections.length &&
-      checkpoint.pendingGates.some((gate) => gate.gateId === input.gateId) &&
+      (released || checkpoint.pendingGates.some((gate) => gate.gateId === input.gateId)) &&
       !input.workflow.workflow.context?.length &&
       !input.workflow.workflow.inputs?.some((field) => field.type === 'secret') &&
       this.#checkDispatchAdmission !== undefined &&
@@ -7745,7 +7916,7 @@ export class WorkflowEngine {
         input.workflow,
         input.composition
           ? { agents: compositionAgents(input.composition.plan), toolGrantsFinal: true }
-          : held === undefined
+          : held === undefined && !privateDecision
             ? input.planOptions
             : {
                 // Only frozen inline definitions are eligible. A caller's new agent
@@ -7756,7 +7927,8 @@ export class WorkflowEngine {
       ),
     );
     const restoredNodeDeadlineStarts = await this.#releaseFenceOnThrow(input.runId, fence, () =>
-      held === undefined
+      held === undefined &&
+      !((privateDecision || composed) && checkpoint.releasedDispatchBasis?.length)
         ? restoredNodeClockBases(input.runId, plan, checkpoint)
         : restoredDispatchClockBases(input.runId, plan, checkpoint, held, this.#nowMs()),
     );
@@ -7764,7 +7936,7 @@ export class WorkflowEngine {
       bindMediaRecovery(input, checkpoint, plan, this.#executor, frozenWorkflow),
     );
     const resumePreparation =
-      held === undefined
+      held === undefined && !released
         ? await this.#releaseFenceOnThrow(input.runId, fence, () =>
             this.#prepareCheckpointGate(input, checkpoint, plan, identity.inputs, preparingSignal),
           )

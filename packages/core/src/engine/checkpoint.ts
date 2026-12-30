@@ -153,6 +153,7 @@ export interface CheckpointState {
   /** Exact admission suspension, if still held; never a synthetic gate or job. */
   readonly pendingDispatchHold?: RunDispatchBlockedEvent;
   /** Continued dispatches not yet started/settled, with their original attempt and deadline. */
+  readonly unsafeReleasedDispatch?: true;
   readonly releasedDispatchBasis?: readonly DispatchContinuationBasis[];
   /** Per-vertex settled/paused state; a vertex absent here is `pending` (never started, or running at crash). */
   readonly nodeStates: ReadonlyMap<string, CheckpointNodeState>;
@@ -724,6 +725,9 @@ export function createCheckpointReconstructor(): {
       executionMode: acc.executionMode,
       ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
       ...(pendingDispatchHold === undefined ? {} : { pendingDispatchHold }),
+      ...(acc.suspensions.unsafeReleasedDispatch(acc.runId)
+        ? { unsafeReleasedDispatch: true as const }
+        : {}),
       ...(releasedDispatchBasis.length === 0 ? {} : { releasedDispatchBasis }),
       ...(acc.childWaits.size ? { childWaits: acc.childWaits } : {}),
       nodeStates: acc.nodeStates,

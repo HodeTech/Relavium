@@ -512,6 +512,13 @@
       "when": 1798612479260,
       "tag": "0072_guard_private_history",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1798613741916,
+      "tag": "0073_private_admission_writer",
+      "breakpoints": true
     }
   ]
 }
