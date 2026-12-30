@@ -30,6 +30,7 @@ interface Reader {
   readonly preEgress: PreEgressHook;
   readonly begin: (child: import('@relavium/db').SessionChildOwner) => void;
   readonly uncertain: () => void;
+  readonly acknowledged: (microcents: number) => void;
   readonly pressure: () => void;
 }
 
@@ -94,6 +95,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       usageComplete = !!event.usageCoverage && isUsageCoverageComplete(event.usageCoverage);
       if (event.type === 'cost:updated') {
         microcents = event.cumulativeCostMicrocents;
+        reader.acknowledged(microcents);
         if (event.priced === false) markUnknown();
       }
       if (event.type === 'cost:usage_disposition' && !usageComplete) markUnknown();

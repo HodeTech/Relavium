@@ -284,6 +284,7 @@ export class ReleaseRun {
   readonly #port: Port;
   readonly #book: ReleaseBook;
   readonly #active = new Map<ReleaseLease, AbortController>();
+  readonly #acknowledged = new Map<ReleaseLease, { requests: number; microcents: number }>();
   readonly #wake = new Set<() => void>();
   #funds: Funds;
   #done: Promise<void>;
@@ -385,13 +386,25 @@ export class ReleaseRun {
   inspect() {
     this.#visible();
     const status = this.#book.progress(this.#now());
+    let { requests, microcents } = status;
+    for (const update of this.#acknowledged.values()) {
+      requests += update.requests;
+      microcents += update.microcents;
+    }
     return {
       ...status,
+      requests,
+      microcents,
       provider: this.#port.agent.provider,
       model: this.#port.agent.model,
       effort: this.#port.agent.reasoning_effort ?? 'default',
       remainingExposure: this.#busy
-        ? (status.running + (status.reason ? 0 : status.ceiling - status.attempts)) * this.perReader
+        ? Math.max(
+            0,
+            (status.running + (status.reason ? 0 : status.ceiling - status.attempts)) *
+              this.perReader -
+              (microcents - status.microcents),
+          )
         : this.#funds.remaining(),
       perReader: this.perReader,
       available: this.#port.balance().available,
@@ -553,10 +566,11 @@ export class ReleaseRun {
   async #execute(lease: ReleaseLease, controller: AbortController) {
     const { host, deadline, agent, source, price, perRequest, window } = this.#port;
     const pair = this.#funds.assignments[this.#index++];
-    const timer = setTimeout(
-      () => controller.abort(),
-      Math.min(turnMs, Math.max(0, deadline - this.#now())),
-    );
+    const expire = () => controller.abort();
+    const deadlineTimer = setTimeout(expire, Math.max(0, deadline - this.#now()));
+    let remaining = turnMs;
+    let started = performance.now();
+    let timer = setTimeout(expire, remaining);
     let permit: object | undefined;
     let calls = 0;
     let registered = false;
@@ -567,7 +581,22 @@ export class ReleaseRun {
       this.#book.current(lease, this.#now()) &&
       (!permit || window.current(permit));
     const held = () => this.#spending || this.#paused.has(lease.section);
-    const wait = () => (held() && current() ? this.#wait() : undefined);
+    // Suspend only while this reader is actually waiting for an
+    // operator hold before dispatch. In-flight work, route pressure
+    // and the operation's absolute deadline keep their own clocks.
+    const wait = () => {
+      if (!held() || !current()) return;
+      clearTimeout(timer);
+      remaining -= Math.max(0, performance.now() - started);
+      if (remaining <= 0) {
+        expire();
+        return;
+      }
+      return this.#wait().finally(() => {
+        started = performance.now();
+        timer = setTimeout(expire, remaining);
+      });
+    };
     let receipt: ReleaseReceipt = {
       reads: [],
       answer: undefined,
@@ -608,6 +637,11 @@ export class ReleaseRun {
           return true;
         },
         ceiling: perRequest * 2,
+        acknowledged: (microcents) => {
+          const previous = this.#acknowledged.get(lease);
+          this.#acknowledged.set(lease, { requests: (previous?.requests ?? 0) + 1, microcents });
+          this.#changed();
+        },
         uncertain: () => this.stop('uncertain'),
         pressure: () => window.throttle(this.#now()),
         preEgress: async (info) => {
@@ -655,7 +689,7 @@ export class ReleaseRun {
             }
             if (acquired.state === 'review' || acquired.state === 'expired')
               throw Error('Review the release route.');
-            await this.#wait();
+            await (wait() ?? this.#wait());
           }
         },
       });
@@ -663,6 +697,7 @@ export class ReleaseRun {
       this.stop('uncertain');
     } finally {
       clearTimeout(timer);
+      clearTimeout(deadlineTimer);
       if (permit)
         window.release(
           permit,
@@ -673,6 +708,18 @@ export class ReleaseRun {
       this.#visible();
       const now = this.#now();
       if (now >= deadline) this.stop('expired');
+      // Hand the same cumulative figures to the book exactly once,
+      // even if the reader failed after emitting an acknowledged charge.
+      const live = this.#acknowledged.get(lease);
+      this.#acknowledged.delete(lease);
+      if (live && (live.requests > receipt.requests || live.microcents > receipt.microcents)) {
+        receipt = {
+          ...receipt,
+          requests: Math.max(receipt.requests, live.requests),
+          microcents: Math.max(receipt.microcents, live.microcents),
+          uncertain: true,
+        };
+      }
       this.#book.settle(lease, receipt, now);
       if (!this.#fenced && registered && this.#port.storage) {
         const verdict = this.#book.disposition(lease);

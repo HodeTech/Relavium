@@ -1192,6 +1192,12 @@ it.each(['exit', 'withdraw', 'expire', 'reader', 'pending', 'replacement'])(
         expect(run.approve(repair, 11)).toBe(true);
       }
       await vi.waitFor(() => expect(reached).toBe(true), { timeout: 3000 });
+      const live = run.inspect();
+      const acknowledged = store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents;
+      expect(acknowledged).toBeGreaterThan(0);
+      expect(live.microcents).toBe(acknowledged);
+      expect(live.requests).toBe(expected * 2);
+      expect(releaseProgress(live).summary[0]?.detail).toContain(expected * 2 + ' settled calls');
       if (mode === 'withdraw') policy.enabled = false;
       else if (mode === 'expire') policy.time += 300000;
       else if (mode === 'reader') policy.reader = false;
@@ -1421,3 +1427,66 @@ it.each(['launch', 'repair'] as const)(
   },
   15000,
 );
+
+it('binds the saved review reader to the opening chat for its full lifetime', async () => {
+  const { context, root, client, input } = await rig(1);
+  const other = randomUUID();
+  createSessionUsageStore(client.db).createFreshSession({
+    id: other,
+    agentSlug: 'chat',
+    context: { workingDir: context.host.cwd, fsScopeTier: 'project' },
+    createdAt: '2026-12-30T00:00:00.000Z',
+  });
+  const access = {
+    sessionId: root.sessionId,
+    project: 'a'.repeat(64),
+    recipient: 'b'.repeat(64),
+    current: () => true,
+    permits: () => true,
+    now: context.host.now,
+  };
+  const storage = { db: client.db, access };
+  const parent = context.host.parentUsage;
+  if (!parent) throw Error('Missing parent');
+  const host = { ...context.host, parentUsage: { ...parent } };
+  const owner = new ReleaseHost({ ...context, host, storage }, () => input);
+  cleanups.push(() => owner.close());
+  const offer = owner.review(true);
+  if (!offer) throw Error('No review');
+  owner.confirm(offer, offer.storage);
+  await owner.current?.done;
+  const bound = owner.storage;
+  if (!bound) throw Error('Missing history');
+  const history = recoveryHistory(bound.db, bound.access);
+  const [entry] = history.list();
+  if (!entry) throw Error('Missing entry');
+  const review = history.inspect(entry.key);
+  host.parentUsage.sessionId = other;
+  const foreign = new ReleaseHost({ ...context, host, storage }, () => undefined);
+  cleanups.push(() => foreign.close());
+  expect(foreign.storage === undefined).toBe(true);
+  expect(owner.storage).toBeUndefined();
+  expect(() => history.page()).toThrow();
+  expect(() => history.inspect(entry.key)).toThrow();
+  expect(() => review.unchanged()).toThrow();
+  expect(() => history.remove(entry.key, review.revision, undefined, () => true)).toThrow();
+  expect(recoveryHistory(client.db, access).list()).toHaveLength(1);
+});
+
+it('preserves active readers across a deliberate spending hold longer than the reader clock', async () => {
+  const { preview, policy, requests, tree } = await rig(2);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing release');
+  cleanups.push(() => run.close());
+  policy.onSend = () => {
+    if (requests.length === 1) run.hold('spending', true);
+  };
+  await vi.waitFor(() => expect(requests).toHaveLength(1), { timeout: 3000 });
+  await new Promise((resolve) => setTimeout(resolve, 5200));
+  expect(requests).toHaveLength(1);
+  expect(run.inspect()).toMatchObject({ spendingHeld: true, missing: [], running: 2 });
+  expect(run.hold('spending', false)).toBe(true);
+  await run.done;
+  expect(run.inspect()).toMatchObject({ complete: true, verified: 20, requests: 40 });
+  expect(tree.active).toBe(0);
+}, 15000);

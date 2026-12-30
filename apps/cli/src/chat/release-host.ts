@@ -29,9 +29,42 @@ export class ReleaseHost {
   constructor(
     private readonly context: Omit<ReleaseContext, 'publish'>,
     private readonly capture: ReleasePilot['capture'],
-  ) {}
+  ) {
+    const { host, storage } = context;
+    if (!storage) return;
+    const { db, access } = storage;
+    const { sessionId, project, recipient } = access;
+    const cwd = host.cwd;
+    // A pilot may serve multiple chats in the same operator database.
+    // Keep even an already open page bound to its original chat.
+    if (!sessionId || host.parentUsage?.sessionId !== sessionId) return;
+    const bound = () =>
+      !this.#closed &&
+      context.host === host &&
+      host.cwd === cwd &&
+      host.parentUsage?.sessionId === sessionId &&
+      context.storage === storage &&
+      storage.db === db &&
+      storage.access === access &&
+      access.sessionId === sessionId &&
+      access.project === project &&
+      access.recipient === recipient;
+    const profile = Object.freeze({
+      db,
+      access: Object.freeze({
+        sessionId,
+        project,
+        recipient,
+        now: access.now.bind(access),
+        permits: access.permits.bind(access),
+        current: () => bound() && access.current() && bound(),
+      }),
+    });
+    this.#history = () => (bound() ? profile : undefined);
+  }
+  readonly #history?: () => ReleaseContext['storage'];
   get storage() {
-    return this.context.storage;
+    return this.#history?.();
   }
   get current() {
     return this.#active;
@@ -69,7 +102,7 @@ export class ReleaseHost {
       source = this.capture(session, this.context.host.cwd);
       if (!source) return;
       const { storage, ...context } = this.context;
-      if (save && !storage) return;
+      if (save && (!storage || !this.storage)) return;
       const offer = reviewRelease(
         { ...context, ...(save && storage ? { storage } : {}), publish: () => this.#publish() },
         source,
