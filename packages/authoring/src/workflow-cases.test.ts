@@ -129,6 +129,28 @@ it('refuses partial coverage as proof even when every direction appeared', () =>
     /two approvals/u,
   );
 });
+it('accepts reordered declarations but preserves the join positions', () => {
+  const { definition } = reviewProcedure(workflow, text);
+  const body = definition.workflow;
+  const reordered = {
+    ...body,
+    inputs: [...(body.inputs ?? [])].reverse(),
+    edges: [...body.edges].reverse(),
+  };
+  const source = emit({ ...definition, workflow: reordered });
+  const join = reviewProcedure(source, text).plan.vertices.get('combine');
+  expect(join?.config).toMatchObject({
+    kind: 'fan_in',
+    branchNodeIds: ['al', 'ar', 'bl', 'br', 'cl', 'cr'],
+  });
+  const nodes = body.nodes.map((node) =>
+    node.type === 'parallel' ? { ...node, parallel_of: [...node.parallel_of].reverse() } : node,
+  );
+  expect(() =>
+    reviewProcedure(emit({ ...definition, workflow: { ...reordered, nodes } }), text),
+  ).toThrow(AuthoringError);
+});
+
 it('requires an explicit empty obligation and a full report', () => {
   const suite = comparison();
   const examples = emit({

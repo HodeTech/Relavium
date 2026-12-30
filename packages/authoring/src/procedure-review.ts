@@ -1,7 +1,12 @@
 /** ADR-0292. Compare the effective plan against a closed profile.
  * Validation alone cannot establish what an expression returns. */
 import { buildRunPlan, type WorkflowDefinition, type RunPlan } from '@relavium/core';
-import { canonicalJson, utf8ByteLength, type WorkflowCases } from '@relavium/shared';
+import {
+  canonicalJson,
+  compareCodeUnits,
+  utf8ByteLength,
+  type WorkflowCases,
+} from '@relavium/shared';
 import { AuthoringError, detectAndParse } from './document.js';
 import { parseWorkflowCases } from './workflow-cases.js';
 import { projection, procedureDraft } from './procedure-draft.js';
@@ -39,7 +44,10 @@ function graph(expected: RunPlan, actual: RunPlan) {
     if (
       !found ||
       found.type !== prior.type ||
-      !same([...prior.dependencies].sort(), [...found.dependencies].sort())
+      !same(
+        [...prior.dependencies].sort(compareCodeUnits),
+        [...found.dependencies].sort(compareCodeUnits),
+      )
     )
       return refuse('Check the role and dependencies of ' + id + '. The answer depends on them.');
     const config = found.config;
@@ -60,7 +68,7 @@ function graph(expected: RunPlan, actual: RunPlan) {
 function settings(def: WorkflowDefinition, expected: WorkflowDefinition, suite: WorkflowCases) {
   const body = def.workflow;
   const canonicalInputs = (d: WorkflowDefinition) =>
-    [...(d.workflow.inputs ?? [])].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    [...(d.workflow.inputs ?? [])].sort((a, b) => compareCodeUnits(a.name, b.name));
   if (!same(canonicalInputs(def), canonicalInputs(expected)))
     refuse('Declare each reviewed input once as a required number without a default.');
   const independent = new Map<string, string>();
