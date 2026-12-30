@@ -1960,3 +1960,38 @@ receipt leaves a pending file and permits later verification.
 Repeated findings keep one source. Invalid findings cannot attach.
 These controls require an explicitly injected editor. Ordinary
 command, undo and recovery ownership is unchanged.
+
+### L–N · Review across all changes
+
+On `d681eeed3` three independent reviewers reproduced five cases.
+Exercise the [comparison](../../../../apps/cli/src/chat/comparison-run.test.ts),
+[worker alerts](../../../../apps/cli/src/render/tui/agents-panel.test.tsx),
+[history](../../../../apps/cli/src/authoring/run-comparison.test.ts),
+[operation](../../../../apps/cli/src/engine/tool-host/integration-review.test.ts)
+and [review screen](../../../../apps/cli/src/popups/integration-session.test.ts)
+with the [core transitions](../../../../packages/core/src/engine/integration-review.test.ts).
+
+- L · Remove only the optional check's authority. With the independent
+  readings still available, retire the cached preview and verdict,
+  return from cancellation confirmation, abort a pending request and
+  account for its late settlement. Restoring the grant cannot restore
+  its decision. Keep a concurrent unresolved worker alert in Activity
+  at 40 and 80 columns.
+- M · In one stored example, change the terminal attempt alone. In
+  another, move the terminal to a declared node that never started.
+  Neither can support a history comparison. A node with no events
+  remains a legitimate unstarted definition. Match the latest start
+  through page boundaries, including a budget continuation that reused
+  the attempt number. The reviewer also verified both independence
+  changes with five affected steps, eleven executed and no comparable
+  result.
+- N · Request verification while an expected write still awaits its
+  receipt. Refuse the request. After the receipt the same verification
+  can start. Keep all other mismatches stale. With no matching finding
+  for a proposed change, identify each unsupported file. No confirmation
+  is offered even if a contradictory proposal is present.
+
+The new probes initially failed in one core and ten CLI cases. The
+corrections passed all 30 core and 320 CLI tests across the focused
+files, including a repeat of the eleven popup tests after aligning
+the expected separator with the plain display.

@@ -987,3 +987,21 @@ requested corrections and the limits of each result.
 - Commits by scope were `e6bddb25e` and `c86e7a8a3` for N,
   `365c3db38` and `9a4110530` for M and `af276fc16` for L.
   Apply D64 to the cumulative result.
+
+## 2026-12-30 · L–N · Cumulative review
+
+Three fresh reviewers compared `e83d8c7ee..d681eeed3` after both
+implementation rounds. [Review across all changes](qualification-results.md#ln--review-across-all-changes)
+records the five reproductions and repeat checks.
+
+- N · `3c565895f` and `219cda95c` protect a pending publication and
+  identify missing support before confirmation.
+- M · `3c4a7fdfd` matches every recorded terminal to a preceding start.
+- L · `2f078de3e` retires a withdrawn optional check and keeps unrelated
+  alerts visible.
+- The 13-file correction had SHA-256
+  `fcc1ce17fd3f3d905f99e2c9bf873071622505072e84240b1ca1546bc61ca753`.
+  All 21 static tasks, isolation, link, import, bundle and standards
+  checks passed. The fourteen test and prerequisite tasks passed in
+  13m9.954s. Packages passed 15,073 with 13 skipped. CLI passed
+  40,071 with 93 skipped. Seven builds and migration sync passed.
