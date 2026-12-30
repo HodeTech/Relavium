@@ -88,3 +88,18 @@ per timed turn. Both cost tests passed after that correction.
 
 The CLI corrections in `a3c24017e` passed lint, type checking and the build.
 The cumulative second review follows this checkpoint.
+
+## 2026-12-30 · A · Second independent review
+
+Three new reviewers inspected `b58297aca..3c270bef0`. Negative controls
+confirmed that successful-looking streams, stale observations and swapped
+reports could pass. The missing cleanup hold and an opposing clause in
+a system field also escaped detection. A tied start time could instead
+reject correct saved activity. The corrections landed in `8f6a1240e`
+and `45ae6fe09`. See the [second retest](qualification-results.md#a--second-review-retest).
+
+The affected Turbo run passed 24 core and 280 CLI tests. Workspace lint
+and type checks passed 20/20 tasks and build passed 7/7. Test isolation,
+the changed-file standards checks and seven link checks passed.
+This closes the two requested A reviews. All changes through this point
+are fixtures and documentation. They enable no new application behavior.

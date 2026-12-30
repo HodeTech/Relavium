@@ -85,8 +85,8 @@ the normal local SQLite and native test prerequisites.
 
 ```bash
 pnpm turbo run build
-pnpm exec vitest run --maxWorkers=1 --minWorkers=1 packages/core/src/engine/coordination packages/core/src/engine/adaptive-run.test.ts packages/core/src/engine/agent-turn.test.ts
-pnpm exec vitest run --maxWorkers=1 --minWorkers=1 apps/cli/src/config/resolve.test.ts apps/cli/src/delegation/host.test.ts apps/cli/src/delegation/coordination-trial.test.ts -t '2.7.A'
+pnpm exec vitest run --maxWorkers=1 --minWorkers=1 packages/core/src/engine/coordination packages/core/src/engine/adaptive-run.test.ts packages/core/src/engine/agent-turn.test.ts packages/core/src/engine/budget-authorization-live.test.ts packages/core/src/engine/effect-resume-gate.test.ts
+pnpm exec vitest run --maxWorkers=1 --minWorkers=1 apps/cli/src/config/resolve.test.ts apps/cli/src/delegation/host.test.ts apps/cli/src/delegation/coordination-trial.test.ts apps/cli/src/chat/adaptive-project.test.ts -t '2.7.A'
 RELAVIUM_COORDINATION_TIMINGS=1 pnpm exec vitest run --maxWorkers=1 --minWorkers=1 apps/cli/src/commands/chat-delegation-delivery.test.ts -t '2.7.A' --reporter=verbose
 ```
 
@@ -222,3 +222,28 @@ adaptive job was structurally usable. The authored graph uses supplied
 numbers, with no file grant or provider. The original supplied-input
 agent needs no tool. These workload differences prevent a speed or
 model-quality comparison.
+
+### A · Second review retest
+
+The complete [reproduction](#a--reproduce-the-controls) passed 515 core tests, 41
+selected CLI cases and 23 delivery cases on 2026-12-30. The unselected
+tests in the two CLI commands are outside that filter. The expanded
+command includes recovery and the adaptive reader. The counts, body
+sets and message byte totals in the direct report table matched both
+hosts after binding each worker to its own launch context. Saved activity
+uses start time and a generated row ID. A tie at the 32nd place can
+retain either worker. The first retest's ordinals describe one observation.
+
+Standalone p50 and p95 were 34.56 and 80.45 ms, Home 18.22 and 22.97 ms
+with other builds and tests active. Each had 30 priced successes and
+105,000 microcents after warmup. These runs illustrate the variation on a
+shared machine. Use matched load for a performance claim. Both surfaces
+saved the exact expected answers. Each individual turn required a single
+successful terminal without interruption or uncertainty.
+
+Swapping reports before capture, replaying the prior attempt's read,
+substituting a denial, dropping the terminal and placing the opposite rule
+in the system field all fail the associated controls. The missing file is
+a fixture condition. Its generic read error does not identify a filesystem
+cause. The first child was waiting to close after eviction and every
+created child closed after release.

@@ -622,25 +622,27 @@ to its own milestone.
 
 **Acceptance**
 
-- [ ] Prepare both paths of the [first comparison](#first-comparison-across-both-entry-points)
+- [x] Prepare both paths of the [first comparison](#first-comparison-across-both-entry-points)
   with scripted answers. Reject an incorrect answer with six distinct labels.
   The corrected graph passes with zero model calls. Remove a required
   value and distinguish a missing input from an equal pair.
-- [ ] Establish failing controls for [combined delivery limits](#combined-delivery-limits)
+- [x] Establish failing controls for [combined delivery limits](#combined-delivery-limits)
   and [coverage at both scales](#verifying-coverage-at-both-scales).
   Show which boundary first loses a required identity or its eligibility
   even when later drop counters stay at zero.
-- [ ] Reproduce or explain the first divergence from the recorded controls
+- [x] Reproduce or explain the first divergence from the recorded controls
   on the chosen revision. Account for all requested identities, including
   refused starts and missing reports. The checker fails when the only
   contrary fact disappears even if counts stay constant.
-- [ ] A run with a simulated parent receipt cannot pass the real delivery
+- [x] A run with a simulated parent receipt cannot pass the real delivery
   gate. A test that never exercised its intended path is inconclusive.
-- [ ] Capture ordinary chat latency and cost before enabling any new work.
+- [x] Capture ordinary chat latency and cost before enabling any new work.
   Record the comparison plan and thresholds before evaluating holdout cases.
-- [ ] A checker fails when a wrong result is repeated consistently, a
+- [x] A checker fails when a wrong result is repeated consistently, a
   refused valid task is scored as complete or a failed trial is removed.
   Reproduce each control from its declared inputs and initial state.
+
+See the [baseline and both retests](phase-2.7/qualification-results.md#a--reproduce-the-controls).
 
 <a id="p27-b"></a>
 
