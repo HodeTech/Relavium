@@ -1383,3 +1383,81 @@ does not settle charges. Each existing usage owner remains uncertain.
 The pending position remained pending after an interrupted promotion.
 The removed position remained withdrawn. Reopening made no model call.
 No interruption established full coverage.
+
+### I–K · Second independent review checks
+
+**Mixed routes.** The independent source-level check against
+`02c37c7e6` agreed with the [capacity rule](#mixed-route-capacity-under-question-pressure)
+on 105,928 decisions in 6,144 synthetic pools. It varied all
+256 question masks for eight positions, one, two or four seats,
+flat and paired dependency graphs and four changing route
+schedules. A route set could contain neither, either or both
+routes. Check feasible grants, attempt counts, retained questions
+and completion. This is a reviewer observation. The five
+reproducible controls live in the pool suite. Both reviewers
+confirmed that [the comparison pilot](../../../../apps/cli/src/chat/comparison-run.ts)
+uses only non-questioning positions. Its runs cannot establish
+the mixed-route property.
+
+**Fair service.** The separate release book had restarted its
+cursor after its first batch to produce the eight-start early
+trace. With twenty continuously eligible sections the first
+four could then repeat before the others started. Preserve the
+cursor. Require all twenty distinct sections in the first twenty
+starts. For the prescribed early trace the test holds the other
+sixteen sections only through the four comparison claims.
+
+**Accounting.** The statement about no retries in the initial
+release record described the intended policy. A scripted transport
+500 with priced usage previously spent the answer allowance on
+an identical first request. The [host controls](../../../../apps/cli/src/chat/release-run.test.ts)
+now observe one request on that input. Require the tool-result
+round before spending the second allowance, including the case
+with a failed fifth read. Inject a failure after the reader join,
+MCP close or output store close. Two sends, five reads and 7,000
+microcents remain attributable. No verdict counts. The displayed
+exposure remains unknown after an earlier operator stop. A
+configuration getter failure before activation leaves the next
+reservation available. An inherited route explicitly unable to
+use tools refuses a release while remaining eligible for a
+text-only comparison.
+
+**Current use.** Revoke a consumer's permission for one applied
+check. Other conclusions using the same report remain eligible.
+Restoring permission cannot revive the old application. Revoke
+only a producing release reader's permission. The live record
+is withheld. For a saved review, delay teardown after reading.
+Exit, withdrawal, loss of just the reader or expiry each leave
+the slot pending. The original ledger settles. An interrupted
+initial recheck has no retained copy of a comparison. During a
+replacement, removal of the original also removes its committed
+dependent. Removing an unrelated row preserves separate
+observations and all eleven usage associations.
+
+**Local inspection.** With twenty-two notifications spaced by
+100 ms on the display clock, the two stop confirmations used
+to lose their dwell. Preserve the displayed decision. The
+summary and cost pages keep their positions. The selected
+attempt refreshes through settlement. An expired page gives
+up its content while still consuming the next key or paste.
+These five refresh controls failed with the prior popup code
+and passed against the correction.
+
+**Retention latency.** A real SQLite writer held the lock while
+maintenance checked an expired set. Assert a zero-wait claim,
+restored timeout and cleanup at the next scheduled retry.
+Ordinary writes retain their original retry policy. On a
+200-position synthetic set with 186 supported rows, five warmups
+then sixty samples yielded these local timings. The access
+predicate was an in-memory policy. The full test suite ran
+concurrently. This is an observation on this host.
+
+| Read | Median | p95 | Maximum |
+|---|---:|---:|---:|
+| Full inspection | 6.100 ms | 7.604 ms | 12.114 ms |
+| Same displayed revision with live access checks | 0.009 ms | 0.040 ms | 0.091 ms |
+
+Rebuild on local or external writes or a change to the reader's
+permissions. Recheck the audience and expiry on use. A changed
+revision cannot authorize removal. The stamp is local to one
+SQLite connection. It conveys no continuing permission.

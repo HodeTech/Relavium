@@ -693,3 +693,25 @@ local retention choices independently disabled by default.
   in `0c9517cd6`. Record it here because `b93b06bf0` already
   applies the shared progress and control rules in both hosts.
   L retains the wider interaction and qualification checks.
+
+### 2026-12-30 · I–K second review corrections
+
+- Three new reviewers examined scheduling, retention and interaction
+  on `400d807a0`. Their [controls and results](qualification-results.md#ik--second-independent-review-checks)
+  include the mixed-route decision check and the release rotation
+  regression. The current comparison pilot never asks questions.
+- `f8a37f48f` keeps rotation across batches, records uncertain
+  exposure and retires withdrawn applications individually.
+  `0e7168d9e` bounds expiry work on contention and detects stale
+  historical views. `6bba6bb67` binds requests to rounds, fences
+  late reads and preserves the operator's displayed decisions.
+- The application and package diff against `400d807a0` had SHA-256
+  `0dd2f2e139b37819ca74f4b9775e337a563387b680978df4d1fa443bbb39d845`.
+  Isolation, links, standards, formatting, lint, types, engine
+  dependencies and bundle closure passed. Four database tests
+  timed out during a shared delay of about 163 seconds. Repeat
+  on the identical tree with sleep inhibited, the same six-worker
+  ceiling, thresholds and selection. The repeat passed all 14 tasks
+  in 14m11.552s with five cache hits. The six packages passed 14,949
+  tests with 13 skipped. The CLI passed 39,832 with 92 skipped.
+  Seven final builds and the migration check passed.
