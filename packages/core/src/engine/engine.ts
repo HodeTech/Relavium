@@ -107,6 +107,7 @@ import {
 } from './size-bounds.js';
 import type { AgentPlanConfig, PlanVertex, RunPlan } from '../run-plan.js';
 import type { WorkflowDefinition } from '../parser.js';
+import { compositionAgents, isBoundComposition, type CompositionBinding } from './composition.js';
 import { resolveAndValidateWorkflowInputs } from './input-admission.js';
 import { verifyFrozenWorkflowContent, verifyResumeIdentity } from './resume-identity.js';
 import { EngineStateError } from './errors.js';
@@ -289,6 +290,7 @@ function describeUnresolvedEffects(unresolved: readonly UnresolvedEffect[]): str
 
 /** The input to {@link WorkflowEngine.start} — a parsed workflow plus its run inputs and mode. */
 export interface StartInput {
+  readonly composition?: CompositionBinding;
   /** Primary delivery policy for this execution; defaults to lossless `iterated` delivery (ADR-0087 §1). */
   readonly eventConsumption?: EventConsumption;
   /** The parsed, validated workflow (the host read the file and called `parseWorkflow`). */
@@ -309,6 +311,34 @@ export interface StartInput {
 }
 
 /** Version 1 is the unqualified staging contract; it must not start a run (ADR-0195/ADR-0196). */
+function activeTextProfile(version: number | undefined) {
+  return (
+    version === CATALOG_ADMISSION_VERSIONS.textData ||
+    version === CATALOG_ADMISSION_VERSIONS.composition
+  );
+}
+
+function validProfile(
+  input: StartInput | ResumeFromCheckpointInput,
+  version: number | undefined,
+  runId: string | undefined,
+): boolean {
+  const binding = input.composition;
+  if (version !== CATALOG_ADMISSION_VERSIONS.composition) {
+    return (
+      binding === undefined && !input.workflow.workflow.nodes.some((n) => n.type === 'subworkflow')
+    );
+  }
+  if (
+    !binding ||
+    !isBoundComposition(binding, runId, input.workflow) ||
+    input.planOptions !== undefined
+  )
+    return false;
+  const parent = binding.parentRunId;
+  return parent === undefined || RunSchema.innerType().shape.id.safeParse(parent).success;
+}
+
 function assertStartableAdmission(version: CatalogAdmissionVersion | undefined): void {
   if (version !== CATALOG_ADMISSION_VERSIONS.staging) return;
   throw new EngineStateError(
@@ -344,6 +374,7 @@ function currentCatalogAdmissionVersion(version: unknown): CatalogAdmissionVersi
  * not detected, recorded as a limitation in §10.
  */
 export interface ResumeFromCheckpointInput {
+  readonly composition?: CompositionBinding;
   /** This resumed execution's delivery policy, independent of the recorded execution mode. Defaults to `iterated`. */
   readonly eventConsumption?: EventConsumption;
   readonly runId: string;
@@ -833,6 +864,7 @@ class RunExecution {
   readonly #provenance: WorkflowProvenance;
   readonly #executionMode: ExecutionMode;
   readonly #catalogAdmissionVersion: CatalogAdmissionVersion | undefined;
+  readonly #composition: CompositionBinding | undefined;
   readonly #markedBudgetRejectionOnly: boolean;
   readonly #checkDispatchAdmission: WorkflowEngineDeps['checkDispatchAdmission'];
   readonly #eventConsumption: EventConsumption;
@@ -1080,6 +1112,7 @@ class RunExecution {
    * Incremented where `node:started` is emitted, and seeded from the checkpoint on resume, so it counts the
    * run rather than this process's slice of it.
    */
+  readonly #childWaits = new Map<string, number>();
   #nodeDispatches = 0;
   /** Serialised bytes of every node output kept so far — `CR-32`'s workflow-state bound. */
   #workflowStateBytes = 0;
@@ -1097,6 +1130,7 @@ class RunExecution {
     inputs: Readonly<Record<string, unknown>>;
     executionMode: ExecutionMode;
     catalogAdmissionVersion?: CatalogAdmissionVersion;
+    composition?: CompositionBinding;
     checkDispatchAdmission?: NonNullable<WorkflowEngineDeps['checkDispatchAdmission']>;
     eventConsumption: EventConsumption;
     host: ExecutionHost;
@@ -1141,6 +1175,7 @@ class RunExecution {
     this.#inputs = params.inputs;
     this.#executionMode = params.executionMode;
     this.#catalogAdmissionVersion = params.catalogAdmissionVersion;
+    this.#composition = params.composition;
     this.#markedBudgetRejectionOnly =
       params.checkpoint?.catalogAdmissionVersion !== undefined &&
       params.catalogAdmissionVersion === undefined;
@@ -1427,8 +1462,7 @@ class RunExecution {
     try {
       this.#startEpochMs = Date.parse(this.#host.clock.now());
       if (this.#startupStopped()) return;
-      if (this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData)
-        this.#armRunTimeout();
+      if (!activeTextProfile(this.#catalogAdmissionVersion)) this.#armRunTimeout();
       if (this.#startupStopped()) return;
       this.#workflowId = await this.#host.store.resolveWorkflowId(this.#workflow.workflow.id);
       if (this.#startupStopped()) return;
@@ -1750,10 +1784,7 @@ class RunExecution {
     // The marked starter may time out while its first append or the owned
     // admission barrier is pending. Only terminal reconciliation is legal
     // until that barrier is durable.
-    if (
-      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
-      !this.#markedBarrierPersisted
-    ) {
+    if (activeTextProfile(this.#catalogAdmissionVersion) && !this.#markedBarrierPersisted) {
       this.#schedule();
       return;
     }
@@ -2014,6 +2045,19 @@ class RunExecution {
     // Seeded, not restarted: the cap counts the RUN. Restarting here would hand every resume a fresh 500,
     // which is the same defect that disqualified the in-memory retry counters from carrying this at all.
     this.#nodeDispatches = cp.nodeDispatches;
+    for (const [nodeId, attempt] of cp.childWaits ?? []) {
+      if (
+        !this.#composition ||
+        plan.vertices.get(nodeId)?.type !== 'subworkflow' ||
+        attempt !== 1 ||
+        cp.nodeStates.has(nodeId)
+      )
+        throw new EngineStateError(
+          'admission_record_unreadable',
+          'Unable to match the outstanding child dispatch.',
+        );
+      this.#childWaits.set(nodeId, attempt);
+    }
     this.#cumulativeCostMicrocents = cp.cumulativeCostMicrocents;
     this.#budgetGovernor?.updateCost(cp.cumulativeCostMicrocents);
     // ADR-0074 §2: BOTH totals restored before any resumed work is scheduled. Without the conservative half the
@@ -2290,14 +2334,17 @@ class RunExecution {
   }
 
   /**
-   * Resume a run suspended ONLY on async media job(s) (1.AG Section D, ADR-0045 §3) — no gate decision. The
+   * Reattach accepted media jobs or outstanding child calls without answering a gate. The
    * checkpoint is seeded passively; admitted context/effect preflight precedes re-attachment,
    * polling and the scheduler. A run
-   * with no pending media job AND no pending gate is a misuse (`run_not_paused`).
+   * with no relevant wait is a misuse (`run_not_paused`).
    */
-  async beginResumeMediaJobs(): Promise<void> {
+  async beginResumeWaits(): Promise<void> {
     await this.#startUsageCoverage('legacy_unverified');
-    if ((this.#checkpoint?.pendingMediaJobs.length ?? this.#pendingMediaJobs.size) === 0) {
+    if (
+      !this.#childWaits.size &&
+      (this.#checkpoint?.pendingMediaJobs.length ?? this.#pendingMediaJobs.size) === 0
+    ) {
       // A media-only resume REQUIRES a parked media job. A run parked ONLY on a human gate must be resumed via
       // the gate form (gateId + decision) — resuming it here would silently re-park it forever (no decision).
       throw new EngineStateError(
@@ -2479,6 +2526,16 @@ class RunExecution {
       throw new EngineStateError(
         'invalid_decision',
         'the text/data admission contract does not yet support committing new gate work',
+        { runId: this.runId, gateId },
+      );
+    if (
+      this.#composition &&
+      decision.decision !== 'rejected' &&
+      !isBoundComposition(this.#composition, this.runId, this.#workflow)
+    )
+      throw new EngineStateError(
+        'invalid_decision',
+        'Review the current workflow tree and routes before continuing.',
         { runId: this.runId, gateId },
       );
     if (gate.isBudgetGate) {
@@ -2939,7 +2996,11 @@ class RunExecution {
     //
     // It is the backstop for the multiplication the per-value ceilings still permit — a 500-node graph whose
     // nodes each retry 10 times is 5000 attempts, every one a real provider call.
-    if (this.#nodeDispatches >= ADMISSION_CEILINGS.nodeDispatchesPerRun && !this.#settled) {
+    if (
+      !this.#childWaits.size &&
+      this.#nodeDispatches >= ADMISSION_CEILINGS.nodeDispatchesPerRun &&
+      !this.#settled
+    ) {
       this.#failure = {
         error: {
           // `turn_limit` is the taxonomy's limit-family code, and the taxonomy carries an explicit
@@ -3004,7 +3065,8 @@ class RunExecution {
           return;
         if (!this.#admitPendingDispatch(vertex)) return;
         const continuation = this.#continuationDispatchBases.get(vertex.id);
-        const firstAttempt = continuation?.nextAttemptNumber ?? 1;
+        const wait = this.#childWaits.get(vertex.id);
+        const firstAttempt = wait ?? continuation?.nextAttemptNumber ?? 1;
         unstarted.delete(vertex.id);
         this.#unstartedClaims.delete(vertex.id);
         this.#nodeDispatches += 1;
@@ -3013,13 +3075,14 @@ class RunExecution {
         // A fresh attempt starts a fresh tool trace (ADR-0140 §4).
         this.#toolActivity.reset(vertex.id);
         try {
-          await this.#emitDurable({
-            type: 'node:started',
-            runId: this.runId,
-            nodeId: vertex.id,
-            nodeType: vertex.type,
-            ...(firstAttempt === 1 ? {} : { attemptNumber: firstAttempt }),
-          });
+          if (wait === undefined)
+            await this.#emitDurable({
+              type: 'node:started',
+              runId: this.runId,
+              nodeId: vertex.id,
+              nodeType: vertex.type,
+              ...(firstAttempt === 1 ? {} : { attemptNumber: firstAttempt }),
+            });
           this.#continuationDispatchBases.delete(vertex.id);
         } catch {
           // Stamping/host faults precede the ordered writer's own store-fault handler.
@@ -3171,9 +3234,10 @@ class RunExecution {
     for (const vertexId of this.#plan.order) {
       // Two independent bounds, and both must hold before a vertex is marked `running`: the authored
       // concurrency width, and the run's remaining dispatch headroom (ADR-0086 §4).
-      if (running >= cap || claimed.length >= headroom) {
+      if (running >= cap) {
         break;
       }
+      if (claimed.length >= headroom && !this.#childWaits.has(vertexId)) continue;
       const vertex = this.#plan.vertices.get(vertexId);
       const state = this.#states.get(vertexId);
       if (vertex === undefined || state?.status !== 'pending') {
@@ -3203,14 +3267,13 @@ class RunExecution {
     // as version 2 or as a historical unmarked run (ADR-0195/ADR-0196). An unmarked run keeps its legacy path.
     if (
       this.#catalogAdmissionVersion !== undefined &&
-      this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData
+      !activeTextProfile(this.#catalogAdmissionVersion)
     )
       return 'catalog_unavailable';
-    if (
-      this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
-      vertex.config.kind !== 'agent'
-    )
+    if (!activeTextProfile(this.#catalogAdmissionVersion) || vertex.config.kind !== 'agent')
       return undefined;
+    if (this.#composition && !isBoundComposition(this.#composition, this.runId, this.#workflow))
+      return 'authority_changed';
     if (this.#executionMode !== 'local' || vertex.config.resolvedAgent === undefined)
       return 'authority_changed';
     if (
@@ -3266,7 +3329,7 @@ class RunExecution {
 
   /** A due absolute bound must refuse new v2 work even if its timer has not fired yet. */
   #v2DeadlineFailure(vertex: PlanVertex): NodeFailure | undefined {
-    if (this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData) return undefined;
+    if (!activeTextProfile(this.#catalogAdmissionVersion)) return undefined;
     const observed = Date.parse(this.#host.clock.now());
     const now = observed - this.#startEpochMs;
     const started = this.#nodeDeadlineStartMs.get(vertex.id);
@@ -3752,7 +3815,7 @@ class RunExecution {
     const deadlineFailure = this.#v2DeadlineFailure(vertex);
     if (deadlineFailure !== undefined) return { kind: 'failed', error: deadlineFailure };
     if (
-      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      activeTextProfile(this.#catalogAdmissionVersion) &&
       vertex.config.kind === 'agent' &&
       (this.#dispatchAdmissionBlocked !== undefined || refusal !== undefined)
     ) {
@@ -3789,7 +3852,7 @@ class RunExecution {
     // The node holds its slot from the FIRST attempt's node:started; the terminal durationMs measures the
     // whole node (all attempts + backoffs), not just the final attempt — consistent with that first start.
     const startedAtMs =
-      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData && firstAttempt > 1
+      activeTextProfile(this.#catalogAdmissionVersion) && firstAttempt > 1
         ? (this.#nodeDeadlineStartMs.get(vertex.id) ?? this.#elapsedMs())
         : this.#elapsedMs();
     for (;;) {
@@ -3977,6 +4040,7 @@ class RunExecution {
           rawEffects === undefined ? undefined : this.#effectHealth.bind(rawEffects, correlation);
         const receipts = this.#receiptContext(scope, vertex.id, dispatchId, effects);
         const ctx: NodeExecContext = {
+          ...(this.#childWaits.delete(vertex.id) ? { rejoinChild: true } : {}),
           continueReceipt: receipts.continueReceipt,
           scopedSpendOwner: {
             kind: 'run',
@@ -4041,8 +4105,7 @@ class RunExecution {
           signal: this.#abort.signal,
           attemptNumber,
           maxTokensEstimate: this.#maxTokensEstimate,
-          ...(preEgress === undefined &&
-          this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData
+          ...(preEgress === undefined && !activeTextProfile(this.#catalogAdmissionVersion)
             ? {}
             : {
                 preEgress: (info: import('./agent-turn.js').PreEgressInfo) => {
@@ -4053,7 +4116,7 @@ class RunExecution {
                       'the run stopped waiting on this dispatch; no new admission is allowed',
                       { runId: this.runId },
                     );
-                  if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData) {
+                  if (activeTextProfile(this.#catalogAdmissionVersion)) {
                     if (
                       this.#dispatchAdmissionBlocked !== undefined ||
                       this.#dispatchRefusal(vertex, {
@@ -4099,7 +4162,7 @@ class RunExecution {
         const stoppedBeforeExecute = this.#stoppedAttemptOutcome(vertex.id, dispatchId);
         if (stoppedBeforeExecute !== undefined) return Promise.resolve(stoppedBeforeExecute);
         if (
-          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+          activeTextProfile(this.#catalogAdmissionVersion) &&
           vertex.config.kind === 'agent' &&
           (this.#dispatchAdmissionBlocked !== undefined ||
             this.#dispatchRefusal(vertex) !== undefined)
@@ -5925,8 +5988,7 @@ class RunExecution {
     if (this.#settled || this.#retiringHost || this.#abort.signal.aborted) return;
     if (
       this.#runTimeoutDisarm === undefined &&
-      (this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
-        this.#markedStarterStamped)
+      (!activeTextProfile(this.#catalogAdmissionVersion) || this.#markedStarterStamped)
     )
       this.#armRunTimeout();
     for (const [id, gate] of this.#pendingGates) {
@@ -6467,10 +6529,7 @@ class RunExecution {
       durable = this.#terminalPreparationFailure(durable.type === 'run:cancelled');
       event = this.#bus.next(durable);
     }
-    if (
-      this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
-      event.type === 'run:started'
-    ) {
+    if (activeTextProfile(this.#catalogAdmissionVersion) && event.type === 'run:started') {
       // Start the marked workflow clock at the exact starter stamp, even while
       // the durable acknowledgement is pending. Dispatch still requires its ACK.
       this.#markedStarterStamped = true;
@@ -6623,7 +6682,7 @@ class RunExecution {
         // In the marked profile the durable first node start is the unique
         // absolute timeout basis: a restart cannot grant extra time.
         if (
-          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+          activeTextProfile(this.#catalogAdmissionVersion) &&
           event.type === 'node:started' &&
           event.nodeType === 'agent' &&
           (event.attemptNumber ?? 1) === 1 &&
@@ -7061,8 +7120,17 @@ export class WorkflowEngine {
     assertStartableAdmission(catalogAdmissionVersion);
     const admittedRunId = input.admittedRunId;
     if (
+      !validProfile(input, catalogAdmissionVersion, admittedRunId) ||
+      (input.composition &&
+        (input.inlineSessionId !== undefined || input.inlineSessionUsdMaximum !== undefined))
+    )
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'Use a reviewed interactive project launch for workflow composition.',
+      );
+    if (
       admittedRunId !== undefined &&
-      (catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+      (!activeTextProfile(catalogAdmissionVersion) ||
         !RunSchema.innerType().shape.id.safeParse(admittedRunId).success)
     ) {
       throw new EngineStateError(
@@ -7081,7 +7149,7 @@ export class WorkflowEngine {
       );
     }
     if (
-      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      activeTextProfile(catalogAdmissionVersion) &&
       (input.executionMode ?? 'local') !== 'local'
     ) {
       throw new EngineStateError(
@@ -7089,7 +7157,12 @@ export class WorkflowEngine {
         'the text/data admission contract is local-only',
       );
     }
-    const plan = buildRunPlan(input.workflow, input.planOptions);
+    const plan = buildRunPlan(
+      input.workflow,
+      input.composition
+        ? { agents: compositionAgents(input.composition.plan), toolGrantsFinal: true }
+        : input.planOptions,
+    );
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
     // row, so a caller retrying with corrected inputs is not reasoning about a half-created run. It sits
@@ -7112,6 +7185,9 @@ export class WorkflowEngine {
     }
     const runId = admittedRunId ?? this.#host.ids.newId();
     const bus = new RunEventBus({
+      ...(input.composition?.parentRunId === undefined
+        ? {}
+        : { parentRunId: input.composition.parentRunId }),
       now: this.#host.clock.now,
       validate: this.#validateEvents,
       includeAttemptEvidence: this.#includeAttemptEvidence,
@@ -7129,6 +7205,7 @@ export class WorkflowEngine {
       inputs: admitted.inputs,
       executionMode: input.executionMode ?? 'local',
       ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
+      ...(input.composition ? { composition: input.composition } : {}),
       ...(this.#checkDispatchAdmission === undefined
         ? {}
         : { checkDispatchAdmission: this.#checkDispatchAdmission }),
@@ -7313,10 +7390,25 @@ export class WorkflowEngine {
         { runId: input.runId },
       );
     }
+    const composed = checkpoint.catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition;
+    if (
+      !validProfile(input, checkpoint.catalogAdmissionVersion, input.runId) ||
+      (composed &&
+        (checkpoint.executionMode !== 'local' ||
+          input.composition?.parentRunId !== checkpoint.parentRunId ||
+          (checkpoint.pendingDispatchHold && heldSequence === undefined)))
+    ) {
+      await this.#releaseReconcileClaim(input.runId, fence);
+      throw new EngineStateError(
+        'admission_record_unreadable',
+        'Resume the complete reviewed workflow tree.',
+        { runId: input.runId },
+      );
+    }
     const held = heldSequence === undefined ? undefined : checkpoint.pendingDispatchHold;
     if (
       heldSequence !== undefined &&
-      (checkpoint.catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+      (!activeTextProfile(checkpoint.catalogAdmissionVersion) ||
         checkpoint.executionMode !== 'local' ||
         checkpoint.runStatus !== 'paused' ||
         held?.sequenceNumber !== heldSequence ||
@@ -7354,6 +7446,7 @@ export class WorkflowEngine {
     if (
       checkpoint.catalogAdmissionVersion !== undefined &&
       held === undefined &&
+      !composed &&
       !rejectsPendingBudget
     ) {
       await this.#releaseReconcileClaim(input.runId, fence);
@@ -7371,7 +7464,7 @@ export class WorkflowEngine {
     const frozenWorkflow = await this.#releaseFenceOnThrow(input.runId, fence, () =>
       this.#host.store.readWorkflowSnapshot(input.runId),
     );
-    if (held !== undefined && frozenWorkflow === undefined) {
+    if ((composed || held !== undefined) && frozenWorkflow === undefined) {
       await this.#releaseReconcileClaim(input.runId, fence);
       throw new EngineStateError(
         'admission_record_unreadable',
@@ -7427,14 +7520,16 @@ export class WorkflowEngine {
     const plan = await this.#releaseFenceOnThrow(input.runId, fence, () =>
       buildRunPlan(
         input.workflow,
-        held === undefined
-          ? input.planOptions
-          : {
-              // Only frozen inline definitions are eligible. A caller's new agent
-              // registry cannot widen the admitted effective graph on continuation.
-              agents: new Map(),
-              toolGrantsFinal: true,
-            },
+        input.composition
+          ? { agents: compositionAgents(input.composition.plan), toolGrantsFinal: true }
+          : held === undefined
+            ? input.planOptions
+            : {
+                // Only frozen inline definitions are eligible. A caller's new agent
+                // registry cannot widen the admitted effective graph on continuation.
+                agents: new Map(),
+                toolGrantsFinal: true,
+              },
       ),
     );
     const restoredNodeDeadlineStarts = await this.#releaseFenceOnThrow(input.runId, fence, () =>
@@ -7452,6 +7547,9 @@ export class WorkflowEngine {
           )
         : undefined;
     const bus = new RunEventBus({
+      ...(input.composition?.parentRunId === undefined
+        ? {}
+        : { parentRunId: input.composition.parentRunId }),
       now: this.#host.clock.now,
       validate: this.#validateEvents,
       includeAttemptEvidence: this.#includeAttemptEvidence,
@@ -7475,10 +7573,15 @@ export class WorkflowEngine {
           // the mode, this is the line that has to be right, which is why it is the recorded value and not a
           // default.
           executionMode: identity.executionMode,
-          ...(held === undefined
-            ? {}
-            : { catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.textData }),
-          ...(held === undefined || this.#checkDispatchAdmission === undefined
+          ...(input.composition
+            ? {
+                catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.composition,
+                composition: input.composition,
+              }
+            : held === undefined
+              ? {}
+              : { catalogAdmissionVersion: CATALOG_ADMISSION_VERSIONS.textData }),
+          ...((!composed && held === undefined) || this.#checkDispatchAdmission === undefined
             ? {}
             : { checkDispatchAdmission: this.#checkDispatchAdmission }),
           eventConsumption,
@@ -7579,7 +7682,7 @@ export class WorkflowEngine {
           checkpoint.resolvedGateIds.includes(input.gateId),
         );
       } else {
-        await execution.beginResumeMediaJobs();
+        await execution.beginResumeWaits();
       }
     } catch (error) {
       // resume() validates the gate AFTER rehydration; an unknown_gate / run_not_paused /
@@ -7627,7 +7730,7 @@ export class WorkflowEngine {
     | undefined
   > {
     if (input.gateId === undefined || input.decision === undefined) {
-      if (checkpoint.pendingMediaJobs.length === 0)
+      if (!checkpoint.childWaits?.size && checkpoint.pendingMediaJobs.length === 0)
         throw new EngineStateError(
           'run_not_paused',
           'the run has no pending media job to re-attach',

@@ -1204,6 +1204,41 @@ export const runAdmissionWrites = sqliteTable('run_admission_writes', {
   runId: text('run_id').primaryKey(),
 });
 
+/** ADR-0283. Creation and lease witnesses live for one IMMEDIATE transaction. */
+export const compositionWrites = sqliteTable('composition_writes', {
+  runId: text('run_id').primaryKey(),
+});
+
+/** The root owns the frozen tree. Every participating run, including the
+ * root, records its own position and the exact admitted invocation. */
+export const compositionRuns = sqliteTable(
+  'composition_runs',
+  {
+    runId: text('run_id')
+      .primaryKey()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    rootRunId: text('root_run_id')
+      .notNull()
+      .references(() => runs.id),
+    parentRunId: text('parent_run_id').references(() => runs.id),
+    parentNodeId: text('parent_node_id'),
+    parentAttempt: integer('parent_attempt'),
+    depth: integer('depth').notNull(),
+    planDigest: text('plan_digest').notNull(),
+    invocationDigest: text('invocation_digest').notNull(),
+    snapshotJson: text('snapshot_json'),
+  },
+  (t) => [
+    uniqueIndex('idx_composition_attempt').on(t.parentRunId, t.parentNodeId, t.parentAttempt),
+    index('idx_composition_root').on(t.rootRunId, t.depth),
+    check(
+      'composition_position',
+      sql`(${t.runId} = ${t.rootRunId} AND ${t.depth}=0 AND ${t.snapshotJson} IS NOT NULL AND ${t.parentRunId} IS NULL AND ${t.parentNodeId} IS NULL AND ${t.parentAttempt} IS NULL) OR
+ (${t.runId} <> ${t.rootRunId} AND ${t.depth} BETWEEN 1 AND 3 AND ${t.snapshotJson} IS NULL AND ${t.parentRunId} IS NOT NULL AND ${t.parentRunId} <> ${t.runId} AND ${t.parentNodeId} IS NOT NULL AND ${t.parentAttempt} IS NOT NULL AND ${t.parentAttempt} >= 1)`,
+    ),
+  ],
+);
+
 // --- 9. run_costs (-> runs CASCADE, model_catalog) ---
 
 export const runCosts = sqliteTable(

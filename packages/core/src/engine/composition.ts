@@ -1,0 +1,269 @@
+import { utf8ByteLength, type Agent, type Workflow, type WorkflowNode } from '@relavium/shared';
+import { parseWorkflow } from '../parser.js';
+import { parseAgent } from '../agent-parser.js';
+import { buildRunPlan } from '../dag.js';
+import { ADMISSION_CEILINGS } from '../limits.js';
+import { collectReferences } from '../interpolation/collect.js';
+import { templateReferences, type InterpolationReference } from '../interpolation/references.js';
+
+type Call = Extract<WorkflowNode, { type: 'subworkflow' }>;
+export const COMPOSITION_LIMITS = { depth: 3, bytes: 8 * 1024 * 1024 } as const;
+
+/** The operator host owns custody and project containment. Identity also
+ * accounts for aliases to the same file. Keep the literal in the caller. */
+export interface CompositionSource {
+  readonly identity: string;
+  readonly location: string;
+  readonly text: string;
+  readonly origin: 'operator-project';
+}
+export interface CompositionRoute {
+  readonly provider: Agent['provider'];
+  readonly model: string;
+}
+export interface CompositionReader {
+  readonly producer: 'home' | 'run';
+  readonly interactive: true;
+  readonly read: (
+    source: CompositionSource,
+    target: Call['workflow_id'] | { readonly agent: string },
+    remainingBytes: number,
+  ) => Promise<CompositionSource>;
+  /** The admission identity of a currently approved text-only route with no tools or implicit context. */
+  readonly route: (
+    source: CompositionSource,
+    nodeId: string,
+    route: CompositionRoute,
+  ) => string | undefined;
+}
+const admitted = new WeakMap<CompositionPlan, number>();
+export interface CompositionBinding {
+  readonly plan: CompositionPlan;
+  readonly runId: string;
+  readonly parentRunId?: string;
+  /** Checks the exact durable assignment, approval, and current owner. */
+  readonly current: () => boolean;
+}
+export function isBoundComposition(
+  binding: CompositionBinding | undefined,
+  runId: string | undefined,
+  workflow: Workflow,
+) {
+  if (!binding || !runId || binding.runId !== runId || binding.plan.definition !== workflow)
+    return false;
+  const depth = admitted.get(binding.plan);
+  if (
+    depth === undefined ||
+    (depth === 0) !== (binding.parentRunId === undefined) ||
+    binding.parentRunId === runId
+  )
+    return false;
+  try {
+    return binding.current() === true;
+  } catch {
+    return false;
+  }
+}
+
+export interface CompositionPlan {
+  readonly source: CompositionSource;
+  readonly definition: Workflow;
+  readonly agents: readonly { readonly source: CompositionSource; readonly definition: Agent }[];
+  readonly routes: readonly {
+    readonly nodeId: string;
+    readonly route: CompositionRoute;
+    readonly approval: string;
+  }[];
+  readonly calls: readonly { readonly nodeId: string; readonly child: CompositionPlan }[];
+}
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const item of Object.values(value)) freeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+function check(condition: unknown, reason: string): asserts condition {
+  if (!condition) throw new Error('Workflow composition refused. ' + reason);
+}
+function validateText(refs: readonly InterpolationReference[]) {
+  for (const ref of refs) {
+    check(
+      ref.kind !== 'secrets' &&
+        ref.filters.every((f) => ['json', 'length', 'default'].includes(f.name)),
+      'Use local values without secrets or file reads.',
+    );
+  }
+}
+function checkAgent(agent: Agent) {
+  check(
+    !agent.tools?.length &&
+      !agent.mcp_servers?.length &&
+      !agent.session_context &&
+      (!agent.memory || agent.memory.type === 'none'),
+    'Use tool-free text agents without external context.',
+  );
+  validateText(templateReferences(agent.system_prompt));
+}
+function checkProfile({ workflow }: Workflow) {
+  check(!workflow.trigger || workflow.trigger.type === 'manual', 'Use a manual trigger.');
+  check(
+    !workflow.tools && !workflow.context?.length,
+    'Remove tool and project context declarations.',
+  );
+  for (const input of workflow.inputs ?? [])
+    check(!['secret', 'file_path'].includes(input.type), 'Use ordinary data inputs.');
+  for (const node of workflow.nodes) {
+    if (node.type === 'agent')
+      check(
+        !node.tools?.length &&
+          !node.count &&
+          !node.duration_seconds &&
+          !node.output_modalities?.some((m) => m !== 'text'),
+        'Only tool-free text is supported.',
+      );
+    if (node.type === 'output') check(!node.save_to, 'Remove output file destinations.');
+  }
+  for (const agent of workflow.agents ?? []) if ('id' in agent) checkAgent(agent);
+}
+function checkMappings(call: Call, definition: Workflow, child: Workflow) {
+  const inputs = new Map((child.workflow.inputs ?? []).map((i) => [i.name, i]));
+  const supplied = new Set(call.input_mapping.map((i) => i.input));
+  for (const input of inputs.values()) {
+    check(
+      !input.required || input.default !== undefined || supplied.has(input.name),
+      'A required child input is missing.',
+    );
+  }
+  const outputs = new Set(child.workflow.nodes.filter((n) => n.type === 'output').map((n) => n.id));
+  for (const item of call.output_mapping)
+    check(outputs.has(item.output), 'Map only declared child outputs.');
+  for (const item of call.input_mapping) {
+    const input = inputs.get(item.input);
+    check(input, 'Unknown child input.');
+    const from = item.from;
+    if ('input' in from) {
+      const source = definition.workflow.inputs?.find((i) => i.name === from.input);
+      check(source && source.type === input.type, 'Map compatible declared inputs.');
+    }
+  }
+}
+export function compositionAgents(plan: CompositionPlan): ReadonlyMap<string, Agent> {
+  return new Map(plan.agents.map(({ definition }) => [definition.id, definition]));
+}
+
+/** Expand each occurrence independently, in authored order. Replaying
+ * recovery uses the same reader over retained, reauthorized bytes. */
+export async function admitComposition(
+  root: CompositionSource,
+  reader: CompositionReader,
+): Promise<CompositionPlan> {
+  check(
+    reader.interactive === true && (reader.producer === 'home' || reader.producer === 'run'),
+    'Use an interactive project launch.',
+  );
+  let bytes: number = COMPOSITION_LIMITS.bytes;
+  let nodes = 0,
+    edges = 0;
+  const identities = new Map<string, string>();
+  const locations = new Map<string, string>();
+  function pin(item: CompositionSource): CompositionSource {
+    const { identity, location, text, origin } = item;
+    check(
+      origin === 'operator-project' && identity && location && typeof text === 'string',
+      'Use an operator-authored project file.',
+    );
+    check(
+      text.length <= bytes && (bytes -= utf8ByteLength(text)) >= 0,
+      'The expanded sources exceed 8 MiB.',
+    );
+    check(
+      (!identities.has(identity) || identities.get(identity) === text) &&
+        (!locations.has(location) || locations.get(location) === identity),
+      'A source changed during admission.',
+    );
+    locations.set(location, identity);
+    identities.set(identity, text);
+    return Object.freeze({ identity, location, text, origin });
+  }
+  async function visit(
+    source: CompositionSource,
+    parents: readonly string[],
+    catalog?: string,
+  ): Promise<CompositionPlan> {
+    check(!parents.includes(source.identity), 'The workflow references itself.');
+    const definition = freeze(parseWorkflow(source.text));
+    const { workflow } = definition;
+    check(!catalog || workflow.id === catalog, 'The catalog identity changed.');
+    if (!parents.length)
+      check(
+        workflow.nodes.some((n) => n.type === 'subworkflow'),
+        'Use the ordinary launch for a single graph.',
+      );
+    checkProfile(definition);
+    for (const site of collectReferences(definition)) validateText(site.references);
+    nodes += workflow.nodes.length;
+    edges += workflow.edges.length;
+    check(
+      nodes <= ADMISSION_CEILINGS.nodes && edges <= ADMISSION_CEILINGS.edges,
+      'Expanded graph exceeds admission ceilings.',
+    );
+    const agents: CompositionPlan['agents'][number][] = [];
+    const ids = new Set((workflow.agents ?? []).flatMap((a) => ('id' in a ? [a.id] : [])));
+    for (const ref of workflow.agents ?? []) {
+      if (!('$ref' in ref)) continue;
+      check(
+        ref.$ref.endsWith('.agent.yaml') &&
+          !/[{}:$?#%*|<>\\]/u.test(ref.$ref) &&
+          !ref.$ref.startsWith('/'),
+        'Use a literal project agent file.',
+      );
+      const file = pin(await reader.read(source, { agent: ref.$ref }, bytes));
+      const agent = freeze(parseAgent(file.text));
+      checkAgent(agent);
+      check(!ids.has(agent.id), 'Duplicate agent identity.');
+      ids.add(agent.id);
+      agents.push({ source: file, definition: agent });
+    }
+    const routes: CompositionPlan['routes'][number][] = [];
+    const calls: CompositionPlan['calls'][number][] = [];
+    const plan = { source, definition, agents, routes, calls };
+    const graph = buildRunPlan(definition, { agents: compositionAgents(plan) });
+    for (const vertex of graph.vertices.values()) {
+      const { config } = vertex;
+      if (config.kind !== 'agent') continue;
+      const agent = config.resolvedAgent;
+      check(agent, 'Missing resolved agent.');
+      for (const option of [
+        { provider: agent.provider, model: config.node.model ?? agent.model },
+        ...(agent.fallback_chain ?? []),
+      ]) {
+        const route = Object.freeze({ provider: option.provider, model: option.model });
+        const approval = reader.route(source, vertex.id, route);
+        check(approval, 'A text route was not approved.');
+        routes.push({ nodeId: vertex.id, route, approval });
+      }
+    }
+    for (const node of workflow.nodes) {
+      if (node.type !== 'subworkflow') continue;
+      check(
+        parents.length < COMPOSITION_LIMITS.depth,
+        'At most three nested child levels are allowed.',
+      );
+      check(nodes < ADMISSION_CEILINGS.nodes, 'Expanded graph exceeds admission ceilings.');
+      const target = node.workflow_id;
+      const file = pin(await reader.read(source, target, bytes));
+      const child = await visit(
+        file,
+        [...parents, source.identity],
+        'catalog' in target ? target.catalog : undefined,
+      );
+      checkMappings(node, definition, child.definition);
+      calls.push({ nodeId: node.id, child });
+    }
+    admitted.set(plan, parents.length);
+    return freeze(plan);
+  }
+  return visit(pin(root), []);
+}

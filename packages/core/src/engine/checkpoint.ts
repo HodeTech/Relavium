@@ -31,6 +31,7 @@ import type {
 } from '@relavium/shared';
 
 import {
+  CATALOG_ADMISSION_VERSIONS,
   CorruptRunEventError,
   UsageCoverageFold,
   type UsageCoverageSnapshot,
@@ -146,6 +147,9 @@ export interface CheckpointState {
   readonly executionMode: ExecutionMode;
   /** Durable admission event (ADR-0195); absent for historical unmarked runs. */
   readonly catalogAdmissionVersion?: number;
+  readonly parentRunId?: string;
+  /** V3 outstanding child calls rejoin the recorded dispatch. */
+  readonly childWaits?: ReadonlyMap<string, number>;
   /** Exact admission suspension, if still held; never a synthetic gate or job. */
   readonly pendingDispatchHold?: RunDispatchBlockedEvent;
   /** Continued dispatches not yet started/settled, with their original attempt and deadline. */
@@ -265,6 +269,8 @@ export interface Checkpointer {
 
 /** The mutable fold accumulator, threaded through the per-category appliers below. */
 interface ReconAccumulator {
+  readonly childWaits: Map<string, number>;
+  parentRunId?: string;
   runId: string;
   started: boolean;
   workflowId: string;
@@ -294,6 +300,7 @@ const RUN_STATUS_BY_EVENT: Partial<Record<RunEvent['type'], RunStatus>> = {
 function applyRunEvent(acc: ReconAccumulator, event: RunEvent): void {
   if (event.type === 'run:started') {
     acc.started = true;
+    if (event.parentRunId !== undefined) acc.parentRunId = event.parentRunId;
     acc.runId = event.runId;
     acc.workflowId = event.workflowId;
     acc.startedAtMs = Date.parse(event.timestamp);
@@ -450,6 +457,19 @@ function verifyReplayAdmissionEvent(
   eventCount: number,
   catalogAdmissionVersion: number | undefined,
 ): number | undefined {
+  if (
+    (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition ||
+      (event.type === 'run:admission_contract' &&
+        event.version === CATALOG_ADMISSION_VERSIONS.composition)) &&
+    event.type.startsWith('run:') &&
+    ('parentRunId' in event ? event.parentRunId : undefined) !== acc.parentRunId
+  )
+    throw new CorruptRunEventError(
+      acc.runId,
+      event.sequenceNumber,
+      event.type,
+      new Error('The nested run parent changed.'),
+    );
   if (catalogAdmissionVersion !== undefined && event.runId !== acc.runId)
     throw new CorruptRunEventError(
       acc.runId,
@@ -509,6 +529,7 @@ export function createCheckpointReconstructor(): {
     nodeDispatches: 0,
     cumulativeCostMicrocents: 0,
     conservativeCostMicrocents: 0,
+    childWaits: new Map(),
     nodeStates: new Map(),
     suspensions: new RunSuspensionReducer(),
     nodeLife: new NodeLifeClockReducer(),
@@ -625,6 +646,27 @@ export function createCheckpointReconstructor(): {
       );
     }
     applyRunEvent(acc, event);
+    if (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition) {
+      if (event.type === 'node:started' && event.nodeType === 'subworkflow') {
+        if (
+          acc.childWaits.has(event.nodeId) ||
+          acc.nodeStates.has(event.nodeId) ||
+          (event.attemptNumber ?? 1) !== 1
+        )
+          throw new CorruptRunEventError(
+            acc.runId,
+            event.sequenceNumber,
+            event.type,
+            new Error('Repeated child dispatch.'),
+          );
+        acc.childWaits.set(event.nodeId, 1);
+      } else if (
+        event.type === 'node:completed' ||
+        event.type === 'node:failed' ||
+        event.type === 'node:skipped'
+      )
+        acc.childWaits.delete(event.nodeId);
+    }
     applyNodeEvent(acc, event);
     applyMediaJobEvent(acc, event);
     acc.nodeLife.apply(event, transition);
@@ -673,12 +715,14 @@ export function createCheckpointReconstructor(): {
       schemaVersion: CHECKPOINT_SCHEMA_VERSION,
       runStatus: acc.runStatus,
       workflowId: acc.workflowId,
+      ...(acc.parentRunId === undefined ? {} : { parentRunId: acc.parentRunId }),
       startedAtMs: acc.startedAtMs,
       admittedInputs: acc.admittedInputs,
       executionMode: acc.executionMode,
       ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
       ...(pendingDispatchHold === undefined ? {} : { pendingDispatchHold }),
       ...(releasedDispatchBasis.length === 0 ? {} : { releasedDispatchBasis }),
+      ...(acc.childWaits.size ? { childWaits: acc.childWaits } : {}),
       nodeStates: acc.nodeStates,
       completedNodeIds,
       pendingGates: acc.suspensions.pendingGates(acc.runId).map((gate) => ({

@@ -443,7 +443,7 @@ describe('WorkflowEngine — host admission barrier (ADR-0195)', () => {
       engine.start({
         workflow: workflow(SEQUENTIAL),
         // @ts-expect-error - exercise the runtime guard for an untyped host caller.
-        catalogAdmissionVersion: 3,
+        catalogAdmissionVersion: 4,
       }),
     ).toThrow(EngineStateError);
     expect(await store.listInterruptedRuns()).toEqual([]);
@@ -607,7 +607,7 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
         inputs: {},
         executionMode: 'local',
       },
-      { type: 'run:admission_contract', runId, timestamp, sequenceNumber: 1, version: 3 },
+      { type: 'run:admission_contract', runId, timestamp, sequenceNumber: 1, version: 4 },
       {
         type: 'budget:paused',
         runId,

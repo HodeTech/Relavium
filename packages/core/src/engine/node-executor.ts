@@ -174,6 +174,8 @@ export interface NodeReceiptContext {
 
 /** The context handed to a node executor for one dispatch of one vertex. */
 export interface NodeExecContext {
+  /** The child must already be bound to this dispatch. Never allocate on this path. */
+  readonly rejoinChild?: true;
   readonly scopedSpendOwner?: NonNullable<
     import('./agent-turn.js').AgentTurnParams['scopedSpendOwner']
   >;

@@ -68,6 +68,8 @@ export type RunEventListener = (event: RunEvent) => void;
 export type BusEventListener = (event: RunOrSessionEvent) => void;
 
 export interface RunEventBusOptions {
+  /** The bound immediate parent of this one run, if nested. */
+  readonly parentRunId?: string;
   /** Injected ISO-8601 timestamp source (the host clock) — keeps the bus platform-free + testable. */
   readonly now: () => string;
   /**
@@ -118,6 +120,7 @@ function correlationKey(draft: BusEventDraft): string {
 
 export class RunEventBus {
   readonly #now: () => string;
+  readonly #parentRunId: string | undefined;
   readonly #validate: boolean;
   readonly #includeAttemptEvidence: boolean;
   readonly #onListenerError: ((error: unknown, event: RunOrSessionEvent) => void) | undefined;
@@ -126,6 +129,7 @@ export class RunEventBus {
   readonly #sequence = new Map<string, number>();
 
   constructor(options: RunEventBusOptions) {
+    this.#parentRunId = options.parentRunId;
     this.#now = options.now;
     this.#validate = options.validate ?? true;
     this.#includeAttemptEvidence = options.includeAttemptEvidence ?? true;
@@ -149,7 +153,14 @@ export class RunEventBus {
     // Re-adding the two envelope fields the draft omitted reconstitutes a full event — TS infers the
     // union back, so no assertion is needed; the optional Zod parse (the combined run+session gate) is
     // the runtime check.
-    const candidate = { ...draft, timestamp: this.#now(), sequenceNumber };
+    const candidate = {
+      ...draft,
+      ...(this.#parentRunId !== undefined && draft.type.startsWith('run:')
+        ? { parentRunId: this.#parentRunId }
+        : {}),
+      timestamp: this.#now(),
+      sequenceNumber,
+    };
     if (
       !this.#includeAttemptEvidence &&
       (candidate.type === 'node:completed' ||

@@ -172,6 +172,19 @@ export type {
 // the injected NodeExecutor seam (1.O/1.P fill it), and emits the canonical RunEvent stream with the
 // exactly-one-terminal-event guarantee (ADR-0036; sse-event-schema.md). Platform-free: host concerns
 // (clock / ids / persistence / abort) are injected via ExecutionHost.
+export { admitComposition, compositionAgents, COMPOSITION_LIMITS } from './engine/composition.js';
+export type {
+  CompositionBinding,
+  CompositionPlan,
+  CompositionSource,
+  CompositionReader,
+  CompositionRoute,
+} from './engine/composition.js';
+export type {
+  CompositionHost,
+  ChildInvocation,
+  ChildOutcome,
+} from './engine/node-handlers/subworkflow.js';
 export { WorkflowEngine } from './engine/engine.js';
 export type { StartInput, ResumeFromCheckpointInput, WorkflowEngineDeps } from './engine/engine.js';
 export { RunEventBus } from './engine/event-bus.js';

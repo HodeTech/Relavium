@@ -164,6 +164,7 @@ export type PlanConfig =
   | FanOutPlanConfig
   | FanInPlanConfig
   | HumanGatePlanConfig
+  | { readonly kind: 'subworkflow'; readonly node: Extract<WorkflowNode, { type: 'subworkflow' }> }
   | OutputPlanConfig;
 
 /** One engine vertex of the plan — an authored node mapped to its engine type, with its graph wiring. */

@@ -126,6 +126,8 @@ function checkInputs(workflow: GeneratedWorkflow): void {
 }
 
 function checkNode(node: GeneratedWorkflow['nodes'][number], field: string): void {
+  if (node.type === 'subworkflow')
+    refuse(field, 'Generated workflows cannot invoke other workflows.');
   if ('output_schema' in node) checkSchema(node.output_schema, `${field}.output_schema`);
   if (node.type === 'agent') {
     checkTools(node.tools, `${field}.tools`);

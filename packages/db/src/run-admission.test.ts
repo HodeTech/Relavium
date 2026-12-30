@@ -173,7 +173,7 @@ describe('durable run admission contract', () => {
     expect(() =>
       store.armCatalogAdmission({
         // @ts-expect-error - exercise the runtime guard for an untyped host caller.
-        version: 3,
+        version: 4,
         definitionJson: WORKFLOW.definitionJson,
       }),
     ).toThrow(RunAdmissionContractError);
