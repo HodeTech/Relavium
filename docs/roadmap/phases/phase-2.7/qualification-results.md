@@ -2262,7 +2262,11 @@ quality, reliability and relative speed claims for this route.
 
 The [release measurement](../../../../apps/cli/src/chat/release-qualification.test.ts)
 uses the [protocol](implementation-plan.md#o--qualification-and-rollback).
-Reproduce on Node 22 after building the workspace.
+These first measurements used the accelerated test renderer on
+`640979e56` with a 1,000 fps limit. They measured availability of
+the Activity popup model. Keep these diagnostics separate from
+[the host frame limit](#o--host-frame-limit). To reproduce this
+table use that earlier revision on Node 22 after building the workspace.
 
 ```sh
 RELAVIUM_RELEASE_QUALIFICATION=1 pnpm --dir apps/cli exec vitest run src/chat/release-qualification.test.ts --maxWorkers=1 --minWorkers=1
@@ -2294,8 +2298,8 @@ Reopen includes two complete inspections after closing the job.
 | Home 200 repair | 79 | 6 | 174 | 278 | 2584 | 126 | 397 | 2839 | 41 |
 | Standalone 200 repair | 79 | 5 | 171 | 275 | 2552 | 124 | 390 | 2803 | 42 |
 
-All 60 final jobs met 60 seconds, with four concurrent readers at
-peak. The 30 planted fifth-read faults each required a fresh repair
+All 60 jobs met 60 seconds, with four concurrent readers at
+peak. The 30 planted faults on the fifth member each required a fresh repair
 decision. For an exhaustive request this gives first-pass 30/60
 and final 60/60, with `pass^5` 6/12 and 12/12 respectively. No
 incorrect complete result. No missing warning, unexplained cost,
@@ -2397,7 +2401,9 @@ microcents includes those openings.
 | Standalone | 200 | Repair | 201 | 402 | 1004 | 1000 | 140700 | 25415 |
 | Home | 200 | Repair | 201 | 402 | 1004 | 1000 | 141050 | 33049 |
 
-All twelve cases passed. Each planted fault appeared as incomplete
+All twelve cases passed on this revision. The checks covered the
+child rows and aggregate cost. See the [additional checks](#o--host-frame-limit)
+for root usage and exact target identities. Each planted fault appeared as incomplete
 before repair. The six repairs exercised one revised assignment
 each. Across 1,286 children, 2,572 reader requests
 and 6,424 reads, the final reports supported 6,400 current observations.
@@ -2491,8 +2497,11 @@ Keep the diagnostic local. Ask the owner before sharing it.
 
 Follow the [rollback procedure](../phase-2.7-agent-workflow-coordination.md#rollout-and-rollback).
 For local authoring turn off run comparison and rehearsal before examples
-in [Settings](../../../usermanuals/en/getting-started/settings.md). For
-controlled jobs stop new sends, reconcile active owners, withhold further
+in [Settings](../../../usermanuals/en/getting-started/settings.md).
+For an older strict config reader, [reset the three keys](../../../reference/contracts/config-spec.md#local-workflow-review)
+with `d`, even if saved as false. Confirm their absence in the selected
+file. Keep a compatible build if store compatibility is uncertain.
+For controlled jobs stop new sends, reconcile active owners, withhold further
 delivery and retain eligible inspection. Remove the pilot capability from
 new sessions. Do not lower the worker setting to zero to disable work.
 Zero removes the operator's ceiling. Never remove a migration to restore
@@ -2524,3 +2533,65 @@ covers just one proposed comparison arm. It grants no permission to
 send. Count setup, separate checks, reruns and closing calls when
 pricing a future trial. No participant observations contribute to
 these measurements.
+
+### O · Host frame limit
+
+The original 60-case sets used the surface matrix's accelerated frame
+limit. A key could open a popup before its contents appeared. In the
+first independent review, samples at the shipped 13 fps frame limit
+showed Home launch latency above 100 ms. For the next control set the
+same Ink limit as each host, require the unique visible Activity prompt
+and the resume action before releasing work. Check launch visibility
+at 5 ms intervals. Keep the 20 ms screen sampling during work. Include
+the warm-up effect and capture all missed observations.
+
+Require the exact ordered list of differences, selections and rechecks,
+the multiset of successful member reads including all repeated reads
+and the recovered recheck targets on both inspections. Include the
+additional target checks in inspection time. A repair loses the fifth
+member of section zero's first difference. In six of the 30 fault
+trials that member is requested first. The other four members still
+succeed. Verify price, calls, input and output tokens, no pending calls,
+no unknown usage, verified coverage for the root and model and zero
+unpriced calls. Keep separate child checks on the installed candidate.
+
+The source diff in `apps/cli/src` from `9dfa28da6` had SHA-256
+`de74697da2fea29a266c12d45b513d9ba6b40bd6263423ec8bbbb31bc9e68d07`.
+Use the [same command](#o--controlled-release-trials) on the corrected
+revision. The following table reports the nearest-rank p95 for each
+group of five in milliseconds. Launch starts with requesting the
+review and includes preparation, confirmation with storage and the
+first visible dock label. Key feedback measures the Activity key
+through visible popup content. The terminal is simulated.
+
+| Host | Positions | Arm | Launch | Key | First | Ten | Checked difference | Lag | Verified total | Inspect twice |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Home | 20 | Clean | 94 | 257 | 467 | 573 | 677 | 21 | 709 | 22 |
+| Standalone | 20 | Clean | 9 | 5 | 115 | 189 | 272 | 21 | 310 | 14 |
+| Home | 20 | Repair | 87 | 5 | 179 | 287 | 336 | 29 | 382 | 13 |
+| Standalone | 20 | Repair | 9 | 5 | 113 | 200 | 244 | 27 | 294 | 14 |
+| Home | 100 | Clean | 98 | 5 | 204 | 298 | 1281 | 100 | 1348 | 135 |
+| Standalone | 100 | Clean | 19 | 4 | 105 | 207 | 1136 | 102 | 1199 | 124 |
+| Home | 100 | Repair | 100 | 6 | 197 | 299 | 1299 | 94 | 1422 | 125 |
+| Standalone | 100 | Repair | 19 | 4 | 123 | 216 | 1172 | 88 | 1265 | 125 |
+| Home | 200 | Clean | 113 | 5 | 216 | 328 | 2776 | 131 | 2963 | 504 |
+| Standalone | 200 | Clean | 34 | 4 | 132 | 228 | 2503 | 124 | 2781 | 433 |
+| Home | 200 | Repair | 114 | 5 | 207 | 320 | 2697 | 132 | 2928 | 493 |
+| Standalone | 200 | Repair | 45 | 4 | 141 | 230 | 2541 | 124 | 2767 | 445 |
+
+All 60 jobs passed the functional checks. The first and ten-position
+views appeared before initial settlement in every case. First-pass
+30/60 and final 60/60 give 6/12 and 12/12 for `pass^5` respectively.
+All 6,430 attempts, 12,860 requests, 32,120 successful reads and
+45,010,000 synthetic microcents reconciled. Four active readers at
+peak. The pooled p95 for launch was 112 ms. Eleven jobs reached
+or exceeded 100 ms, including every 200-position Home job. In a
+separate five-job development probe, queuing the initial notification
+as a microtask gave 106–120 ms at 200 in Home. Retain the single
+timer. Keep the launch target open. Key feedback p95 was 5 ms with
+one cold 257 ms sample. The pooled first result, ten-position view,
+checked difference, display lag, final result and two inspections
+had p95 of 207, 319, 2,642, 129, 2,895 and 445 ms respectively.
+No prediction or stop latency is inferred from these runs. The
+[responsiveness and human checks](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
+are separate. No improvement claim against the accelerated runs.

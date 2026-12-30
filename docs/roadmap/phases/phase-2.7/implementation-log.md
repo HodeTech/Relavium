@@ -1172,3 +1172,50 @@ with 109 skipped including the opt-in driver trials. Seven repeat
 builds and migration sync passed. Tool typing, lint and 23 smoke harness
 tests passed. The manual checks, 19 installer checks, site types and
 browser checks passed including search and mobile navigation.
+
+## 2026-12-30 · O · First independent review
+
+Three reviewers examined `9d9823b07..9dfa28da6`. Their checks
+included the plan, both manuals, the built site, migrations, the
+installed and mounted tests, delivery, launch feedback, accounting,
+the pool and comparison reports. The first review found these issues.
+
+- **High.** The installed test could resolve a different operator home
+  in a worker thread. Only run on a fork. Check the native home before
+  importing the installed owners. Place the isolated project and marker
+  beneath that home. A separate thread probe stopped before loading a
+  deliberately absent distribution. The normal installed checks require
+  a matching inventory and forked workers.
+- **Medium.** Rehearsing just the baseline produced an incomplete
+  revision. The control had ignored that status. Run the full suite
+  for each mask, propagate completion and compare actual outputs.
+  Independent replay passed 112 examples across eight suites and
+  all 64 ordered baseline comparisons. The prior function returned
+  an empty list in both directions of the A change. The current
+  result names both producers and all three consumers.
+- **Medium.** A correct cost total alone did not prove root coverage.
+  Matching observation counts did not prove exact membership.
+  Check the [root, model, reads and targets](qualification-results.md#o--host-frame-limit).
+- **Medium.** Use the shipped renderer's frame limit and check the
+  terminal contents. Keep earlier accelerated timings separate.
+- **Medium.** Disabling tools leaves saved false keys. Distinguish
+  resetting keys before using a strict reader from hiding the tools
+  in the compatible build.
+- **Low.** Reset an old dismissal timer when another review starts.
+  The new clock control observed nine notifications where ten were
+  due. On confirmation make the first update due after 1 ms, coalesce
+  seven updates at 24 ms, then return to 80 ms. Check rapid reuse,
+  duplicate suppression and no extra requests.
+- **Low.** Identify the failed member independently of request order,
+  date the guide to the development build and explain the two saved
+  IDs, separate example files and full rehearsals.
+
+The scheduler reviewer independently replayed the 576 schedules.
+Substituting the prior pool alone disagreed with the oracle on 57,
+42 and 21 of 192 schedules at widths one, two and four respectively.
+The current pool passed all 576. In 12,288 additional fresh pools
+with changing windows, all question masks and flat or chained jobs,
+231,962 claim decisions included 28,628 last seats for feasible
+independent jobs and 24,658 for questioners with no such job available.
+No resident remained. These isolated controls cover a condition
+absent from the ordinary comparison pilot.

@@ -447,8 +447,8 @@ no new call on either inspection. At most 21, 101 or 201 distinct
 reader sessions can start. Expect exactly two physical requests per
 reader and charge every attempt once. The 60 controlled jobs plan
 6,430 reader sessions and 12,860 requests, with 32,120 successful
-reads including the four readings before each fault. No paid
-account. The active job retains its ordinary dispatch and time
+reads including the four successful reads in each incomplete attempt.
+No paid account. The active job retains its ordinary dispatch and time
 limits. A test timeout, unfinished recovery, missing display or
 unreconciled charge counts as a failed trial. Keep real time, test
 clock movement and synthetic billing separate. No relative speed
@@ -545,8 +545,9 @@ any promotion or held-out performance claim.
 Keep this experiment separate from the installed command smoke tests
 and the [mounted controls](#o--qualification-and-rollback). Exercise
 a clean package on macOS arm64. Record its tarball digest. Use one
-local Node process per cell. Import the unmodified installed Home
-driver and the standalone chat command used by the dispatch module.
+forked Node process per cell. Require a temporary project inside the
+trial home and verify the native home before loading the driver.
+Import the unmodified installed Home driver and the standalone chat command used by the dispatch module.
 In the package build, follow the static import for the ordinary
 branch of the dispatcher's continue choice. Stop if either export is
 unavailable. Inject the documented pilot dependencies through those
@@ -587,10 +588,11 @@ JS
 ```
 
 For each size in sections (2, 10, 20), driver and repair arm, run
-the test with an exact case filter in its own process. For example
+the test with an exact case filter in its own process. Use `--pool=forks`
+for both installed controls. For example
 
 ```sh
-pnpm --dir apps/cli exec vitest run src/chat/release-installed.test.ts -t ' 2 sections home=false repair=false$'
+pnpm --dir apps/cli exec vitest run src/chat/release-installed.test.ts --pool=forks -t ' 2 sections home=false repair=false$'
 ```
 
 For each driver, run one clean case and one missing member case at
