@@ -1006,6 +1006,40 @@ it.each(['task', 'chat'] as const)(
       });
     }
     if (scope === 'chat') {
+      for (const field of ['preparation', 'cap', 'close', 'route', 'instruction', 'time']) {
+        const current = {
+          ...host,
+          allowance: { ...host.allowance },
+          close: { ...host.close },
+          alternatives: host.alternatives.map((row) => ({ ...row })),
+        };
+        const result = considerReview(
+          {
+            ...current,
+            get preparationMicrocents() {
+              return current.preparationMicrocents;
+            },
+            get now() {
+              return current.now;
+            },
+            get instruction() {
+              return current.instruction;
+            },
+            estimate: () => {
+              if (field === 'preparation') current.preparationMicrocents++;
+              if (field === 'cap') current.allowance.microcents--;
+              if (field === 'close') current.close.microcents++;
+              if (field === 'route')
+                for (const route of current.alternatives) route.current = false;
+              if (field === 'instruction') current.instruction = 'Preview';
+              if (field === 'time') current.now = 60;
+              return host.estimate();
+            },
+          },
+          plan,
+        );
+        expect(result.state, field).toBe('held');
+      }
       let generation = 1;
       expect(
         considerReview(

@@ -1,3 +1,4 @@
+import { ReviewReads } from './review-reads.js';
 import { expect, it } from 'vitest';
 import { captureSuppliedReview, type ReviewSourceOwner } from './review-source.js';
 
@@ -112,3 +113,23 @@ it.each(['project', 'selector', 'excluded'] as const)(
     expect(view?.read('a', root)).toBeUndefined();
   },
 );
+
+it('retires old receipts when the originating reader loses access even after a new grant', () => {
+  let current = true;
+  const recipient = {};
+  const capture = captureSuppliedReview(
+    { ...source, canRead: (_, __, reader) => reader === recipient || current },
+    root,
+    pages,
+  );
+  if (!capture) throw new Error('Missing capture');
+  const pool = new ReviewReads(capture);
+  const receipt = pool.observe('a', { reader: recipient, current: () => true });
+  if (!receipt) throw new Error('Missing receipt');
+  current = false;
+  expect(capture.inventory.current()).toBe(false);
+  current = true;
+  expect(pool.view(receipt, recipient)).toBeUndefined();
+  expect(capture.inventory.current()).toBe(false);
+  pool.close();
+});

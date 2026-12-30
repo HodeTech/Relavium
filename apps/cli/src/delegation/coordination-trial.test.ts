@@ -952,18 +952,19 @@ it.each(['separate', 'batch', 'supplied', 'withdraw-scope', 'withdraw-grant', 'w
   120000,
 );
 
-it.each(['repeat', 'pages', 'capped'] as const)(
+it.each(['repeat', 'pages', 'capped', 'failed-range'] as const)(
   '2.7.C follows actual page ranges and advises on a repeated observation (%s)',
   async (variant) => {
     const path = 'guide.txt';
-    const pages = Array.from({ length: 20 }, (_, i) => 'Rule ' + (i + 1));
+    const failed = variant === 'failed-range';
+    const pages = Array.from({ length: failed ? 4 : 20 }, (_, i) => 'Rule ' + (i + 1));
     writeFileSync(join(cwd, path), pages.join('\n'));
     const notices: string[] = [];
     const requests: LlmRequest[] = [];
     const providers = scriptedResolver(
       [
         ...pages.map((_, n) => {
-          const line = variant === 'pages' ? n + 1 : 1;
+          const line = variant === 'pages' ? n + 1 : failed && n === 2 ? 0 : 1;
           return callWithArgs('read-' + n, 'read_file', {
             path,
             range: { unit: 'lines', start: line, end: line },
@@ -1008,14 +1009,18 @@ it.each(['repeat', 'pages', 'capped'] as const)(
       await built.closeMcp?.();
     }
     expect(results).toEqual(
-      Array.from({ length: variant === 'capped' ? 4 : 20 }, () => 'read_file'),
+      Array.from({ length: variant === 'capped' ? 4 : failed ? 3 : 20 }, () => 'read_file'),
     );
-    expect(requests).toHaveLength(results.length + 1);
+    expect(requests).toHaveLength(results.length + 1 + Number(failed));
     for (const [i, q] of requests.slice(1).entries()) {
       const observed = q.messages
         .flatMap((m) => m.content.filter((p) => p.type === 'tool_result'))
         .at(-1);
       expect(observed?.toolCallId).toBe('read-' + i);
+      if (failed && i === 2) {
+        expect(observed?.isError).toBe(true);
+        continue;
+      }
       const payload = z.object({ content: z.string() }).parse(observed?.result);
       expect(payload.content.trim()).toBe(pages[variant === 'pages' ? i : 0]);
     }

@@ -1213,6 +1213,10 @@ function buildSessionRuntime(
             );
         },
       })
+      .catch((error: unknown) => {
+        readProgress?.reset();
+        throw error;
+      })
       .finally(() => pending?.close());
     const publishCompletion = () => {
       const coverage = toolUndoOutcome(outcome.output);

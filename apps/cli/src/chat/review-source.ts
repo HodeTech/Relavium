@@ -136,22 +136,26 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
     return !released;
   };
   if (!current()) return;
+  const retained = ({ path, version }: SuppliedMember) => {
+    if (owner.canRead(path, version, reader)) return true;
+    // A new source grant cannot revive old receipts for this capture.
+    released = true;
+    entries.clear();
+    return false;
+  };
   const inventory: ReviewInventory = Object.freeze({
     id: randomUUID(),
     members: Object.freeze([...entries.keys()]),
     sizes: Object.freeze([...entries.values()].map((item) => Buffer.byteLength(item.text))),
     bytes,
-    current: () =>
-      current() &&
-      [...entries.values()].every(({ path, version }) => owner.canRead(path, version, reader)) &&
-      current(),
+    current: () => current() && [...entries.values()].every(retained) && current(),
   });
   const eligible = (id: string, recipient: object) => {
     const entry = entries.get(id);
     return (
       !!entry &&
       current() &&
-      owner.canRead(entry.path, entry.version, reader) &&
+      retained(entry) &&
       owner.canRead(entry.path, entry.version, recipient) &&
       current()
     );
