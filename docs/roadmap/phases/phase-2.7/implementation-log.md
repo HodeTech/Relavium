@@ -58,3 +58,33 @@ passed 20/20 tasks and `pnpm turbo run build` passed 7/7. The full core
 rerun with three workers passed 7,060 tests with one skip. The CLI
 rerun with two workers passed all 394 tests in the four affected suites.
 These are local results. Independent review follows this checkpoint.
+
+## 2026-12-30 · A · First independent review
+
+Three fresh reviewers inspected `b58297aca..559bf86d5`. The CLI, engine
+and cumulative review agreed that the evidence needed corrections.
+Codex reproduced the gaps and added rejecting controls. A count could
+hide a substituted burst report or the wrong failed read. An early
+mismatch could hide a second incorrect operand or label. Testing also
+needed price and cleanup evidence and matched file-backed comparisons.
+See the [retest](qualification-results.md#a--first-review-retest).
+
+The first instrument required a live worker ID even for historical
+excerpts. It correctly failed on the existing retirement boundary.
+The corrected checker verifies each new ID and permits a retired label
+only on history. The first adaptive exercise stopped because its chosen
+model was absent from the scripted catalog. The uninstrumented individual
+host stopped before sending. After supplying the existing test catalog,
+accounting and effect ports, all nine matched cases ran. The core
+corrections in `a1111502c` passed 7,061 tests with one skip. The final
+file-backed worker suite passed 13/13 including the delayed close.
+
+The three changed CLI suites passed 275/275 before the last individual
+cases and cleanup checks. The final child suite rerun above covers
+those additions. Type checking identified a receipt whose result can
+be absent and lint rejected an untyped numeric matcher. The checker now
+validates the optional payload and requires the measured 3,500 microcents
+per timed turn. Both cost tests passed after that correction.
+
+The CLI corrections in `a3c24017e` passed lint, type checking and the build.
+The cumulative second review follows this checkpoint.

@@ -188,3 +188,37 @@ exercise existing workflow boundaries. The adaptive stop case cannot prove
 durability. No controlled comparison above qualifies group recovery, real
 model accuracy, production concurrency or an improvement over one reader.
 Rerun on changes to the relevant reader, grant, delivery or history owner.
+
+### A · First review retest
+
+The original study did not record the local price estimate. With per-turn
+usage observation, 30 measured turns per host each accounted for 300
+input and 150 output tokens, 30 priced receipts and 105,000 microcents
+at the fixture rate. Warmups were excluded. The repeat measured standalone
+p50 and p95 of 12.70 and 15.78 ms and Home 12.47 and 14.82 ms. Both
+runs had concurrent local checks. The scorer counts an unanswered
+completed submission as infinite and rejects a missing trial. A harness
+timeout fails the run.
+
+The strengthened delivery replay reproduced the table above. The burst
+delivered 0–31, with 0–31 and 52–99 locally readable. The reversed
+100-by-8 replay kept 0–75 and 80–83 locally. SQLite held the last 32
+launch ordinals in both orders. A substituted identity, a repeated body
+and a swapped worker label failed the instrument checks. Historical
+references can remain inert. The file trial required the exact fifth
+read error on the first attempt at position 4. It also delayed one
+cleanup beyond eviction and verified closure of every constructed session.
+
+The [matched cases](../../../../apps/cli/src/chat/coordination-pairs.test-support.ts)
+add one ordinary investigator, a direct child and the
+[adaptive reviewer](../../../../apps/cli/src/chat/adaptive-project.test.ts).
+Each used the same six values in one file, only `read_file`, the same
+scripted Anthropic model without an effort override and no external
+spend. Each comparison took two sends. Adaptive discovery separately
+required a directory scout. The fixture drives the decision to review
+and join locally. All three produced the original, masked and restored
+reports. The external check rejected the masked answer even when the
+adaptive job was structurally usable. The authored graph uses supplied
+numbers, with no file grant or provider. The original supplied-input
+agent needs no tool. These workload differences prevent a speed or
+model-quality comparison.
