@@ -47,3 +47,11 @@ review clarified the repair barrier, the effect of an explicit hold,
 the one-probe reset, the exact version of a receipt and the distinction
 between reading locally and consuming an answer in a model. Keep these
 exercises isolated until [integration](dependency-matrix.md) is eligible.
+
+[ADR-0282](../../../decisions/0282-review-child-work-and-retain-eligible-results.md)
+applies to operator requests and the private result store. Decision
+review separated question answers, approvals, live steering, local
+inspection and any newly authorized continuation. The first storage
+profile is limited to structured observations. It requires separate
+consent. Preserve the level 1 default for ordinary workers. Check the
+read-only projection before exposing any recovery claim.

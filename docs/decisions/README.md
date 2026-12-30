@@ -334,6 +334,7 @@ four days after ADR-0220 was recorded.
 | 0279 | [Scope live assignment guidance and facts](0279-scope-live-assignment-guidance-and-facts.md) | Accepted | 2026-12-30 |
 | 0280 | [Correlate delegated costs and nested workflow runs](0280-correlate-delegated-costs-and-nested-workflow-runs.md) | Accepted | 2026-12-30 |
 | 0281 | [Reserve read-only work through verification](0281-reserve-read-only-work-through-verification.md) | Accepted | 2026-12-30 |
+| 0282 | [Review child work and retain eligible results](0282-review-child-work-and-retain-eligible-results.md) | Accepted | 2026-12-30 |
 
 ## Creating a new ADR
 
