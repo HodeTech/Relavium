@@ -230,17 +230,32 @@ export class ReviewExchange {
     return true;
   }
   #is(peer: ReviewPeer, actor: object) {
-    return actor === this.#actors.get(peer) && this.#owner.identity(peer) === actor;
+    return actor === this.#actors.get(peer) && this.#bound(peer);
+  }
+  #bound(peer: ReviewPeer) {
+    const original = this.#actors.get(peer);
+    if (!original) return false;
+    try {
+      if (this.#owner.identity(peer) === original) return true;
+    } catch {
+      // The execution can no longer be confirmed.
+    }
+    // A later lookup must never revive the old execution or its uses.
+    // A lookup by a different caller does not reach this transition.
+    this.#actors.delete(peer);
+    for (const stream of this.#streams.values())
+      for (const edge of stream.edges)
+        if (!edge.closed && (edge.reader === peer || stream.publisher === peer)) {
+          edge.closed = true;
+          this.#invalidate(edge);
+        }
+    return false;
   }
   #allowed(edge: Edge, kind: Kind) {
     if (!this.#open() || edge.closed) return false;
     const { reader, stream, channel } = edge;
-    if (
-      channel.expires <= this.#now ||
-      this.#owner.identity(reader) !== this.#actors.get(reader) ||
-      this.#owner.identity(stream.publisher) !== this.#actors.get(stream.publisher) ||
-      !this.#owner.allow(channel, 'observation')
-    ) {
+    if (!this.#bound(reader) || !this.#bound(stream.publisher)) return false;
+    if (channel.expires <= this.#now || !this.#owner.allow(channel, 'observation')) {
       edge.closed = true;
       this.#invalidate(edge);
       return false;

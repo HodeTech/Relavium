@@ -88,7 +88,7 @@ function setup(size = 1, width = 2) {
     if (!notice) throw Error('missing notice');
     return notice;
   };
-  return { exchange, owner, operator, actor, plan, policy, take, revoked };
+  return { exchange, owner, operator, actor, plan, policy, take, revoked, positions };
 }
 it('addresses one original to two readers without the manager or the blind execution', () => {
   const { exchange, actor, take, operator } = setup();
@@ -333,3 +333,44 @@ it('retires an applied check independently of other uses of the same original', 
   policy.withheld = '';
   expect(exchange.inspect(operator)).toMatchObject({ stale: ['1-rank'], exposures: 1 });
 });
+
+it.each(['retained', 'pending', 'connected', 'publisher', 'replacement'] as const)(
+  'retires evidence on the first observed loss of a bound execution via %s',
+  (route) => {
+    const { exchange, actor, operator, take, positions } = setup();
+    exchange.publish(actor(0), fact());
+    const reader = actor(1),
+      other = actor(2),
+      publisher = actor(0);
+    const notice = take(1),
+      sibling = take(2);
+    for (const [who, message, id] of [
+      [reader, notice, '1-own'],
+      [other, sibling, '2-own'],
+    ] as const) {
+      expect(exchange.send(who, message)).toBeDefined();
+      expect(exchange.use(who, message, [id])).toBe(true);
+    }
+    // A different caller has no claim to the execution or its retirement.
+    expect(exchange.retained({}, notice, '1-own')).toBe(false);
+    expect(exchange.retained(reader, notice, '1-own')).toBe(true);
+    if (route === 'publisher') {
+      positions.delete('0');
+      expect(exchange.connected(publisher, 'project', 'chat', 'local', false)).toBe(false);
+      positions.set('0', publisher);
+    } else {
+      if (route === 'replacement') positions.set('1', {});
+      else positions.delete('1');
+      if (route === 'connected')
+        expect(exchange.connected(reader, 'project', 'chat', 'local', false)).toBe(false);
+      else if (route === 'pending') expect(exchange.pending(reader)).toEqual([]);
+      else expect(exchange.retained(reader, notice, '1-own')).toBe(false);
+      positions.set('1', reader);
+    }
+    expect(exchange.retained(reader, notice, '1-own')).toBe(false);
+    expect(exchange.retained(other, sibling, '2-own')).toBe(route !== 'publisher');
+    expect(exchange.inspect(operator)?.stale).toEqual(
+      route === 'publisher' ? ['1-own', '2-own'] : ['1-own'],
+    );
+  },
+);
