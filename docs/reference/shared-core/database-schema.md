@@ -696,7 +696,7 @@ nor normalized to evade its exact identity comparison.
 | `workflow_path` | TEXT | NULL — source `.relavium.yaml` path |
 | `project_root` | TEXT | NULL — workspace that owned the run |
 | `workflow_definition_snapshot` | TEXT (JSON) | NOT NULL |
-| `catalog_admission_version` | INTEGER | NULL — historical unmarked run; 1 = unqualified staging; 2 = initial text/data contract; other values are distinct, unsupported versions |
+| `catalog_admission_version` | INTEGER | NULL — historical unmarked run; 1 = unqualified staging; 2 = initial text/data contract, 3 = reviewed composition; other values are distinct, unsupported versions |
 | `private_authority_binding_json` | TEXT (JSON) | NULL — bounded host-owned source, workspace, effective definition and route identity; an authority ceiling, not a grant |
 | `status` | TEXT | NOT NULL DEFAULT `'pending'` — `CHECK (status IN ('pending','running','paused','completed','failed','cancelled'))` |
 | `execution_mode` | TEXT | NOT NULL DEFAULT `'local'` — `CHECK (execution_mode IN ('local','cloud','managed'))`; which mode the run used (cost/billing attribution + history) |
@@ -2687,3 +2687,28 @@ registry still advertises a tool. Keychain cleanup follows durable revocation.
 No key value, cache descriptor, tool argument, tool result or process object
 enters the authority database. Migration, corruption and restore recovery
 require the same fail-closed registration and [attachment contract](mcp-integration.md#built-in-chat-agent-attachments).
+
+### Workflow composition
+
+[Migration 0070](../../../packages/db/drizzle/0070_composition_runs.sql)
+adds two tables for [ADR-0283](../../decisions/0283-compose-authored-workflows-under-the-root-run.md).
+The run admission version is independent of the authored schema. Every
+participant uses admission version 3, even a 1.0 leaf.
+
+- `composition_runs` has one row per participant. A depth-zero root
+  retains the admitted snapshot. Each child names the root and an
+  immediate parent run, node and attempt. The unique dispatch tuple
+  binds one child. Plan and invocation digests bind the reviewed
+  bytes and the effective definition, project and inputs.
+- `composition_writes` holds a transient witness for one run within the
+  same immediate transaction as a protected mutation. Triggers on
+  `runs`, `run_events` and `run_leases` refuse unqualified writes.
+  Rollback removes the witness and any partial start. There is no
+  backfill.
+
+Check all active ancestor leases, generations and owning step attempts
+for child work. Releasing a writer still checks its own fence. General
+startup reconciliation excludes the tree. A compatible host reopens it
+through the root and verifies the snapshot and event history. Test
+upgrade with [the previous writer](../../../tools/db-sync/verify-composition-predecessor.mjs)
+both before and after opening a new connection.

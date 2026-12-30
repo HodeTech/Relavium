@@ -199,8 +199,8 @@ export type RunEvent =
 | `type` | Meaning | Key payload fields |
 | --- | --- | --- |
 | `run:started` | A run began. | `workflowId` (the `workflows.id` **UUID** FK, not the authored slug — [ADR-0022](../../decisions/0022-run-references-workflow-by-uuid.md)), `inputs` (secret-typed inputs **masked** — see [Security](#security-credential-boundaries-and-sensitive-content)), `executionMode: 'local' \| 'cloud' \| 'managed'` |
-| `run:admission_contract` | First owned durable event (sequence 1) for an attested run; strict replay checks its position and event version; the CLI resume path separately compares admission metadata with the persisted run row. See [ADR-0195](../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md). | `version` (positive safe integer; 1 = staging, 2 = initial text/data, future profiles use distinct versions); no authority or credential payload |
-| `run:dispatch_blocked` | Durable v2 admission hold; no fabricated human gate or media job. Records the affected unentered work and immutable continuation basis. | `reason: 'catalog_unavailable' \| 'route_changed' \| 'authority_changed'`, `nodes: [{ nodeId, nextAttemptNumber, deadlineAt? }]` (1–512 distinct node IDs) |
+| `run:admission_contract` | First owned durable event (sequence 1) for an attested run; strict replay checks its position and event version; the CLI resume path separately compares admission metadata with the persisted run row. See [ADR-0195](../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md). | `version` (positive safe integer; 1 = staging, 2 = initial text/data, 3 = reviewed composition, future profiles use distinct versions); no authority or credential payload |
+| `run:dispatch_blocked` | Durable text-profile admission hold; no fabricated human gate or media job. Records the affected unentered work and immutable continuation basis. | `reason: 'catalog_unavailable' \| 'route_changed' \| 'authority_changed'`, `nodes: [{ nodeId, nextAttemptNumber, deadlineAt? }]` (1–512 distinct node IDs) |
 | `run:dispatch_released` | Exact current-writer transition from the durable hold, under the lease and append guard. Continue preserves retry evidence; abandonment and cancellation are one transaction. | `blockedSequenceNumber`, `disposition: 'continue' \| 'abandon'` |
 | `node:started` | A node began executing. | `nodeId`, `nodeType`, `attemptNumber?` (1-based; absent ⇒ attempt 1, present + >1 ⇒ a node-retry re-dispatch — 1.S) |
 | `agent:token` | A streaming LLM token from an agent node. | `nodeId`, `token`, `model` |
@@ -1041,3 +1041,14 @@ An adopted catalog view is checked when the host resolves and admits work.
 There is no public `session:catalog_changed` event. Catalog and provider
 content cannot supply approval events. Raw credentials, price files and
 provider response bodies stay outside the event stream.
+
+### Composition ownership
+
+[Admission version 3](../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+keeps a separate sequence per run. Each child carries its immediate
+`parentRunId` on lifecycle events. Match a gate decision to the run,
+node and pending gate id. A child wait does not create a human gate.
+For a quoted tree allowance, `limitingRunIds` identifies the one to
+four distinct owners that require approval for this same dispatch.
+An owner outside the path cannot spend it. An ordinary allowance
+omits the list. Replay still requires the [durable assignment](../shared-core/database-schema.md#workflow-composition).

@@ -55,3 +55,12 @@ inspection and any newly authorized continuation. The first storage
 profile is limited to structured observations. It requires separate
 consent. Preserve the level 1 default for ordinary workers. Check the
 read-only projection before exposing any recovery claim.
+
+[ADR-0283](../../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+governs the authored P prerequisite. Preserve D57. A literal workflow
+call has a distinct run and a durable parent dispatch. The reviewed
+tree governs limits across calls. Admission version 3 keeps previous
+readers out of recovery. Qualify both interactive producers separately
+from generated work. The [syntax](../../../reference/contracts/workflow-yaml-spec.md#calling-another-workflow)
+and [ownership](../../../reference/shared-core/database-schema.md#workflow-composition)
+contracts are canonical.

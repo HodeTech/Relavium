@@ -2,7 +2,7 @@
 
 - **Status**: Stable
 - **File extension**: `.relavium.yaml` (or any `*.yaml` inside a project's `.relavium/` directory)
-- **Schema version field**: `schema_version: '1.0'`
+- **Schema version field**: `schema_version: '1.0'` (default for new files) or `'1.1'`
 - **Validated by**: the `WorkflowSchema` Zod definition in `@relavium/shared`
 - **Related**: [agent-yaml-spec.md](agent-yaml-spec.md), [config-spec.md](config-spec.md), [../shared-core/node-types.md](../shared-core/node-types.md), [../shared-core/built-in-tools.md](../shared-core/built-in-tools.md), [../shared-core/mcp-integration.md](../shared-core/mcp-integration.md)
 
@@ -46,7 +46,7 @@ workflow:
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `schema_version` | yes | Top-level, outside `workflow:`. Currently `'1.0'`. |
+| `schema_version` | yes | Top-level, outside `workflow:`. Use `'1.0'` or opt into [1.1](#calling-another-workflow). |
 | `workflow.id` | yes | Unique, kebab-case. |
 | `workflow.version` | no | Optional string for human change tracking; Semver is recommended, not format-validated. |
 | `workflow.name` / `description` / `tags` | no | Display + filtering metadata. |
@@ -293,7 +293,53 @@ Each node has an `id` (kebab-case, unique within the workflow) and a `type`. The
 | `merge` | Fan in / combine parallel results. | `merge_strategy`, `merge_fn`, `retry` |
 | `output` | Terminal node capturing the final result. | `output_format`, `save_to` |
 
-> **Canvas vs. engine node taxonomy.** The desktop canvas renders a richer set of node *components* (e.g. `FanOutNode`, `AggregatorNode`, `LoopNode`, `ToolNode`), and the engine's internal node-type enum additionally recognizes `tool`, `loop`, and `subworkflow`. The v1.0 YAML above is the user-authored surface; the full catalog and how the two map is in [../shared-core/node-types.md](../shared-core/node-types.md).
+The [node catalog](../shared-core/node-types.md) maps each version to its engine and canvas types.
+
+### Calling another workflow
+
+Version 1.1 adds `subworkflow`. To migrate a caller, change the quoted
+`schema_version` to `'1.1'` and add the call with its ordinary graph edges.
+Existing 1.0 graphs, including eligible child definitions, need no edit.
+New exports still default to 1.0. Older readers cannot run a 1.1 graph.
+Keep a copy of the 1.0 definition for those readers. Removing the version
+bump alone leaves an invalid call. Both versions reserve `loop`.
+
+In this example the calling workflow declares a numeric input named
+`quantity`. The child declares a numeric input named `count` and an
+output node named `report`. A downstream node receives a record with
+one key, `summary`.
+
+```yaml
+- id: summarize
+  type: subworkflow
+  workflow_id: { file: reports/daily.relavium.yaml }
+  input_mapping:
+    - input: count
+      from: { input: quantity }
+  output_mapping:
+    - output: report
+      as: summary
+```
+
+- Choose exactly one `workflow_id` form. `file` is a literal relative
+  `.relavium.yaml` path with slash separators, resolved from the calling
+  file within the approved project. `catalog` names one unambiguous
+  workflow id in that project's catalog, for example `{ catalog: daily }`.
+- Supply `input_mapping` even when empty. Map up to 256 distinct child
+  inputs. Each `from` takes one declared parent input or one completed
+  visible ancestor output, for example `{ node: compute-quantity }`.
+  The whole value must satisfy the child's input contract. Child defaults
+  apply to omitted inputs. Neither map accepts interpolation or expressions.
+- List 1–256 named child output nodes in `output_mapping`. Each output and
+  each alias appears once. Use kebab-case ids. A skipped or missing mapped
+  result fails the call. The caller sees only the explicit aliases.
+- The [first profile](../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+  covers operator-authored manual project graphs with ordinary data,
+  human gates and tool-free text routes. Review every dependency before
+  launch. No dynamic target selection, secret or file inputs, project
+  context, MCP, media or output file writes. See the
+  [execution limits](../shared-core/run-plan.md#nested-workflow-calls).
+  A parser accepting the file does not establish launch eligibility.
 
 > **`retry` on non-agent nodes.** `condition`, `transform`, and `merge` accept the same optional `retry`
 > budget as `agent` — the engine's above-chain node-retry ([ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md)): on a retryable failure the whole node is re-dispatched up to `max` total attempts with `backoff`/`backoff_ms`, optionally filtered by `retry_on`. The field shape is owned by [agent-yaml-spec.md](agent-yaml-spec.md#retry-vs-fallback). `input`, `output`, `parallel`, and `human_gate` carry no `retry` (they cannot produce a transient failure; a gate timeout is fatal).

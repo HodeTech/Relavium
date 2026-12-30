@@ -139,3 +139,17 @@ failed invariant. Drain and settle existing usage before removing a reader.
 Do not use a scripted trial to qualify a deployment. Apply the same review
 cycle to the cumulative package and the dedicated security checks to
 ownership, generation, return and storage changes.
+
+### Authored workflow composition within E–H
+
+Codex, 2026-12-30. The accepted [decision](../../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+specifies the P prerequisite under [Wave 7](../../current.md#wave-7--orchestration-and-the-gate).
+Keep it in the group review scope. Its parentage and ownership rules
+also apply when later work needs to inspect a nested run.
+
+| Owner | Change | Required evidence |
+|---|---|---|
+| Shared schema, core parser, planner and executor, authoring | Introduce 1.1 and the actual handler together. Check typed bindings and visible ancestors. | Preserve 1.0 and historical reads. Reject generated calls, unresolved references, cycles and oversize expansions. Map a 1.0 child into a 1.1 parent. |
+| DB history and core recovery | Persist the snapshot and one linked child per dispatch under admission version 3. | Race two connections, roll back a start, reject a stale owner, reopen a lost acknowledgement and run both previous writers. |
+| CLI project catalog, run host and core budget governor | Bind exact files and routes. Queue physical calls across ancestor limits. Preserve original gates and spend. | Change a source, reverse decisions, stop a wait, reopen two gates, test one permit, last reservation, multiple warnings, rejection and joint approval. Verify each budget after restart. |
+| Home, standalone run and recovery | Show every dependency, binding and effective limit. Recheck approval at use. Enable qualified interactive producers only after defensive review. | Verify keyboard use, cancellation, refusal before service acquisition, unchanged ordinary automation, ownership after interruption and an explicit recovery path. Rehearse rollback with outstanding holds. |

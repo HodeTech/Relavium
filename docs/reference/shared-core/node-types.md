@@ -24,7 +24,7 @@ A node is one vertex of a workflow's directed graph. The same conceptual node sh
 | Loop | `LoopNode` | *(reserved)* | `loop` | Iterate a subgraph over a collection. |
 | Human gate | `HumanGateNode` | `human_gate` | `human_in_the_loop` | Pause for human approval / input / review. |
 | Output | `OutputNode` | `output` | `output` | Terminal node capturing the final result. |
-| Subworkflow | *(reserved)* | *(reserved)* | `subworkflow` | Execute another workflow as a sub-graph. |
+| Subworkflow | `subworkflow` (1.1) | — | `subworkflow` | Join an independently recorded child run. |
 
 > **Why the names differ.** The canvas favors visual clarity (`FanOutNode` / `AggregatorNode` read better on a diagram), the YAML favors author ergonomics (`parallel` / `merge`), and the engine enum is the superset that also carries internal-only types (`tool`, `loop`, `subworkflow`). The **YAML `type` is the authoritative authored value**; the canvas and engine map onto it. Note that the single authored `parallel` construct expands into **two distinct engine node types** — `fan_out` (the split) and `fan_in` (the aggregating join) — because the engine executes the split and the join as separate vertices with separate config. The full engine enum is `agent | condition | tool | transform | input | output | loop | fan_out | fan_in | human_in_the_loop | subworkflow`.
 
@@ -32,7 +32,7 @@ A node is one vertex of a workflow's directed graph. The same conceptual node sh
 
 This page is the **single source of truth** for the node-type taxonomy; every other doc must defer to it, use the count appropriate to the layer it describes, and link here rather than re-enumerate or rename node types. The three layers legitimately have three different counts:
 
-- **8 authored YAML `type` values** — `input`, `agent`, `human_gate`, `condition`, `transform`, `parallel`, `merge`, `output`. This is the user contract (see [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md)). A **Tool** is authored via an agent node's `tools:` list, *not* as its own YAML type; `loop` and `subworkflow` are **not** authorable in v1.0 (reserved — see below).
+- **8 authored YAML `type` values in 1.0 and 9 in 1.1** — `input`, `agent`, `human_gate`, `condition`, `transform`, `parallel`, `merge`, `output` plus `subworkflow` in 1.1. This is the user contract (see [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md)). A **Tool** is authored via an agent node's `tools:` list, *not* as its own YAML type; `loop` and `subworkflow` are **not** authorable in v1.0 (reserved — see below).
 - **9 canvas components** — `AgentNode`, `ConditionNode`, `FanOutNode`, `AggregatorNode`, `LoopNode`, `HumanGateNode`, `InputNode`, `OutputNode`, `ToolNode`. (9 because the canvas adds a visual `ToolNode` and a `LoopNode`; `ToolNode` serializes into an agent's `tools:`, and `LoopNode` is reserved/non-authorable in v1.0.)
 - **11 engine enum members** — `agent | condition | tool | transform | input | output | loop | fan_out | fan_in | human_in_the_loop | subworkflow`. The single authored `parallel` expands into **two** engine vertices (`fan_out` + `fan_in`); `human_gate` maps to `human_in_the_loop`; `loop` and `subworkflow` exist in the enum but have no v1.0 YAML `type`.
 
@@ -42,13 +42,11 @@ The canonical name mappings are stated **only here**: `parallel` (YAML) → `Fan
 
 ### Reserved types (forward-compat; not executable/authorable in v1.0)
 
-`loop` and `subworkflow` are **forward-compat engine-enum slots only**. In the first increment they are:
-
-- **not authorable in YAML v1.0** — there is no `loop` or `subworkflow` YAML `type` (the authored set is the 8 above);
-- **not executable in Phase 1** — Phase 1 scopes engine handlers for `condition`/`fan_out`/`fan_in`/`transform`/`input`/`output` (plus `agent` and `human_in_the_loop`); no `loop`/`subworkflow` handler ships;
-- **not user-functional on the canvas in the first increment** — `LoopNode` is rendered as a reserved/forward-compat palette slot, not a runnable or serializable node.
-
-They remain in the engine enum (and `LoopNode` in the canvas component set) purely as honest forward-compat placeholders for a post-v1.0 schema increment; this is the canonical statement of that decision and every other doc should link here rather than restate it.
+Version 1.0 reserves `loop` and `subworkflow`. Version 1.1 adds the
+[explicit call](../contracts/workflow-yaml-spec.md#calling-another-workflow)
+under [ADR-0283](../../decisions/0283-compose-authored-workflows-under-the-root-run.md).
+`loop` stays reserved in both versions. The canvas has no runnable
+`LoopNode` or subworkflow editor.
 
 ## Canvas node components
 

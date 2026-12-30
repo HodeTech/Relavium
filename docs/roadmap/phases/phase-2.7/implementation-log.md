@@ -284,3 +284,40 @@ four cached. CLI passed 39,400 with 92 skipped. After replacing an
 untyped throw in the screen fixture, all 36 affected cases passed
 again. Lint and type checks passed 20 tasks. Build passed seven.
 Test isolation, seven link checks and committed schema sync passed.
+
+## E–H · Authored workflow calls
+
+2026-12-30. The [P decision](../../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+landed in `58d7a77c5` after a requirements review, two decision checks
+and a final read of the corrected text. The [plan](implementation-plan.md#authored-workflow-composition-within-eh)
+keeps this prerequisite in step 3.
+
+- `231f41b07` pairs the reader and executor. The six new schema controls
+  initially failed. A second failure reproduced a lost acknowledgement
+  after a child finished. The corrected parent joins the original child.
+  Shared and authoring checks passed 211 and 18 cases respectively.
+  Core regression passed 498 and database admission and migration checks
+  passed 19. The migration matches the Drizzle schema. Full validation
+  passed 20 lint and type tasks, 7 builds and 14 build and test tasks
+  in 13m33s. CLI passed 39,400 with 92 skipped.
+- `ba844796e` connects the isolated project reader, request reservations
+  and durable child host. Real SQLite tests include independent sibling
+  answers, cancellation, a reopened copy with one or two gates, changed
+  source, one and two limiting budgets and a parent refusal before send.
+  Both approval scenarios use a scripted text provider. Core passed
+  573 focused tests. Full validation passed 20 lint and type tasks,
+  7 builds and 14 build and test tasks in 13m46s. CLI passed 39,419
+  with 92 skipped. No production launch is enabled by either commit.
+- The [previous-writer check](../../../../tools/db-sync/verify-composition-predecessor.mjs)
+  passed against independent builds of `58d7a77c5` and `b58297aca`.
+  Build each revision's shared package and database package together.
+  Run the tool with Node and the absolute path of the previous
+  `packages/db/dist/index.js`. Each trial holds a pre-upgrade connection
+  open, migrates a temporary database with the new writer, opens another
+  old connection, verifies both refusals before and after the admission
+  marker and creates an ordinary run with each old writer. This measures
+  the JS storage layer on macOS. Packaged and cross-platform trials
+  remain distinct.
+
+Activation still requires the production host, protected recovery,
+dedicated assurance, cumulative reviews and the integrated trials.

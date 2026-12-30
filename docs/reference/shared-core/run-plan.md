@@ -70,6 +70,29 @@ An `output` vertex is terminal: the run loop gathers `run:completed.outputs` as 
 
 > **Retry is not lifted onto the plan.** Unlike an agent's `fallbackChain` (lifted onto `AgentPlanConfig` for the run loop's convenience), a node's `retry_config` is **not** copied onto the vertex. The run loop (1.N) makes no retry decision: a node failure is terminal only for that **attempt**, which — *without 1.S* — fails the run. Node-level retry above the provider fallback chain is layered by **1.S**, which reads `retry_config` from the authored node (`config.node`) and re-attempts before a node is considered finally failed.
 
+## Nested workflow calls
+
+[ADR-0283](../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+keeps the child graph separate. A `subworkflow` vertex produces a value.
+The [mapping](../contracts/workflow-yaml-spec.md#calling-another-workflow)
+can read nodes only along visible predecessor edges. Each child starts
+with its own scope and returns a record.
+
+Admit the entire tree before starting the root. Count every occurrence,
+including repeated files, toward 500 nodes, 2,000 edges and 8 MiB of
+source. Reject active-path cycles and more than three child levels.
+Each occurrence keeps its exact source, resolved agents, route choices
+and children. Rejoining an active call keeps the original attempt number.
+
+A waiting call consumes no physical request slot. Each physical request
+must fit every owner in its path, including the default width of eight
+when an owner omits `max_parallel`. Pending reservations occupy capacity.
+Refusals take precedence over approval. The exact dispatch must obtain
+approval for every limiting budget. Each owner keeps its warnings.
+Only the originating run persists a charge or uncertain commitment.
+Recovery folds descendant balances once per owner. The parent's
+own cumulative receipt stays independent.
+
 ## The dependency graph
 
 The builder unions three edge sources into one DAG over node ids:
