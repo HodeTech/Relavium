@@ -845,6 +845,45 @@ describe('RunEvent union — every variant', () => {
 });
 
 describe('cost:updated and sequenceNumber invariants', () => {
+  it('preserves child origin only on a delegated session charge with a receipt', () => {
+    const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
+    const entry = {
+      ...valid['cost:updated'],
+      sessionId: 'chat',
+      runId: undefined,
+      delegated: true,
+      invocation,
+    };
+    const child = { ...entry, childRunId: 'child' };
+    for (const schema of [RunEventSchema, CostUpdatedEventSchema, RunOrSessionEventSchema]) {
+      expect(schema.parse(child)).toEqual(child);
+      expect(schema.parse(entry)).toEqual(entry);
+      for (const patch of [
+        { childRunId: 'chat' },
+        { childRunId: '' },
+        { childRunId: 'x'.repeat(257) },
+        { delegated: undefined },
+        { invocation: undefined },
+        { titlePurpose: 'automatic' },
+        { runId: 'r' },
+        { runId: 'r', sessionId: undefined },
+      ])
+        expect(schema.safeParse({ ...child, ...patch }).success).toBe(false);
+    }
+  });
+  it('preserves a distinct immediate parent only on run lifecycle events', () => {
+    const lifecycle = Object.entries(valid).filter(([type]) => type.startsWith('run:'));
+    expect(lifecycle).toHaveLength(9);
+    for (const [, entry] of lifecycle) {
+      const child = { ...entry, parentRunId: 'parent' };
+      expect(RunEventSchema.parse(child)).toEqual(child);
+      expect(RunEventSchema.safeParse({ ...entry, parentRunId: env.runId }).success).toBe(false);
+    }
+    for (const type of ['node:started', 'cost:updated'])
+      expect(RunEventSchema.parse({ ...valid[type], parentRunId: 'p' })).not.toHaveProperty(
+        'parentRunId',
+      );
+  });
   it('requires a non-delegated session invocation for each title receipt', () => {
     const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
     for (const type of ['cost:usage_pending', 'cost:usage_disposition', 'cost:updated'] as const) {

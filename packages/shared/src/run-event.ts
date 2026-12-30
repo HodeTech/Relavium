@@ -54,6 +54,8 @@ const timestampSeq = {
 
 /** A run-correlated event (`runId` required). */
 const runBase = { runId: nonEmptyString, ...timestampSeq };
+// ADR-0280. This is display correlation, never a continuation capability.
+const lifecycleBase = { ...runBase, parentRunId: nonEmptyString.max(256).optional() };
 
 /** A session-correlated event (`sessionId` required). */
 const sessionBase = { sessionId: nonEmptyString, ...timestampSeq };
@@ -271,7 +273,7 @@ export type SessionContext = z.infer<typeof SessionContextSchema>;
 
 export const RunStartedEventSchema = z.object({
   type: z.literal('run:started'),
-  ...runBase,
+  ...lifecycleBase,
   workflowId: z.string().uuid(), // FK to workflows.id (surrogate UUID), matching RunSchema — ADR-0022
   // `preservingUnknownRecord`, not `z.record`: an input name may legitimately be `__proto__`, and Zod's
   // record rebuild drops it — which made the durable ADMISSION RECORD differ from what the run ran with.
@@ -289,14 +291,14 @@ export const RunStartedEventSchema = z.object({
  */
 export const RunAdmissionContractEventSchema = z.object({
   type: z.literal('run:admission_contract'),
-  ...runBase,
+  ...lifecycleBase,
   version: positiveInt.max(Number.MAX_SAFE_INTEGER),
 });
 
 /** ADR-0196: durable suspension of genuinely runnable, unadmitted work. */
 export const RunDispatchBlockedEventSchema = z.object({
   type: z.literal('run:dispatch_blocked'),
-  ...runBase,
+  ...lifecycleBase,
   reason: z.enum(['catalog_unavailable', 'route_changed', 'authority_changed']),
   nodes: z
     .array(
@@ -315,7 +317,7 @@ export const RunDispatchBlockedEventSchema = z.object({
 
 export const RunDispatchReleasedEventSchema = z.object({
   type: z.literal('run:dispatch_released'),
-  ...runBase,
+  ...lifecycleBase,
   blockedSequenceNumber: nonNegativeInt.max(Number.MAX_SAFE_INTEGER),
   disposition: z.enum(['continue', 'abandon']),
 });
@@ -490,6 +492,7 @@ const CostUpdatedEventObjectSchema = z.object({
   type: z.literal('cost:updated'),
   titlePurpose: ChatTitlePurposeSchema.optional(),
   delegated: z.literal(true).optional(),
+  childRunId: nonEmptyString.max(256).optional(),
   invocation: UsageInvocationSchema.optional(),
   ...dualBase,
   nodeId: nonEmptyString,
@@ -521,7 +524,7 @@ const CostUpdatedEventObjectSchema = z.object({
   // meaningless the moment a row folds both priced and unpriced egresses.
   priced: z.boolean().optional(),
 });
-export const CostUpdatedEventSchema = CostUpdatedEventObjectSchema.superRefine(refineTitlePurpose);
+export const CostUpdatedEventSchema = CostUpdatedEventObjectSchema.superRefine(refineCostOrigin);
 export type CostUpdatedEvent = z.infer<typeof CostUpdatedEventSchema>;
 
 /**
@@ -810,7 +813,7 @@ export type HumanGateEvent = HumanGatePausedEvent | HumanGateResumedEvent;
 
 export const RunCompletedEventSchema = z.object({
   type: z.literal('run:completed'),
-  ...runBase,
+  ...lifecycleBase,
   outputs: preservingUnknownRecord,
   totalTokensUsed: z.object({ input: nonNegativeInt, output: nonNegativeInt }),
   totalCostMicrocents: nonNegativeInt, // integer micro-cents closing total for the run
@@ -819,7 +822,7 @@ export const RunCompletedEventSchema = z.object({
 
 export const RunFailedEventSchema = z.object({
   type: z.literal('run:failed'),
-  ...runBase,
+  ...lifecycleBase,
   error: z.object({ ...eventErrorFields, nodeId: nonEmptyString.optional() }), // nodeId = root-cause node
   partialOutputs: preservingUnknownRecord,
   // The run-wide cost running total at failure (integer micro-cents). The root-cause node's node:failed snapshots
@@ -833,7 +836,7 @@ export const RunFailedEventSchema = z.object({
 
 export const RunCancelledEventSchema = z.object({
   type: z.literal('run:cancelled'),
-  ...runBase,
+  ...lifecycleBase,
   // The run-wide cost running total at cancellation (integer micro-cents). A PAID media job still pending at
   // the cancel was billed provider-side (its lone estimate addend is emitted just BEFORE this terminal,
   // ADR-0045 §5), so snapshotting the cumulative here makes that fail-cost durable (2.S/D-GC) — cost:updated,
@@ -844,7 +847,7 @@ export const RunCancelledEventSchema = z.object({
 
 export const RunPausedEventSchema = z.object({
   type: z.literal('run:paused'),
-  ...runBase,
+  ...lifecycleBase,
   // The multi-gate aggregate — gates pending while the run parks (parallel branches each gate). `0`/empty
   // when the run parks ONLY on an async media job (1.AG Section D); the engine emits `run:paused` only while
   // genuinely parked (a gate OR a media job OR BOTH — AG-A-FC-3), so ≥1 reason holds by construction.
@@ -857,7 +860,7 @@ export const RunPausedEventSchema = z.object({
 
 export const RunTimeoutEventSchema = z.object({
   type: z.literal('run:timeout'),
-  ...runBase,
+  ...lifecycleBase,
   elapsedMs: nonNegativeInt,
   timeoutMs: nonNegativeInt,
 });
@@ -1087,13 +1090,28 @@ const CostUsageDispositionEventObjectSchema = UsageDispositionPayloadSchema.inne
     nodeId: nonEmptyString,
   })
   .strict();
-function refineTitlePurpose(
+function refineCostOrigin(
   event:
     | z.infer<typeof CostUpdatedEventObjectSchema>
     | z.infer<typeof CostUsagePendingEventObjectSchema>
     | z.infer<typeof CostUsageDispositionEventObjectSchema>,
   ctx: z.RefinementCtx,
 ) {
+  if (
+    event.type === 'cost:updated' &&
+    event.childRunId !== undefined &&
+    (!event.delegated ||
+      !event.invocation ||
+      !event.sessionId ||
+      event.runId !== undefined ||
+      event.sessionId === event.childRunId ||
+      event.titlePurpose !== undefined)
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['childRunId'],
+      message: 'A child charge requires a delegated root chat invocation.',
+    });
   if (
     event.titlePurpose !== undefined &&
     (!event.sessionId ||
@@ -1111,12 +1129,12 @@ function refineTitlePurpose(
 export const CostUsageDispositionEventSchema = CostUsageDispositionEventObjectSchema.superRefine(
   (event, ctx) => {
     refineUsageDispositionReceipt(event, ctx);
-    refineTitlePurpose(event, ctx);
+    refineCostOrigin(event, ctx);
   },
 );
 export type CostCoverageStartedEvent = z.infer<typeof CostCoverageStartedEventSchema>;
 export const CostUsagePendingEventSchema =
-  CostUsagePendingEventObjectSchema.superRefine(refineTitlePurpose);
+  CostUsagePendingEventObjectSchema.superRefine(refineCostOrigin);
 export type CostUsagePendingEvent = z.infer<typeof CostUsagePendingEventSchema>;
 export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEventSchema>;
 
@@ -1358,7 +1376,17 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
   if (event.type === 'agent:tool_result') refineOfflineExit(event, ctx);
-  if ('titlePurpose' in event) refineTitlePurpose(event, ctx);
+  if (event.type === 'cost:updated' || 'titlePurpose' in event) refineCostOrigin(event, ctx);
+  if (
+    'parentRunId' in event &&
+    event.parentRunId !== undefined &&
+    event.parentRunId === event.runId
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['parentRunId'],
+      message: 'A run cannot be its own parent.',
+    });
   refineHumanGateTimeout(event, ctx);
   refineRunPaused(event, ctx);
   refineMediaJobDeadline(event, ctx);
