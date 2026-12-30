@@ -2040,3 +2040,40 @@ probes. All six confirmed issues reproduced before correction.
   it after checking the [current distinction](../../../reference/cli/command-permissions.md)
   between session consent and retired project grants. The actual
   command and file owner control exercises both paths.
+
+### L–N · Third cumulative controls
+
+Use the [keyboard](../../../../apps/cli/src/render/tui/home-flow-popups-hosts.test.tsx),
+[comparison](../../../../apps/cli/src/chat/comparison-run.test.ts) and
+[release](../../../../apps/cli/src/chat/release-run.test.ts) fixtures.
+
+- Close Activity with Ctrl+C over a checkpoint. Wait 550 ms, move
+  down and repeat the same held key. The repeat used to stop the
+  checkpoint. In both hosts and both renderers it now takes a new
+  press. Also check Escape, release, and input without event labels.
+- Inspect gap 2 while gap 1 replaces it at the head of the list.
+  Return to reading 2. Withdraw the optional comparison check
+  during inspection. Preserve the selected member and hide the
+  withdrawn information on every notification.
+- In the [history tests](../../../../apps/cli/src/authoring/run-comparison.test.ts),
+  insert both a skip and a dispatch for one node, reverse attempts
+  in both tables, or omit a predecessor. Refuse the comparison.
+  Then cancel in retry backoff or pause a second dispatch for a
+  budget decision. The first history ends in failure. The second
+  finishes on another attempt 1. Both must remain readable. Check
+  the writer's actual updates across attempts sharing an ordinal.
+- In the [registry test](../../../../apps/cli/src/engine/tool-host/integration-review.test.ts),
+  prepare an unrelated command in the expected slot. While it is
+  pending, dispatch the intended check in another slot, another
+  session or another turn. All three could give credit to the wrong
+  operation. Require refusal before that dispatch. Replace the row
+  ID after a good check and require an uncertain result. Recheck
+  one command with the identical live claim as the registry does
+  before release. Refuse a copy. An initial one-use guard also
+  refused the legitimate second check. All 27 cases passed after
+  correcting that guard. No change to command release authority.
+
+The independent reviewer also compared 128 pairs of rehearsal
+results. Both changes to the first independence requirement kept
+all eleven executed steps, flagged exactly five for review and
+left the first pair historical and unverifiable.

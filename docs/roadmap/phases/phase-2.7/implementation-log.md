@@ -1034,3 +1034,25 @@ passed 15,073 tests with 13 skips. Line and branch coverage were
   The type matches were two comments. All 21 static checks, 382 CLI
   tests in the eight affected suites, seven builds and migration
   sync passed on repeat.
+
+## 2026-12-30 · L–N · Third cumulative review
+
+Three fresh reviewers compared `e83d8c7ee..75ff2df74`. The
+[third cumulative controls](qualification-results.md#ln--third-cumulative-controls)
+cover six reproduced findings and the additional release check.
+
+- N · `55abbab2c`, `04b3f3fdf`, `427e07ff9` and `3cb0de4c3` carry
+  the prepared row through the registry and current operation.
+- L · `56e1c167e` protects held keys and selected attempts.
+  M · `80d70cb1c` reconciles starts and outcomes in order.
+  See the contract updates in `7569b2084`.
+- The first diff had SHA-256
+  `7cb4a5119f1339e5c193c532614516f6dc0c3a893255748b016e498a3bdb8e5d`.
+  Packages passed 15,073 with 13 skipped. The CLI passed
+  40,088 with 93 skipped. The second diff added the managed release
+  correction, two controls and the contract updates. SHA-256 was
+  `e78ccbf9467a72bf0f7be3b9a5b1abf844a56d24ef7c9d93c11f17159874a7da`.
+  The nine affected CLI suites passed 462 with 23 skipped.
+  Both runs passed isolation, links, all 21 static tasks, engine
+  dependencies and CLI bundle closure. The type search matched three
+  comments. All seven builds and migration sync passed.
