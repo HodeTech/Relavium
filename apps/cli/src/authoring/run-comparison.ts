@@ -103,10 +103,14 @@ function attemptHistory(types: ReadonlyMap<string, string>, steps: RecordedSteps
       return true;
     }
     if (!prior || prior.ordinal !== ordinal) return false;
-    // Cancellation in backoff can finish the failed attempt without
-    // dispatching another one.
-    if (prior.state !== 'running' && !(prior.state === 'retrying' && event.type === 'node:failed'))
-      return false;
+    // Cancellation in backoff can finish a retry. A gate deadline
+    // can fail its paused attempt directly, without a decision.
+    if (prior.state !== 'running') {
+      if (event.type !== 'node:failed') return false;
+      const timedOut =
+        prior.state === 'paused' && event.error.code === 'run_timeout' && !event.error.retryable;
+      if (prior.state !== 'retrying' && !timedOut) return false;
+    }
     if (event.type === 'node:retrying' && !event.error.retryable) return false;
     const total = rows.running + rows.failed + rows.completed;
     rows.running = 0;

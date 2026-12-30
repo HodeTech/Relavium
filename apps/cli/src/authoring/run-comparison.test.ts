@@ -275,7 +275,16 @@ it('keeps cancellation during retry backoff and a restarted budget ordinal disti
 
 async function gateHistory(
   id: string,
-  mode: 'ordered' | 'legacy' | 'cancelled' | 'early' | 'duplicate' | 'foreign' | 'pending',
+  mode:
+    | 'ordered'
+    | 'legacy'
+    | 'cancelled'
+    | 'early'
+    | 'duplicate'
+    | 'foreign'
+    | 'pending'
+    | 'timeout'
+    | 'late',
 ) {
   const definition = {
     schema_version: '1.0',
@@ -287,6 +296,7 @@ async function gateHistory(
     },
   };
   WorkflowSnapshotSchema.parse(definition);
+  const error = { code: 'run_timeout', message: 'No decision', retryable: false } as const;
   const decision = {
     type: 'human_gate:resumed',
     nodeId: 'ask',
@@ -310,37 +320,50 @@ async function gateHistory(
         timeoutMs: 1000,
         timeoutAction: 'reject',
       },
-      ...(mode === 'early' || mode === 'pending' || mode === 'cancelled'
+      ...(mode === 'timeout' || mode === 'late'
+        ? [{ type: 'node:failed' as const, nodeId: 'ask', error }]
+        : []),
+      ...(mode === 'early' || mode === 'pending' || mode === 'cancelled' || mode === 'timeout'
         ? []
         : mode === 'duplicate'
           ? [decision, decision]
           : [decision]),
-      mode === 'cancelled'
-        ? { type: 'run:cancelled' }
-        : {
-            type: 'run:completed',
-            outputs: {},
-            totalTokensUsed: { input: 0, output: 0 },
-            totalCostMicrocents: 0,
-            durationMs: 2,
-          },
+      mode === 'timeout' || mode === 'late'
+        ? { type: 'run:failed', error: { ...error, nodeId: 'ask' }, partialOutputs: {} }
+        : mode === 'cancelled'
+          ? { type: 'run:cancelled' }
+          : {
+              type: 'run:completed',
+              outputs: {},
+              totalTokensUsed: { input: 0, output: 0 },
+              totalCostMicrocents: 0,
+              durationMs: 2,
+            },
     ],
   });
   client.sqlite.prepare('UPDATE runs SET project_root=? WHERE id=?').run(cwd, id);
 }
-it.each(['ordered', 'legacy', 'cancelled', 'early', 'duplicate', 'foreign', 'pending'] as const)(
-  'checks gate history in order - %s',
-  async (mode) => {
-    await gateHistory(first, 'ordered');
-    await gateHistory(second, mode);
-    const report = compareHistory({ cwd, home }, first, second);
-    if (mode === 'ordered' || mode === 'legacy' || mode === 'cancelled') {
-      expect(report).toContain('First selection - completed, 1 start');
-      expect(report).toContain(
-        mode === 'cancelled'
-          ? 'Second selection - stopped, 1 start'
-          : 'Second selection - completed, 1 start',
-      );
-    } else expect(report).toBeUndefined();
-  },
-);
+it.each([
+  'ordered',
+  'legacy',
+  'cancelled',
+  'early',
+  'duplicate',
+  'foreign',
+  'pending',
+  'timeout',
+  'late',
+] as const)('checks gate history in order - %s', async (mode) => {
+  await gateHistory(first, 'ordered');
+  await gateHistory(second, mode);
+  const report = compareHistory({ cwd, home }, first, second);
+  if (mode === 'ordered' || mode === 'legacy' || mode === 'cancelled') {
+    expect(report).toContain('First selection - completed, 1 start');
+    expect(report).toContain(
+      mode === 'cancelled'
+        ? 'Second selection - stopped, 1 start'
+        : 'Second selection - completed, 1 start',
+    );
+  } else if (mode === 'timeout') expect(report).toContain('Second selection - failed, 1 start');
+  else expect(report).toBeUndefined();
+});
