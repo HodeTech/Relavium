@@ -743,3 +743,14 @@ export {
   type ArtifactStore,
   type ChildArtifact,
 } from './engine/child-artifacts.js';
+export { ReviewExchange, type ExchangeOwner } from './engine/review-exchange.js';
+export { ReviewRule, checkReviewPremise, type PremiseReading } from './engine/review-premise.js';
+export {
+  ReviewRequirementSchema,
+  ReviewCaptureSchema,
+  verifyManifest,
+  recoverReview,
+  type RecoveryItem,
+  type ReviewCapture,
+  type ReviewRequirement,
+} from './engine/review-recovery.js';

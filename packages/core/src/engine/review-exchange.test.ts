@@ -1,0 +1,291 @@
+import { it, expect } from 'vitest';
+import type { ReviewExchangePlan } from '@relavium/shared';
+import { ReviewExchange, type ExchangeOwner } from './review-exchange.js';
+
+const fact = (report = 1, section = 0) => ({
+  member: 'm' + section,
+  version: 'v1',
+  unit: report === 1 ? 'seconds' : 'minutes',
+  value: 5,
+  content: report,
+  report,
+});
+function setup(size = 1, width = 2) {
+  const positions = new Map<string, object>();
+  const operator = {};
+  const plan: ReviewExchangePlan = {
+    project: 'project',
+    operation: 'group',
+    chat: 'chat',
+    generation: 1,
+    expires: 500000,
+    peers: [],
+    channels: [],
+  };
+  for (let s = 0; s < size; s++) {
+    const publisher = String(s * 10);
+    for (let i = 0; i < width + 2; i++) {
+      const position = String(s * 10 + i),
+        blind = i === width + 1;
+      positions.set(position, {});
+      plan.peers.push({
+        position,
+        execution: 'run' + position,
+        destination: 'local',
+        occurrence: 1,
+        assignment: 1,
+        attempt: 1,
+        role: i ? 'comparison' : 'source',
+        method: 'independent',
+        after: [],
+        blind,
+      });
+      if (i && !blind)
+        plan.channels.push({
+          publisher,
+          reader: position,
+          purpose: 'compare',
+          source: 'm' + s,
+          version: 'v1',
+          evidence: 'e' + s,
+          fields: 'member-version-unit-value',
+          expires: 400000,
+          ask: true,
+          reply: true,
+        });
+    }
+  }
+  const revoked = new Set<string>();
+  const policy = { time: 1, proof: true, reply: true };
+  const owner: ExchangeOwner = {
+    profile: size === 1 && width === 2 ? 'pilot' : 'control',
+    operator,
+    receipts: 2000,
+    questions: 200,
+    bytes: 524288,
+    now: () => policy.time,
+    qualify: (p) => p.operation === plan.operation && p.project === 'project' && p.chat === 'chat',
+    identity: (p) => positions.get(p.position),
+    check: (p, id) => id.startsWith(p.position + '-'),
+    allow: (e, k) => !revoked.has(e.reader) && (k !== 'reply' || policy.reply),
+    originals: (e, r) => {
+      const { member, version, unit, value } = r;
+      const base = { member, version, unit, value, origin: e.source, conclusive: true };
+      return policy.proof ? [base, { ...base, member: 'outside', origin: 'separate' }] : [base];
+    },
+  };
+  const actor = (n: number) => {
+    const identity = positions.get(String(n));
+    if (!identity) throw Error('missing actor');
+    return identity;
+  };
+  const exchange = new ReviewExchange(plan, owner);
+  const take = (n: number) => {
+    const [notice] = exchange.pending(actor(n));
+    if (!notice) throw Error('missing notice');
+    return notice;
+  };
+  return { exchange, owner, operator, actor, plan, policy, take, revoked };
+}
+it('addresses one original to two readers without the manager or the blind execution', () => {
+  const { exchange, actor, take, operator } = setup();
+  expect(exchange.resolve(actor(1), 'm0', 'source', 'compare')).toEqual({ role: 'source' });
+  expect(exchange.resolve(actor(3), 'm0', 'source', 'compare')).toHaveProperty('reason');
+  expect(exchange.publish(actor(0), { ...fact(), answer: 'private' })).toBeUndefined();
+  expect(exchange.publish(actor(0), fact())).toEqual({ admitted: 2, blocked: 0 });
+  expect(exchange.pending(actor(3))).toEqual([]);
+  expect(exchange.pending(operator)).toEqual([]);
+  for (const i of [1, 2]) {
+    const notice = take(i);
+    expect(exchange.send(actor(3), notice)).toBeUndefined();
+    expect(exchange.send(actor(i), { ...notice })).toBeUndefined();
+    expect(exchange.send(actor(i), notice)).toEqual({
+      kind: 'observation',
+      member: 'm0',
+      version: 'v1',
+      value: 5,
+      unit: 'seconds',
+    });
+    expect(exchange.send(actor(i), notice)).toBeUndefined();
+    expect(exchange.use(actor(i), notice, [i + '-own'])).toBe(true);
+    expect(exchange.publish(actor(i), fact(2))).toBeUndefined();
+  }
+  expect(exchange.inspect(actor(1))).toBeUndefined();
+  expect(exchange.inspect(operator)).toMatchObject({ exposures: 2, stale: [] });
+  expect(exchange.publish(actor(0), fact(2))?.admitted).toBe(2);
+  expect(exchange.inspect(operator)?.stale).toEqual(['1-own', '2-own']);
+  expect(exchange.publish(actor(0), fact())).toBeUndefined();
+  expect(exchange.pending(actor(3))).toEqual([]);
+});
+it('requires two independent originals and blocks a change of pinned input', () => {
+  const { exchange, actor, policy } = setup();
+  policy.proof = false;
+  expect(exchange.publish(actor(0), fact())).toEqual({ admitted: 0, blocked: 2 });
+  policy.proof = true;
+  expect(exchange.publish(actor(0), { ...fact(2), version: 'v2' })).toBeUndefined();
+  expect(exchange.pending(actor(1))).toEqual([]);
+});
+it('binds replies to the reviewed direction, question and original revisions', () => {
+  const { exchange, actor, take, operator, policy } = setup();
+  exchange.publish(actor(0), fact());
+  const first = take(1);
+  exchange.send(actor(1), first);
+  exchange.use(actor(1), first, []);
+  const request = { kind: 'challenge', source: 'm0', version: 'v1', report: 1 };
+  expect(exchange.ask(actor(2), request)).toBeUndefined();
+  expect(exchange.ask(actor(1), { ...request, private: 'x' })).toBeUndefined();
+  expect(exchange.ask(actor(1), request)).toBe(1);
+  const pending = take(0);
+  expect(exchange.send(actor(0), pending)).toEqual({
+    kind: 'challenge',
+    member: 'm0',
+    version: 'v1',
+  });
+  expect(exchange.use(actor(0), pending, ['0-test'])).toBe(false);
+  expect(exchange.use(actor(0), pending, [])).toBe(true);
+  expect(exchange.reply(actor(2), 1)).toBe(false);
+  policy.reply = false;
+  expect(exchange.reply(actor(0), 1)).toBe(false);
+  policy.reply = true;
+  expect(exchange.reply(actor(0), 1)).toBe(true);
+  const answer = take(1);
+  expect(exchange.send(actor(1), answer)?.kind).toBe('reply');
+  expect(exchange.inspect(operator)?.unanswered).toEqual([1]);
+  expect(exchange.use(actor(1), answer, ['1-checked'])).toBe(true);
+  expect(exchange.inspect(operator)?.unanswered).toEqual([]);
+  expect(exchange.ask(actor(1), request)).toBe(2);
+  const late = take(0);
+  exchange.publish(actor(0), fact(2));
+  expect(exchange.send(actor(0), late)).toBeUndefined();
+  expect(exchange.reply(actor(0), 2)).toBe(false);
+  expect(exchange.inspect(operator)?.stale).toEqual(['1-checked']);
+});
+it('fences sequence gaps, charges an ordered recovery and preserves eight unanswered questions under pressure', () => {
+  const { exchange, actor, take, operator } = setup();
+  exchange.publish(actor(0), fact());
+  const first = take(1);
+  exchange.send(actor(1), first);
+  exchange.use(actor(1), first, []);
+  const request = { kind: 'clarify', source: 'm0', version: 'v1', report: 1 };
+  for (let i = 1; i <= 8; i++) expect(exchange.ask(actor(1), request)).toBe(i);
+  expect(exchange.ask(actor(1), request)).toBeUndefined();
+  const second = exchange.pending(actor(0))[1];
+  if (!second) throw Error('missing question');
+  expect(exchange.send(actor(0), second)).toBeUndefined();
+  expect(exchange.pending(actor(0))).toHaveLength(0);
+  expect(exchange.pending(actor(0), true)).toHaveLength(8);
+  expect(exchange.inspect(operator)?.receipts).toBe(18);
+  expect(exchange.inspect(operator)?.unanswered).toHaveLength(8);
+  expect(exchange.send(actor(2), take(2))).toBeDefined();
+  expect(exchange.withdraw(actor(0), 'm0', 1)).toBe(true);
+  expect(exchange.pending(actor(0))).toHaveLength(0);
+  expect(exchange.inspect(operator)?.unanswered).toHaveLength(8);
+});
+it('refuses a blind edge, a wait cycle, a foreign chat and an oversized pilot', () => {
+  const { plan, owner } = setup();
+  const c = plan.channels[0];
+  if (!c) throw Error('missing channel');
+  expect(() => new ReviewExchange({ ...plan, chat: 'other' }, owner)).toThrow();
+  expect(() => new ReviewExchange({ ...plan, channels: [{ ...c, reader: '3' }] }, owner)).toThrow();
+  const cyclic = structuredClone(plan);
+  cyclic.peers[0]?.after.push('2');
+  expect(() => new ReviewExchange(cyclic, owner)).toThrow();
+  const wide = setup(1, 8);
+  expect(() => new ReviewExchange(wide.plan, { ...wide.owner, profile: 'pilot' })).toThrow();
+});
+it.each(['expiry', 'revocation', 'close', 'withdrawal', 'proof'])(
+  'withdraws further use on %s without recalling prior exposure',
+  (cause) => {
+    const { exchange, operator, actor, policy, revoked, take } = setup();
+    exchange.publish(actor(0), fact());
+    const notice = take(1);
+    expect(exchange.send(actor(1), notice)).toBeDefined();
+    if (cause === 'expiry') policy.time = 300001;
+    if (cause === 'revocation') revoked.add('1');
+    if (cause === 'close') exchange.close();
+    if (cause === 'withdrawal') exchange.withdraw(actor(0), 'm0', 1);
+    if (cause === 'proof') policy.proof = false;
+    expect(exchange.use(actor(1), notice, ['1-test'])).toBe(false);
+    expect(exchange.inspect(operator)?.exposures).toBe(1);
+  },
+);
+it.each([false, true])(
+  'routes 21 versions among 200 assignments with withdrawn reader 74 = %s',
+  (withdraw) => {
+    const { exchange, actor, take, operator, revoked } = setup(20, 8);
+    let deliveries = 0;
+    for (let s = 0; s < 20; s++) {
+      expect(exchange.publish(actor(s * 10), fact(1, s))?.admitted).toBe(8);
+      for (let i = 1; i <= 8; i++) {
+        const n = s * 10 + i,
+          notice = take(n);
+        expect(exchange.send(actor(n), notice)).toBeDefined();
+        deliveries++;
+        expect(
+          exchange.use(
+            actor(n),
+            notice,
+            Array.from({ length: s === 7 ? 8 : 1 }, (_, i) => n + '-' + i),
+          ),
+        ).toBe(true);
+      }
+      expect(exchange.pending(actor(s * 10 + 9))).toEqual([]);
+    }
+    if (withdraw) revoked.add('74');
+    const publisher = actor(70);
+    expect(exchange.publish(publisher, fact(2, 7))?.admitted).toBe(withdraw ? 7 : 8);
+    const affected = exchange.inspect(operator)?.stale ?? [];
+    expect(affected).toHaveLength(64);
+    expect(affected.every((id) => /^7[1-8]-/u.test(id))).toBe(true);
+    for (let n = 71; n <= 78; n++) {
+      if (withdraw && n === 74) {
+        expect(exchange.pending(actor(n))).toEqual([]);
+        continue;
+      }
+      const notice = take(n);
+      expect(exchange.send(actor(n), notice)).toBeDefined();
+      deliveries++;
+      expect(
+        exchange.use(
+          actor(n),
+          notice,
+          Array.from({ length: 8 }, (_, i) => n + '-' + i),
+        ),
+      ).toBe(true);
+      expect(exchange.send(actor(n), notice)).toBeUndefined();
+      expect(exchange.publish(publisher, fact(1, 7))).toBeUndefined();
+    }
+    expect(exchange.pending(actor(79))).toEqual([]);
+    expect(deliveries).toBe(withdraw ? 167 : 168);
+    expect(exchange.inspect(operator)?.stale).toHaveLength(withdraw ? 8 : 0);
+  },
+);
+
+it('retires all eight consumers before a rejected correction and blocks unsupported initial use', () => {
+  const { plan, owner, actor, policy, operator } = setup(1, 8);
+  const exchange = new ReviewExchange(plan, { ...owner, receipts: 8 });
+  policy.proof = false;
+  expect(exchange.publish(actor(0), fact())).toEqual({ admitted: 0, blocked: 8 });
+  expect(exchange.inspect(operator)?.exposures).toBe(0);
+  policy.proof = true;
+  expect(exchange.publish(actor(0), fact(2))?.admitted).toBe(8);
+  for (let i = 1; i <= 8; i++) {
+    const [notice] = exchange.pending(actor(i));
+    if (!notice) throw Error('missing notice');
+    expect(exchange.send(actor(i), notice)).toBeDefined();
+    expect(
+      exchange.use(
+        actor(i),
+        notice,
+        Array.from({ length: 8 }, (_, n) => i + '-' + n),
+      ),
+    ).toBe(true);
+  }
+  expect(exchange.publish(actor(0), { ...fact(3), unit: 'hours' })).toEqual({
+    admitted: 0,
+    blocked: 8,
+  });
+  expect(exchange.inspect(operator)?.stale).toHaveLength(64);
+  expect(exchange.inspect(operator)?.receipts).toBe(8);
+  expect(exchange.inspect(operator)?.exposures).toBe(8);
+});

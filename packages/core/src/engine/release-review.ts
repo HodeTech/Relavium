@@ -367,6 +367,10 @@ export class ReleaseBook {
     this.#change();
     return true;
   }
+  disposition(lease: ReleaseLease) {
+    const entry = this.#history[lease.assignment - 1];
+    return entry?.lease === lease && entry.state !== 'running' ? entry.state : undefined;
+  }
   evidence(assignment: number, now: number) {
     this.#advance(now);
     if (this.#stop === 'withdrawn' || this.#stop === 'expired' || !count(assignment)) return;
