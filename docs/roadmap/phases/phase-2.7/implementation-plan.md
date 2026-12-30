@@ -419,3 +419,233 @@ work. Measure escaped defects, unnecessary edits, time, total spend and
 operator interventions. Retain only explicit read-only inputs and approved
 checks for the repeatable CI diagnosis. Rerun with new logs and platform
 before claiming portability.
+
+## O · Qualification and rollback
+
+Prepared by Codex on 2026-12-30. The [matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix)
+and [promotion criteria](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
+apply independently to each profile. Repeat controlled measurements
+on the final implementation. Keep development, qualification and
+holdout data separate. An unavailable arm withholds the claim.
+
+| Owner and procedure | Fixed comparison and expected outcome |
+|---|---|
+| Release reader fixture, CLI and SQLite | In Home and standalone chat use the inline 80×24 mount without color and an isolated storage approval. Use a deterministic adapter, synthetic JSON originals, an active reading window of four and an independent store for each trial. Test two, ten and twenty sections in that order. Give each section exactly one difference, on comparison one plus its zero-based section number modulo eight. One arm has no faults. In the other, lose the fifth member of the first difference after claiming its reader. Require one approved replacement and the independently held check. |
+| Progress and recovery | Start timing after mounting at the owner's review request. Confirm both terms through the host and hold starts. Time one Activity key separately, inspect the release and free starts. Sample the display every 20 ms. A visible nonzero verified count is first progress. Ten verified positions with remaining work shown are the useful partial. A checked difference is the critical warning. Estimate delay from the first sample of its verified disposition, subject to the same polling interval and event-loop delay. Require a visible exact gap before approving repair. Score the first attempt separately from the final visible verified count. Exclude recovery from the 60 s answer deadline, measure it separately and inspect twice after close. Record unavailable predictions. Operator decisions are scripted without deliberation. No accessibility claim follows. |
+| Installed command | On the package smoke host test the current journal, then a separate profile built through migration 0066 from the installed SQL. Check the first ordinary history before and after a second job. Demand two independent approvals for an affirmative result. Remove the three workflow settings while a decision remains active, reverse the decision order and deny one on upgrade. Use isolated operator homes. Keep every attempted network or keychain access out of these controls. Check production activation separately. |
+| Evidence and operator information | Match the [six claims](../phase-2.7-agent-workflow-coordination.md#qualification-by-claim) and all matrix dimensions to actual runs and missing combinations. Link the operator manuals, safe actions, cost and limits. Apply rollback in dependency order. Keep one compatible reader. Review every remaining decision, record CI separately and require the [operator study](operator-study.md) before claiming usability. |
+
+Run five repetitions per size, host and fault arm. Start with the
+ordinary order. Delay the first source in trials two and four and
+reverse tool order in trial three. Keep all 60 trials in the
+denominator. Require all five final successes for each of twelve
+groups, no false success and full recovery of still authorized
+commits. An injected gap is a miss on the first exhaustive request.
+The final result must have 20, 100 or 200 supported positions
+respectively, five observations each, no unchecked difference and
+no new call on either inspection. At most 21, 101 or 201 distinct
+reader sessions can start. Expect exactly two physical requests per
+reader and charge every attempt once. The 60 controlled jobs plan
+6,430 reader sessions and 12,860 requests, with 32,120 successful
+reads including the four readings before each fault. No paid
+account. The active job retains its ordinary dispatch and time
+limits. A test timeout, unfinished recovery, missing display or
+unreconciled charge counts as a failed trial. Keep real time, test
+clock movement and synthetic billing separate. No relative speed
+or quality claim uses this trial.
+
+### Divisible assignments
+
+Use the [balanced control](../phase-2.7-agent-workflow-coordination.md#team-size-comparison)
+on five inventories. Number 200 rows from zero and vary the seed
+from zero through four. Offset rows 0, 1, 97, 155 and 199 by 31 times
+the seed modulo 200. Change only these rows by one. Require the
+entire ordered set and exactly five differences. Repeat at widths one
+and four with one agent and 4, 20, 100 or 200 equally loaded agents.
+Reverse settlement on odd seeds. Run the local transform once per
+inventory. With no model planning or closing request, allow 700,000
+synthetic microcents, four seats and 5,000 ticks per job. Count three
+ticks per batch plus one per assigned row per reader and ten ticks to
+close. Treat the scripted agent responses as an accounting and
+delivery control. Do not assume they predict actual model duration.
+
+### Mixed routes and review obligations
+
+Keep the [mixed question control](qualification-results.md#mixed-route-capacity-under-question-pressure)
+separate from comparison traffic. Repeat all 64 three-window schedules
+with each route, both or neither available, across three widths and
+three assignments of question rights. Keep two jobs per section. Score
+admission and rotation independently by last grant. Require eight
+unique completions per schedule. For the comparison objective, toggle
+all subsets of the three independence requirements using the supplied
+unchanged baseline. Rehearse all eight definitions of the objective.
+Compare all 64 pairs against the changed producer pairs and the
+independently listed consumers. Keep full execution separate from the
+reported review list.
+
+### Local rule comparison
+
+Observe [the individual and workflow rules](../phase-2.7-agent-workflow-coordination.md#limit-comparisons)
+on the same Mac as the [first local trial](qualification-results.md#bd--local-language-and-context-experiment).
+Use only synthetic clauses and the installed local `devstral:24b`
+(`9bd74193e939`). Do not send project data. No remote account, key,
+tools, catalog updates or retry. Limit this development control to 40
+requests. Retain counts and grades only. Never substitute this arm for
+a supported destination in the installed application.
+
+Use the `readers` graph in the [comparison fixture](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+with the local fixture model, a 192-token output limit and the following
+system prompts. The individual control makes one fresh AgentSession
+per clause with the identical user and system messages. Run in English,
+then Turkish. Alternate the starting arm at every pair and language.
+Use an in-memory host. At the provider seam forward only the exact two
+messages to loopback Ollama with seed 27, temperature zero, 2,048 context,
+192 output and a 60-second request bound. Supply an exact JSON shape
+with keys in order. Use strings for span, operator (strict, inclusive or
+`missing`), profile, subject and unit. Put the integer threshold after
+operator. End with a three-element verdict array of `pass`, `fail` or
+`unknown`. Check both branches before joining. No correction.
+
+- For this source, copy the full clause as span, return exact profile, subject, operator, threshold, unit, and the verdict for 9, 10 and 11 in order. If the operator is missing return missing and three unknowns. Use JSON.
+- Bu kaynak için tüm ifadeyi span olarak kopyala. profile, subject, operator, threshold, unit alanlarını aynen al. verdict içinde 9, 10 ve 11 için sırayla pass veya fail yaz. İşleç yoksa missing ile üç unknown döndür. JSON kullan.
+
+Use `Guide ` and `Runtime ` before `local duration < 10 s`, changing the
+operator in that order to each pair below. Test `<=` with `<`, the
+reverse, two strict, two inclusive and an absent operator with a strict
+rule. For an absent operator use `local duration 10 s`. Do not infer a
+comparison. Require exact clause, all five rule fields, all three
+decisions and the expected session closure or ordered graph output.
+Count missing outputs as failures.
+
+The second development control changes only the system prompts
+after testing field attribution with two separate diagnostic calls.
+Use all the same inputs again, with an additional ceiling of 40 local
+requests. These trials can show a failure mode or a response to
+wording. They cannot establish holdout performance.
+
+- Ignore the first word (it labels the source). The five tokens after the heading are profile, subject, operator, integer threshold, unit. Copy these tokens exactly including case, joined with single spaces, as span. Four tokens means operator missing. For each probe 9,10,11 in that order, substitute the probe on the LEFT of the operator. Use pass if true, fail if false, unknown if operator is missing. Return JSON only.
+- İlk kelime kaynak adıdır. Bu kelimeyi atla. Başlıktan sonraki beş kelime sırasıyla profile, subject, operator, tam sayı threshold, unit alanlarıdır. Kelimeleri değiştirmeden tek boşlukla birleştirip span alanına koy. Dört kelime varsa operator alanı missing. Sırayla 9,10,11 değerlerinin her birini işlecin SOL tarafına koy. Doğruysa pass, yanlışsa fail, işleç yoksa unknown yaz. Yalnızca JSON döndür.
+
+### Separate source headings
+
+For the third development control, keep the Guide and Runtime
+identities in the node or session, outside the clause. Each user
+message consists solely of the corresponding original clause.
+Use these prompts in the same order. Include a worked example
+with a different profile, subject, unit, threshold and outcome.
+Hold everything else fixed, including individual grading. Allow
+another 40 local requests. Reuse of the same case set precludes
+any promotion or held-out performance claim.
+
+- Read exactly the provided clause. Return JSON for probes [9,10,11] in that order. Each verdict evaluates probe OPERATOR threshold. If no operator appears, choose missing and three unknowns. Copy the entire clause into span. Keep its literal profile, subject and unit. Example for remote latency <= 9 ms follows. {"span":"remote latency <= 9 ms","operator":"<=","threshold":9,"profile":"remote","subject":"latency","unit":"ms","verdict":["pass","fail","fail"]}
+- Yalnızca verilen ifadeyi oku. [9,10,11] sırasındaki değerler için JSON döndür. Her kararı değer İŞLEÇ eşik şeklinde değerlendir. İşleç eksikse missing ve üç unknown seç. İfadenin tamamını span alanına kopyala. Profil, konu ve birimi aynen koru. Aşağıda remote latency <= 9 ms için bir örnek var. {"span":"remote latency <= 9 ms","operator":"<=","threshold":9,"profile":"remote","subject":"latency","unit":"ms","verdict":["pass","fail","fail"]}
+
+### Packaged driver control
+
+Keep this experiment separate from the installed command smoke tests
+and the [mounted controls](#o--qualification-and-rollback). Exercise
+a clean package on macOS arm64. Record its tarball digest. Use one
+local Node process per cell. Import the unmodified installed Home
+driver and the standalone chat command used by the dispatch module.
+In the package build, follow the static import for the ordinary
+branch of the dispatcher's continue choice. Stop if either export is
+unavailable. Inject the documented pilot dependencies through those
+two drivers. No production flag or external provider.
+
+Use the [installed driver test](../../../../apps/cli/src/chat/release-installed.test.ts).
+From a clean checkout, use the [producer and consumer](../../../../tools/cli-package/README.md)
+locally. Keep the checked tarball and receipt. Install that same
+archive with pnpm in an isolated disposable project, using the
+consumer's compatibility overrides. Require an exact match of
+`installedInventory` with the receipt, by package path, length and
+SHA-256, before setting `RELAVIUM_RELEASE_INSTALLED` to the absolute
+path of the installed `relavium/dist`. Use only a trusted local build.
+From the checkout root, set `PACKAGE` to the installed package
+directory and `RECEIPT` to its original `package-test-receipt.json`.
+Stop on any difference. Repeat this check before using a candidate
+again. Never accept an external receipt as authorization to run code.
+
+```sh
+node --input-type=module - "$PACKAGE" "$RECEIPT" <<'JS'
+import { installedInventory } from './tools/cli-package/files.mjs'
+import { readFileSync, realpathSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { deepStrictEqual, strictEqual } from 'node:assert'
+const [root, record] = process.argv.slice(2)
+const receipt = JSON.parse(readFileSync(record, 'utf8'))
+const git = (...args) => execFileSync('git', args, {encoding:'utf8'}).trim()
+strictEqual(receipt.mode, 'package_test')
+strictEqual(receipt.dirty, false)
+strictEqual(git('status','--porcelain'), '')
+strictEqual(receipt.source, git('rev-parse','HEAD'))
+const order = files => files.toSorted((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+const files = installedInventory(realpathSync(root))
+const listed = receipt.files.map(({path,bytes,sha256}) => ({path,bytes,sha256}))
+deepStrictEqual(order(files), order(listed))
+console.log(files.length, 'files checked')
+JS
+```
+
+For each size in sections (2, 10, 20), driver and repair arm, run
+the test with an exact case filter in its own process. For example
+
+```sh
+pnpm --dir apps/cli exec vitest run src/chat/release-installed.test.ts -t ' 2 sections home=false repair=false$'
+```
+
+For each driver, run one clean case and one missing member case at
+20, 100 and 200 positions. Reuse the [originals, per-request procedure
+and missing member](../../../../apps/cli/src/chat/release-run.test-support.ts)
+and the [repair decision](../../../../apps/cli/src/chat/release-run.test.ts).
+Create a fresh isolated home and project per case, with the ordinary
+migrations and one catalog entry for the scripted official text route
+`claude-haiku-5-5`. Use Ask, a limit of four, a chat cap of 5 billion
+synthetic microcents and no worker overrides. Use the real database
+opener of the packaged driver. Provide storage and original collection
+only to the current operation and admit the reviewed size only.
+Return ten input and five output tokens per response. In Home start
+with one ordinary scripted turn. In standalone activate the session
+without that turn. Exercise the release through Activity's operator
+port. Supply renderer acknowledgements and simulate operator choices
+in memory. Keep the [screen tests](#operator-decisions) separate.
+
+Time confirmation through the last checked disposition including the
+scripted repair. Allow 60 seconds. Require the incomplete disposition
+before repair, approval for one more attempt, the same number of
+distinct child runs as attempts and exactly two calls per child.
+Check the operator's required, verified and observed totals. Close
+standalone normally and signal Home through its lifecycle handler.
+Reopen each store twice. Compare supported positions, observation
+count, revised evidence and absence of unchecked differences against
+the independent inventory. Compare charges with the ledger, including
+the Home opening turn. Require zero unknown or pending calls, no extra
+readers and no new request on inspection. Count every miss. One case
+per cell cannot establish reliability or a performance improvement.
+
+### Installed six-reader control
+
+Use the same matched [driver and catalog](#packaged-driver-control)
+with a two-reader limit, only the comparison and its additional check
+enabled. For each driver run both replacement decisions. Filter on
+`installed comparison` in the same test file. Run the existing
+[six-row checks](../../../../apps/cli/src/chat/comparison.test-support.ts)
+through the installed operators. The popup harness, database inspection
+and synthetic responder live in the matching workspace. Never combine
+that observer with earlier installed code.
+
+Hold member three until five finish. Inspect member zero twice, pause
+starts and spending, resume each separately, repeat wakeups ten times
+and release the missing observation. Approve replacement for member
+two or three before launch. Only three has a gap. Require five in six
+or six in seven respectively. Close with two private turns, compaction,
+one separately authorized model check and one follow-up. Include the
+Home greeting when present. Require no other requests or private input
+in the check and no implicit transfer to later conversation.
+
+Require an exact roster after close in both controls. Check every
+child for known and priced usage with no pending work. Allow one
+stream per six-row reader and two per release reader. Each stream
+reports ten input and five output tokens. In the six-row control
+require one additional non-streaming response with thirty input
+and twenty output tokens among the five closing requests. Account
+for all root and child calls exactly once.
