@@ -1118,3 +1118,181 @@ The test sent its affirmative key after observing the legend, which
 can precede Ink's flush. Wait for the actual current review to be
 acknowledged before sending that key once. The repeat passed all
 four variants. No change to the runtime protection or timeout.
+
+### I · Release selection and pending work
+
+2026-12-30. Repeat the [selection controls](../../../../packages/core/src/engine/release-review.test.ts),
+the [grouping trials](../../../../packages/core/src/engine/review-grouping.test.ts)
+and [host runs](../../../../apps/cli/src/chat/release-run.test.ts).
+Use original synthetic JSON records supplied by a live source owner,
+a read-only five-member tool host, actual child sessions, a scripted
+text provider, a temporary SQLite history and one root governor.
+These calls use in-process streams. They measure neither disk reads
+of workspace files nor paid model quality. The reviewed contract
+keeps release selection separate from a blind sample.
+
+For 10 sections use 0, 10, 11, 20 and 21 differences. For 20 use
+0, 20 and 21. Cluster differences in the earliest sections, then
+disperse them across sections. Verify the exact first and spare
+targets and all omitted subjects. The selection control reverses
+every completed batch. The integrated test delays an initial
+section in the clustered series. Across 16 host variants no
+excess difference disappeared. Zero differences used 90 or 180
+starts. An additional required check beyond the first 10 or
+20 left a partial result and no automatic repair.
+
+| Sections | Trial | Starts | Physical calls | Successful tool reads | Observations in supported results |
+|---|---|---:|---:|---:|---:|
+| 2 | Clean | 20 | 40 | 100 | 100 |
+| 10 | Clean | 100 | 200 | 500 | 500 |
+| 20 | Clean | 200 | 400 | 1,000 | 1,000 |
+| 20 | Fifth read fails after claim | 199 | 398 | 994 | 990 |
+| 20 | One approved replacement and its conditional check | 201 | 402 | 1,004 | 1,000 |
+
+The last three rows shared a 900-member inventory. Both completed
+runs read every distinct member. All approved
+attempts had distinct child sessions. No single approval under a
+200-start ceiling released either of the final starts. Removing an
+input before admission used zero calls. The [accounting control](../../../../packages/core/src/engine/review-funds.test.ts)
+also exercised one additional admitted retry. Its 403rd call is
+a reservation exercise. The release reader never retries a send.
+The [displacement control](../../../../packages/core/src/engine/release-assignments.ts)
+keeps completed and running checks under their actual targets before,
+during and after a correction. That control exercises the selection
+book. The fixed integer procedure admits changed originals in a new
+operation.
+
+For 200 divisible items the measured control uses one simulated
+assignment per group, four microcents of overhead, one per item
+and three clock units of overhead. The [partition](../../../../packages/core/src/engine/review-grouping.ts)
+preserves all 200 results with 1, 10, 40 and 200 assignments.
+The corresponding totals are 204, 240, 360 and 1,000 microcents.
+Only the last shape preserves a fresh reader for every item.
+A five-item sample with four shared inputs, a batch of twenty
+without overlap and 35 groups of five cost 348 microcents plus
+20 for two changes. The sample counted once. No change committed
+against a claim, answer, report, expiry, withdrawal, changed
+budget, refusal or cancellation. These are controlled cost and
+clock inputs, insufficient to recommend a grouping policy.
+
+In both interactive hosts, require every page before approval.
+Esc, refusal and stale authority gave no sends. A 20-minute
+review retained the five-minute execution window. A 30-minute
+offer could no longer start. Under a section hold the other
+section finished its ten assignments and 20 calls. Resume
+completed the 40 calls. Stop kept the gap. These tests exercise
+the actual popup handlers and a controlled keyboard, with no
+human or screen-reader qualification.
+
+### J · Named readers and independent evidence
+
+The [directed trial](../../../../packages/core/src/engine/review-exchange.test.ts)
+began with one publisher, two eligible readers and a separate blind
+execution. The initial two readings needed no parent action.
+A missing independent original blocked use. Ninety-nine repeats
+from a common origin and one contrary independent measurement
+preserved the dissent in either order. A correction from seconds
+to minutes retired both readers' conclusions. The blind reader
+received no notice. Duplicate, stale and reordered delivery,
+a cyclic dependency, eight outstanding questions and recovery
+of a sequence gap use the same host queues. The recovery exercise
+counts eight additional receipts.
+
+The wider synthetic control used 200 assignments in 20 sections.
+The 21 versions delivered 168 notices to eight named readers
+per source. With reader 74 withdrawn there were 167 deliveries
+and eight unresolved conclusions for that reader. Each correction
+invalidated exactly 64 dependent checks synchronously before
+enqueuing new work. A separate control first withheld a premise
+without a second independent original. An eligible publication
+then reached eight readers. When no receipt capacity remained,
+a further correction reopened all 64 checks with zero new sends.
+The [routing comparison](../../../analysis/agent-workflow-improvement/directed-communication-2026-12-29.md#a-routing-experiment)
+gives 189 synthetic relay hops and 4,179 broadcast attempts. No
+broadcast was enabled.
+
+In the [CLI trial](../../../../apps/cli/src/chat/comparison-host.test.ts)
+reserve four calls under one root. Dispatch the blind brief first,
+then the two eligible recipients and a separate targeted check.
+The four scripted requests contained identical original-only
+messages. No private label or earlier decision appeared. Revoking
+the shared observation affected only the two addressed applications.
+A foreign project and a loss of access during connection lookup
+each sent nothing. The initial control used a baseline of four
+and an observation of four with a scripted answer of “different”.
+The verifier refused it. The intended seven-versus-four control
+passed with the same scripted answer.
+
+The [paired scoring control](../../../../packages/core/src/engine/review-premise.test.ts)
+seals four initial opinions with one error. Each alternative gets
+400 simulated extra tokens. Use 20 time units, or 40 for the
+two-hop relay. A fresh independent reading corrects one error in
+both fixtures. The disabled and private repeats correct none and
+preserve four agreements without new support. In the useful case
+the challenge and relay each correct one error, or 2.5 per thousand
+tokens, with three unchanged opinions. In the planted error case
+the challenge introduces two and the relay introduces one. This
+last comparison uses scripted verdicts for the scoring function.
+It establishes no model benefit. Keep exchange off by default.
+The same test file refuses a consumer that acknowledges the
+project limit of four but uses zero. A later change of exception
+invalidates the former passing application.
+
+### K · Committed results and independent accounting
+
+The [upgrade test](../../../../packages/db/src/migration-0074-upgrade.test.ts)
+applied the journal through 0073. Create a reader 1 artifact, then
+inject a failing final statement into a private copy of 0074.
+The rolled-back database retained the old set and none of the new
+tables. The compatible runner applied 0074, refused the new evidence
+to reader 1, reopened the earlier set and passed the foreign-key
+check after a second run.
+
+Use the [storage controls](../../../../packages/db/src/session-review.test.ts)
+with temporary SQLite files. Read a staged replacement through
+a second connection. A failed promotion rolled back the new slot
+and fenced the writer. The old child remained identifiable. A late
+writer after removal could not recreate either capture. A second
+cleanup removed nothing. Neither selective nor full evidence
+removal deleted the opaque usage links. A damage control found
+one lost slot. An expired group offered no results before cleanup.
+The write-failure injection uses a SQLite trigger. It exercises
+transaction failure without exhausting the host filesystem.
+
+The [local reader](../../../../apps/cli/src/chat/review-recovery.test.ts)
+recomputed 186 supported positions and the fourteen unstarted
+positions twice. A damaged payload lowered the count to 185.
+An empty observation set with a positive verdict supplied no
+support. A changed policy withheld the list and selected view.
+The storage and reader controls use independent local connections
+and no provider or execution port.
+
+The 100-position control used 96 complete positions, three gaps
+and one dispute. A local replacement at 97 raised the count to
+97 with gaps at 98 and 99. Withdrawing the original shared by 42
+and 97 before or after capture left 95 supported, gaps at 42
+and 97–99 and a dispute at 100. A callback after withdrawal
+failed. The first test setup reused a prior worker identity.
+The usage owner rejected that registration. The repeat gave
+each replacement its own child and worker.
+
+Repeat with [actual release readers](../../../../apps/cli/src/chat/release-run.test.ts)
+for 20, 100 and 200 positions. A missing storage decision and a
+copy of the consent object created no group. After consent the
+post-launch fault left 18, 98 and 198 supported results. Restore
+the failed reading and execute the remaining check. After live
+close each repeated inspection gave the full set of 100, 500
+and 1,000 observations with no new calls. Observed usage matched
+the root ledger. Inject failures at first association and at
+capture while a second root executes. The former sent nothing.
+The latter kept its actual charges. The other root completed
+40 calls in each trial.
+
+In Home and standalone chat compare live work with a consented
+local result. Inspect the storage terms, decline, revoke, exit,
+approve, repair and select a saved result through Activity.
+Removing the first source and its dependants removed ten positions
+and preserved the second section. Refusing removal preserved all
+positions. None of the offline controls sent a message. These
+checks use a scripted provider and keyboard fixture. They do not
+qualify production retention or human accessibility.

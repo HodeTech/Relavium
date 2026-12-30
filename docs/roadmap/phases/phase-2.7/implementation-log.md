@@ -594,3 +594,66 @@ record the observed failures and outcomes.
   Twelve of fourteen tasks used matching cached results.
   Coverage on `f3bd3a9a3` ran all 562 package test files in 106.63s.
   It measured 94.37% lines and 91.33% branches.
+
+## 2026-12-30 · I–K · Reviewed plan and implementation
+
+The [prerequisite check](dependency-matrix.md#ik--existing-generation-and-concurrency-controls)
+and two independent draft reviews preceded the implementation.
+`11dc4dfae` records ADR-0288 through ADR-0290, the
+[contract](../../../reference/contracts/delegation-io.md#release-selection)
+and the [step plan](implementation-plan.md#ik--changes-directed-observations-and-recovery).
+Keep the fixed, controlled release, directed observation and
+local retention choices independently disabled by default.
+
+### Selection and repair
+
+- `2a87b9a2f`, `86fe40998` and `fd3a5a497` implement
+  [I](qualification-results.md#i--release-selection-and-pending-work).
+  The first offer spent the execution window on paging. A full
+  200-position release left only 40 seconds of slack at the
+  conservative quote. Give the operator up to 30 minutes to read,
+  then revalidate the displayed terms and start a new five-minute
+  operation clock on approval. Keep the original authorization
+  checks in force throughout.
+- The input partition control first proposed a chain longer than
+  the 32-level plan limit. Keep the refusal and exercise a valid
+  graph with independent groups and a cyclic contraction.
+- Against `11dc4dfae`, SHA-256 of the Git binary diff was
+  `ab424367df8259d70f39ef98c71a36b51760ed6f60f59601c84dce2bfa46cc8b`.
+  The standards, test isolation, seven link checks, 21 lint,
+  type and format tasks, bundle, engine dependencies, seven builds
+  and 14 test tasks passed. The six packages passed 14,910 tests
+  with 13 skipped. The CLI passed 39,772 with 92 skipped. The
+  full test command used at most six workers per package and
+  took 14m13.735s with no cached tasks.
+
+### Named readers and inspection
+
+- `44c07f276` and `e7a5ff76d` implement the closed peer exchange and
+  coverage reconstruction. `84b11a0bb` introduces [reader 2](../../../reference/shared-core/database-schema.md#private-child-evidence).
+  `6e9892c24` connects the governed trials and [local inspection](../../../reference/cli/chat-session.md#release-review-in-an-enabled-pilot).
+  The [J](qualification-results.md#j--named-readers-and-independent-evidence)
+  and [K](qualification-results.md#k--committed-results-and-independent-accounting)
+  records describe the controls, corrections and remaining limits.
+- The first run stopped after 13 of 14 tasks to address two lint
+  findings. Handle a missing disposition inside the settlement
+  guard and clean up the history timer on popup close. Against
+  `fd3a5a497`, the Git binary diff for `apps` and `packages`
+  initially had SHA-256
+  `f9c14afe2214a6079caad9fe291bcd43fdd57c40d4d9c29ca50a8a108ba68c4e`.
+- The next run started on
+  `0f9243991a7264a642d21c1d6d2f148085ba46f4e5960ababedb93c11adc523b`.
+  A second format pass reflowed only the upgrade test after the
+  database package had completed. A whitespace comparison verified
+  that change. The final application and package diff had SHA-256
+  `2c90c6b7ea6a21d21aee9d3965a832d343095ae36f9339202399f24ec2520744`.
+  The six packages passed 14,934 tests with 13 skipped. The CLI
+  passed 39,795 with 92 skipped. The test command took 13m47.66s.
+  Twelve of the 14 tasks used the cache. The CLI ran in full.
+  The 119 database files passed again on the final tree in 88.92s.
+  Test isolation, standards, links, 21 lint, type and format tasks,
+  dependency checks, the bundle, seven builds, 14 test tasks and
+  the migration match passed.
+- Both independent review rounds cover the whole step starting at
+  `0c19a9650`. The controlled checks alone cannot enable a wider
+  audience, human acceptance or general availability.

@@ -1755,6 +1755,51 @@ on a partial result leaves missing readings unresolved. Expiry,
 closing the chat or discarding the result removes live evidence.
 Use `/cost` to inspect charges. See [one root check](../contracts/delegation-io.md#root-review-of-a-comparison).
 
+### Release review in an enabled pilot
+
+The host must separately enable this fixed, read-only procedure
+and supply the original collection. It is off by default.
+In either chat open **Activity → Agents → Release review**.
+Check the original values, destination, price, maximum readers
+and [selection rule](../contracts/delegation-io.md#release-selection).
+Each reader compares the first two integers and accounts for all
+five original values. A difference needs an independent recheck.
+
+Read all pages. Press Enter and then Ctrl+Y to confirm, or Esc
+to leave. The offer lasts up to 30 minutes. The five-minute
+work and live inspection window starts at approval. A pause
+keeps the same deadline. Closing the popup leaves work running.
+Open the same row to inspect individual readings or see the gaps.
+
+- Pause new readers to let active readers finish. Pause new
+  spending to hold further requests too. Sent requests can
+  still incur charges.
+- Pause or stop a single section to leave its siblings working.
+  A missing comparison can delay the distribution of spare
+  rechecks. Stop remaining work to cancel the entire release.
+- Review a replacement only for an eligible unresolved reading.
+  It needs fresh approval for the remaining cost and start
+  limit. Review a partial answer to see the exact omissions.
+  Accepting those omissions ends this review with gaps.
+
+**Local history.** Without a storage offer, the evidence expires
+with the live review. If the offer includes storage, confirming
+also saves original values, version references and results in
+unencrypted local session history for at most 24 hours. Decline
+before starting if you do not want this. An interruption can leave
+pending or missing results. Only committed eligible results count.
+
+In an enabled host reopen the original chat and choose
+**Activity → Agents → Saved reviews**. Inspect coverage, individual
+positions, recorded spend and unresolved attempts. This local
+view cannot resume work or establish current source versions.
+No model request is needed. To remove evidence, first dismiss
+the live review. Select a position and press **d** or choose
+**Remove this review**. Check all the positions affected, press
+Enter and confirm with Ctrl+Y. Esc leaves the evidence in place.
+Removal is permanent. The usage ledger stays with the chat.
+See [local recovery](../contracts/delegation-io.md#recoverable-review).
+
 ## Wait for workers
 
 Open `/activity` and choose **Agents** in Home or `relavium chat`.

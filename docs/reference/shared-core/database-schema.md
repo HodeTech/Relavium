@@ -281,6 +281,26 @@ erDiagram
         integer revision
         text state
     }
+    session_review_owners {
+        text operation PK,FK
+        text session_id FK
+        text project
+        text recipient
+    }
+    session_review_positions {
+        text operation PK,FK
+        integer position PK
+        text session_id FK
+        text pending FK
+    }
+    session_review_links {
+        text child_run_id PK,FK
+        text session_id FK
+        text operation
+        integer position
+        integer revision
+        integer attempt
+    }
     session_child_continuations {
         text session_id FK
         text previous_child_run_id PK,FK
@@ -385,6 +405,10 @@ erDiagram
     agent_sessions ||--o{ session_usage_coverage : "session_id CASCADE"
     agent_sessions ||--o{ session_artifact_sets : "session_id CASCADE"
     session_artifact_sets ||--|{ session_artifacts : "session_id and operation"
+    session_artifact_sets ||--o| session_review_owners : "reader 2"
+    session_artifact_sets ||--o{ session_review_positions : "reader 2"
+    session_children |o--o{ session_review_positions : "pending"
+    session_children ||--o| session_review_links : "usage lifetime"
     session_children ||--o| session_child_continuations : "session_id and previous_child_run_id"
     session_children ||--o| session_child_continuations : "session_id and next_child_run_id"
     session_children |o--o{ session_artifacts : "session_id and child_run_id"
@@ -1690,7 +1714,7 @@ worker transcripts and arbitrary text. It cannot resume execution.
 - `session_artifacts` keys each position by operation and ordinal.
   Composite references to the operation and producing child enforce
   the same session. Admission materializes every unstarted position.
-  Before dispatch a pending revision replaces any earlier capture.
+  For reader 1 a pending revision replaces any earlier capture before dispatch.
   Commit the child identity, revision, payload and disposition together.
   Record withdrawal without a payload or child reference. Deleting
   evidence leaves the usage ledger intact.
@@ -1704,6 +1728,38 @@ worker transcripts and arbitrary text. It cannot resume execution.
   failure fences new work under this admission. A reader may still
   inspect eligible committed results. Expiry blocks access even before
   cleanup, which can reclaim up to four operations per batch.
+
+[Migration 0074](../../../packages/db/drizzle/0074_review_inspection.sql)
+adds reader 2 under [ADR-0290](../../decisions/0290-reopen-a-local-review-without-resuming-work.md).
+The [recovery contract](../contracts/delegation-io.md#recoverable-review)
+governs consent and the inspection lifetime. Existing reader 1 operations
+keep their format. Each reader refuses the other's records. Ordinary
+chat and a live-only release create none of these records.
+
+- `session_review_owners` locates a review by session, project and
+  recipient. Use a bounded page of up to 20 candidates and verify
+  the original operation, scope, expiry and visible session. A digest
+  covers the owner and header. A match grants no access to the content.
+- `session_review_positions` has one sealed requirement per position
+  and an optional pending child. The [writer](../../../packages/db/src/session-review.ts)
+  keeps the committed slot in the original table. Promote a capture and
+  clear the pending child together. A pending replacement leaves the
+  earlier attempt identifiable. Recovery reports a pending gap.
+  Removal clears the requirement and capture together. Deleting the
+  evidence set cascades to the candidate index and positions.
+- `session_review_links` associates the original child with an opaque
+  operation, position, revision, assignment and attempt. Each child,
+  operation attempt and position revision can bind only once.
+  The usage owner keeps this link across evidence removal. The
+  session and child reference cascades when the child is deleted.
+  Inspect charges by child and assignment, independently of payloads.
+- Before admission reserve 4 KiB per operation, 1 KiB per possible
+  attempt, 4 KiB per position, the encoded requirements and two full
+  payload allowances per position against the 8 MiB logical limit.
+  The envelope accounts for both the current and staged slots. It
+  gives no guarantee about filesystem allocation. A failed write
+  fences the writer. Inspection [recomputes coverage](../../../packages/core/src/engine/review-recovery.ts)
+  without reconstructing a queue or granting continuation.
 
 [Migration 0069](../../../packages/db/drizzle/0069_child_continuation.sql)
 links the two assignments in the [two-read profile](../contracts/delegation-io.md#two-read-continuation).
