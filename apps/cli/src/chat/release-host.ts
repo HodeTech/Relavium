@@ -30,6 +30,10 @@ export class ReleaseHost {
   #closed = false;
   #watch: ReturnType<typeof setInterval> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  // A quick group may finish between two ordinary progress frames.
+  // Give the first eight updates a shorter coalescing window, then
+  // return to the steady rate. No polling while the job is quiet.
+  #earlyFrames = 0;
   constructor(
     private readonly context: Omit<ReleaseContext, 'publish'>,
     private readonly capture: ReleasePilot['capture'],
@@ -79,17 +83,21 @@ export class ReleaseHost {
   }
   #publish() {
     if (this.#timer || this.#closed) return;
-    this.#timer = setTimeout(() => {
-      this.#timer = undefined;
-      for (const listener of [...this.#listeners]) {
-        try {
-          listener();
-        } catch {
-          this.#listeners.delete(listener);
-          this.#active?.stop();
+    this.#timer = setTimeout(
+      () => {
+        this.#timer = undefined;
+        if (this.#earlyFrames) this.#earlyFrames--;
+        for (const listener of [...this.#listeners]) {
+          try {
+            listener();
+          } catch {
+            this.#listeners.delete(listener);
+            this.#active?.stop();
+          }
         }
-      }
-    }, 80);
+      },
+      this.#earlyFrames ? 24 : 80,
+    );
     this.#timer.unref?.();
   }
   discard() {
@@ -145,6 +153,7 @@ export class ReleaseHost {
     if (!pending || this.#active || !this.currentView(view)) return;
     this.#pending = undefined;
     try {
+      this.#earlyFrames = 8;
       this.#active = pending.offer.confirm(pending.offer.view, consent);
       const active = this.#active;
       if (active) {
