@@ -1,3 +1,6 @@
+import type { ReviewPlan } from '@relavium/shared';
+import { considerReview } from '../chat/review-proposal.js';
+import { WorkMandate } from '../chat/work-mandate.js';
 import { it, expect, vi } from 'vitest';
 import { projectPublishedBuiltInModels } from '../engine/published-model-roster.js';
 import { bundledProviderDefinitions } from '../engine/signed-catalog/setup-proposals.js';
@@ -878,3 +881,127 @@ it('binds real capacity but ignores picker-only window references and display ru
   entries[1] = { ...row(1), contextWindowTokens: 64_000 };
   expect(bound.valid()).toBe(false);
 });
+
+it.each(['task', 'chat'] as const)(
+  'preflights %s without spending the real claim',
+  async (scope) => {
+    const { choices } = inventory(scope);
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    const page = await choices.browse({ ...query, review: true }, 1, turn);
+    if (!('models' in page)) throw new Error('No reviewed models');
+    const key = page.models[1]?.choice;
+    if (!key) throw new Error('No choice');
+    const quoted = choices.reviewPermission({ key }, true);
+    expect(quoted?.scope).toBe(scope);
+    expect(choices.reviewPermission({ key }, true)?.permission).toBe(quoted?.permission);
+    const first = choices.admit({ key }, 'worker', true, {});
+    if ('reason' in first) throw new Error(first.reason);
+    if (scope === 'task') expect(choices.reviewPermission({ key }, true)).toBeUndefined();
+    first.releaseClaim();
+    end();
+    expect(!!choices.reviewPermission({ key }, true)).toBe(scope === 'chat');
+    choices.withdraw();
+    expect(choices.reviewPermission({ key }, true)).toBeUndefined();
+    expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
+  },
+);
+
+it.each(['task', 'chat'] as const)(
+  'checks two assignments before binding a %s choice on one slot',
+  async (scope) => {
+    const { choices } = inventory(scope);
+    const mandate = new WorkMandate();
+    const release = mandate.begin('user');
+    const end = choices.beginTurn(mandate.turn);
+    const page = await choices.browse({ ...query, review: true }, 1, mandate.turn);
+    if (!('models' in page)) throw new Error('No reviewed models');
+    const key = page.models[1]?.choice;
+    if (!key) throw new Error('No choice');
+    const ids = ['a', 'b'];
+    const plan = {
+      operation: 'op',
+      source: 'capture',
+      objective: 'compare',
+      generation: 1,
+      recipient: 'root',
+      purpose: 'inspect',
+      positions: ids.map((id) => ({
+        id,
+        subject: id,
+        predicate: 'compare',
+        occurrence: 1,
+        members: [id],
+        role: 'reader',
+        choice: { key },
+        method: 'inspect',
+        after: [],
+      })),
+    };
+    const estimate = {
+      requests: 1,
+      questions: 0,
+      evidenceBytes: 100,
+      microcents: 2,
+      durationMs: 10,
+    };
+    const host = {
+      choices,
+      mandate,
+      instruction: 'Review the files with exactly 2 reviewers',
+      requirements: {
+        complete: true,
+        deterministic: false,
+        workflow: false,
+        independentSections: 2,
+      },
+      alternatives: [
+        {
+          kind: 'parallel' as const,
+          assignments: 2,
+          starts: 2,
+          recipients: 2,
+          durationMs: 30,
+          microcents: 6,
+          current: true,
+          independentJoin: true,
+          provenBenefit: true,
+        },
+      ],
+      reviewed: (_: string, proposal: ReviewPlan) => proposal.generation === 1,
+      estimate: () => ({ estimate, validThrough: 60 }),
+      inventory: { id: 'capture', bytes: 10, members: ids, current: () => true },
+      allowance: {
+        attempts: 2,
+        residents: 1,
+        requests: 3,
+        questions: 0,
+        evidenceBytes: 300,
+        microcents: 7,
+        deadline: 60,
+      },
+      now: 1,
+      preparationMicrocents: 1,
+      close: estimate,
+    };
+    const check = () => considerReview(host, plan);
+    expect(considerReview({ ...host, instruction: 'Preview the review' }, plan).state).toBe(
+      'inactive',
+    );
+    expect(considerReview(host, { ...plan, generation: 2 })).toEqual({
+      state: 'held',
+      reason: 'scope',
+    });
+    expect(check().state).toBe(scope === 'task' ? 'held' : 'proposal');
+    const first = choices.admit({ key }, 'worker', true, {});
+    if ('reason' in first) throw new Error(first.reason);
+    first.releaseClaim();
+    if (scope === 'chat') {
+      choices.withdraw();
+      expect(check()).toEqual({ state: 'held', reason: 'permission' });
+    }
+    end();
+    release();
+    expect(check().state).toBe('inactive');
+  },
+);

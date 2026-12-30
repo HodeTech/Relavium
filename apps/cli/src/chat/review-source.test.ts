@@ -1,0 +1,86 @@
+import { expect, it } from 'vitest';
+import { captureSuppliedReview, type ReviewSourceOwner } from './review-source.js';
+
+const root = {};
+const source: ReviewSourceOwner = {
+  project: 'p',
+  selector: 'supplied',
+  excluded: ['docs/private'],
+  current: () => true,
+  canRead: (_, __, reader) => reader === root,
+};
+const first = { id: 'a', path: 'docs/A', version: 'v1', text: 'limit < 10' };
+const second = { id: 'b', path: 'docs/B', version: 'v1', text: 'limit <= 10' };
+const firstPage = { offset: 0, total: 2, final: false, items: [first] };
+const lastPage = { offset: 1, total: 2, final: true, items: [second] };
+const pages = [firstPage, lastPage];
+it('holds incomplete, reordered, duplicated and unsupported supplied inventories', () => {
+  for (const group of [
+    [],
+    [firstPage],
+    [lastPage, firstPage],
+    [firstPage, firstPage, lastPage],
+    [firstPage, { ...lastPage, offset: 0 }],
+    [firstPage, { ...lastPage, total: 3 }],
+    [{ ...firstPage, final: true }, lastPage],
+    [firstPage, { ...lastPage, items: [] }],
+    [firstPage, { ...lastPage, items: [first] }],
+  ])
+    expect(captureSuppliedReview(source, root, group)).toBeUndefined();
+  for (const path of [
+    'docs/a',
+    'docs/Ａ',
+    'docs/A/child',
+    'docs',
+    './docs/b',
+    'docs/../B',
+    'docs/private/b',
+    '/docs/B',
+    'docs//B',
+    'docs/B.',
+  ])
+    expect(
+      captureSuppliedReview(source, root, [
+        firstPage,
+        { ...lastPage, items: [{ ...second, path }] },
+      ]),
+    ).toBeUndefined();
+  expect(
+    captureSuppliedReview({ ...source, canRead: (path) => path !== second.path }, root, pages),
+  ).toBeUndefined();
+  const empty = captureSuppliedReview(source, root, [
+    { offset: 0, total: 0, final: true, items: [] },
+  ]);
+  expect(empty?.inventory.members).toEqual([]);
+  empty?.release();
+  expect(empty?.inventory.current()).toBe(false);
+});
+it('binds supplied bytes and requires both live readers, including after capture', () => {
+  let allowed = true;
+  const worker = {},
+    sibling = {};
+  const original = { ...second };
+  const owner = {
+    ...source,
+    canRead: (_: string, __: string, recipient: object) =>
+      recipient === worker || (allowed && recipient === root),
+  };
+  const capture = captureSuppliedReview(owner, root, [
+    firstPage,
+    { ...lastPage, items: [original] },
+  ]);
+  if (!capture) throw new Error('Expected capture');
+  const another = captureSuppliedReview(owner, root, pages);
+  expect(another?.inventory.id).not.toBe(capture.inventory.id);
+  another?.release();
+  original.text = 'changed';
+  expect(capture.read('b', worker)).toEqual(second);
+  expect(capture.read('b', sibling)).toBeUndefined();
+  expect(JSON.stringify(capture)).not.toContain(first.text);
+  allowed = false;
+  expect(capture.inventory.current()).toBe(false);
+  expect(capture.read('b', worker)).toBeUndefined();
+  capture.release();
+  allowed = true;
+  expect(capture.read('a', root)).toBeUndefined();
+});

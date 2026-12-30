@@ -1058,6 +1058,22 @@ export class WorkerChoices {
       (!grant.owner || grant.owner === owner)
     );
   }
+  readonly #permissionIds = new WeakMap<object, object>();
+
+  /** Compare choices without claiming a task, creating a route or exposing
+   * the grant. The host still needs fresh admission for the actual start. */
+  reviewPermission(choice: WorkerChoice, tools: boolean) {
+    const offered = this.#offer(choice, 'worker', tools, {});
+    if ('reason' in offered || !offered.current()) return;
+    const key = offered.grant ?? this;
+    let permission = this.#permissionIds.get(key);
+    if (!permission) {
+      permission = Object.freeze({});
+      this.#permissionIds.set(key, permission);
+    }
+    return { permission, scope: offered.scope };
+  }
+
   admit(
     choice: WorkerChoice,
     purpose: ModelPurpose,
@@ -1065,6 +1081,28 @@ export class WorkerChoices {
     owner: object,
     captures?: ConnectionCaptures,
   ): WorkerRoute | { reason: string } {
+    try {
+      const offer = this.#offer(choice, purpose, tools, owner, captures);
+      return 'reason' in offer ? offer : offer.bindRoute();
+    } catch {
+      return { reason: 'Choice unavailable. Review Models.' };
+    }
+  }
+
+  #offer(
+    choice: WorkerChoice,
+    purpose: ModelPurpose,
+    tools: boolean,
+    owner: object,
+    captures?: ConnectionCaptures,
+  ):
+    | { reason: string }
+    | {
+        readonly bindRoute: () => WorkerRoute | { reason: string };
+        readonly current: () => boolean;
+        readonly grant: Grant | undefined;
+        readonly scope: WorkerRoute['scope'];
+      } {
     try {
       this.observeMode();
       const inherited = choice.key === 'inherit';
@@ -1193,7 +1231,23 @@ export class WorkerChoices {
           },
         };
       };
-      return bindRoute();
+      return {
+        bindRoute,
+        scope,
+        grant,
+        current: () => {
+          try {
+            return (
+              !this.#closed &&
+              !grant?.expired &&
+              current() &&
+              (inherited || this.#available(grant, purpose, owner))
+            );
+          } catch {
+            return false;
+          }
+        },
+      } as const;
     } catch {
       return { reason: 'Choice unavailable. Review Models.' };
     }
