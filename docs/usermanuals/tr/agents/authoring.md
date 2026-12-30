@@ -23,6 +23,21 @@ Hazır örnek veya sihirbaz seçmek için `/create` açın. Yapılandırılmış
 
 Önerilen girdileri, modelleri, araçları, hedefleri ve çıktıları inceleyin. Örnekle test sunuluyorsa özel bilgi içermeyen metin kullanın. Proje tanımını hedefi doğruladıktan sonra kaydedin. Çalıştırmayı ayrıca onaylayın. Desteklenen salt okunur bir iş akışı sohbet turu içinde de çalışabilir ve sonuçları modele iletilebilir. `/activity` ile tur içinde çalışan işleri kayıtlı çalıştırmalardan ayırt edin.
 
+## İş akışını yeni girdilerle deneyin
+
+`/settings delegation` içinde **Workflow examples**, **Rehearse workflow examples** ve **Compare workflow runs** seçeneklerini açın. Üçü de başlangıçta kapalıdır. `/create` ekranını yeniden açıp **Review and rehearse a workflow** seçeneğini seçin. Bu örnekte herkese açık örnek veriler kullanılır ve model gerekmez.
+
+1. **Compare three pairs of supplied counts** seçeneğini seçin. İş akışına kısa ve benzersiz bir kimlik verin. Girdileri, grafiği, YAML’ı ve örnekleri inceleyin. A’da 5 ile 5, B’de 21 ile 12, C’de 0 ile 0 karşılaştırılır. Yalnızca B farklıdır.
+2. **Rehearse all examples** seçeneğini onaylayın. Deneme geçici ortamda, canlandırılan kararlarla yapılır. Model veya araç çağrısı yapılmaz. `omit-cl` örneğinde eksik girdi başlatmayı engellemelidir. `baseline` ile `change-bl` örneklerini karşılaştırın. B artık eşit olmalıdır.
+3. **Save workflow** için yolu ve içeriği kontrol edin. Örnekleri saklamak için **Save examples** seçeneğini ayrıca onaylayın. İkinci kayıt başarısız olursa ilk dosya yerinde kalır. Bir düzenlemeden sonra **Review a workflow with saved examples** ile tekrar deneyin.
+4. Gerçek çalıştırma için [Home’a](../workflows/runs.md) dönün. `al`, `ar`, `bl`, `br`, `cl` ve `cr` için yeni sayılar girin. Çalıştırma sırasında iş akışı ve verdiğiniz girdiler okunur. Örnek dosyası kullanılmaz. Gerçek modeller veya araçlar kullanan bir iş akışı ücret doğurabilir ya da dosyaları değiştirebilir.
+
+Bir değişikliği incelemek için tüm örnekleri denedikten sonra **Compare another saved workflow** seçeneğini açın. İki tarafta da `baseline` örneğini seçin. Sayılar ve grafik aynı kalsa bile A için bağımsız okuma koşulunun değişmesi karşılaştırmanın amacını değiştirir. `al`, `ar`, `combine`, `check` ve `answer` adımlarını inceleyin. Önceki sonuç farkın giderildiğini kanıtlamaz. Kapsam güvenle daraltılamıyorsa tüm adımları inceleyin. Yeni bir deneme yine bütün grafiği çalıştırır.
+
+Karar içeren bir iş akışı için **Require two independent approvals** seçeneğini seçin. Bir ret kararını deneyip sonucu inceleyin. Gerçek çalıştırmada iki karar da ayrıca gerekir. **Compare two finished project runs** ekranında geçmişteki tam kimliklerle uygun yerel çalıştırmaların kayıtlı değişikliklerini inceleyin. Yalnızca adımlardaki değişikliğe bakarak buna hangi girdinin yol açtığını belirleyemezsiniz.
+
+Tamamlanan pilot inceleme daha dar kapsamlı bir iş akışı öneriyorsa dışarıda kalacakları kontrol edin. Üç yeni çiftle başlarsanız karşılaştırma sorusu korunur. Önceki kanıtlar, bağımsız okuyucular ve onaylar aktarılmaz.
+
 ## Sohbette iş akışı adlarını paylaşın
 
 Sohbette `/workflows` açıp `s` tuşuna basın. Başlangıçta paylaşım listesi boştur. Enter ad seçer veya seçimi kaldırır (en fazla 32 ad), `x` listeyi temizler, `r` incelemeyi açar. Tüm sayfaları okuyun, ardından Enter ve Ctrl+Y ile onaylayın. Bir adı kaldırmak sonraki listeleri etkiler. Kayıtlı iş akışını başlatmak için ayrıca inceleme gerekir.

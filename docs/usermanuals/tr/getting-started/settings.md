@@ -21,6 +21,12 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 - **CLI güncellemeleri** — [Güncelleme desteği](installation.md) olan sürümlerde yerel durumu görmek için `/update`, tercihinizi değiştirmek için `/settings updates` açın. Varsayılan Manual modunda arka planda kontrol yapılmaz. Tercih bu cihazda kullanıcınızın tüm projelerinde geçerlidir. Yerel önizlemenin ayrı bir ayarı vardır.
 - **Yerel tanılama** — [Sorunu kaydedip tek bir olayı incelemek](../reference/diagnose-mode.md) için `/settings diagnostics` kullanın. Ctrl+P taslağınızı koruyarak ayarları açar. **Diagnostics** listenin sonuna doğru, **This install** seçeneğinin hemen üstündedir.
 
+## Çalışan sayısını sınırlayın ve örnekleri kapatın
+
+`/settings delegation` içindeki **Live workers** yeni sohbetler için çalışan sınırınızı belirler. Aynı anda çalışanların sayısını sınırlamak için pozitif bir sayı seçin. Sıfır kendi üst sınırınızı kaldırır. Proje ve kaynak sınırları geçerli kalır. Devam eden işleri ayrıca [Activity](../agents/delegation.md) ekranından kontrol edin.
+
+İsteğe bağlı [iş akışı araçlarını](../agents/authoring.md) gizlemek için **Compare workflow runs**, **Rehearse workflow examples** ve **Workflow examples** seçeneklerini kapatıp `/create` ekranını yeniden açın. İş akışları, kayıtlı örnekler ve çalıştırma geçmişi korunur. Bekleyen kararları ve başlamış işleri Home’dan kontrol edin.
+
 ## Doctor yalıtılmış testler için Node kullanamıyorsa
 
 Sohbete devam edebilir ve kullandığınız Node kurulumunu koruyabilirsiniz. Desteklenen bir Mac’te Auto ile yalıtılmış Node testleri çalıştırmak için `/doctor` ekranında **Confinement** satırını açın. **Find Node** göründüğünde **Enter** tuşuna basın. Aynı ekrana `/settings safeguards` içinden **Confinement** → **Node for confined tests** yoluyla da ulaşabilirsiniz. Kontrol tamamlanamadıysa **Checks** listesine dönüp `r` tuşuyla yeniden deneyin.

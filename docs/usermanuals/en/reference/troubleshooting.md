@@ -21,6 +21,14 @@ Use `relavium` directly in an interactive terminal without pipes, redirection, C
 
 Open `/workflows` and inspect invalid files. Check UTF-8, indentation, IDs, references and input types. Import a file saved outside the catalog. For an unfinished run check **Attention required**, then History. Inspect pending decisions, media jobs and their original account.
 
+## A review is incomplete or missing
+
+In [Activity](../agents/delegation.md), check whether new readers or spending are paused. Inspect the missing position, its section, deadline and charge status. Stop remaining work before changing permissions. After a lost connection, reconcile any unresolved sends with the provider before repeating a check.
+
+In a pilot with local storage enabled, choose **Release review with local history** before starting if you want to retain readings. In the same project and chat, choose **Agents** → **Saved reviews**, open the entry and select **Historical coverage** to inspect a saved result. Reopening never starts work. An interrupted review can lack the last readings. If Activity says **Release review · storage failed**, check for gaps in **Saved reviews** and compare `/cost` with the provider before trying again. Verify the current originals separately. Missing access or expired storage can make a result unavailable.
+
+To remove evidence, close the live review and inspect the saved one. Highlight a position and press `d`, or select **Remove this review**. Check every affected position. Only confirm with Enter and Ctrl+Y if you intend to remove them permanently. Usage and unresolved charges remain.
+
 ## From the shell
 
 If you can reproduce the failure safely, [record the problem](diagnose-mode.md) and inspect one incident. Review any existing effects before repeating a command.
