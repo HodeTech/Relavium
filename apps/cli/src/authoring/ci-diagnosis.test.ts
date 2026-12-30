@@ -33,9 +33,9 @@ it('offers exactly the tested portable graph through normal draft review', () =>
 it.each([
   ['linux', 'timeout', 'passed', 'intermittent timeout'],
   ['linux', 'passed', 'timeout', 'intermittent timeout'],
-  ['macos', 'missing-macos', 'missing-macos', 'repeatable packaging failure'],
+  ['macos', 'missing-macos', 'missing-macos', 'repeated missing artifact, cause unconfirmed'],
   ['windows', 'missing-macos', 'missing-macos', 'insufficient evidence'],
-  ['windows', 'missing-windows', 'missing-windows', 'repeatable packaging failure'],
+  ['windows', 'missing-windows', 'missing-windows', 'repeated missing artifact, cause unconfirmed'],
   ['linux', 'missing-linux', 'timeout', 'insufficient evidence'],
   ['macos', 'passed', 'passed', 'no failure observed'],
   ['macos', 'timeout', 'timeout', 'insufficient evidence'],

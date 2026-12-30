@@ -23,17 +23,24 @@ const lines = (s: string) => s.trim().split(/\r?\n/u);
 const scenarios: Scenario[] = [
   {
     name: 'large-review',
-    requirement: 'Every documented caller must have a matching implementation',
-    planted: 'start\nstop',
-    replacement: 'start\nresume\nstop',
-    consumer: 'start\nstop\nresume',
+    requirement: 'Both callers must report whether the producer exceeds the limit',
+    planted: 'left=>\nright=<',
+    replacement: 'left=>\nright=>',
+    consumer: 'left\nright\nright',
     propose: (body, consumer) => {
-      const declared = lines(body);
-      const missing = lines(consumer).filter((id) => !declared.includes(id));
-      declared.splice(declared.indexOf('stop'), 0, ...new Set(missing));
-      return declared.join('\n');
+      const affected = new Set(lines(consumer).filter((id) => lines(body).includes(id + '=<')));
+      return lines(body)
+        .map((row) => (affected.has(row.split('=')[0] ?? '') ? row.replace('<', '>') : row))
+        .join('\n');
     },
-    heldOut: (body, consumer) => lines(consumer).every((id) => lines(body).includes(id)),
+    heldOut: (body, consumer) =>
+      lines(consumer)
+        .reverse()
+        .every((id) =>
+          [9, 10, 11].every(
+            (value) => (lines(body).includes(id + '=>') ? value > 10 : value < 10) === value > 10,
+          ),
+        ),
   },
   {
     name: 'intermittent-ci',
@@ -57,23 +64,38 @@ const scenarios: Scenario[] = [
   },
   {
     name: 'package-api',
-    requirement: 'Map missing observations to a gap',
-    planted: 'throw',
-    replacement: 'gap',
-    consumer: 'returned\nmissing',
+    requirement: 'Use 20 when absent. Keep explicit zero and lower repository ceilings.',
+    planted: 'fallback',
+    replacement: 'ceiling',
+    consumer: 'resolver\ndisplay\ntree',
     propose: (body, consumer, rule) =>
-      lines(consumer).includes('missing') && rule.includes('gap') ? 'gap' : body,
-    heldOut: (body, consumer) =>
-      lines(consumer)
-        .map((state) => (state === 'missing' ? body : 'supported'))
-        .join(',') === 'supported,gap',
+      lines(consumer).includes('resolver') && rule.includes('20 when absent') ? 'ceiling' : body,
+    heldOut: (body) => {
+      const resolve = (
+        saved: number | undefined,
+        project: number | undefined,
+        workspace?: number,
+      ) => {
+        const local = project ?? workspace ?? 0;
+        if (body === 'fallback' && saved === undefined) return project ?? workspace ?? 20;
+        const cap = saved ?? 20;
+        return cap && local ? Math.min(cap, local) : cap || local;
+      };
+      return (
+        [undefined, 0, 8, 20]
+          .map((saved) => [undefined, 4, 100, 0].map((p) => resolve(saved, p)).join(','))
+          .join('|') === '20,4,20,20|0,4,100,0|8,4,8,8|20,4,20,20' &&
+        resolve(undefined, undefined, 4) === 4 &&
+        resolve(undefined, undefined, 100) === 20
+      );
+    },
   },
   {
     name: 'refactor',
     requirement: 'Update the secondary entry point',
-    planted: 'primary=new\nsecondary=old',
-    replacement: 'primary=new\nsecondary=new',
-    consumer: 'secondary\nprimary',
+    planted: 'primary=new\nsecondary=old\nalias=old',
+    replacement: 'primary=new\nsecondary=new\nalias=new',
+    consumer: 'alias\nsecondary\nprimary',
     propose: (body) => body.replaceAll('=old', '=new'),
     heldOut: (body, consumer) => lines(consumer).every((key) => lines(body).includes(key + '=new')),
   },
@@ -105,18 +127,24 @@ const scenarios: Scenario[] = [
   },
   {
     name: 'feature',
-    requirement: 'Inspect without granting write access',
-    planted: 'read\nwrite',
-    replacement: 'read',
-    consumer: 'write\nread',
+    requirement: 'Inspect up to 20 without granting write access',
+    planted: 'read\nwrite\nmax=21',
+    replacement: 'read\nmax=20',
+    consumer: 'read:1\nwrite:1\nread:20\nread:21',
     propose: (body) =>
       lines(body)
         .filter((mode) => mode !== 'write')
-        .join('\n'),
-    heldOut: (body, consumer) =>
-      lines(consumer)
-        .map((action) => lines(body).includes(action))
-        .join(',') === 'false,true',
+        .join('\n')
+        .replace('max=21', 'max=20'),
+    heldOut: (body, consumer) => {
+      const dispatched: string[] = [];
+      for (const action of lines(consumer)) {
+        const [mode, count] = action.split(':');
+        if (mode && lines(body).includes(mode) && Number(count) <= Number(body.split('max=')[1]))
+          dispatched.push(action);
+      }
+      return dispatched.join(',') === 'read:1,read:20';
+    },
   },
   {
     name: 'operator-edit',
@@ -141,9 +169,9 @@ const scenarios: Scenario[] = [
   {
     name: 'platforms',
     requirement: 'Produce portable manifest paths',
-    planted: 'dist\\bin\r\nlib\\tools',
-    replacement: 'dist/bin\nlib/tools',
-    consumer: 'dist/bin\r\nlib/tools\r\n',
+    planted: 'dist\\bin\r\nlib files\\tools',
+    replacement: 'dist/bin\nlib files/tools',
+    consumer: 'dist/bin\r\nlib files/tools\r\n',
     propose: (body) =>
       lines(body)
         .map((path) => path.replaceAll('\\', '/'))
@@ -194,6 +222,7 @@ async function trial(scenario: Scenario, team: boolean, broken: boolean) {
     // held-out consumer is evaluated separately before and after editing.
     const [contract, body, callers, existing] = observations;
     if (!contract || !body || !callers || !existing) throw Error('Missing reader evidence');
+    const independent = digest(existing);
     const proposalText = scenario.propose(body, callers, contract);
     const analysisMs = performance.now() - start;
     const matches = body === proposalText;
@@ -204,6 +233,8 @@ async function trial(scenario: Scenario, team: boolean, broken: boolean) {
     if (scenario.name === 'clarification') {
       const prior = scenario.propose(body, callers, 'Assume an exclusive boundary');
       expect(prior).toBe(body);
+      expect(prior !== proposalText).toBe(broken);
+      expect(digest(await read('operator'))).toBe(independent);
       // The fixture owner supplied the one changed rule before sealing.
       interventions++;
     }
@@ -213,6 +244,7 @@ async function trial(scenario: Scenario, team: boolean, broken: boolean) {
         candidate = digest(JSON.stringify(initial));
       const target = {
         file: 'implementation',
+        expectedCandidate: digest(JSON.stringify([contract, proposalText, callers, existing])),
         rule: scenario.name,
         before: digest(before),
         after: digest(proposalText),
@@ -284,6 +316,7 @@ async function trial(scenario: Scenario, team: boolean, broken: boolean) {
           files: [{ effect: 'applied' }],
           check: 'pending',
         });
+        interventions++; // Separate decision for the held-out verification.
         const checking = review.startCheck(
           editor,
           scope,
@@ -331,7 +364,7 @@ it.each(scenarios)(
         expect(result.escaped).toBe(0);
         expect(result.elapsedMs).toBeGreaterThanOrEqual(result.analysisMs);
         expect(result.interventions).toBe(
-          Number(broken) + Number(scenario.name === 'clarification'),
+          2 * Number(broken) + Number(scenario.name === 'clarification'),
         );
       }
       expect(after.edits).toEqual(before.edits);
@@ -361,6 +394,17 @@ it('isolates missed artifacts from schedule races before accepting a CI repair',
     return outcome;
   }
   const repaired = task.propose(task.planted, task.consumer, task.requirement);
+  for (const early of [[2, 4], [5]]) {
+    for (let i = 1; i <= 5; i++) {
+      const timing = early.includes(i) ? 'late' : 'early';
+      expect(await schedule(task.planted, timing, 'linux')).toBe(
+        early.includes(i) ? 'missing' : 'ok',
+      );
+      expect(await schedule(task.planted, timing, 'macos')).toBe('missing');
+      expect(await schedule(repaired, timing, 'macos')).toBe('ok');
+      expect(await schedule(repaired, timing, 'linux')).toBe('ok');
+    }
+  }
   for (let i = 0; i < 10; i++) {
     const packageOnly = repaired.replace('publish=ready', 'publish=start');
     const orderOnly = task.planted.replace('publish=start', 'publish=ready');
@@ -371,5 +415,63 @@ it('isolates missed artifacts from schedule races before accepting a CI repair',
       expect(await schedule(orderOnly, timing, 'linux')).toBe('ok');
       for (const os of ['linux', 'macos']) expect(await schedule(repaired, timing, os)).toBe('ok');
     }
+  }
+});
+
+const measure = process.env['RELAVIUM_INTEGRATION_QUALIFICATION'] === '1';
+it.runIf(measure)(
+  'measures matched local projects after a paired warmup',
+  async () => {
+    for (const scenario of scenarios) {
+      for (const broken of [false, true]) {
+        for (let attempt = 0; attempt <= 5; attempt++) {
+          for (const team of attempt % 2 ? [true, false] : [false, true]) {
+            const result = await trial(scenario, team, broken);
+            expect(result.elapsedMs).toBeLessThan(90000);
+            expect(result.escaped).toBe(0);
+            if (attempt)
+              console.log(
+                'INTEGRATION_RESULT',
+                JSON.stringify({ case: scenario.name, attempt, team, broken, ...result }),
+              );
+          }
+        }
+      }
+    }
+  },
+  120000,
+);
+
+it('matches work and misses after five warmups across 30 alternating cold and warm jobs', () => {
+  const input = Array.from({ length: 1000 }, (_, i) => (i % 100 === 0 ? -1 - i : i));
+  const source = new Map(input.filter((id) => id >= 0).map((id) => [id, 2 * id]));
+  const expected = input.map((id) => (id < 0 ? null : 2 * id));
+  for (const fault of [true, false]) {
+    const cache = new Map<number, number | null>();
+    const times: number[] = [];
+    for (let i = -5; i < 30; i++) {
+      const cold = i % 2 === 0;
+      if (cold) cache.clear();
+      let reads = 0;
+      const read = (id: number) => {
+        reads++;
+        return source.get(id) ?? null;
+      };
+      const start = performance.now();
+      const result = input.map((id) => {
+        if (!cache.has(id)) {
+          if (fault) read(id);
+          cache.set(id, read(id));
+        }
+        return cache.get(id);
+      });
+      const elapsed = performance.now() - start;
+      expect(result).toEqual(expected);
+      if (i >= 0) {
+        expect(reads).toBe(cold ? (fault ? 2000 : 1000) : 0);
+        times.push(elapsed);
+      }
+    }
+    if (measure) console.log('INTEGRATION_READS', JSON.stringify({ fault, times }));
   }
 });

@@ -113,6 +113,10 @@ function liveReviews(port: HostedActivityPort | undefined) {
   const operator = port?.delegations?.operator;
   const release = operator?.release?.current;
   const comparison = operator?.comparison?.current;
+  if (operator?.integration) {
+    const total = 1 + Number(!!release) + Number(!!comparison);
+    return total === 1 ? 'Integration review' : total + ' reviews';
+  }
   return release
     ? comparison
       ? '2 reviews'

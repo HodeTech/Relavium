@@ -16,6 +16,7 @@ import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
 import { openReviewHistory } from './review-history-session.js';
+import { openIntegration } from './integration-session.js';
 import { releaseRow, openRelease } from './release-session.js';
 import { comparisonRow, openComparison } from './comparison-session.js';
 import { wrapPopupText } from './popup-text.js';
@@ -848,7 +849,8 @@ export function openHostedActivityPopup(
   const chooseTab = (): ActivityTab => {
     if (operation) return operation.kind === 'agent' ? AGENTS_TAB : WORKFLOWS_TAB;
     const operator = port.delegations?.operator;
-    if (operator?.release?.current || operator?.comparison?.current) return AGENTS_TAB;
+    if (operator?.integration || operator?.release?.current || operator?.comparison?.current)
+      return AGENTS_TAB;
     if (jobs().length && !tree.counts.current && !workflowCount()) return JOBS_TAB;
     if (!workflowCount())
       return !tree.counts.current && !tree.earlier.length && inlineRuns.length
@@ -893,6 +895,7 @@ export function openHostedActivityPopup(
   const operator = port.delegations?.operator;
   const comparison = operator?.comparison;
   const release = operator?.release;
+  const integration = operator?.integration;
   const wait = operator?.wait;
   // Freeze the assignments shown when the action was rendered. Rows
   // from older sessions or nested owners are never direct dependencies.
@@ -967,6 +970,13 @@ export function openHostedActivityPopup(
         ),
         ...tree.earlierRows(earlierAgentRow),
       );
+    if (integration)
+      rows.unshift({
+        id: 'integration',
+        label: 'Integration review',
+        detail: 'Inspect the candidate, conflicts, edits and checks',
+        enterVerb: 'inspect',
+      });
     if (rows.length === 0 && !release?.current && !comparison?.current)
       rows.push(
         emptyRow(
@@ -1408,6 +1418,13 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id === 'integration' && integration)
+          return openIntegration(
+            context,
+            request.origin,
+            integration,
+            () => !request.turnInFlight(),
+          );
         if (row.id === 'review-history' && release)
           return openReviewHistory(context, request.origin, release);
         if ((row.id === 'release' || row.id === 'release-save') && release)

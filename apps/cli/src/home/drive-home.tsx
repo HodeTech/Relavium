@@ -317,6 +317,7 @@ import { defaultSubscribeSignals } from '../process/signals.js';
 export interface HomeDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
+  readonly integrationPilot?: import('../chat/integration-host.js').IntegrationPilot;
   readonly releasePilot?: import('../chat/release-host.js').ReleasePilot;
   readonly comparisonRootCheck?: true;
   readonly networkReview?: import('../mcp/network-review.js').NetworkReviewAccess;

@@ -124,6 +124,7 @@ export interface WorkerAttempt {
   revision?: number;
 }
 export interface WorkerActivity {
+  readonly integration?: import('../chat/integration-host.js').IntegrationHost;
   readonly release?: import('../chat/release-host.js').ReleaseHost;
   readonly comparison?: Pick<
     import('../chat/comparison-host.js').ComparisonHost,

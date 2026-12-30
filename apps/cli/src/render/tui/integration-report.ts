@@ -6,26 +6,35 @@ import { flowText } from './flow-text.js';
 
 export function integrationReport(job: IntegrationReview, scope: string, candidate: string) {
   const { plan, findings, disagreements } = job.preview();
-  const { files, check, evidence, current, stopped, sealed } = job.inspect(scope, candidate);
-  const uncertain = files.some((row) => row.effect === 'uncertain') || check === 'uncertain';
+  const { files, check, disposition, evidence, current, stopped, sealed } = job.inspect(
+    scope,
+    candidate,
+  );
+  const uncertain = files.some((row) => row.effect === 'uncertain') || disposition === 'uncertain';
   const next = uncertain
     ? 'Reconcile the original operation before any further action.'
-    : !current || check === 'stale'
-      ? 'Review the changed inputs before another check.'
-      : stopped
-        ? 'Work stopped. Review each file and any pending effects.'
-        : !sealed
-          ? 'Review the proposal. Each edit and command needs its own permission.'
-          : check === 'verified'
-            ? 'Selected checks verified. Publication requires a separate decision.'
-            : check === 'running'
-              ? 'Wait for the approved check to finish.'
-              : check === 'pending'
-                ? 'Check the remaining file decisions and test selection.'
-                : 'Check the recorded outcome. No automatic retry or alternate reader.';
+    : disposition === 'denied'
+      ? 'Command denied. Do not retry or send it to another reader.'
+      : disposition === 'running'
+        ? 'Wait for the approved check to finish.'
+        : !current || check === 'stale'
+          ? 'Review the changed inputs before another check.'
+          : stopped
+            ? 'Work stopped. Review each file and any pending effects.'
+            : !sealed
+              ? 'Review the proposal. Each edit and command needs its own permission.'
+              : check === 'verified'
+                ? 'Selected checks verified. Publication requires a separate decision.'
+                : check === 'pending'
+                  ? 'Check the remaining file decisions and test selection.'
+                  : 'Check the recorded outcome. No automatic retry or alternate reader.';
   const lines = [
     'Integration · ' + check,
     next,
+    ...(disposition !== check ? ['Command · ' + disposition] : []),
+    'Reviewed scope · ' + plan.scope,
+    'Baseline · ' + plan.baseline,
+    'Existing edits · ' + plan.operatorEdits,
     'Known failures · ' + (plan.failures.join(', ') || 'none recorded'),
     'Conflicting recommendations · ' + (disagreements.join(', ') || 'none recorded'),
     ...files.flatMap(({ file, effect }, i) => {
@@ -33,6 +42,9 @@ export function integrationReport(job: IntegrationReview, scope: string, candida
       if (!change) throw Error('Missing reviewed change.');
       return [
         file + ' · ' + effect + ' · rule ' + change.rule,
+        'Content · ' + change.before + ' to ' + change.after,
+        'Metadata · ' + change.metadata,
+        'Expected candidate · ' + change.expectedCandidate,
         'Consumers · ' + (change.consumers.join(', ') || 'none recorded'),
         ...findings
           .filter((item) => item.file === file)
@@ -43,12 +55,17 @@ export function integrationReport(job: IntegrationReview, scope: string, candida
               item.severity +
               ' · ' +
               item.evidence +
+              ' · rule ' +
+              item.rule +
+              ' · proposal ' +
+              item.proposal +
               (item.rule === change.rule && item.proposal === change.after
                 ? ' · supports the proposal'
                 : ' · differs from the proposal'),
           ),
       ];
     }),
+    ...Object.entries(plan.command).map(([field, value]) => 'Check ' + field + ' · ' + value),
     'Required checks · ' + plan.checks.join(', '),
     'Independent checks · ' + plan.heldOut.join(', '),
     ...(evidence

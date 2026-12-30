@@ -32,7 +32,7 @@ workflow:
       transform: >-
         ({platform: inputs.platform, attempts: [inputs.first, inputs.repeat],
           finding: inputs.first === 'missing-' + inputs.platform && inputs.first === inputs.repeat
-            ? 'repeatable packaging failure'
+            ? 'repeated missing artifact, cause unconfirmed'
             : (inputs.first === 'timeout' && inputs.repeat === 'passed') ||
               (inputs.first === 'passed' && inputs.repeat === 'timeout')
             ? 'intermittent timeout'

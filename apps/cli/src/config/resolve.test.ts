@@ -7,7 +7,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { DelegationTree } from '../delegation/host.js';
-import { resolveConfig } from './resolve.js';
+import { describeLiveWorkers, resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
   // Same inputs as the 2.7.A baseline plus workspace-only and high explicit ceilings.
@@ -63,6 +63,10 @@ describe('resolveConfig', () => {
         35000,
       ]);
       if (chat.delegationMaxActive === undefined) throw new Error('Missing live limit');
+      const display = describeLiveWorkers(layer(project).chat, layer(workspace).chat, global);
+      expect(display.value).toBe(expected);
+      expect(display.repository).toBe(project ?? workspace);
+      expect(display.ceiling).toBe(operator ?? 20);
       const tree = new DelegationTree(chat.delegationMaxActive);
       for (let index = 0; index < (expected || 256); index++) expect(tree.admit()).toBe(true);
       expect(tree.admit()).toBe(expected === 0);

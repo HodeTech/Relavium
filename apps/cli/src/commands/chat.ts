@@ -73,6 +73,7 @@ import {
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
 import { PrivateExitReport } from '../authoring/private-delivery.js';
+import { integrationHost, type IntegrationPilot } from '../chat/integration-host.js';
 import { ReleaseHost, type ReleasePilot } from '../chat/release-host.js';
 import { ComparisonHost } from '../chat/comparison-host.js';
 import type { PrivateWorkOptions } from '../authoring/private-work.js';
@@ -813,6 +814,7 @@ export interface ChatCommandDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
   readonly comparisonRootCheck?: true;
+  readonly integrationPilot?: IntegrationPilot;
   readonly releasePilot?: ReleasePilot;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
@@ -865,6 +867,7 @@ export interface ChatResumeCommandDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
   readonly comparisonRootCheck?: true;
+  readonly integrationPilot?: IntegrationPilot;
   readonly releasePilot?: ReleasePilot;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
@@ -907,6 +910,7 @@ interface ChatReplDeps {
   /** Explicit host capability for the attended comparison trial. Never read from the project. */
   readonly comparisonPilot?: 6 | 20;
   readonly comparisonRootCheck?: true;
+  readonly integrationPilot?: IntegrationPilot;
   readonly releasePilot?: ReleasePilot;
   readonly privateExits?: PrivateExitReport;
   readonly hostedBusy?: () => boolean;
@@ -5904,16 +5908,35 @@ export function createChatLineHandler(
   let historyLoaded = false;
   const historyAfterAdoption = () => {
     if (historyLoaded) return activityHistory;
+    const editor = deps.integrationPilot;
+    const integration =
+      editor && interactive && delegationHost
+        ? integrationHost(
+            editor,
+            built.sessionId,
+            built.context.workingDir,
+            () =>
+              deps.integrationPilot === editor &&
+              !stop &&
+              !cancelled &&
+              !store.isSealed() &&
+              !persister.durabilityFailure &&
+              !workOwner?.signal.aborted &&
+              store.getSnapshot().mode !== 'plan',
+            createEffectJournalStore(opened.db, { uuid: randomUUID, now: Date.now }),
+          )
+        : undefined;
     activityHistory = activityWithHistory(
       delegationHost === undefined
         ? undefined
         : {
             operator:
-              reports || comparison || release
+              reports || comparison || release || integration
                 ? Object.freeze({
                     ...delegationHost.operator,
                     ...(comparison ? { comparison } : {}),
                     ...(release ? { release } : {}),
+                    ...(integration ? { integration } : {}),
                     ...(reports ? { attachment: reports } : {}),
                     ...(workerChoices ? { choices: workerChoices.actions } : {}),
                   })

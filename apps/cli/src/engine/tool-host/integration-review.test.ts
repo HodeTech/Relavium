@@ -16,7 +16,21 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, afterEach } from 'vitest';
-import { IntegrationReview, type IntegrationObservation } from '@relavium/core';
+import {
+  createClient,
+  createEffectJournalStore,
+  createEffectJournalPort,
+  runMigrations,
+} from '@relavium/db';
+import { integrationHost } from '../../chat/integration-host.js';
+import type { IntegrationObserver } from '../../chat/integration-editor.js';
+import { ApprovalCache, buildTurnPolicy } from '../../chat/chat-mode.js';
+import {
+  IntegrationReview,
+  BUILTIN_TOOLS,
+  createToolRegistry,
+  type IntegrationObservation,
+} from '@relavium/core';
 import { integrationReport } from '../../render/tui/integration-report.js';
 import { ChatUndo } from '../../undo/session.js';
 import { planUndo } from '../../undo/plan.js';
@@ -81,13 +95,13 @@ function fixture() {
   writeFileSync(path('limit.mjs'), old, { mode: 0o640 });
   writeFileSync(path('check.mjs'), check);
   writeFileSync(path('untracked'), 'existing work');
-  const candidate = () =>
+  const candidate = (replacement?: string) =>
     hash(
       JSON.stringify(
         readdirSync(workspace)
           .filter((p) => p !== 'observation')
           .sort()
-          .map((p) => [p, read(p), metadata(p)]),
+          .map((p) => [p, p === 'limit.mjs' ? (replacement ?? read(p)) : read(p), metadata(p)]),
       ),
     );
   const operatorEdits = () => hash(read('untracked'));
@@ -123,6 +137,7 @@ function fixture() {
   });
   const target = {
     file: 'limit.mjs',
+    expectedCandidate: candidate(corrected),
     before: hash(old),
     after: hash(corrected),
     rule: 'default-20',
@@ -173,6 +188,8 @@ function fixture() {
     target,
     scope,
     command,
+    argv,
+    proc,
     invoke,
   };
 }
@@ -280,4 +297,171 @@ it.each(['normal', 'intervening edit', 'interrupted'] as const)(
     }
   },
   20000,
+);
+
+it.each(['accepted', 'denied', 'missing receipt', 'edited', 'withdrawn'] as const)(
+  'binds the root tool registry and journal to Activity · %s',
+  async (mode) => {
+    const client = createClient(':memory:');
+    const f = fixture();
+    try {
+      runMigrations(client.db);
+      const journal = createEffectJournalStore(client.db, { uuid: randomUUID, now: Date.now });
+      const sessionId = randomUUID();
+      const turn = 1;
+      const correlation = { kind: 'session', sessionId, turn } as const;
+      const effects = createEffectJournalPort(journal, correlation, {
+        providerAttempt: 1,
+        toolCallId: 'root',
+      });
+      const registry = createToolRegistry({
+        tools: BUILTIN_TOOLS,
+        host: { fs: f.capability, process: f.proc },
+      });
+      let observer: IntegrationObserver | undefined;
+      const revision = {};
+      let current = true;
+      const host = integrationHost(
+        () => ({
+          sessionId,
+          directory: f.workspace,
+          ...f.record.preview(),
+          read: (file) => ({
+            scope: f.scope,
+            candidate: f.candidate(),
+            operatorEdits: f.operatorEdits(),
+            ...(file ? { content: hash(f.read(file)) } : {}),
+          }),
+          attach: (sink) => {
+            observer = sink;
+          },
+          revision: () => revision,
+        }),
+        sessionId,
+        f.workspace,
+        () => current,
+        journal,
+      );
+      if (!host || !observer) throw Error('Root unavailable');
+      const slot = { turn, slot: 0 };
+      expect(observer.write(slot, f.target)).toBeUndefined();
+      const view = host.open();
+      expect(view?.accept()).toBe(true);
+      expect(view?.visible()).toBe(false);
+      const approved: string[] = [];
+      const approval = buildTurnPolicy('ask', {
+        governed: new Set(['write_file', 'run_command']),
+        cache: new ApprovalCache(),
+        autoAccepted: () => false,
+        commandProject: {
+          workRoot: f.workspace,
+          authorisedRoots: [f.workspace],
+          tempDir: undefined,
+        },
+        commandPaths: undefined,
+        decisionLog: undefined,
+        reviewer: undefined,
+        instructionFloor: undefined,
+        prompt: (request, _canCache, _signal, live, facts, presentation) => {
+          presentation?.onShown();
+          approved.push(request.toolId);
+          if (request.toolId === 'write_file') {
+            expect(live?.preview.diff?.before).toBe(old);
+            expect(live?.preview.diff?.after).toBe(corrected);
+            if (mode === 'edited') writeFileSync(f.path('untracked'), 'edited');
+            if (mode === 'withdrawn') current = false;
+          } else {
+            expect(facts?.access).toBe('local');
+            if (mode === 'denied') return Promise.resolve({ outcome: 'reject' });
+          }
+          return Promise.resolve({ outcome: 'approve', scope: 'once' });
+        },
+      });
+      const base = {
+        nodeId: 'chat',
+        grantedToolIds: new Set(['run_command', 'write_file']),
+        config: {},
+        toolPolicy: { allowedCommands: [] },
+        fsScope: 'sandboxed' as const,
+        gateApproved: false,
+        effects,
+        approval,
+      };
+      const edit = observer.write(slot, f.target);
+      if (!edit) throw Error('Missing edit');
+      if (mode === 'missing receipt') {
+        expect(edit.settle('applied')).toBe(true);
+        expect(host.open()?.state.files).toEqual([{ file: 'limit.mjs', effect: 'uncertain' }]);
+        expect(observer.check({ turn, slot: 1 }, f.command)).toBeUndefined();
+        return;
+      }
+      const write = registry.dispatch(
+        {
+          type: 'tool_call',
+          id: 'write',
+          name: 'write_file',
+          args: { path: 'limit.mjs', content: corrected },
+        },
+        {
+          ...base,
+          effectSlot: 0,
+          beforeDispatch: edit.beforeDispatch,
+        },
+      );
+      if (mode === 'edited' || mode === 'withdrawn') {
+        await expect(write).rejects.toThrow();
+        expect(edit.settle('conflict')).toBe(true);
+        expect(f.read('limit.mjs')).toBe(old);
+        expect(observer.check({ turn, slot: 1 }, f.command)).toBeUndefined();
+        return;
+      }
+      await write;
+      expect(edit.settle('applied')).toBe(true);
+      expect(edit.settle('applied')).toBe(false);
+      expect(host.open()?.state.files).toEqual([{ file: 'limit.mjs', effect: 'applied' }]);
+      expect(observer.check(slot, f.command)).toBeUndefined();
+      const check = observer.check({ turn, slot: 1 }, f.command);
+      if (!check) throw Error('Missing check');
+      const run = registry.dispatch(
+        {
+          type: 'tool_call',
+          id: 'check',
+          name: 'run_command',
+          args: { command: process.execPath, args: f.argv('default|matrix') },
+        },
+        {
+          ...base,
+          effectSlot: 1,
+          beforeDispatch: check.beforeDispatch,
+        },
+      );
+      if (mode === 'denied') {
+        await expect(run).rejects.toMatchObject({ code: 'tool_denied' });
+        expect(check.settle('denied')).toBe(true);
+        expect(existsSync(f.path('observation'))).toBe(false);
+        writeFileSync(f.path('untracked'), 'later');
+        expect(host.open()?.lines.join(' ')).toContain('Command denied');
+        expect(observer.check({ turn, slot: 2 }, f.command)).toBeUndefined();
+      } else {
+        const result = await run;
+        expect(result.output).toMatchObject({ exitCode: 0 });
+        const observed = f
+          .read('observation')
+          .trim()
+          .split('\n')
+          .map((id) => ({ id, result: 'passed' as const }));
+        expect(check.settle({ exit: 0, complete: true, observed })).toBe(true);
+        expect(host.open()?.state.check).toBe('verified');
+        expect(journal.recordsFor(correlation).map((row) => row.state)).toEqual([
+          'committed',
+          'committed',
+        ]);
+      }
+      expect(approved).toEqual(['write_file', 'run_command']);
+    } finally {
+      client.sqlite.close();
+      await f.owner.journal.close();
+    }
+  },
+  15000,
 );
