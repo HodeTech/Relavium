@@ -91,6 +91,11 @@ import {
  * structurally; a test supplies a tiny fake without constructing the whole chat host.
  */
 export interface DelegatedChildSession {
+  readonly bindWorkerUsage?: (
+    workerId: string,
+    assignment: () => number,
+    parent?: import('@relavium/db').SessionChildOwner,
+  ) => import('@relavium/db').SessionChildOwner | undefined;
   readonly workerConnection?: import('../providers/route-spending.js').WorkerConnection | undefined;
   readonly sessionId?: string;
   readonly liveEvidence?: LiveEvidence;
@@ -379,6 +384,7 @@ interface Worker {
   waitingSince?: number;
   status: DelegationStatus;
   built?: DelegatedChildSession;
+  usageOwner?: import('@relavium/db').SessionChildOwner;
   unsubscribe?: () => void;
   endedAt?: number;
   result?: string;
@@ -607,6 +613,7 @@ export class DelegationHost {
   #projection: WorkerProjection;
   #preserveReports = false;
   #parentId?: string;
+  #usageParent: import('@relavium/db').SessionChildOwner | undefined;
   #recipientSessionId: string | undefined;
   #closing?: Promise<void>;
 
@@ -2141,6 +2148,12 @@ export class DelegationHost {
         }
       };
       bindEvidence();
+      const usageOwner = built.bindWorkerUsage?.(
+        worker.id,
+        () => worker.revision,
+        this.#usageParent,
+      );
+      if (usageOwner) worker.usageOwner = usageOwner;
       const observe = observeStream(worker);
       worker.unsubscribe = built.handle.subscribe((event) => {
         // The root owns the forwarded usage disposition, including late receipts.
@@ -2203,6 +2216,7 @@ export class DelegationHost {
     });
     nested.#projection = this.#projection;
     nested.#parentId = worker.id;
+    nested.#usageParent = worker.usageOwner;
     nested.#recipientSessionId = built.sessionId;
     if (built.liveEvidence) nested.bindEvidence(built.liveEvidence);
     childPort.bind(nested);

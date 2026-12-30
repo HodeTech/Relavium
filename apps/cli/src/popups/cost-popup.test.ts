@@ -417,3 +417,56 @@ describe('every text the popup composes fits the popup at the 80-column floor', 
     },
   );
 });
+
+it('shows direct contributions under a root total, preserves nested positions and qualifies incomplete calls', () => {
+  const row = {
+    childRunId: 'internal-session',
+    workerId: 'work-first',
+    depth: 1,
+    assignments: 1,
+    calls: 1,
+    hasChildren: true,
+    inputTokens: 7,
+    outputTokens: 3,
+    cacheReadTokens: 4,
+    cacheWriteTokens: 2,
+    costMicrocents: 5000000,
+    unpricedCalls: 0,
+    unknownCalls: 0,
+    pendingInvocations: 0,
+  };
+  const workerUsage = {
+    more: true,
+    rows: [
+      row,
+      {
+        ...row,
+        depth: 2,
+        workerId: 'work-inner',
+        hasChildren: false,
+        costMicrocents: 0,
+        pendingInvocations: 1,
+        unknownCalls: 1,
+        unpricedCalls: 1,
+      },
+      { ...row, workerId: 'bad\u001b[31m', hasChildren: false },
+    ],
+  };
+  const reading = { ...costReading(0), presentation: { workerUsage } };
+  const notice = costNotice(reading.totalCostMicrocents, reading.rows, { workerUsage });
+  for (const words of [
+    notice,
+    costReportLines(reading, 38).join(' '),
+    costReportLines(reading, 68).join(' '),
+  ]) {
+    const text = words.replace(/\s+/gu, ' ');
+    expect(text).toContain('direct usage already included in the total');
+    expect(text).toContain('1 work-first');
+    expect(text).toContain('1.1 work-inner');
+    expect(text).toContain('Amount incomplete · 16 tokens · 1 unpriced · 1 unknown · 1 pending');
+    expect(text).toContain('2 reference unavailable');
+    expect(text).toContain('Showing the first 200 workers');
+    expect(text).not.toMatch(/internal-session|bad/u);
+    expect(text).not.toContain('\u001b');
+  }
+});

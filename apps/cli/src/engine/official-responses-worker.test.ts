@@ -125,6 +125,7 @@ async function buildWorker({ homeDir, resolver, db }: ReturnType<typeof setup>) 
     },
   });
   const rows = collectSubscribedSessionEvents(worker.handle);
+  worker.bindWorkerUsage('work-legacy', () => 1);
   worker.session.start();
   return {
     session: worker.session,
@@ -295,8 +296,25 @@ it('suspends only the Responses pilot while a delegated worker keeps Chat Comple
   expect(
     rows.filter((row) => row.type === 'session:turn_completed').map((row) => row.stopReason),
   ).toEqual(['stop', 'stop']);
-  // The legacy store retains only the acknowledged aggregate after settlement.
-  expect(createSessionStore(reopened).loadSessionCostBreakdown('legacy-parent')).toMatchObject({
+  // The settled contribution is part of the root aggregate. No Activity summary exists.
+  expect(
+    createSessionStore(reopened).loadSessionCostBreakdown('legacy-parent', {
+      includeWorkers: true,
+    }),
+  ).toMatchObject({
+    workers: {
+      more: false,
+      rows: [
+        {
+          childRunId: 'legacy-worker',
+          workerId: null,
+          assignments: 1,
+          calls: 2,
+          unpricedCalls: 2,
+          pendingInvocations: 0,
+        },
+      ],
+    },
     coverage: { pendingInvocations: 0, unknownCalls: 0, unverified: false },
     rows: [
       { model, callCount: 2, unpricedCalls: 2, inputTokens: 2, outputTokens: 2, costMicrocents: 0 },

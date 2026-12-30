@@ -1087,6 +1087,11 @@ it.each([true, false])(
       false,
       { inline, children },
     );
+    const origins: string[] = [];
+    const detach = built.handle.subscribe((event) => {
+      if (event.type === 'cost:updated' && event.delegated)
+        origins.push(event.childRunId ?? 'missing');
+    });
     try {
       persister.start();
       built.session.start();
@@ -1117,6 +1122,23 @@ it.each([true, false])(
         descendants: { finished: 1 },
       });
       expect(child).toMatchObject({ parentId: lead.id, depth: 2, turns: 1 });
+      const usage = createSessionUsageStore(client.db);
+      const sessionId = built.sessionId;
+      const first = usage.loadChildCosts({ sessionId })?.rows;
+      expect(first).toMatchObject([{ workerId: lead.id, depth: 1, pendingInvocations: 0 }]);
+      const outer = first?.[0];
+      if (!outer) throw new Error('Missing lead usage');
+      const second = usage.loadChildCosts({ sessionId, parentChildRunId: outer.childRunId })?.rows;
+      expect(second).toMatchObject([
+        { workerId: child.id, depth: 2, calls: 1, pendingInvocations: 0 },
+      ]);
+      const inner = second?.[0];
+      if (!inner) throw new Error('Missing nested usage');
+      expect(inner.childRunId).not.toBe(outer.childRunId);
+      expect(origins.filter((id) => id === inner.childRunId)).toHaveLength(1);
+      expect(origins.filter((id) => id === outer.childRunId)).toHaveLength(outer.calls);
+      expect(origins).toHaveLength(requests.length);
+      expect(outer.calls + inner.calls).toBe(requests.length);
       const earlier = loadSessionActivity(client.db, built.sessionId);
       expect(earlier.damaged).toBe(0);
       expect(tree.contextStatus?.(child.id)).toBe('idle');
@@ -1167,6 +1189,7 @@ it.each([true, false])(
       }
       expect(requests).toHaveLength(count);
     } finally {
+      detach();
       await close();
     }
   },

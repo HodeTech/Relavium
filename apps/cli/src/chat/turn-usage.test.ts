@@ -81,7 +81,12 @@ async function fixture(scripts: readonly UsageEvidence[]) {
             round: 0,
             chainAttempt: 1,
           };
-          const invocation = await worker.begin(draft);
+          const owner = worker.bindChild?.({
+            workerId: 'work-concurrent',
+            childRunId: 'concurrent',
+          });
+          if (!owner) throw new Error('missing worker binding');
+          const invocation = await worker.begin(draft, { owner, assignment: 1 });
           await worker.disposition({
             nodeId: draft.nodeId,
             model: draft.model,

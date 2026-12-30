@@ -60,6 +60,9 @@ type TitleUsage = Pick<
 >;
 export interface CostPresentation {
   readonly titleUsage?: TitleUsage;
+  readonly workerUsage?: NonNullable<
+    ReturnType<import('@relavium/db').SessionStore['loadSessionCostBreakdown']>['workers']
+  >;
   readonly budget?: ReturnType<typeof readChatBudget>;
   /** Driver policy at start or reseat. The next chat turn reads its token limit separately. */
   readonly activeBudgets?: {
@@ -458,6 +461,60 @@ export function costParts(
 }
 
 /**
+ * Only local activity references, never the child session identifier or task.
+ * Indentation is backed by a numeric path for narrow terminals and speech.
+ */
+export function workerCostLines(
+  workers: CostPresentation['workerUsage'],
+  scrub: (text: string) => string = sanitizeInline,
+): string[] {
+  if (!workers?.rows.length) return [];
+  const path: number[] = [];
+  const lines = ['Workers · direct usage already included in the total'];
+  for (const row of workers.rows) {
+    if (
+      !Number.isSafeInteger(row.depth) ||
+      row.depth < 1 ||
+      row.depth > 3 ||
+      row.depth > path.length + 1
+    )
+      return ['Worker breakdown unavailable'];
+    path.length = row.depth;
+    path[row.depth - 1] = (path[row.depth - 1] ?? 0) + 1;
+    const reference =
+      row.workerId && /^work-[a-z0-9_-]{1,80}$/iu.test(row.workerId)
+        ? scrub(row.workerId)
+        : 'reference unavailable';
+    const incomplete = row.unpricedCalls + row.unknownCalls + row.pendingInvocations > 0;
+    const money =
+      row.costMicrocents > 0
+        ? (incomplete ? 'Recorded estimate ' : 'Est. ') + formatUsdExact(row.costMicrocents)
+        : incomplete
+          ? 'Amount incomplete'
+          : row.calls === 0
+            ? 'No completed calls'
+            : 'Est. ' + formatUsdExact(0);
+    const facts = [money];
+    if (row.calls) {
+      const tokens =
+        row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+      facts.push(
+        Number.isSafeInteger(tokens)
+          ? tokens.toLocaleString('en-US') + ' tokens'
+          : 'Token total out of range',
+      );
+    }
+    if (row.unpricedCalls) facts.push(String(row.unpricedCalls) + ' unpriced');
+    if (row.unknownCalls) facts.push(String(row.unknownCalls) + ' unknown');
+    if (row.pendingInvocations) facts.push(String(row.pendingInvocations) + ' pending');
+    const indent = '  '.repeat(row.depth - 1);
+    lines.push(indent + path.join('.') + '  ' + reference, indent + '   ' + facts.join(' · '));
+  }
+  if (workers.more) lines.push('Showing the first 200 workers. The total includes all workers.');
+  return lines;
+}
+
+/**
  * The `/cost` notice — the session's spend, broken down PER MODEL (ADR-0070).
  *
  * The rows are read from `session_costs`, NOT from an in-memory counter: a resumed session's total is seeded from the
@@ -487,6 +544,7 @@ export function costNotice(
   return [
     parts.total,
     ...[...parts.notes, ...parts.rows].map((line) => costLineText(line, sanitizeInline)),
+    ...workerCostLines(opts.workerUsage),
     ...parts.context,
   ].join('\n');
 }

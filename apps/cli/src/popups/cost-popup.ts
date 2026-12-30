@@ -15,7 +15,13 @@
  * persistent step that `Enter` and `Esc` close.
  */
 
-import { type CostLine, costLineText, costParts, receiptReviewLines } from '../chat/repl-info.js';
+import {
+  type CostLine,
+  costLineText,
+  costParts,
+  receiptReviewLines,
+  workerCostLines,
+} from '../chat/repl-info.js';
 import { formatUsdExact } from '../render/notation.js';
 import { keyToken } from '../render/tui/legend.js';
 import { CHORD_REFUSAL_PHRASE } from './chord-refusal.js';
@@ -179,6 +185,11 @@ export function costReportContent(reading: CostReading, columns = POPUP_TEXT_COL
   if (models.length || parts.rows.length) {
     section('Models');
     for (const model of [...models, ...parts.rows]) print(model);
+  }
+  const workers = workerCostLines(reading.presentation?.workerUsage, scrubPopupText);
+  if (workers.length) {
+    emphasis.set(lines.length, 'section');
+    for (const text of workers) lines.push(...wrapUsage(text, columns, 4));
   }
   if (parts.context.length) {
     section('Context');

@@ -429,12 +429,20 @@ export interface SessionAccountingSnapshot {
   readonly usageCoverage: import('@relavium/shared').UsageCoverage;
 }
 
+type RegisterChild = (
+  input: Omit<import('@relavium/db').SessionChildInput, 'sessionId'>,
+) => import('@relavium/db').SessionChildOwner;
 export interface SessionUsageWriter {
+  /** Durable chat writers register each worker immediately before it starts. */
+  readonly registerChild?: RegisterChild;
   /** Atomic durable projection; absent only on reference in-memory writers. */
   readonly readSnapshot?: (forwarded?: boolean) => SessionAccountingSnapshot;
   readonly initialCoverage: () => UsageCoverageSnapshot | undefined;
   readonly persistCommitment?: (commitment: SessionConservativeCommitment) => Promise<void>;
-  readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
+  readonly begin: (
+    draft: PendingUsageDraft,
+    child?: import('@relavium/db').ChildAssignment,
+  ) => Promise<UsageInvocation>;
   readonly disposition: (draft: UsageDispositionDraft) => void | Promise<void>;
   readonly record: (
     draft: SettledAttemptDraft & {
@@ -446,6 +454,9 @@ export interface SessionUsageWriter {
 }
 
 export interface DelegatedUsageWriter {
+  readonly bindChild?: (
+    input: Parameters<RegisterChild>[0],
+  ) => ReturnType<RegisterChild> | undefined;
   readonly sessionId: string;
   readonly rootChatDeployment?: ScopedSpendOwner['rootChatDeployment'];
   readonly usdMaximum?: number;
@@ -1662,9 +1673,17 @@ function buildSessionRuntime(
   // requests before the ACK, independently of model or agent names. This
   // display-only distinction never crosses the event or database boundary.
   const direct = new WeakSet<PendingUsageDraft>();
+  // Preserve the child and assignment across serialization on the root money queue.
+  // Use the actual receipt identity again at settlement, even on a later turn.
+  const assignments = new WeakMap<PendingUsageDraft, import('@relavium/db').ChildAssignment>();
+  const origins = new WeakMap<UsageInvocation, string>();
   const money = new MoneyDurability({
     beginUsageInvocation: async (draft) => {
-      const invocation = await observeAccounting(() => requiredUsageWriter().begin(draft));
+      const child = assignments.get(draft);
+      const invocation = await observeAccounting(() =>
+        child ? requiredUsageWriter().begin(draft, child) : requiredUsageWriter().begin(draft),
+      );
+      if (child) origins.set(invocation, child.owner.childRunId);
       publishAcknowledged(() => {
         usageCoverage?.pending(draft.model, invocation);
         emit({
@@ -1716,6 +1735,7 @@ function buildSessionRuntime(
   const maximum = bindingChatCost(opts.chat);
   const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
+    bindChild: (input) => requiredUsageWriter().registerChild?.(input),
     sessionId,
     rootChatDeployment: parent === undefined ? opts.rootChatDeployment : parent.rootChatDeployment,
     ...(maximum === undefined || maximum <= 0 ? {} : { usdMaximum: maximum }),
@@ -1728,13 +1748,16 @@ function buildSessionRuntime(
         throw new Error('Durable delegated commitment storage is unavailable.');
       await observeAccounting(() => persist(commitment));
     },
-    begin: async (draft) => {
-      if (requiredUsageWriter().readSnapshot === undefined)
+    begin: async (draft, child) => {
+      const writer = requiredUsageWriter();
+      if (writer.readSnapshot === undefined || (writer.registerChild && !child))
         throw new Error('Durable usage for the delegated request is unavailable.');
       const begin = moneyPort.beginUsageInvocation;
       if (begin === undefined)
         throw new Error('Durable usage for the delegated request is unavailable.');
-      return observeAccounting(() => begin(draft));
+      const pending = { ...draft };
+      if (child) assignments.set(pending, Object.freeze({ ...child }));
+      return observeAccounting(() => begin(pending));
     },
     disposition: async (draft) => {
       if (
@@ -1754,6 +1777,7 @@ function buildSessionRuntime(
     record: async (draft) => {
       if (draft.invocation === undefined || (!draft.priced && draft.costMicrocents !== 0))
         throw new Error('Invalid delegated usage receipt.');
+      const childRunId = origins.get(draft.invocation);
       if (moneyPort.claimUsage?.(draft.invocation, 'complete') !== true) return;
       await observeAccounting(() =>
         Promise.resolve(
@@ -1769,6 +1793,7 @@ function buildSessionRuntime(
           ...draft,
           type: 'cost:updated',
           delegated: true,
+          ...(childRunId === undefined ? {} : { childRunId }),
           cumulativeCostMicrocents: cumulativeCost,
           ...accountingFields(),
         });

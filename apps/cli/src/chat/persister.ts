@@ -958,12 +958,18 @@ export function createSessionPersister(
         usageCoverage: snapshot.coverage,
       };
     },
-    begin: async (draft) => {
+    registerChild: (input) => {
+      if (!started || closed || durabilityFailure !== undefined)
+        throw new Error('session persistence is unavailable');
+      return deps.usageStore.registerChild({ ...input, sessionId: deps.sessionId });
+    },
+    begin: async (draft, child) => {
       if (!started || closed || durabilityFailure !== undefined)
         throw new Error('session persistence is unavailable');
       let receipt: SessionUsageReceipt | undefined;
       persistDurably(() => {
         receipt = deps.usageStore.beginInvocation({
+          ...(child ? { child } : {}),
           sessionId: deps.sessionId,
           model: draft.model,
           producerId,

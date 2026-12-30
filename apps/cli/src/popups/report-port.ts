@@ -36,6 +36,8 @@ export interface CostReading {
     CostPresentation,
     | 'budget'
     | 'activeBudgets'
+    | 'workerUsage'
+    | 'titleUsage'
     | 'composition'
     | 'memoryNone'
     | 'longCacheTtlRequested'

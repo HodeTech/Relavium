@@ -3797,10 +3797,11 @@ export function createChatLineHandler(
    * Clear the held estimates of THIS session by the user's decision: the durable record, then the live governor, in that order and through
    * the one function the `/cost` popup's confirmed step calls too (ADR-0074 §1).
    */
-  const readAccounting = () =>
+  const readAccounting = (includeWorkers = false) =>
     opened.store.loadSessionCostBreakdown(built.sessionId, {
       includeSaved: true,
       includeTitles: true,
+      ...(includeWorkers ? { includeWorkers: true } : {}),
     });
   const checkBudget = (snapshot?: ReturnType<typeof readAccounting>, admission = false) => {
     let policyRead = false;
@@ -4113,12 +4114,13 @@ export function createChatLineHandler(
         }
         // ONE snapshot: the rows and the total they are printed under must come from the same read, or a concurrent
         // process's cost write can land between them and the panel prints rows summing to MORE than its own total.
-        const snapshot = readAccounting();
+        const snapshot = readAccounting(true);
         const { totalCostMicrocents, rows, coverage, models } = snapshot;
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
             ...costPresentation(),
             titleUsage: snapshot,
+            ...(snapshot.workers ? { workerUsage: snapshot.workers } : {}),
             budget: checkBudget(snapshot),
             nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
             coverage,
@@ -5821,7 +5823,7 @@ export function createChatLineHandler(
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and
             // what the live governor holds: read only in work the popup starts (`cost-session.ts`), never while a frame is drawn.
             read: () => {
-              const snapshot = readAccounting();
+              const snapshot = readAccounting(true);
               const { totalCostMicrocents, rows, coverage, models } = snapshot;
               return {
                 totalCostMicrocents,
@@ -5831,6 +5833,7 @@ export function createChatLineHandler(
                 presentation: {
                   ...costPresentation(),
                   titleUsage: snapshot,
+                  ...(snapshot.workers ? { workerUsage: snapshot.workers } : {}),
                   budget: checkBudget(snapshot),
                   nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
                 },
