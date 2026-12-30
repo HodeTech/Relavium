@@ -93,7 +93,8 @@ export async function compareExamples(
     ...(!diff.comparable ? ['Review earlier evidence before claiming a resolution.'] : []),
     ...(affected ? ['Review these steps'] : []),
     ...diff.affected.map((step) => step.id + ', ' + step.reason),
-    'A fresh rehearsal still runs the full graph.',
+    'The list never limits what a rehearsal runs.',
+    'Missing required inputs prevent a start.',
     ...review.missing.map((m) => 'Missing - ' + m),
     ...(revision?.review.missing.map((m) => 'Second workflow missing - ' + m) ?? []),
     'Shared ' +

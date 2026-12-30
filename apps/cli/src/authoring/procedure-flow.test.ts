@@ -221,7 +221,8 @@ it.each(['home', 'chat'] as const)(
       expect(report).toContain('a, unverifiable');
       expect(report).toContain('Changed or added outputs - none');
       expect(report).toContain('Review without an observed change');
-      const changes = report.split('Review these steps')[1]?.split('A fresh rehearsal')[0] ?? '';
+      expect(report).toContain('The list never limits what a rehearsal runs.');
+      const changes = report.split('Review these steps')[1]?.split('The list never')[0] ?? '';
       expect([...changes.matchAll(/^L\d+ (\w+), /gmu)].map((match) => match[1])).toEqual([
         'al',
         'ar',
