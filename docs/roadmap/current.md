@@ -16,13 +16,15 @@ trials on the current revision. The [phase plan](phases/cli-native-distribution.
 still governs acceptance. Public installation remains on npm 0.2.0.
 Production signing, publishing and a website switch remain pending.
 
-**Agent and workflow coordination · Under review on `development` · 2026-12-30.**
+**Agent and workflow coordination · Under review on `development` · 2026-12-31.**
 [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
 [six-step implementation record](phases/phase-2.7/README.md#review-checkpoint).
 The [controlled trials](phases/phase-2.7/qualification-results.md#o--scope-of-the-six-claims)
 cover bounded teams, review and recovery in both CLI hosts. Keep larger
 jobs, directed sharing and editing in their tested profiles. Local
 workflow examples, rehearsal and comparison require operator opt-in.
+The [latest review](phases/phase-2.7/implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification)
+covers mixed routes, delayed decisions and the scope shown to operators.
 The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
 remains open for full acceptance cases, qualified models, performance,
 human trials, platform results and CI. Preserve ordinary execution and

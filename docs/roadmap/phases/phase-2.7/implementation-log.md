@@ -1497,3 +1497,32 @@ a missing screen assertion while the internal counts were correct.
 in each frame, including zero after cleanup. The last assertion
 awaits integrated CI. The [remaining controls](implementation-plan.md#remaining-controlled-cases-on-development)
 follow the same review procedure without more local test runs.
+
+## 2026-12-31 · O · Final controlled cases before integrated verification
+
+The [plan](implementation-plan.md#remaining-controlled-cases-on-development)
+at `9fefbcc25` groups four changes. `260f747c8` covers rotation,
+permit pressure and a delayed spare check. `9999b38fb` accounts
+for each distinct contribution interval. `98b6304ef` shows review
+scope on the first page in both authoring flows. `74c0462ab`
+updates the CLI guide. See the [specific expected outcomes](qualification-results.md#o--review-scope-and-delayed-grants).
+
+1. Two reviewers examined `9fefbcc25..74c0462ab`. A missing required
+   input ends the example before engine start. `5919d430a` and
+   `1dcbe749f` clarify this in the preview and documentation.
+2. Two new reviewers examined `9fefbcc25..1dcbe749f`. A full resident
+   pool could mask permit pressure. `2834ffcaa` keeps a second seat
+   free and exercises both worker permits through release.
+3. A fresh cumulative review of `35c1636eb..2834ffcaa` found no
+   blocking issue. These reviews were static. The implementation
+   changes the display and makes string ordering explicit. The
+   original permissions, ledger, runtime deadlines, production
+   limits and launch paths are unchanged.
+
+The earlier successful local and required CI checks cover
+`35c1636eb` only. Verify the final integrated revision with GitHub
+Actions. Check the six ordering findings separately. An earlier
+pass or a static review cannot close a runtime acceptance case.
+[Phase acceptance](README.md#what-remains-before-acceptance) remains
+open. No funded calls, participant trials, broader exposure, merge
+or publication were authorized by these checks.

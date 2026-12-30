@@ -2807,3 +2807,17 @@ zero active readers. Both p95 values for rendered text fell below
 250 ms in this controlled spending hold. This leaves actual
 terminal behaviour, provider cancellation and full host shutdown
 unqualified.
+
+### O · Review scope and delayed grants
+
+The [remaining controls](implementation-plan.md#remaining-controlled-cases-on-development)
+on `2834ffcaa` have the following expected results. Runtime
+verification is pending. Keep these expectations separate from
+the [earlier measured results](#o--changing-routes-and-obligations).
+
+| Control | Expected observation | Limit |
+|---|---|---|
+| [Rotation and permit ownership](../../../../packages/core/src/engine/review-pool.test.ts) | With one resident, start sections 0, 1 and 2 before a repeat. New sections 3 and 4 enter behind established work. Repeat with unequal prices and a slow branch. In the separate two-resident case grant B twice while the root holds A. Admit the first A worker after release. Its permit blocks a duplicate wake despite the free resident. Refuse the expired request at tick 50. The new request at 51 can take the last position. | The fixture supplies route readiness from the process-local window. No provider transport or root stream. |
+| [Evidence scope](../../../../apps/cli/src/chat/evidence-grants.test.ts) | For widths 1, 2, 4, 8 and 32 in both orders count 1,210 distinct intervals at 255 observations and 989 at 256. The uneven last batches explain the larger first count. Require one opaque audience per distinct interval, all original contributions for each of five purposes and refusal at 257. | A scope is local to a single owner. The test grants no additional recipient. |
+| [Spare check](../../../../packages/core/src/engine/release-review.test.ts) | Keep one check unassigned through 89 ms of virtual time. A timely final comparison allows start 20. At expiry or withdrawal, settle the 19 starts with 38 calls and 133 synthetic microcents. No spare runs. Hide the history. Only expiry exposes anonymous counts. | Scripted ledger inside the book. A host must still check the time and price of a real start. |
+| [Comparison](../../../../apps/cli/src/authoring/procedure-flow.test.ts) | Show the count on the first page. Changing the first input includes the input and split, one producer and three consumers. Changing only independence includes both producers and the same three consumers. A missing input requires inspection of all eleven steps. Earlier evidence cannot resolve a changed obligation. | Both keyboard paths use prompt snapshots. The comparison cannot start or skip work. |

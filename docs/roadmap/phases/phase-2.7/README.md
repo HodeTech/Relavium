@@ -23,6 +23,11 @@ routing, automatic recovery or release is approved here.
 | 5 · L–N | [Operator decisions, procedures and editing](implementation-log.md#2026-12-30--ln--implementation-review-complete) | [Changed obligations](qualification-results.md#m--changed-obligations-and-historical-evidence) require fresh evidence. [Coding controls](qualification-results.md#n--matched-runs-after-review) require a trusted host |
 | 6 · O | [Qualification and rollback](implementation-log.md#2026-12-30--o--controlled-qualification) | [Installed drivers](qualification-results.md#o--installed-release-drivers) used scripted providers. [Claim decisions](qualification-results.md#o--which-results-apply) name the next evidence owners |
 
+The [latest controls](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification)
+separate the expected scheduling, evidence and first-page behavior
+from results already measured. Runtime checks on these changes are
+pending.
+
 ### What remains before acceptance
 
 - Repeat the [dock feedback measurement](qualification-results.md#o--passive-activity-sampling)
