@@ -82,6 +82,8 @@ describe('operator Settings', () => {
       titles?: OperatorSettingsPort['titles'];
       activeLimits?: OperatorSettingsPort['activeLimits'];
       activeSources?: OperatorSettingsPort['activeSources'];
+      activeMaxWorkers?: number;
+      workerAvailable?: boolean;
       catalog?: NonNullable<OperatorSettingsPort['catalog']>;
       permissions?: SettingsPort['permissions'];
     } = {},
@@ -97,6 +99,10 @@ describe('operator Settings', () => {
       onChatTokenCap: vi.fn(),
       ...(options.display ? { display: options.display } : {}),
       ...(options.history === undefined ? {} : { history: options.history }),
+      activeMaxWorkers: options.activeMaxWorkers,
+      ...(options.workerAvailable === undefined
+        ? {}
+        : { workerAvailable: options.workerAvailable }),
       ...(options.activeSources ? { activeSources: options.activeSources } : {}),
       ...(options.activeLimits ? { activeLimits: options.activeLimits } : {}),
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
@@ -1092,6 +1098,72 @@ describe('operator Settings', () => {
       expect(test.stored()?.preferences?.[name]).toBeUndefined();
     },
   );
+
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'shows pinned and reloaded live workers and checks reset drift in %s',
+    (surface) => {
+      const folder = join(cwd, '.relavium');
+      mkdirSync(folder);
+      const project = join(folder, 'project.toml');
+      const projectLimit = (value: number) =>
+        writeFileSync(project, '[chat]\ndelegation_max_active = ' + value + '\n');
+      projectLimit(100);
+      writeFileSync(join(folder, 'workspace.toml'), '[chat]\ndelegation_max_active = 4\n');
+      const test = rig('delegation', {
+        surface,
+        activeSources: driverSources({
+          globalConfig: { preferences: { delegation_max_active: 8 } },
+        }),
+        activeMaxWorkers: 8,
+      });
+      for (let n = 0; n < 4; n++) test.key('', DOWN);
+      const details = () => {
+        const state = test.step().state;
+        return visibleRows(state)[state.selected]?.effectDetails;
+      };
+      expect(details()).toContain('This chat: 8 (Operator)');
+      expect(details()).toContain('On reload: 20 (Project 100 · Default 20)');
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain('This chat: 8 (Operator)');
+      test.settle();
+      test.host.paste('0');
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain('On reload: 100 (Project 100 · Operator Unlimited)');
+      expect(test.stored()?.preferences?.delegation_max_active).toBeUndefined();
+      test.answer();
+      expect(test.stored()?.preferences?.delegation_max_active).toBe(0);
+      expect(details()).toContain('This chat: 8 (Operator)');
+      expect(details()).toContain('Reset: 20 (Project 100 · Default 20)');
+      test.key('d');
+      expect(test.lines().join(' ')).toContain('On reload: 20 (Project 100 · Default 20)');
+      // Same effective limit, but the reviewed project value changed.
+      projectLimit(50);
+      test.answer();
+      expect(test.stored()?.preferences?.delegation_max_active).toBe(0);
+      test.key('d');
+      expect(test.lines().join(' ')).toContain('On reload: 20 (Project 50 · Default 20)');
+      test.answer();
+      expect(test.stored()?.preferences?.delegation_max_active).toBeUndefined();
+    },
+  );
+
+  it('shows a lower workspace limit on bulk reset and does not invent an active driver', () => {
+    const configPath = join(home, 'operator.toml');
+    writeFileSync(configPath, '[preferences]\ndelegation_max_active = 0\n');
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(join(cwd, '.relavium', 'workspace.toml'), '[chat]\ndelegation_max_active = 4\n');
+    const chat = rig('delegation', { configPath, surface: 'home-chat', workerAvailable: false });
+    for (let n = 0; n < 4; n++) chat.key('', DOWN);
+    const state = chat.step().state;
+    const detail = visibleRows(state)[state.selected]?.effectDetails;
+    expect(detail).toContain('This chat: Workers unavailable');
+    expect(detail).toContain('On reload: 4 (Workspace 4 · Operator Unlimited)');
+    const reset = rig('maintenance', { configPath });
+    reset.key('', ENTER);
+    expect(reset.lines().join(' ')).toContain(
+      'Live workers: Unlimited → 4 (Workspace 4 · Default 20)',
+    );
+  });
 
   it('edits token budgets before money and reviews one operator value at a time', () => {
     const test = rig('delegation');

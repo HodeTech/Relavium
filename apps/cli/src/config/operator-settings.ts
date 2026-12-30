@@ -327,7 +327,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'delegation_max_active',
     label: 'Live workers',
     detail:
-      'The most delegated workers that may run at once across this chat’s tree. 0 is unlimited; a project can only lower this ceiling.',
+      'Limits live workers across the chat tree. Set 0 to remove your ceiling. A lower repository limit still applies.',
     kind: 'count',
     default: 20,
     bounds: { min: 0, max: 256, suggested: 20 },

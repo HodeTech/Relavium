@@ -1,6 +1,7 @@
 import type { LoadedConfig } from '../config/load.js';
 import {
   describeBudget,
+  describeLiveWorkers,
   describeChatLimit,
   type BudgetKey,
   type ResolvedChatConfig,
@@ -26,6 +27,7 @@ export function driverSources(
       : undefined;
   };
   return {
+    delegation_max_active: describeLiveWorkers(...layers),
     chat_max_cost_microcents: budget('chat_max_cost_microcents'),
     delegation_child_max_cost_microcents: budget('delegation_child_max_cost_microcents'),
     delegation_child_max_total_tokens: budget('delegation_child_max_total_tokens'),

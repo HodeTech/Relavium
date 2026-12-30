@@ -6,15 +6,15 @@ import {
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
+import { DelegationTree } from '../delegation/host.js';
 import { resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
-  // Measured before the ADR-0202 correction. Keep the same inputs when
-  // applying the operator's default ceiling in 2.7.B.
+  // Same inputs as the 2.7.A baseline plus workspace-only and high explicit ceilings.
   it.each([
     [undefined, undefined, undefined, 20],
-    [undefined, 100, undefined, 100],
-    [undefined, 0, undefined, 0],
+    [undefined, 100, undefined, 20],
+    [undefined, 0, undefined, 20],
     [undefined, 4, undefined, 4],
     [0, undefined, undefined, 0],
     [0, 4, undefined, 4],
@@ -29,8 +29,15 @@ describe('resolveConfig', () => {
     [20, 100, undefined, 20],
     [20, 0, undefined, 20],
     [undefined, undefined, 4, 4],
-    [undefined, 0, 4, 0],
+    [undefined, 0, 4, 20],
     [20, 0, 4, 20],
+    [undefined, undefined, 100, 20],
+    [undefined, undefined, 0, 20],
+    [120, 100, 4, 100],
+    [256, 0, 4, 256],
+    [0, undefined, 0, 0],
+    [0, undefined, 4, 4],
+    [0, 0, 4, 0],
   ])(
     '2.7.A live workers with operator %s, project %s and workspace %s',
     (operator, project, workspace, expected) => {
@@ -55,6 +62,12 @@ describe('resolveConfig', () => {
         2,
         35000,
       ]);
+      if (chat.delegationMaxActive === undefined) throw new Error('Missing live limit');
+      const tree = new DelegationTree(chat.delegationMaxActive);
+      for (let index = 0; index < (expected || 256); index++) expect(tree.admit()).toBe(true);
+      expect(tree.admit()).toBe(expected === 0);
+      tree.release();
+      expect(tree.admit()).toBe(true);
     },
   );
 

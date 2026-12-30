@@ -387,13 +387,36 @@ function resolveCapped(
   absentDefault?: number,
 ): number | undefined {
   const repository = projectValue ?? workspaceValue;
-  // An ABSENT operator value means "no ceiling". A PRESENT `0` means the operator chose "unlimited"; it must stay
-  // unlimited when no repository sets a smaller ceiling, or `/settings` would show Unlimited while the resolver
-  // silently imposed the default 20.
+  // Callers with a mandatory operator default supply it before applying the repository layer.
   if (operatorValue === undefined) return repository ?? absentDefault;
   if (operatorValue === 0) return repository ?? 0;
   if (repository === undefined || repository === 0) return operatorValue;
   return Math.min(repository, operatorValue);
+}
+
+/** ADR-0202. Project replaces workspace even at zero. Only an explicit
+ * operator zero removes the maintained ceiling. Keep both sides for review. */
+export function describeLiveWorkers(
+  project: ProjectConfig['chat'],
+  workspace: ProjectConfig['chat'],
+  global: GlobalConfig | undefined,
+) {
+  const local = project?.delegation_max_active;
+  const shared = workspace?.delegation_max_active;
+  const repository = local ?? shared;
+  const saved = global?.preferences?.delegation_max_active;
+  const ceiling = saved ?? DELEGATION_DEFAULT_MAX_ACTIVE;
+  const value = resolveCapped(local, shared, ceiling) ?? ceiling;
+  const operatorSource = saved === undefined ? ('Default' as const) : ('Operator' as const);
+  const repositorySource = local !== undefined ? ('Project' as const) : ('Workspace' as const);
+  return {
+    value,
+    source: repository === value && repository > 0 ? repositorySource : operatorSource,
+    ceiling,
+    operatorSource,
+    repository,
+    repositorySource: repository === undefined ? undefined : repositorySource,
+  } as const;
 }
 
 const BUDGET_KEYS = {
@@ -603,13 +626,7 @@ function resolveChat(
     compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,
     maxCostMicrocents: describeBudget('chat_max_cost_microcents', p, w, global).value,
     maxTotalTokens: describeBudget('chat_max_total_tokens', p, w, global).value,
-    delegationMaxActive:
-      resolveCapped(
-        p?.delegation_max_active,
-        w?.delegation_max_active,
-        global?.preferences?.delegation_max_active,
-        DELEGATION_DEFAULT_MAX_ACTIVE,
-      ) ?? DELEGATION_DEFAULT_MAX_ACTIVE,
+    delegationMaxActive: describeLiveWorkers(p, w, global).value,
     delegationMaxDepth:
       resolveCapped(
         p?.delegation_max_depth,

@@ -5986,6 +5986,7 @@ export function createChatLineHandler(
                           delegation_child_max_total_tokens: wiring.delegation?.childMaxTotalTokens,
                         },
                         workerAvailable: wiring.delegation !== undefined,
+                        activeMaxWorkers: wiring.delegation?.maxActive,
                       }),
                   activeLimits: () => ({
                     ...built.session.turnLimits,
