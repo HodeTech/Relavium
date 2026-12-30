@@ -680,6 +680,72 @@ record and stop outstanding work. Never infer consumer use from
 projection. A model join requires a separate current selection and
 acknowledgement of the actual input after any compaction.
 
+### Root review of a comparison
+
+[ADR-0287](../../decisions/0287-verify-one-review-input-in-the-root-session.md) permits one
+additional model check of a normally completed comparison. Require
+acknowledged release, known usage and no outstanding pause, stop,
+withdrawal or spending hold. A held group that finishes keeps its
+local inspection only. Under a separate
+host capability, show the full selection and ask for a fresh Ctrl+Y.
+Use the same foreground owner, original deadline and verified official
+recipient. Show the exact fixed task, data, version, member identities,
+route, cost ceiling, timeout, limits and exclusion of chat history.
+Require at least one verified observation. With gaps or disputes,
+require explicit acceptance of this exact partial set. State that all
+source rows leave, including those without an independent result.
+Allow local inspection without accepting the transfer.
+
+Capture the original ordered bytes, including sections, independently
+of the individual reader projections. Issue one separate root grant.
+Keep the local reader and its inspections unchanged. Bind one immutable
+packet to the live comparison and the exact selected receipts. Bind
+all contributing occurrence, assignment, attempt, content and report
+revisions, purpose, recipient and expiry in host state. In order, identify the operation, source, generation and
+each required member. Include the section, member, version, unit,
+expected and observed integer. For a supported member include the
+verified observation and its attempt and revision. For other members
+show only the original supplied values and the gap or dispute. No
+unverified response enters the packet. Reject a clipped or changed
+projection. The last provider request must contain the complete packet
+as its only user message. Check again at actual handoff. Only that
+version and consumer can receive a use receipt. A wire acknowledgement
+alone cannot establish consumption. Claim the packet atomically on
+approval before asynchronous checks. Revalidate the entire selection
+at dispatch. A failed last receipt invalidates the full transfer.
+A possible effect consumes the opportunity even if an observer
+missed the handoff. Issue a successful use receipt only on positive
+evidence of the complete authorized packet at the adapter boundary.
+Keep use separate from response correctness. No claim about the
+provider's internal processing follows.
+
+Use one [tool-free root request](agent-session-spec.md#optional-root-comparison-check) with no history,
+title, transcript insertion or separate worker. No fallback, retry or
+automatic compaction is allowed. Require an idle parent, unchanged
+approval, current input rights, the same account, effort, model and
+price, the remaining time for the call and a positive reservation
+against the binding root limit. Exchange the exact one-use reservation
+once inside the original governor, preserving work ownership, publication
+and durability barriers. Retain the entire reviewed ceiling until
+known or conservative settlement. A busy route holds the check without
+a queued send. Expiry, dismissal and stop fence future use. Account
+late charges and retain the permit through cleanup. A send or an
+uncertain effect consumes the single opportunity. Require fresh
+review after a proven local refusal.
+
+Require a normal terminal stop and exactly one text part. The first line
+echoes a fresh packet identifier. Each remaining line contains the
+member, version and one of `equal`, `different`, `missing` or `disputed`,
+separated by single ASCII spaces in the original order. Use LF between
+lines and allow one optional final LF. Compare the entire response,
+including its line count. Reject unknown, repeated or omitted members,
+wrong classifications, mixed versions and any other output. Recompute
+eligibility at verification and display. Report actual request coverage
+separately from local comparison, independent coverage and validated
+model agreement. Keep the original missing and disputed members visible.
+A failed check cannot erase eligible local results. A later ordinary
+message receives none of this packet or its reply.
+
 ## Saving a specialist
 
 `save_agent({ id, destination: 'project' | 'library' })` saves one **completed ephemeral** specialist:

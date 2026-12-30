@@ -209,3 +209,29 @@ charge owners until settlement.
 | Shared input, core pool and delivery | Freeze all rows. Rotate sections. Verify returned values against an independent local answer. | Reject ambiguous integers, duplicate keys and extra fields. Keep six local results when only five independent checks were supported. |
 | Root budget governor, worker tree and route gate | Reserve the remaining upper bounds once. Convert a reviewed share into a physical admission. Release the live slot only on host closure. | Race a foreground request before admission and during dispatch. Test exact thresholds, a cancelled queue entry, a delayed release and two chats sharing a route. |
 | CLI foreground owner and both hosts | Show the exact reviewed table, local comparison, additional audience and charges. Offer independent inspection, hold, stop and withdrawal. Keep the optional replacement separate. | No call on preview or on an old key. Show an omission outside the approved position. Repeat with the correct position and one replacement, duplicate returns, missed notifications and expiry. Check input preservation and terminal size. |
+
+### One reviewed use by the root
+
+Apply [ADR-0287](../../../decisions/0287-verify-one-review-input-in-the-root-session.md)
+after the local comparison has settled. Pre-register three independent
+oracles for the supplied values, supported observations and actual model
+input. A correct classification of the submitted subset cannot clear
+the omitted members.
+
+| Owner | Work | Required evidence |
+|---|---|---|
+| Core session and budget governor | Admit a named auxiliary check with the original durable charge path. Require a binding full reservation. Require the fixed instruction, single user part, original route and exact options at final dispatch. Observe handoff independently. | Local refusal, changed size or account, timeout, unconfirmed use, failed receipt, no retry, no session history or tools. |
+| Comparison host and both Activity views | Freeze the selection. Review complete and partial use. Check time, capacity, permission, pressure and original versions. Retire on dismissal and withdrawal. | No automatic use. No second use after a send. Distinguish pending cleanup and a failed answer from missing readings. |
+| Integrated drivers | Compact eligible parent history and inspect the actual additional request and later ordinary messages. | Compare both six-row outcomes, measure separate compaction and check charges, validate one exact partition and reject contrary, incomplete or stale responses. |
+
+Include a native adapter with local transport and explicit termination.
+Mutate the last receipt, a section, row order, supplied gap value and
+a replacement revision. Replay a reply for a different packet with
+the same labels. Race a blocked credential read with cancellation and
+a foreground charge with the last reservation. Hold native teardown
+and fail a late ledger write. Test a missing callback with possible
+dispatch. Require no model use after stop, held completion or unknown
+usage. Keep the local inspection intact on blocked or cancelled
+compaction. In both hosts cover an unread page, resize, held key,
+Ctrl+N, paste, a disabled capability, withdrawal and the difference
+between closing the view and dismissing results.

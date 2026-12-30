@@ -87,3 +87,8 @@ One vote on the initial plan cannot activate a replacement. Show the
 local calculation separately from independent coverage. Protect the
 remaining spend on the same governor as foreground work and use the
 originating worker tree. Keep live model admission gated by profile.
+
+[ADR-0287](../../../decisions/0287-verify-one-review-input-in-the-root-session.md)
+covers the optional root check after the local close. Keep the original
+result and the new consumer separate. Require exact authorization and
+verify the complete request after any parent compaction.

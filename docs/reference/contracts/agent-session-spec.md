@@ -873,6 +873,25 @@ Do not forward title content to events or add a transcript turn. The
 receipt owner reports acknowledged costs through the ordinary session
 sequence.
 
+## Optional root comparison check
+
+For the [separately approved packet](delegation-io.md#root-review-of-a-comparison)
+use the session's exact, tool-free auxiliary path. Bind the complete
+engine instruction and reviewed input to the sole original root endpoint.
+Require the idle session and an unchanged selection after credential
+lookup and at final dispatch and publication. Revalidate the exact
+request on the rejecting path. Observe the confirmed handoff separately.
+An observer cannot grant or veto dispatch.
+
+The session owns cancellation and a work registry for this check alone.
+Join its retained effects, final usage receipts and budget commitments
+before releasing capacity. Preserve accounting failures through the join.
+Cancel when the parent is interrupted, the selection is withdrawn or
+the original deadline passes. Do not wait for unrelated chat work on
+this path. Apply [exact auxiliary completion](../shared-core/llm-provider-seam.md#exact-auxiliary-completion)
+and the normal session accounting barrier. This request neither records
+a turn nor participates in the next history projection.
+
 ## Proposed context region, tail observation and session events — MVP-5
 
 **U1 is implemented on `development`.** Owned by [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md)

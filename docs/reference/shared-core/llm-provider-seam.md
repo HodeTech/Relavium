@@ -338,6 +338,13 @@ parameter rejections for this request. A malformed or incomplete termination
 retains any reported usage for session accounting and cannot approve. The
 reviewer validates the normalized response and its frame independently.
 
+For a [root comparison check](../contracts/agent-session-spec.md#optional-root-comparison-check)
+use `generate()` with `exactOneShot`, one named engine instruction, one
+reviewed user text part and the explicit reviewed output limit. Preserve
+the adapter's native call identity. Reject any additional physical
+attempt including parameter repair. Require one complete text part
+and an explicit normal stop. Report usage even on a rejected reply.
+
 For [chat titles](../contracts/agent-session-spec.md#optional-chat-title-requests),
 require an independently scoped, keyless Chat Completions adapter on
 a literal loopback route with a transport that checks final dispatch.
