@@ -64,12 +64,16 @@ describe('the delegated-agents dock', () => {
       await new Promise((resolve) => setImmediate(resolve));
       expect(view.lastFrame()).toContain('2 workflows');
       expect(flush).toHaveBeenCalledOnce();
+      view.rerender(<Dock workflows={2} review="2 reviews" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(view.lastFrame()).toContain('2 reviews');
+      expect(flush).toHaveBeenCalledTimes(2);
       view.rerender(<Dock workflows={2} />);
       await new Promise((resolve) => setImmediate(resolve));
-      expect(flush).toHaveBeenCalledOnce();
+      expect(flush).toHaveBeenCalledTimes(2);
       view.rerender(<Dock workflows={2} review="Independent readings" />);
       await new Promise((resolve) => setImmediate(resolve));
-      expect(flush).toHaveBeenCalledTimes(2);
+      expect(flush).toHaveBeenCalledTimes(3);
     } finally {
       flush.mockRestore();
     }

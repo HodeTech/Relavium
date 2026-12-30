@@ -61,11 +61,12 @@ it.each(
       surface === 'home-chat'
         ? await mountHostedChat(variant, setup, options)
         : mountStandaloneChat(variant, setup, options);
-    const press = async (key: string) => {
+    // settle() flushes Ink. After input let only the host paint the measured frame.
+    const press = (key: string) => {
       m.skip(2300);
       m.key(key);
-      await m.settle();
     };
+    const sample = { interval: 5, timeout: 4000 };
     const size = sections * 10;
     let watch: ReturnType<typeof setInterval> | undefined;
     try {
@@ -78,23 +79,20 @@ it.each(
       const run = release.confirm(view, view.storage);
       if (!run) throw Error();
       run.hold('starts', true);
-      await vi.waitFor(() => expect(m.text()).toContain('Release review'), {
-        interval: 5,
-        timeout: 4000,
-      });
+      await vi.waitFor(() => expect(m.text()).toContain('Release review'), sample);
       const feedback = elapsed();
       const inspect = elapsed();
-      await press(KEYS.down);
+      press(KEYS.down);
       await vi.waitFor(() => {
         expect(m.popupFrame()?.spec.id).toBe('activity');
         expect(m.text()).toContain('Inspect progress, pause or stop');
-      });
+      }, sample);
       const activityMs = elapsed() - inspect;
-      await press(KEYS.enter);
+      press(KEYS.enter);
       await vi.waitFor(() => {
         expect(m.popupFrame()?.spec.id).toBe('release-review');
         expect(m.text()).toContain('Resume starts');
-      });
+      }, sample);
       expect(requests).toHaveLength(0);
       let first: number | undefined,
         partial: number | undefined,
