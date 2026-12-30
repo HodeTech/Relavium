@@ -64,7 +64,31 @@ export function compareProcedures(prior: ProcedureObservation, current: Procedur
   const inputs = new Set([...Object.keys(a.values), ...Object.keys(b.values)]);
   const changed = [...inputs].filter((k) => a.values[k] !== b.values[k]);
   const unknown = !a.recorded || !b.recorded;
-  const all = unknown || revised || added.length > 0 || removed.length > 0;
+  const objectivesChanged =
+    canonicalJson(prior.review.suite.items) !== canonicalJson(current.review.suite.items);
+  // On the same graph only an independence toggle has an unambiguous
+  // producer boundary. A changed binding, order or unit needs full review.
+  const obligations = new Set<string>();
+  const stableBindings = [...b.checks].every(([id, next]) => {
+    const old = a.checks.get(id);
+    if (!old || old.index !== next.index) return false;
+    if (!objectivesChanged) return true;
+    const item = next.item;
+    if (canonicalJson({ ...old.item, independent: item.independent }) !== canonicalJson(item))
+      return false;
+    if (old.item.independent !== item.independent) {
+      obligations.add(item.leftProducer);
+      obligations.add(item.rightProducer);
+    }
+    return true;
+  });
+  const plan = current.review.plan;
+  const all =
+    unknown ||
+    revised ||
+    !stableBindings ||
+    removed.length > 0 ||
+    [...obligations].some((id) => !plan.vertices.has(id));
   const shared = [...a.checks].flatMap(([id, old]) => {
     const next = b.checks.get(id);
     if (!next) return [];
@@ -101,9 +125,18 @@ export function compareProcedures(prior: ProcedureObservation, current: Procedur
       direct.set(item.leftProducer, item.left);
       direct.set(item.rightProducer, item.right);
     }
-  const affected = current.review.plan.order.flatMap((id) => {
+  const affected = plan.order.flatMap((id) => {
     const source = direct.get(id);
-    if (all) return [{ id, reason: unknown ? 'missing evidence' : 'new definition or membership' }];
+    if (all)
+      return [
+        { id, reason: unknown ? 'missing evidence' : 'new definition, objective or membership' },
+      ];
+    if (obligations.has(id)) return [{ id, reason: 'changed objective · producer independence' }];
+    if (
+      obligations.size &&
+      plan.vertices.get(id)?.ancestors.some((parent) => obligations.has(parent))
+    )
+      return [{ id, reason: 'depends on a changed objective' }];
     if (!changed.length) return [];
     if (source) return changed.includes(source) ? [{ id, reason: 'input ' + source }] : [];
     return [{ id, reason: 'shared inputs, order or dynamic expression' }];
@@ -117,6 +150,7 @@ export function compareProcedures(prior: ProcedureObservation, current: Procedur
     changed,
     affected,
     revised,
+    objectivesChanged,
     before: { required: a.checks.size, verified: a.recorded ? a.checks.size : 0 },
     after: { required: b.checks.size, verified: b.recorded ? b.checks.size : 0 },
     comparable:

@@ -51,3 +51,57 @@ it('reconciles additions and removals before checking shared values', () => {
   expect(diff.before.required).toBe(diff.shared.length + diff.removed.length);
   expect(diff.after.required).toBe(diff.shared.length + diff.added.length);
 });
+
+function changeFirstRequirement() {
+  const { suite } = parseWorkflowCases(text, 'comparison');
+  if (suite.objective !== 'compare' || !suite.items[0]) throw Error('Expected a comparison');
+  suite.items[0].independent = false;
+  const cases = canonicalJson(suite) + '\n';
+  return { ...original, review: reviewProcedure(procedureDraft(text, 'comparison'), cases) };
+}
+
+it.each([true, false])(
+  'rechecks both producers and their consumers when independence changes from %s',
+  (initial) => {
+    const relaxed = changeFirstRequirement();
+    const before = initial ? original : relaxed;
+    const after = initial ? relaxed : original;
+    expect(before.review.definition).toEqual(after.review.definition);
+    expect(before.review.suite.cases).toEqual(after.review.suite.cases);
+    expect(before.review.suite.items.slice(1)).toEqual(after.review.suite.items.slice(1));
+    const diff = compareProcedures(before, after);
+    expect(diff).toMatchObject({
+      revised: false,
+      changed: [],
+      added: [],
+      removed: [],
+      comparable: false,
+    });
+    expect(diff.shared[0]).toMatchObject({
+      id: 'a',
+      finding: 'unverifiable',
+      historical: true,
+      reasons: ['objective'],
+    });
+    expect(diff.affected.map((step) => step.id)).toEqual([
+      'al',
+      'ar',
+      'combine',
+      'check',
+      'answer',
+    ]);
+    expect(diff.affected.every((step) => step.reason.includes('objective'))).toBe(true);
+  },
+);
+
+it('combines obligation and input changes and respects wider evidence gaps', () => {
+  const relaxed = changeFirstRequirement();
+  const diff = compareProcedures(original, { ...relaxed, example: 'change-br' });
+  expect(diff.affected.map((step) => step.id)).toEqual(
+    expect.arrayContaining(['al', 'ar', 'br', 'combine', 'check', 'answer']),
+  );
+  expect(diff.affected.some((step) => step.id === 'bl' || step.id === 'cl')).toBe(false);
+  const unknown = compareProcedures(original, { ...relaxed, state: 'untested' });
+  expect(unknown.affected.map((step) => step.id)).toEqual(relaxed.review.plan.order);
+  expect(compareProcedures(original, original).affected).toEqual([]);
+});
