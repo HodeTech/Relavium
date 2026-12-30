@@ -70,7 +70,16 @@ export async function compareExamples(
   });
   const observed = observedChanges(diff, before.result, after.result);
   const counts = (side: typeof diff.before) => side.verified + ' of ' + side.required + ' verified';
+  const total = after.review.plan.order.length;
+  const affected = diff.affected.length;
+  const scope =
+    affected === 0
+      ? 'No steps flagged for review.'
+      : affected === total
+        ? 'Review all ' + total + ' steps.'
+        : 'Review ' + affected + ' of ' + total + ' steps.';
   const lines = [
+    (diff.comparable ? '' : 'Not comparable. ') + scope,
     ...(revision
       ? [
           review.suite.workflow + ' to ' + revision.review.suite.workflow,
@@ -81,9 +90,10 @@ export async function compareExamples(
       : []),
     (before.result.earlier ? 'Earlier - ' : '') + before.example + ', ' + counts(diff.before),
     (after.result.earlier ? 'Earlier - ' : '') + after.example + ', ' + counts(diff.after),
-    ...(!diff.comparable
-      ? ['Not comparable. Review historical evidence before claiming a resolution.']
-      : []),
+    ...(!diff.comparable ? ['Review earlier evidence before claiming a resolution.'] : []),
+    ...(affected ? ['Review these steps'] : []),
+    ...diff.affected.map((step) => step.id + ', ' + step.reason),
+    'A fresh rehearsal still runs the full graph.',
     ...review.missing.map((m) => 'Missing - ' + m),
     ...(revision?.review.missing.map((m) => 'Second workflow missing - ' + m) ?? []),
     'Shared ' +
@@ -153,11 +163,9 @@ export async function compareExamples(
           'Changed or added outputs - ' + (observed.changed.join(', ') || 'none'),
           'Removed outputs - ' + (observed.removed.join(', ') || 'none'),
           'Unpredicted changes - ' + (observed.missed.join(', ') || 'none'),
-          'Conservative extras - ' + (observed.extra.join(', ') || 'none'),
+          'Review without an observed change - ' + (observed.extra.join(', ') || 'none'),
         ]
       : ['Output comparison unavailable. Rehearse two admitted examples.']),
-    'Review these steps on a change. A fresh rehearsal still runs the full graph.',
-    ...diff.affected.map((step) => step.id + ', ' + step.reason),
   ];
   await inspectPages(flow, signal, 'Example comparison', lines.join('\n'));
 }

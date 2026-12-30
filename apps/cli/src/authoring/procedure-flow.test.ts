@@ -149,7 +149,17 @@ it.each(['home', 'chat'] as const)(
       await choose('Compare two examples');
       await choose('baseline');
       await choose('change-al');
-      expect((await wait('select')).details.join(' ')).toContain('3 of 3 verified');
+      const changed = (await wait('select')).details.join(' ');
+      expect(changed).toContain('3 of 3 verified');
+      // The input, split, one producer, join, check and final answer.
+      expect(changed).toContain('Review 6 of 11 steps.');
+      await choose('Back');
+      await choose('Compare two examples');
+      await choose('baseline');
+      await choose('omit-cl');
+      expect((await wait('select')).details.join(' ')).toContain(
+        'Not comparable. Review all 11 steps.',
+      );
       await choose('Back');
       expect(existsSync(file)).toBe(false);
       await confirm('Review saving workflow', true);
@@ -193,6 +203,7 @@ it.each(['home', 'chat'] as const)(
       await choose('baseline');
       await choose('baseline');
       const comparison = (await wait('select')).details.join(' ');
+      expect(comparison).toContain('Not comparable. Review 5 of 11 steps.');
       expect(comparison).toContain(second);
       expect(comparison).toContain(id);
       const pages: string[] = [];
@@ -208,7 +219,9 @@ it.each(['home', 'chat'] as const)(
       expect(report).toContain('Changed or unknown, objective');
       expect(report).not.toContain('U+');
       expect(report).toContain('a, unverifiable');
-      const changes = report.split('Review these steps')[1] ?? '';
+      expect(report).toContain('Changed or added outputs - none');
+      expect(report).toContain('Review without an observed change');
+      const changes = report.split('Review these steps')[1]?.split('A fresh rehearsal')[0] ?? '';
       expect([...changes.matchAll(/^L\d+ (\w+), /gmu)].map((match) => match[1])).toEqual([
         'al',
         'ar',
