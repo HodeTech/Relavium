@@ -27,7 +27,7 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 
 İsteğe bağlı [iş akışı araçlarını](../agents/authoring.md) gizlemek için **Compare workflow runs**, **Rehearse workflow examples** ve **Workflow examples** seçeneklerini kapatıp `/create` ekranını yeniden açın. İş akışları, kayıtlı örnekler ve çalıştırma geçmişi korunur. Bekleyen kararları ve başlamış işleri Home’dan kontrol edin.
 
-Bu ayarları tanımayan eski bir sürüme dönmeden önce `f` ile dosya yolunu doğrulayın. Kapalı olanlar dahil kaydettiğiniz her ayarın satırında `d` tuşuna basın. Dosyada `workflow_comparison`, `workflow_rehearsal` ve `workflow_examples` anahtarlarının kalmadığını kontrol edin. Eski sürüm geçmişi okuyamıyorsa araçları kapatıp geçmişle uyumlu sürümü kullanmaya devam edin.
+Bu ayarları tanımayan eski bir sürüme dönmeden önce `f` ile dosya yolunu doğrulayın. Yalnızca yukarıdaki üç iş akışı ayarından kayıtlı olanların satırlarında, ayar kapalı olsa bile, `d` tuşuna basın. Dosyada `workflow_comparison`, `workflow_rehearsal` ve `workflow_examples` anahtarlarının kalmadığını kontrol edin. Eski sürüm geçmişi okuyamıyorsa araçları kapatıp geçmişle uyumlu sürümü kullanmaya devam edin.
 
 ## Doctor yalıtılmış testler için Node kullanamıyorsa
 

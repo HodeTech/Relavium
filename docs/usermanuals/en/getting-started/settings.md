@@ -27,7 +27,7 @@ In `/settings delegation`, **Live workers** sets your limit for a new chat. Choo
 
 To hide the optional [workflow tools](../agents/authoring.md), switch off **Compare workflow runs**, **Rehearse workflow examples** and **Workflow examples**, then reopen `/create`. This preserves workflows, saved examples and run history. Check pending decisions and any work already launched in Home.
 
-Before using an older build that cannot read these settings, press `f` to confirm the file. Press `d` on each saved row, including switches set to off. Check that `workflow_comparison`, `workflow_rehearsal` and `workflow_examples` are absent from the file. If the older build cannot read your history, keep using the compatible build with the tools disabled.
+Before using an older build that cannot read these settings, press `f` to confirm the file. Press `d` only on the three workflow switches above that have a saved value, including off. Check that `workflow_comparison`, `workflow_rehearsal` and `workflow_examples` are absent from the file. If the older build cannot read your history, keep using the compatible build with the tools disabled.
 
 ## When Doctor can’t use Node for isolated tests
 
