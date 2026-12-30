@@ -1,3 +1,8 @@
+import {
+  prepareReleaseStorage,
+  type ReleaseStorage,
+  type ActiveReleaseStorage,
+} from './release-recovery.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -26,6 +31,7 @@ import { runReleaseReader, releaseProcedure } from './release-reader.js';
 type Reserve = NonNullable<GovernorWiring['reserveRelease']>;
 type Funds = NonNullable<ReturnType<Reserve>>;
 export interface ReleaseContext {
+  readonly storage?: ReleaseStorage;
   readonly host: DelegationSessionFactoryOptions;
   readonly delegation: Pick<DelegationHost, 'releasePolicy'>;
   /** Separate host qualification for the exact route and group size. */
@@ -36,6 +42,7 @@ const inputBound = 8192;
 const turnMs = 5000;
 const closeMs = 10000;
 interface Port {
+  readonly storage: ActiveReleaseStorage | undefined;
   readonly host: DelegationSessionFactoryOptions;
   readonly agent: AgentDefinition;
   readonly source: ReleaseInput;
@@ -159,7 +166,11 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     return reserve({ provider, model, assignments, perRequest, retry: false });
   };
 
+  const recovery =
+    context.storage && prepareReleaseStorage(context.storage, plan, parent.sessionId);
+  if (context.storage && !recovery) return;
   const view = Object.freeze({
+    storage: recovery?.terms,
     id: randomUUID(),
     operation: plan.operation,
     recipient: plan.recipient,
@@ -184,13 +195,15 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     view,
     current: () =>
       !consumed &&
+      (!recovery || recovery.current()) &&
       host.now() >= now &&
       host.now() < reviewBy &&
       active() &&
       source.current() &&
       fits(positions),
-    confirm(shown: typeof view) {
-      if (consumed || shown !== view) return;
+    confirm(shown: typeof view, consent?: typeof view.storage) {
+      if (consumed || shown !== view || (recovery && (!consent || consent !== recovery.terms)))
+        return;
       consumed = true;
       const started = host.now();
       if (started < now || started >= reviewBy || !Number.isSafeInteger(started)) return;
@@ -200,7 +213,15 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       if (window.limit < residents || !isDeepStrictEqual(plan, source.plan)) return;
       const funds = quote(positions, expires);
       if (!funds) return;
+      let storage: ActiveReleaseStorage | undefined;
+      try {
+        if (recovery && consent) storage = recovery.activate(consent);
+      } catch {
+        funds.release();
+        return;
+      }
       const port: Port = {
+        storage,
         host: { ...host, providers: retainConnection(host.providers, provider, connection) },
         tree,
         agent,
@@ -231,6 +252,7 @@ export class ReleaseRun {
   #spending = false;
   readonly #paused = new Set<string>();
   #pause = false;
+  #storageFailed = false;
   #stopped = false;
   #repair: ReleaseRepair | undefined;
   constructor(port: Port, book: ReleaseBook, funds: Funds) {
@@ -303,6 +325,8 @@ export class ReleaseRun {
     return {
       ...status,
       busy: this.#busy,
+      storageFailed: this.#storageFailed,
+      captured: this.#port.storage?.count(),
       spendingHeld: this.#spending,
       startsHeld: this.#pause,
     };
@@ -344,6 +368,7 @@ export class ReleaseRun {
   async close() {
     this.stop('withdrawn');
     await this.#done;
+    this.#port.storage?.close();
     this.#port.source.release();
   }
   repair() {
@@ -450,6 +475,15 @@ export class ReleaseRun {
       if (!pair) throw Error('Missing release reservation.');
       receipt = await runReleaseReader({
         session: host,
+        begin: (child) => {
+          try {
+            this.#port.storage?.begin(lease, child);
+          } catch (error) {
+            this.#storageFailed = true;
+            this.stop('stopped');
+            throw error;
+          }
+        },
         agent,
         sources: source,
         price,
@@ -469,6 +503,13 @@ export class ReleaseRun {
             calls >= 2
           )
             throw Error('Reader outside reviewed limits.');
+          try {
+            this.#port.storage?.ready();
+          } catch (error) {
+            this.#storageFailed = true;
+            this.stop('stopped');
+            throw error;
+          }
           const ticket = calls++ === 0 ? pair.read : pair.answer;
           if (permit) {
             window.release(permit, 'success');
@@ -506,6 +547,22 @@ export class ReleaseRun {
       pair?.answer.release();
       if (!this.#port.current()) this.stop('withdrawn');
       this.#book.settle(lease, receipt, this.#now());
+      if (this.#port.storage) {
+        const verdict = this.#book.disposition(lease);
+        let committed = false;
+        if (verdict) {
+          try {
+            this.#port.storage.settle(lease, receipt, verdict);
+            committed = true;
+          } catch {
+            /* Keep the prior commit and fence the group below. */
+          }
+        }
+        if (!committed) {
+          this.#storageFailed = true;
+          this.stop('stopped');
+        }
+      }
     }
   }
 }

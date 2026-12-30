@@ -27,6 +27,7 @@ interface Reader {
   readonly current: () => boolean;
   readonly wait: () => Promise<void> | undefined;
   readonly preEgress: PreEgressHook;
+  readonly begin: (child: import('@relavium/db').SessionChildOwner) => void;
   readonly uncertain: () => void;
   readonly pressure: () => void;
 }
@@ -103,10 +104,12 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       !child.liveEvidence ||
       child.wiredTools.length !== 1 ||
       child.wiredTools[0] !== 'read_file' ||
-      !child.governor ||
-      !child.bindWorkerUsage(reader.worker, () => lease.generation)
+      !child.governor
     )
       throw Error('Unavailable release reader.');
+    const owner = child.bindWorkerUsage(reader.worker, () => lease.generation);
+    if (!owner) throw Error('Missing release owner.');
+    reader.begin(owner);
     child.liveEvidence.bindReleaseReader(scope.current, agent.reasoning_effort, reader.wait);
     signal.addEventListener('abort', stop, { once: true });
     signal.throwIfAborted();

@@ -24,6 +24,7 @@ import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { reportRig } from '../popups/report.test-support.js';
 import { highlightedRow } from '../popups/popup-reducer.js';
+import { recoveryHistory } from './review-recovery.js';
 import { ReleaseHost } from './release-host.js';
 import { releaseInput } from './release-input.js';
 import { reviewRelease, type ReleaseContext } from './release-run.js';
@@ -387,16 +388,31 @@ it.each(['stop', 'withdraw', 'expire', 'resume'] as const)(
 
 it.each(
   (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
-    (['approve', 'decline', 'revoke', 'partial', 'escape'] as const).map((mode) => ({
-      surface,
-      mode,
-    })),
+    (['approve', 'decline', 'revoke', 'partial', 'escape'] as const).flatMap((mode) =>
+      [true, false].map((saved) => ({
+        surface,
+        mode,
+        saved,
+      })),
+    ),
   ),
 )(
-  'requires fresh operator review for each change · $surface $mode',
-  async ({ surface, mode }) => {
-    const { context, input, requests, policy } = await rig(2, true);
-    const release = new ReleaseHost(context, () => input);
+  'requires fresh operator review for each change · $surface $mode saved=$saved',
+  async ({ surface, mode, saved }) => {
+    const { context, input, requests, policy, client, root } = await rig(2, true);
+    const access = {
+      sessionId: root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: context.host.now,
+    };
+    const history = recoveryHistory(client.db, access);
+    const release = new ReleaseHost(
+      { ...context, ...(saved ? { storage: { db: client.db, access } } : {}) },
+      () => input,
+    );
     cleanups.push(() => release.close());
     const operator = { ...new WorkerProjection().operator, release };
     const activity = createDelegationsActivityPort({
@@ -439,6 +455,8 @@ it.each(
       show();
       select('release');
       expect(r.words()).toContain('90 supplied originals');
+      if (saved) expect(r.words()).toContain('Unencrypted local session history');
+      expect(history.list()).toHaveLength(0);
       if (mode === 'escape') {
         r.press('', { escape: true });
         show();
@@ -454,6 +472,7 @@ it.each(
       r.press(mode === 'decline' ? 'n' : 'y', { ctrl: true });
       show();
       if (mode === 'decline' || mode === 'revoke') {
+        expect(history.list()).toHaveLength(0);
         expect(requests).toHaveLength(0);
         expect(release.current).toBeUndefined();
         return;
@@ -477,6 +496,34 @@ it.each(
         complete: mode === 'approve',
         partialAccepted: mode === 'partial',
       });
+      expect(history.list()).toHaveLength(saved ? 1 : 0);
+      if (saved) {
+        const entry = history.list()[0];
+        if (!entry) throw Error('Missing recovery candidate');
+        r.press('', { escape: true });
+        show();
+        await release.dismiss(active);
+        select('review-history');
+        select(entry.key.operation);
+        select('item/1');
+        expect(r.words()).toContain('s0-c0-m0');
+        r.press('', { escape: true });
+        show();
+        r.press('', { home: true });
+        r.press('', { downArrow: true });
+        r.press('', { downArrow: true });
+        show();
+        r.press('d', {});
+        show();
+        expect(r.words()).toContain('Remove these positions');
+        arm();
+        r.press(mode === 'approve' ? 'y' : 'n', { ctrl: true });
+        show();
+        const removed = history
+          .inspect(entry.key)
+          .report.results.filter((r) => r.state === 'withdrawn');
+        expect(removed).toHaveLength(mode === 'approve' ? 10 : 0);
+      }
       expect(requests).toHaveLength(mode === 'approve' ? 42 : 38);
     } finally {
       r.host.dispose();
@@ -592,5 +639,111 @@ it.each([1200000, 1800000])(
       await run.close();
     }
     expect(requests).toHaveLength(0);
+  },
+);
+
+it.each([2, 10, 20])(
+  'commits each real reader before counting recoverable results · %i sections',
+  async (count) => {
+    const { context, input, requests, client, root, store } = await rig(count, true);
+    const access = {
+      sessionId: root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: context.host.now,
+    };
+    const storage = { db: client.db, access };
+    const reader = recoveryHistory(client.db, access);
+    const offer = reviewRelease({ ...context, storage }, input);
+    if (!offer || !offer.view.storage) throw Error('No storage decision.');
+    expect(offer.confirm(offer.view)).toBeUndefined();
+    expect(offer.confirm(offer.view, { ...offer.view.storage })).toBeUndefined();
+    expect(requests).toHaveLength(0);
+    expect(reader.list()).toEqual([]);
+    const run = offer.confirm(offer.view, offer.view.storage);
+    if (!run) throw Error('No readers.');
+    cleanups.push(() => run.close());
+    await run.done;
+    expect(run.inspect()).toMatchObject({ captured: count * 10 - 1, storageFailed: false });
+    const [entry] = reader.list();
+    if (!entry) throw Error('No review indexed.');
+    const initial = reader.inspect(entry.key);
+    expect(initial.report.supported).toBe(count * 10 - 2);
+    const repair = run.repair();
+    if (!repair || !run.approve(repair, repair.required)) throw Error('Missing replacement');
+    await run.done;
+    expect(run.inspect()).toMatchObject({ complete: true, captured: count * 10 + 1 });
+    const cost = store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents;
+    await run.close();
+    for (let pass = 0; pass < 2; pass++) {
+      const report = recoveryHistory(client.db, access).inspect(entry.key);
+      expect(report.report).toMatchObject({
+        complete: true,
+        supported: count * 10,
+        observations: count * 50,
+        unchecked: [],
+      });
+      expect(report.cost).toBe(cost);
+      expect(report.uncertain).toBe(0);
+      expect(report.evidence(2)).toMatchObject({ revision: 2 });
+      expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(cost);
+      expect(requests).toHaveLength(count * 20 + 2);
+    }
+  },
+  60000,
+);
+
+it.each(['begin', 'capture'])(
+  'fences a storage fault at %s and lets a different root finish',
+  async (fault) => {
+    const a = await rig(2),
+      b = await rig(2);
+    const access = {
+      sessionId: a.root.sessionId,
+      project: 'a'.repeat(64),
+      recipient: 'b'.repeat(64),
+      current: () => true,
+      permits: () => true,
+      now: a.context.host.now,
+    };
+    const storage = { db: a.client.db, access };
+    const reader = recoveryHistory(a.client.db, access);
+    const offer = reviewRelease({ ...a.context, storage }, a.input);
+    if (!offer?.view.storage) throw Error('Missing storage terms');
+    a.client.sqlite.exec(
+      fault === 'begin'
+        ? "CREATE TRIGGER no_space BEFORE INSERT ON session_review_links BEGIN SELECT RAISE(ABORT,'full'); END"
+        : "CREATE TRIGGER no_space BEFORE UPDATE ON session_artifacts BEGIN SELECT RAISE(ABORT,'full'); END",
+    );
+    const left = offer.confirm(offer.view, offer.view.storage),
+      right = b.preview.confirm(b.preview.view);
+    if (!left || !right) throw Error('Missing release');
+    cleanups.push(
+      () => left.close(),
+      () => right.close(),
+    );
+    await Promise.all([left.done, right.done]);
+    expect(right.inspect()).toMatchObject({ complete: true, requests: 40 });
+    expect(left.inspect()).toMatchObject({
+      storageFailed: true,
+      complete: false,
+      captured: 0,
+      running: 0,
+    });
+    expect(a.tree.active).toBe(0);
+    expect(b.tree.active).toBe(0);
+    if (fault === 'begin') expect(a.requests).toHaveLength(0);
+    else expect(a.requests.length).toBeGreaterThan(0);
+    expect(a.store.loadSessionCostBreakdown(a.root.sessionId).totalCostMicrocents).toBe(
+      left.inspect().microcents,
+    );
+    const [entry] = reader.list();
+    if (!entry) throw Error('Missing persistent header.');
+    const report = reader.inspect(entry.key);
+    expect(report.report.supported).toBe(0);
+    expect(report.cost).toBe(left.inspect().microcents);
+    expect(report.report.results[0]?.state).toBe(fault === 'begin' ? 'unstarted' : 'pending');
   },
 );

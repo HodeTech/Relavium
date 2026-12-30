@@ -18,6 +18,8 @@ import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { noInstructions } from '../instructions/options.js';
 import { DelegationTree } from '../delegation/host.js';
+import { ReviewExchange } from '@relavium/core';
+import { runReviewPeer } from './review-exchange.js';
 import { ComparisonHost } from './comparison-host.js';
 import { ComparisonRun } from './comparison-run.js';
 
@@ -218,7 +220,16 @@ async function fixture(
   });
   persister.start();
   root.session.start();
-  return { root, host, policy, requests, store, tree, client };
+  return {
+    root,
+    host,
+    policy,
+    requests,
+    store,
+    tree,
+    client,
+    peerHost: { ...common, parentUsage: root.delegatedUsage, buildSession: buildChatSession },
+  };
 }
 
 it.each([true, false])(
@@ -584,3 +595,137 @@ it.each([32, 512])('quotes only the effective root output ceiling of %i tokens',
   expect(requests[1]?.maxTokens).toBe(cap);
   expect(run.check.inspect()).toMatchObject({ state: 'agrees' });
 });
+
+it.each(['current', 'revoked', 'foreign'] as const)(
+  'delivers only the reviewed peer original on the physical route · %s',
+  async (mode) => {
+    let allowed = true;
+    const { root, requests, peerHost, store, tree } = await fixture(
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        if (mode === 'revoked') allowed = false;
+      },
+    );
+    const actors = [{}, {}, {}, {}, {}];
+    const producer = actors[0];
+    if (!producer) throw Error('Missing source.');
+    const operator = {};
+    const model = 'claude-haiku-4-5';
+    const plan = {
+      project: 'local',
+      chat: root.sessionId,
+      operation: 'pilot',
+      generation: 1,
+      expires: 50000,
+      peers: actors.map((_, i) => ({
+        position: 'p' + i,
+        role: 'reader',
+        execution: 'run' + i,
+        occurrence: 1,
+        attempt: 1,
+        assignment: 1,
+        destination: model,
+        method: 'independent',
+        blind: i === 3,
+        after: [],
+      })),
+      channels: [1, 2].map((i) => ({
+        publisher: 'p0',
+        reader: 'p' + i,
+        purpose: 'inspect',
+        source: 'member0',
+        version: 'v2',
+        evidence: 'local-evidence',
+        fields: 'member-version-unit-value',
+        ask: false,
+        reply: false,
+        expires: 50000,
+      })),
+    };
+    const base = { member: 'member0', version: 'v2', unit: 'ms', value: 4 };
+    const first = { ...base, origin: 'file', conclusive: true };
+    const exchange = new ReviewExchange(plan, {
+      operator,
+      profile: 'pilot',
+      now: () => 10,
+      receipts: 2,
+      bytes: 8192,
+      questions: 0,
+      qualify: (plan) => plan.chat === root.sessionId,
+      identity: (p) => actors[Number(p.position.slice(1))],
+      check: (p, id) => id === p.position,
+      allow: () => allowed,
+      originals: () => [first, { ...first, member: 'second', origin: 'test' }],
+    });
+    const perAttempt = 10000000;
+    const funds = root.delegatedUsage?.governor?.reserveReview?.({
+      provider: 'anthropic',
+      model,
+      attempts: 4,
+      perAttempt,
+      close: 0,
+    });
+    if (!funds) throw Error('Missing group holds.');
+    try {
+      expect(exchange.publish(producer, { ...base, report: 1, content: 1 })?.admitted).toBe(2);
+      const results = [];
+      for (const i of mode === 'current' ? [3, 1, 2, 4] : [1]) {
+        const actor = actors[i],
+          ticket = funds.starts[i - 1];
+        if (!actor || !ticket || !tree.admit()) throw Error('Missing seat.');
+        const [notice] = exchange.pending(actor);
+        expect(!!notice).toBe(i === 1 || i === 2);
+        const role = notice
+          ? { kind: 'addressed' as const, notice }
+          : i === 3
+            ? { kind: 'blind' as const }
+            : { kind: 'targeted' as const };
+        try {
+          const outcome = await runReviewPeer({
+            exchange,
+            actor,
+            project: mode === 'foreign' ? 'elsewhere' : 'local',
+            host: peerHost,
+            price: priceModel(model),
+            model,
+            current: () => true,
+            signal: new AbortController().signal,
+            ticket,
+            perAttempt,
+            role,
+            row: { ...base, section: 'a', baseline: 7 },
+            check: 'p' + i,
+            uncertain: () => {
+              throw Error('Unexpected delivery uncertainty.');
+            },
+          });
+          if (mode === 'current') expect(outcome?.verified).toBe(true);
+          results.push(outcome);
+        } finally {
+          ticket.release();
+          tree.release();
+        }
+      }
+      expect(requests).toHaveLength(mode === 'current' ? 4 : 0);
+      expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
+        results.reduce((sum, r) => sum + (r?.cost ?? 0), 0),
+      );
+      const messages = requests.map((r) => JSON.stringify(r.messages));
+      for (const text of messages) {
+        expect(text).toContain('member0');
+        expect(text).not.toMatch(/local-evidence|second|peer-|blind|p0|targeted|earlier vote/u);
+      }
+      expect(new Set(messages).size).toBe(mode === 'current' ? 1 : 0);
+      if (mode === 'current') {
+        exchange.withdraw(producer, 'member0', 1);
+        expect(results.map((r) => r?.current())).toEqual([true, false, false, true]);
+        expect(exchange.inspect(operator)?.stale).toEqual(['p1', 'p2']);
+      }
+    } finally {
+      funds.release();
+      exchange.close();
+    }
+  },
+);

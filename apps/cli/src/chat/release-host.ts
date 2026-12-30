@@ -4,6 +4,10 @@ import type { ReleaseInput } from './release-input.js';
 /** Explicit foreground capability. A project file cannot turn on a pilot
  * or supply a host method. Each capture belongs to this local operator. */
 export interface ReleasePilot {
+  readonly recovery?: (
+    sessionId: string,
+    project: string,
+  ) => import('./review-recovery.js').RecoveryAccess;
   readonly enabled: ReleaseContext['enabled'];
   readonly capture: (sessionId: string, project: string) => ReleaseInput | undefined;
 }
@@ -21,6 +25,9 @@ export class ReleaseHost {
     private readonly context: Omit<ReleaseContext, 'publish'>,
     private readonly capture: ReleasePilot['capture'],
   ) {}
+  get storage() {
+    return this.context.storage;
+  }
   get current() {
     return this.#active;
   }
@@ -86,12 +93,12 @@ export class ReleaseHost {
       return false;
     }
   }
-  confirm(view: ReleaseView) {
+  confirm(view: ReleaseView, consent?: ReleaseView['storage']) {
     const pending = this.#pending;
     if (!pending || this.#active || !this.currentView(view)) return;
     this.#pending = undefined;
     try {
-      this.#active = pending.offer.confirm(pending.offer.view);
+      this.#active = pending.offer.confirm(pending.offer.view, consent);
       const active = this.#active;
       if (active) {
         this.#watch = setInterval(() => {

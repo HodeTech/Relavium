@@ -5713,6 +5713,14 @@ export function createChatLineHandler(
       ? new ReleaseHost(
           {
             host: foreground.host,
+            ...(pilot.recovery
+              ? {
+                  storage: {
+                    db: opened.db,
+                    access: pilot.recovery(built.sessionId, built.context.workingDir),
+                  },
+                }
+              : {}),
             delegation: delegationHost,
             enabled: (provider, model, positions) =>
               deps.releasePilot === pilot &&

@@ -288,6 +288,8 @@ export interface PopupContext {
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
 export interface PopupHandlers {
+  /** Recheck a live disclosure before navigation, including page movement. */
+  readonly stillVisible?: () => boolean;
   readonly previousWorkers?: (context: PopupContext) => void;
   readonly switchList?:
     | ((context: PopupContext, direction: -1 | 1, row: PopupListRow | undefined) => void)
@@ -1483,6 +1485,19 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       // Every key a popup takes is the person's hand at the keyboard: a card that opens next sees it (one key history per host).
       const stamp = chord.stamp();
       chord.foreign(stamp);
+      if (record.handlers.stillVisible) {
+        let visible = false;
+        try {
+          visible = record.handlers.stillVisible();
+        } catch {
+          /* Close when the reader has gone away. */
+        }
+        if (!visible || top() !== record) {
+          chord.resolved(stamp);
+          if (top() === record) closeTop(1, 'escape');
+          return true;
+        }
+      }
       if (modifiedWorkerEnter(record, input, key)) {
         chord.resolved(stamp);
         return true;

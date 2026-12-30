@@ -58,11 +58,25 @@ function terms(view: ReleaseView) {
       formatUsdExact(view.cap) +
       ' for this chat.',
     'No automatic replacement. You can pause, stop or inspect in Activity. Pausing does not extend the deadline.',
+    ...(view.storage
+      ? [
+          'Save review results for local inspection? This decision authorizes storage and the displayed readers together.',
+          'Unencrypted local session history · up to ' +
+            view.storage.bytes +
+            ' bytes for 24 hours or less. Only the current local operator with access to this project and chat can reopen it.',
+          'Keeps original values, versions, comparison rules, reader identities, results and gaps. Activity can remove the review. Usage remains.',
+          'After interruption you can inspect committed results offline. Pending work can be lost. Reopening starts no work. Any new work needs approval.',
+        ]
+      : []),
     'Confirm by ' +
       formatTimestamp(view.reviewBy) +
       '. Work and live inspection expire ' +
       view.liveMs / 60000 +
-      ' minutes after approval or earlier on permission loss. Closing this chat discards the evidence. Usage stays on this chat.',
+      ' minutes after approval or earlier on permission loss. ' +
+      (view.storage
+        ? 'Closing this chat ends live control.'
+        : 'Closing this chat discards the evidence.') +
+      ' Usage stays on this chat.',
     'The same destination can receive selected originals again. The selection can reveal a difference. No blind sample is promised.',
   ];
   for (const section of view.plan.sections) {
@@ -83,11 +97,13 @@ function dashboard(s: Status): PopupContent {
   const rows: PopupListRow[] = [
     {
       id: 'summary',
-      label: s.complete
-        ? 'Verified release'
-        : s.partialAccepted
-          ? 'Partial answer accepted'
-          : (s.reason ?? 'Review progress'),
+      label: s.storageFailed
+        ? 'Review storage failed'
+        : s.complete
+          ? 'Verified release'
+          : s.partialAccepted
+            ? 'Partial answer accepted'
+            : (s.reason ?? 'Review progress'),
       detail: String(s.observations) + ' observations · ' + formatUsdExact(s.microcents),
     },
   ];
@@ -146,6 +162,11 @@ function statusLines(s: Status) {
       ' s remaining · ' +
       s.unassigned +
       ' checks unassigned',
+    ...(s.storageFailed
+      ? ['Storage stopped. Only committed results can be reopened.']
+      : s.captured === undefined
+        ? []
+        : [s.captured + ' attempts committed to local history.']),
     'Sections waiting · ' + names(s.waiting),
     'Paused · ' +
       names(s.sections.filter((row) => row.state === 'paused').map((row) => row.section)),
@@ -228,7 +249,9 @@ export function openRelease(
         if (!child.reportRead()) return child.notify('Read all pages before confirming.');
         const text =
           step === summary
-            ? 'Start the reviewed readers?'
+            ? offer?.storage
+              ? 'Save the reviewed results locally and start the readers?'
+              : 'Start the reviewed readers?'
             : action === 'stop'
               ? 'Stop all remaining readers?'
               : action === 'discard'
@@ -333,7 +356,7 @@ export function openRelease(
       const allowed = idle() && child.activityIdle?.() !== false;
       if (child.stepIndex() === summary) {
         if (!offer || !allowed) return child.close('No readers started.');
-        run = owner.confirm(offer);
+        run = owner.confirm(offer, offer.storage);
         offer = undefined;
         child.setContent(summary, report([]));
         if (!run) return child.close('The review changed. No readers started.');

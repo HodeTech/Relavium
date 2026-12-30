@@ -1,0 +1,141 @@
+/** ADR-0290. Private operator inspection only. A restarted process
+ * cannot recreate a live release from this table. */
+import type {
+  ReleaseLease,
+  ReleaseReceipt,
+  ReviewRequirement,
+  ReviewCapture,
+} from '@relavium/core';
+import type { Db, SessionChildOwner } from '@relavium/db';
+import type { ReleaseReview } from '@relavium/shared';
+import { admitRecovery, quoteRecovery, type RecoveryAccess } from './review-recovery.js';
+
+export interface ReleaseStorage {
+  readonly db: Db;
+  readonly access: RecoveryAccess;
+}
+export function prepareReleaseStorage(
+  profile: ReleaseStorage,
+  plan: ReleaseReview,
+  sessionId: string,
+) {
+  const { db, access } = profile;
+  const fixed: ReviewRequirement[] = [];
+  const index = new Map<string, number>();
+  for (const section of plan.sections) {
+    const source = fixed.length + 1;
+    for (const row of [section.source, ...section.comparisons]) {
+      const position = fixed.length + 1;
+      fixed.push({
+        position,
+        section: section.id,
+        role: position === source ? 'source' : 'comparison',
+        subject: row.id,
+        originals: row.originals,
+        after: position === source ? [] : [source],
+      });
+      index.set(row.id, position);
+    }
+  }
+  const requirements = fixed.slice();
+  for (const section of plan.sections) {
+    let subject = 'independent-' + requirements.length;
+    while (index.has(subject)) subject += 'x';
+    requirements.push({
+      position: requirements.length + 1,
+      section: section.id,
+      role: 'recheck',
+      subject,
+      originals: [],
+      after: [],
+    });
+  }
+  const quote = quoteRecovery(requirements);
+  if (!quote || access.sessionId !== sessionId || !access.current()) return;
+  const terms = Object.freeze({
+    scope: quote.scope,
+    bytes: quote.bytes,
+    recipient: access.recipient,
+    project: access.project,
+    sessionId,
+    retentionMs: 86400000,
+  });
+  const current = () =>
+    profile.db === db &&
+    profile.access === access &&
+    terms.project === access.project &&
+    terms.sessionId === access.sessionId &&
+    terms.recipient === access.recipient &&
+    access.current();
+  return {
+    terms,
+    current,
+    activate(approved: typeof terms) {
+      if (!current() || approved !== terms) throw Error('Review storage changed.');
+      const writer = admitRecovery(
+        db,
+        access,
+        requirements,
+        access.now() + terms.retentionMs,
+        (scope, bytes) => current() && scope === terms.scope && bytes === terms.bytes,
+      );
+      const versions = new Map<number, number>();
+      const targets = new Map<string, number>();
+      const live = new Map<
+        ReleaseLease,
+        { child: SessionChildOwner; header: Omit<ReviewCapture, 'observations' | 'verdict'> }
+      >();
+      let committed = 0;
+      return {
+        key: writer.key,
+        ready: writer.ready,
+        count: () => committed,
+        begin(lease: ReleaseLease, child: SessionChildOwner) {
+          const target = index.get(lease.subject);
+          if (!target) throw Error('Missing original position.');
+          if (lease.role === 'recheck' && !targets.has(lease.subject))
+            targets.set(lease.subject, fixed.length + targets.size + 1);
+          const position = lease.role === 'recheck' ? targets.get(lease.subject) : target;
+          const r = position && requirements[position - 1];
+          if (!position || !r || r.role !== lease.role)
+            throw Error('Missing retained requirement.');
+          const depends = (lease.role === 'recheck' ? [target] : r.after).map((position) => ({
+            position,
+            revision: versions.get(position) ?? 0,
+          }));
+          if (depends.some((d) => !d.revision)) throw Error('Required original is not durable.');
+          const identity = writer.begin(
+            position,
+            versions.get(position) ?? 0,
+            lease.generation,
+            child,
+          );
+          live.set(lease, {
+            child,
+            header: { reader: 2, procedure: 'release-v1', ...identity, target, depends },
+          });
+        },
+        settle(lease: ReleaseLease, receipt: ReleaseReceipt, verdict: ReviewCapture['verdict']) {
+          const entry = live.get(lease);
+          if (!entry) throw Error('Missing durable attempt.');
+          const { child, header } = entry;
+          const revision = writer.capture(child, {
+            ...header,
+            verdict,
+            observations: receipt.reads,
+          });
+          live.delete(lease);
+          versions.set(header.position, revision);
+          committed++;
+        },
+        close() {
+          live.clear();
+          writer.close();
+        },
+      };
+    },
+  };
+}
+export type ActiveReleaseStorage = ReturnType<
+  NonNullable<ReturnType<typeof prepareReleaseStorage>>['activate']
+>;

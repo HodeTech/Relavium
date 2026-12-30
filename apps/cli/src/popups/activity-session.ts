@@ -15,6 +15,7 @@ import { formatDateTime, formatElapsed, formatWorkerCost } from '../render/notat
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
+import { openReviewHistory } from './review-history-session.js';
 import { releaseRow, openRelease } from './release-session.js';
 import { comparisonRow, openComparison } from './comparison-session.js';
 import { wrapPopupText } from './popup-text.js';
@@ -977,6 +978,12 @@ export function openHostedActivityPopup(
     if (release) {
       if (release.current) rows.unshift(releaseRow(release));
       else rows.push(releaseRow(release));
+      if (release.storage)
+        rows.push({
+          id: 'review-history',
+          label: 'Saved reviews',
+          detail: 'Inspect or remove local results',
+        });
     }
     if (comparison) {
       if (comparison.current) rows.unshift(comparisonRow(comparison));
@@ -1392,6 +1399,8 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id === 'review-history' && release)
+          return openReviewHistory(context, request.origin, release);
         if (row.id === 'release' && release)
           return openRelease(context, request.origin, release, () => !request.turnInFlight());
         if (row.id === 'comparison' && comparison)
