@@ -473,7 +473,7 @@ export class RunSuspensionReducer {
     const hold = this.#dispatchHolds.get(runId);
     const abandonment = this.#abandoning.get(runId);
     const released = this.#releasedDispatchBases.get(runId);
-    if (version === CATALOG_ADMISSION_VERSIONS.textData && 'nodeId' in event && event.nodeId) {
+    if (supportsHolds(version) && 'nodeId' in event && event.nodeId) {
       const entry = this.#dispatchAttempts.get(runId)?.get(event.nodeId)?.entry;
       entry?.observe(event);
       if (
@@ -519,8 +519,7 @@ export class RunSuspensionReducer {
           this.#media.get(runId)?.has(node.nodeId) === true ||
           unavailable.has(node.nodeId) ||
           (node.startedSequenceNumber !== undefined
-            ? version !== CATALOG_ADMISSION_VERSIONS.textData ||
-              life?.nodeType !== 'agent' ||
+            ? life?.nodeType !== 'agent' ||
               life.attempt !== node.nextAttemptNumber ||
               life.nextRetry !== undefined ||
               life.entry?.startedSequenceNumber !== node.startedSequenceNumber ||
@@ -600,7 +599,7 @@ export class RunSuspensionReducer {
             nodeType: event.nodeType,
             startedAtMs,
             attempt,
-            ...(version === CATALOG_ADMISSION_VERSIONS.textData && event.nodeType === 'agent'
+            ...(event.nodeType === 'agent'
               ? { entry: new PrivateAttemptEvidence(event.sequenceNumber) }
               : {}),
           });
@@ -613,7 +612,7 @@ export class RunSuspensionReducer {
           )
             corruptDispatch();
           life.attempt = attempt;
-          if (version === CATALOG_ADMISSION_VERSIONS.textData && event.nodeType === 'agent')
+          if (event.nodeType === 'agent')
             life.entry = new PrivateAttemptEvidence(event.sequenceNumber);
           delete life.nextRetry;
         }
@@ -763,7 +762,8 @@ export class RunSuspensionReducer {
   }
   /** A release is insufficient if a later send may have entered, including an official refusal. */
   unsafeReleasedDispatch(runId: string): boolean {
-    if (this.#contractVersions.get(runId) !== CATALOG_ADMISSION_VERSIONS.textData) return false;
+    const version = this.#contractVersions.get(runId);
+    if (!supportsHolds(version)) return false;
     // A sibling may have consumed its release or started independently before
     // the interruption. A pending question cannot authorize restarting it.
     const bases = this.#releasedDispatchBases.get(runId);
@@ -776,6 +776,8 @@ export class RunSuspensionReducer {
     );
     for (const [id, life] of this.#dispatchAttempts.get(runId) ?? []) {
       if (
+        // Only the tree host can rejoin this exact bound child attempt.
+        (version === CATALOG_ADMISSION_VERSIONS.composition && life.nodeType === 'subworkflow') ||
         held.has(id) ||
         pending.has(id) ||
         answered.has(id) ||

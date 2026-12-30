@@ -1,3 +1,4 @@
+import { retainModelPlans } from '../engine/model-plan.js';
 import { randomUUID } from 'node:crypto';
 import type {
   ChildInvocation,
@@ -6,7 +7,7 @@ import type {
   RunHandle,
   WorkflowEngine,
 } from '@relavium/core';
-import { resolveAndValidateWorkflowInputs } from '@relavium/core';
+import { EngineStateError, resolveAndValidateWorkflowInputs } from '@relavium/core';
 import {
   createEffectJournalPort,
   createEffectJournalStore,
@@ -31,7 +32,12 @@ import { catalogModel } from '@relavium/llm';
 import type { ProviderResolver } from '../engine/providers.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
 import { buildEngine, type BuildEngineOptions } from '../engine/build-engine.js';
-import { createHistoryCheckpointer, readHistoryCheckpoint } from '../engine/checkpointer.js';
+import {
+  budgetQuestion,
+  sameGate,
+  createHistoryCheckpointer,
+  readHistoryCheckpoint,
+} from '../engine/checkpointer.js';
 import { compositionOutboxPath, readHeldTerminalRunIds } from '../engine/terminal-outbox.js';
 import { createCliHost } from '../engine/host.js';
 import { CliError } from '../process/errors.js';
@@ -126,7 +132,8 @@ function terminalOutcome(leg: Leg, store: RunHistoryStore): ChildOutcome | undef
       return { status: 'completed', outputs };
     }
     case 'failed':
-      return { status: 'failed', code: 'internal' };
+      if (!checkpoint.failureCode) throw refused();
+      return { status: 'failed', code: checkpoint.failureCode };
     case 'cancelled':
       return { status: 'cancelled' };
     default:
@@ -172,12 +179,15 @@ async function consumeChild(
     try {
       const answer = await options.gate(request, stop.signal);
       if (stop.signal.aborted) return;
-      if (answer === 'park') {
+      if (
+        answer === 'park' ||
+        (answer && !call.signal.aborted && (!options.current() || !options.reviewed.current()))
+      ) {
         needsPark = true;
         if (paused) park();
         return;
       }
-      if (!answer || call.signal.aborted || !options.current() || !options.reviewed.current()) {
+      if (!answer || call.signal.aborted) {
         cancel();
         return;
       }
@@ -187,8 +197,18 @@ async function consumeChild(
       if (!gate || gate.nodeId !== request.nodeId) return;
       if (gate.expiresAt && Date.parse(gate.expiresAt) <= Date.now()) return;
       await ready.engine.resume(handle.runId, request.gateId, answer);
-    } catch {
-      if (!stop.signal.aborted) cancel();
+    } catch (error) {
+      if (stop.signal.aborted) return;
+      if (
+        !call.signal.aborted &&
+        error instanceof EngineStateError &&
+        error.code === 'invalid_decision'
+      ) {
+        needsPark = true;
+        if (paused) park();
+        return;
+      }
+      cancel();
     }
   };
   function show(event: HumanGatePausedEvent) {
@@ -338,6 +358,7 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
     });
     const pending: HumanGatePausedEvent[] = [];
     const host = createCliHost(store, {
+      composition: true,
       operatorHomeDir: homeDir,
       runLeases: createRunLeasePort(store),
       checkpointer: createHistoryCheckpointer(store),
@@ -435,16 +456,10 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
         ? {}
         : { maxTokensEstimate: options.maxTokensEstimate }),
       composition: { plan, join },
-      ...(options.providers ? { providers: options.providers } : {}),
+      ...(options.providers ? { providers: retainModelPlans(options.providers) } : {}),
       checkDispatchAdmission: (nodeId, config, candidate) => {
         const agent = config.resolvedAgent;
-        if (
-          !agent ||
-          agent.tools?.length ||
-          config.node.tools?.length ||
-          !options.providers ||
-          !current()
-        )
+        if (!agent || agent.tools?.length || config.node.tools?.length || !options.providers)
           return 'authority_changed';
         const model = candidate?.model ?? config.node.model ?? agent.model;
         const provider = candidate?.provider ?? agent.provider;
@@ -487,16 +502,40 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
         if (!state || state.catalogAdmissionVersion !== 3) throw refused();
         const ids = new Set(state.pendingGates.map((gate) => gate.gateId));
         if (ids.size) {
+          const projected = new Map<string, HumanGatePausedEvent>();
+          const displayed = new Map<string, HumanGatePausedEvent>();
           store.visitRunEventsForReplay(runId, (event) => {
-            if (event.type === 'human_gate:paused' && ids.delete(event.gateId)) pending.push(event);
+            if (event.type === 'human_gate:paused' && ids.has(event.gateId))
+              displayed.set(event.gateId, event);
+            if (event.type === 'budget:authorization' && ids.has(event.gateId)) {
+              const question = budgetQuestion(event);
+              if (question) projected.set(event.gateId, question);
+            }
           });
-          if (ids.size) throw refused();
+          for (const gate of state.pendingGates) {
+            const question = projected.get(gate.gateId);
+            const shown = displayed.get(gate.gateId) ?? question;
+            if (
+              !shown ||
+              shown.nodeId !== gate.nodeId ||
+              (gate.isBudgetGate && (!question || !sameGate(question, shown, true)))
+            )
+              throw refused();
+            pending.push(shown);
+          }
         }
         return engine.resumeFromCheckpoint({
           runId,
           workflow: definition,
           inputs,
           composition,
+          ...(state.releasedDispatchBasis?.length &&
+          !state.pendingDispatchHold &&
+          !state.pendingGates.length &&
+          state.runStatus === 'running' &&
+          !state.unsafeReleasedDispatch
+            ? { releasedDispatchSequenceNumber: state.lastSequenceNumber }
+            : {}),
           ...(state.pendingDispatchHold
             ? { dispatchHoldSequenceNumber: state.pendingDispatchHold.sequenceNumber }
             : {}),

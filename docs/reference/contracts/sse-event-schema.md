@@ -236,6 +236,16 @@ dispatch meaning. A release that survives an interruption is consumed
 once. Separately confirmed cancellation after release appends only
 `run:cancelled`.
 
+The [v3 composition profile](../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+uses the same proof for an unsent text attempt. A release before a
+new start survives a crash under its exact recorded sequence. Recheck
+the complete tree and all live owners before dispatch. A pending
+subworkflow rejoins its bound child. A failed sibling or another
+unfinished start without a safe continuation prevents further work.
+When the durable budget authorization precedes a missing display
+event, derive the original question from the frozen allowance and
+deadline. Reconstructing the question writes no event.
+
 A failed managed command can carry `managedCommandAttention` on its tool result even when the turn is cancelled.
 Its optional `progress` has the observed exit code, number of confirmed writes, whether a later write needs verification, and the publication and cleanup states. It carries no paths or command output. The operator can see what needs inspection before repeating the command.
 The optional `managedCommandAttention.offline` field applies to the

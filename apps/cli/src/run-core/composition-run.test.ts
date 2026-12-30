@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkflowHistoryStore, createClient, runMigrations } from '@relavium/db';
@@ -25,7 +25,13 @@ afterEach(() => {
 async function fixture(
   gated: boolean | 'pair' | 'parent',
   workers = 1,
-  agent?: { mode: 'fail' | 'pause_for_approval' | 'warn'; both?: boolean; serial?: boolean },
+  agent?: {
+    mode: 'fail' | 'pause_for_approval' | 'warn';
+    both?: boolean;
+    serial?: boolean;
+    deadline?: number;
+    alternate?: boolean;
+  },
 ) {
   const requests = vi.fn<(request: import('@relavium/llm').LlmRequest) => void>();
   const providers: ProviderResolver = {
@@ -61,6 +67,15 @@ async function fixture(
               provider: 'anthropic',
               model: 'claude-haiku-4-5',
               system_prompt: 'Read the supplied number.',
+              ...(agent.alternate
+                ? {
+                    max_tokens: 200,
+                    retry: { max: 3, backoff: 'linear' },
+                    fallback_chain: [
+                      { provider: 'anthropic', model: 'claude-sonnet-4-5', max_attempts: 4 },
+                    ],
+                  }
+                : {}),
             },
           ],
         }
@@ -68,7 +83,14 @@ async function fixture(
     ...(agent?.both ? { budget } : {}),
     inputs: [{ name: 'count', type: 'number', required: true }],
     nodes: [
-      agent ? { id: 'start', type: 'agent', agent_ref: 'reader' } : first,
+      agent
+        ? {
+            id: 'start',
+            type: 'agent',
+            agent_ref: 'reader',
+            ...(agent.alternate ? { max_tokens: 100, timeout_ms: 45000 } : {}),
+          }
+        : first,
       ...(gated === 'pair' ? [{ ...first, id: 'parallel' }] : []),
       { id: 'result', type: 'output' },
     ],
@@ -81,10 +103,31 @@ async function fixture(
     join(cwd, 'leaf.relavium.yaml'),
     JSON.stringify({ schema_version: '1.0', workflow: leaf }),
   );
+  if (agent?.alternate)
+    writeFileSync(
+      join(cwd, 'other.relavium.yaml'),
+      JSON.stringify({
+        schema_version: '1.0',
+        workflow: {
+          ...leaf,
+          id: 'other',
+          agents: [
+            {
+              id: 'reader',
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-5',
+              system_prompt: 'Summarize the number.',
+            },
+          ],
+        },
+      }),
+    );
   const calls = Array.from({ length: workers }, (_, index) => ({
     id: 'child-' + String(index),
     type: 'subworkflow',
-    workflow_id: { file: 'leaf.relavium.yaml' },
+    workflow_id: {
+      file: agent?.alternate && index === 1 ? 'other.relavium.yaml' : 'leaf.relavium.yaml',
+    },
     input_mapping: [{ input: 'count', from: { input: 'number' } }],
     output_mapping: [{ output: 'result', as: 'summary' }],
   }));
@@ -92,6 +135,7 @@ async function fixture(
     schema_version: '1.1',
     workflow: {
       id: 'root',
+      ...(agent?.deadline ? { timeout_ms: agent.deadline } : {}),
       ...(agent ? { budget } : {}),
       inputs: [{ name: 'number', type: 'number', required: true }],
       max_parallel: gated === 'parent' ? 2 : agent?.serial ? 1 : workers,
@@ -173,6 +217,25 @@ it('uses the same checked project plan to start a v3 root and its v1.0 child in 
   ).toEqual({ n: 2 });
   expect(client.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
   await expect(ready.begin()).rejects.toThrow();
+});
+it('gives input a poll turn between child admission and the first provider request', async () => {
+  const { options, requests } = await fixture(false, 1, { mode: 'warn' });
+  let observed = false;
+  const atSend: boolean[] = [];
+  const tree = await prepareCompositionRun({
+    ...options,
+    observe: (event) => {
+      if (event.type === 'run:started')
+        setImmediate(() => {
+          observed = true;
+        });
+    },
+  });
+  requests.mockImplementation(() => {
+    atSend.push(observed);
+  });
+  expect((await finish(await tree.begin())).at(-1)?.type).toBe('run:completed');
+  expect(atSend).toEqual([true]);
 });
 it('targets independent sibling decisions in reverse order', async () => {
   const { ready, questions, events } = await fixture(true, 2);
@@ -266,7 +329,7 @@ it('refuses a source swap between review and start without opening history', asy
 it('enforces the parent cap before the child sends anything', async () => {
   const { requests, ready, events } = await fixture(false, 1, { mode: 'fail' });
   const result = await finish(await ready.begin());
-  expect(result.at(-1)?.type).toBe('run:failed');
+  expect(result.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'budget_exceeded' } });
   expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'budget_exceeded' } });
   expect(requests).not.toHaveBeenCalled();
 });
@@ -731,3 +794,242 @@ it('parks both restored questions after the prompt owner retires, then rejoins t
     vi.useRealTimers();
   }
 }, 8000);
+
+it('keeps a child approval open if the reviewed source changes during the question', async () => {
+  const { ready, options, events, client, questions, source } = await fixture(true);
+  const original = readFileSync(source);
+  const first = await ready.begin();
+  const answers = async () => {
+    await vi.waitFor(() => expect(questions).toHaveLength(1), { timeout: 2000 });
+    writeFileSync(source, 'changed');
+    questions[0]?.answer({ decision: 'approved', decidedBy: 'operator' });
+  };
+  const asked = answers();
+  const log: RunEvent[] = [];
+  try {
+    for await (const event of first.events) {
+      log.push(event);
+      if (event.type === 'run:paused') await first.depart();
+    }
+    await asked;
+  } finally {
+    writeFileSync(source, original);
+    first.cancel();
+  }
+  expect(events.some((e) => e.type === 'human_gate:resumed')).toBe(false);
+  expect(log.at(-1)).toMatchObject({
+    type: 'run:paused',
+    pendingChildRunIds: [questions[0]?.request.runId],
+  });
+  expect(client.sqlite.prepare("SELECT count(*) n FROM runs WHERE status='paused'").get()).toEqual({
+    n: 2,
+  });
+  const reviewed = await readCompositionTree({
+    source,
+    text: original.toString(),
+    cwd: join(options.homeDir, '..', 'project'),
+    homeDir: options.homeDir,
+    interactive: true,
+    producer: 'run',
+    route: (_from, _node, route) => compositionRoute(options.providers, route),
+  });
+  const next = await prepareCompositionRun({ ...options, reviewed }, ready.runId);
+  const handle = await next.begin();
+  const outcome = finish(handle);
+  try {
+    await vi.waitFor(() => expect(questions).toHaveLength(2));
+    expect(questions[1]?.request).toEqual(questions[0]?.request);
+    questions[1]?.answer({ decision: 'approved', decidedBy: 'operator' });
+    expect((await outcome).at(-1)?.type).toEqual('run:completed');
+  } finally {
+    handle.cancel();
+    await outcome;
+  }
+}, 8000);
+
+it.each(['approved', 'rejected'] as const)(
+  'reopens a durable child budget pause without its display events and accepts one %s answer',
+  async (decision) => {
+    const { options, requests, dir, client, questions } = await fixture(false, 1, {
+      mode: 'pause_for_approval',
+    });
+    const file = join(dir, 'pre-display.db');
+    const tree = await prepareCompositionRun({
+      ...options,
+      observe: (event) => {
+        if (event.type === 'budget:authorization' && event.authorization.state === 'paused')
+          writeFileSync(file, client.sqlite.serialize());
+      },
+    });
+    const first = await tree.begin();
+    const out = finish(first);
+    try {
+      await vi.waitFor(() => expect(questions).toHaveLength(1), { timeout: 2000 });
+    } finally {
+      first.cancel();
+      await out;
+    }
+    const copy = createClient(file);
+    cleanup.unshift(() => copy.sqlite.close());
+    expect(
+      copy.sqlite
+        .prepare("SELECT count(*) n FROM run_events WHERE event_type='human_gate:paused'")
+        .get(),
+    ).toEqual({ n: 0 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 70000);
+      const again = await prepareCompositionRun({ ...options, db: copy.db }, tree.runId);
+      const handle = await again.begin();
+      const outcome = finish(handle);
+      try {
+        await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 1200 });
+        const ask = questions[1];
+        const basis = questions[0]?.request;
+        if (!ask || !basis) throw Error('Missing request');
+        expect(ask.request).toMatchObject({
+          gateId: basis.gateId,
+          nodeId: basis.nodeId,
+          runId: basis.runId,
+          gateType: basis.gateType,
+          allowanceQuote: basis.allowanceQuote,
+        });
+        const quote = ask.request.allowanceQuote;
+        if (quote?.kind !== 'quoted' || quote.quote.amount.kind !== 'representable')
+          throw Error('Missing frozen quote');
+        expect(requests).not.toHaveBeenCalled();
+        ask.answer(
+          decision === 'approved'
+            ? {
+                decision,
+                decidedBy: 'operator',
+                approvedAmountMicrocents: quote.quote.amount.microcents,
+              }
+            : { decision, decidedBy: 'operator' },
+        );
+        expect((await outcome).at(-1)?.type).toBe(
+          decision === 'approved' ? 'run:completed' : 'run:failed',
+        );
+        expect(requests).toHaveBeenCalledTimes(decision === 'approved' ? 1 : 0);
+      } finally {
+        handle.cancel();
+        await outcome;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+  8000,
+);
+
+it('reviews effective text limits and keeps repeated local node names independent', async () => {
+  const { options, requests } = await fixture(false, 2, {
+    mode: 'warn',
+    serial: true,
+    alternate: true,
+  });
+  const card = treeReview(options.reviewed, options.inputs, new Map()).details.join(' ');
+  expect(card).toContain('100 output tokens max · 45000 ms node timeout · node attempts up to 3');
+  expect(card).toContain('Fallback 1 · anthropic / claude-sonnet-4-5 · up to 4 attempts');
+  const providers: ProviderResolver = {
+    ...options.providers,
+    resolveModelEntry: ({ entry }) =>
+      options.providers.resolveProvider(entry.provider, entry.model),
+  };
+  const tree = await prepareCompositionRun({ ...options, providers });
+  expect((await finish(await tree.begin())).at(-1)?.type).toBe('run:completed');
+  expect(requests.mock.calls.map(([request]) => request.model)).toEqual([
+    'claude-haiku-4-5',
+    'claude-sonnet-4-5',
+  ]);
+});
+
+it('checks the root deadline again after the child prepares its request', async () => {
+  const { options, requests } = await fixture(false, 1, { mode: 'warn', deadline: 5000 });
+  const providers: ProviderResolver = {
+    ...options.providers,
+    keyFor: (...args) => {
+      vi.setSystemTime(Date.now() + 6000);
+      return options.providers.keyFor(...args);
+    },
+  };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const tree = await prepareCompositionRun({ ...options, providers });
+    expect((await finish(await tree.begin())).at(-1)).toMatchObject({
+      type: 'run:failed',
+      error: { code: 'run_timeout' },
+    });
+    expect(requests).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+}, 8000);
+
+it.each(['admission', 'prepared'])(
+  'rejoins a confirmed unsent %s hold even if interrupted immediately after release',
+  async (when) => {
+    const { options, requests, events, client, dir } = await fixture(false, 1, { mode: 'warn' });
+    let available = true;
+    const providers: ProviderResolver = {
+      ...options.providers,
+      keyFor: (...args) => {
+        if (when === 'prepared') available = false;
+        return options.providers.keyFor(...args);
+      },
+    };
+    const tree = await prepareCompositionRun({
+      ...options,
+      providers,
+      current: () => available,
+      observe: (event) => {
+        events.push(event);
+        if (event.type === 'run:admission_contract' && when === 'admission') available = false;
+      },
+    });
+    const first = await tree.begin();
+    const log: RunEvent[] = [];
+    for await (const event of first.events) {
+      log.push(event);
+      if (event.type === 'run:paused') await first.depart();
+    }
+    expect(requests).not.toHaveBeenCalled();
+    expect(log.at(-1)?.type).toBe('run:paused');
+    const hold = events.find((e) => e.type === 'run:dispatch_blocked');
+    expect(hold?.nodes[0]?.startedSequenceNumber !== undefined).toBe(when === 'prepared');
+    const file = join(dir, 'release.db');
+    const next = await prepareCompositionRun(
+      {
+        ...options,
+        observe: (event) => {
+          if (event.type === 'run:dispatch_released')
+            writeFileSync(file, client.sqlite.serialize());
+        },
+      },
+      first.runId,
+    );
+    expect((await finish(await next.begin())).at(-1)?.type).toBe('run:completed');
+    const copy = createClient(file);
+    cleanup.unshift(() => copy.sqlite.close());
+    const saved = copy.sqlite.prepare(
+      "SELECT count(*) n from run_events where event_type='node:started' AND run_id=?",
+    );
+    expect(saved.get(hold?.runId)).toEqual({ n: when === 'prepared' ? 1 : 0 });
+    const fresh = await fixture(false, 1, { mode: 'warn' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 70000);
+      const restored = await prepareCompositionRun(
+        { ...options, db: copy.db, providers: fresh.options.providers },
+        tree.runId,
+      );
+      const result = await finish(await restored.begin());
+      expect(result.at(-1)?.type).toBe('run:completed');
+      expect(fresh.requests).toHaveBeenCalledTimes(1);
+      expect(saved.get(hold?.runId)).toEqual({ n: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+  10000,
+);

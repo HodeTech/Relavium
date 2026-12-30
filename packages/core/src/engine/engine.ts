@@ -1381,12 +1381,15 @@ class RunExecution {
             governor: this.#budgetGovernor,
             limit: params.plan.maxParallel ?? DEFAULT_MAX_PARALLEL,
             pause: params.plan.budget?.on_exceed === 'pause_for_approval',
-            current: () =>
-              this.#canAuthorizeBudget() &&
-              !!this.#fence &&
-              binding.owns?.(this.#fence) === true &&
-              (this.#plan.timeoutMs === undefined || this.#elapsedMs() < this.#plan.timeoutMs) &&
-              isBoundComposition(binding, this.runId, this.#workflow),
+            authority: binding.current,
+            current: () => {
+              if (!this.#canAuthorizeBudget() || !this.#fence) return false;
+              const owned = binding.owns?.(this.#fence) === true;
+              const timeout = this.#plan.timeoutMs;
+              if (timeout === undefined || this.#elapsedMs() < timeout) return owned;
+              this.#runTimerActor(() => this.#onRunTimeout(timeout));
+              return false;
+            },
           },
           binding.parentLane,
         );
@@ -2640,22 +2643,24 @@ class RunExecution {
       return this.#onGateTimeout(gateId, gate.vertexId, gate.timeoutAction ?? 'reject');
     }
     if (authorized) return;
-    if (claimed) {
-      this.#resolvedGates.delete(gateId);
-      this.#pauseEpisode = false;
-      this.#reArmGateDeadline({
-        gateId,
-        nodeId: gate.vertexId,
-        isBudgetGate: gate.isBudgetGate,
-        ...this.#gateDeadline(gate),
-      });
-      this.#schedule();
-    }
+    if (claimed) this.#restoreGateClaim(gateId, gate);
     throw new EngineStateError(
       'invalid_decision',
       'The private workspace, route or decision deadline changed. Inspect the parked run.',
       { runId: this.runId, gateId },
     );
+  }
+
+  #restoreGateClaim(gateId: string, gate: PendingGate) {
+    this.#resolvedGates.delete(gateId);
+    this.#pauseEpisode = false;
+    this.#reArmGateDeadline({
+      gateId,
+      nodeId: gate.vertexId,
+      isBudgetGate: gate.isBudgetGate,
+      ...this.#gateDeadline(gate),
+    });
+    this.#schedule();
   }
 
   async #resume(
@@ -2790,7 +2795,7 @@ class RunExecution {
     }
     const expiredWhilePinning = this.#assertPrivateDecision(gateId, gate, decision, true);
     if (expiredWhilePinning) return expiredWhilePinning;
-    if (!this.#canCommitTreeDecision(gate, decision)) {
+    if (!this.#canCommitTreeDecision(gateId, gate, decision)) {
       this.#schedule();
       return;
     }
@@ -2863,31 +2868,30 @@ class RunExecution {
 
   /** Recheck after pinning or reclaiming the lease. A stale decision cannot
    * commit authority for the work that it would enable. */
-  #canCommitTreeDecision(gate: PendingGate, decision: GateDecision): boolean {
+  #canCommitTreeDecision(gateId: string, gate: PendingGate, decision: GateDecision): boolean {
     const binding = this.#composition;
     if (!binding) return true;
+    if (!this.#canAuthorizeBudget()) return false;
     try {
       if (
-        this.#canAuthorizeBudget() &&
-        this.#fence &&
-        binding.owns?.(this.#fence) &&
+        (decision.decision === 'rejected' ||
+          isBoundComposition(binding, this.runId, this.#workflow)) &&
+        this.#lane?.current(binding.current) &&
         (decision.decidedBy === 'timeout' ||
           !gate.expiresAt ||
-          Date.parse(this.#host.clock.now()) < Date.parse(gate.expiresAt)) &&
-        (this.#plan.timeoutMs === undefined || this.#elapsedMs() < this.#plan.timeoutMs) &&
-        (decision.decision === 'rejected' ||
-          isBoundComposition(binding, this.runId, this.#workflow))
+          Date.parse(this.#host.clock.now()) < Date.parse(gate.expiresAt))
       )
         return true;
     } catch {
-      /* An unreadable assignment also prevents a decision. */
+      // Unreadable ownership or a changed route leaves the original decision open.
     }
-    this.#failGateResume(gate.vertexId, {
-      code: 'validation',
-      message: 'The workflow tree or its decision deadline changed.',
-      retryable: false,
-    });
-    return false;
+    if (!this.#canAuthorizeBudget()) return false;
+    this.#restoreGateClaim(gateId, gate);
+    throw new EngineStateError(
+      'invalid_decision',
+      'The workflow tree or its decision deadline changed.',
+      { runId: this.runId, gateId },
+    );
   }
   #canAuthorizeBudget(): boolean {
     return (
@@ -2998,7 +3002,7 @@ class RunExecution {
         await expired;
         return;
       }
-      if (!this.#canCommitTreeDecision(gate, decision)) return;
+      if (!this.#canCommitTreeDecision(gateId, gate, decision)) return;
       const authorization = BudgetAuthorizationStateSchema.parse({
         state: 'decided',
         allowance: gate.allowance ?? { kind: 'legacy_no_allowance' },
@@ -3038,7 +3042,7 @@ class RunExecution {
         });
         this.#disarmNodeDeadline(gate.vertexId);
       } else {
-        if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData) {
+        if (activeTextProfile(this.#catalogAdmissionVersion)) {
           this.#lastAttemptByVertex.delete(gate.vertexId);
           this.#privateEntries.delete(gate.vertexId);
         }
@@ -3571,7 +3575,7 @@ class RunExecution {
     reason: RunDispatchBlockedEvent['reason'],
   ): NodeFailure {
     const entry = this.#privateEntries.get(vertex.id);
-    if (!entry || this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData)
+    if (!entry || !activeTextProfile(this.#catalogAdmissionVersion))
       return this.#failEnteredDispatchAdmission(vertex.id);
     const timeout = vertex.config.kind === 'agent' ? vertex.config.node.timeout_ms : undefined;
     const start = this.#nodeDeadlineStartMs.get(vertex.id);
@@ -4304,6 +4308,7 @@ class RunExecution {
       const allowance = this.#treeAllowances.get(dispatchId);
       return (info) =>
         lane.admit(info, {
+          ...(this.#composition ? { checkedAuthority: this.#composition.current } : {}),
           signal: this.#abort.signal,
           current: () =>
             this.#isLive(vertex.id, dispatchId) &&
@@ -4504,6 +4509,7 @@ class RunExecution {
                       : 'route_changed');
                   if (
                     this.#v2DeadlineFailure(vertex) ||
+                    (this.#lane && !this.#lane.current(this.#composition?.current)) ||
                     !this.#isLive(vertex.id, dispatchId) ||
                     this.#abort.signal.aborted
                   )
@@ -7059,16 +7065,12 @@ class RunExecution {
       }
       if (acknowledgement.kind === 'persisted') {
         if (event.type === 'run:admission_contract') this.#markedBarrierPersisted = true;
-        if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData)
+        if (activeTextProfile(this.#catalogAdmissionVersion))
           this.#v2AdmissionClockMs = Math.max(
             this.#v2AdmissionClockMs,
             Date.parse(event.timestamp),
           );
-        if (
-          this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
-          'nodeId' in event &&
-          event.nodeId
-        ) {
+        if (activeTextProfile(this.#catalogAdmissionVersion) && 'nodeId' in event && event.nodeId) {
           if (event.type === 'node:started' && event.nodeType === 'agent')
             this.#privateEntries.set(
               event.nodeId,
@@ -7806,6 +7808,7 @@ export class WorkflowEngine {
       );
     }
     if (
+      !composed &&
       checkpoint.unsafeReleasedDispatch &&
       !(
         input.decision?.decision === 'rejected' &&
@@ -7860,7 +7863,7 @@ export class WorkflowEngine {
     const released = input.releasedDispatchSequenceNumber !== undefined;
     if (
       released &&
-      (checkpoint.catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+      (!activeTextProfile(checkpoint.catalogAdmissionVersion) ||
         checkpoint.lastSequenceNumber !== input.releasedDispatchSequenceNumber ||
         !checkpoint.releasedDispatchBasis?.length ||
         checkpoint.pendingDispatchHold ||
@@ -7969,6 +7972,17 @@ export class WorkflowEngine {
       if (recovered) {
         await this.#releaseReconcileClaim(input.runId, fence);
         return createClosedRunHandle(input.runId, eventConsumption, recovered);
+      }
+      if (
+        checkpoint.unsafeReleasedDispatch ||
+        [...checkpoint.nodeStates.values()].some((state) => state.status === 'failed')
+      ) {
+        await this.#releaseReconcileClaim(input.runId, fence);
+        throw new EngineStateError(
+          'admission_record_unreadable',
+          'A workflow step failed or did not finish. Inspect the original tree before closing it.',
+          { runId: input.runId },
+        );
       }
     }
     // From here to `adoptLease`, ANY throw must release the claim — `buildRunPlan` on an edited workflow and

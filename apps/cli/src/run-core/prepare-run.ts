@@ -779,7 +779,7 @@ export async function prepareRun(
         'Workflow tree not started. Review the current project files to continue.',
       );
     const keys = closing || deps.providers ? undefined : deps.resolveKeys?.();
-    const providers = retainModelPlans(deps.providers ?? keys?.providers ?? inventory);
+    const providers = deps.providers ?? keys?.providers ?? inventory;
     const prompts = new CompositionPrompts(interaction.prompter);
     const enabled = () =>
       !lifetime.stopped && projectRootOf(deps.global.cwd) === reviewed.workspace;

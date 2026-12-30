@@ -1,19 +1,65 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
+  BudgetPauseError,
   createCheckpointReconstructor,
   type Checkpointer,
   type CheckpointState,
 } from '@relavium/core';
 import type { RunHistoryStore } from '@relavium/db';
-import type { HumanGatePausedEvent } from '@relavium/shared';
+import type { BudgetAuthorizationEvent, HumanGatePausedEvent } from '@relavium/shared';
 import { CliError } from '../process/errors.js';
 
 /** Identity shown by an interactive host. The answer itself is deliberately absent. */
 export type ReviewedGate = Readonly<
   Pick<
     HumanGatePausedEvent,
-    'runId' | 'gateId' | 'nodeId' | 'gateType' | 'message' | 'expiresAt' | 'timeoutAction'
+    | 'runId'
+    | 'gateId'
+    | 'nodeId'
+    | 'gateType'
+    | 'message'
+    | 'expiresAt'
+    | 'timeoutAction'
+    | 'allowanceQuote'
   >
 >;
+
+/** A paused budget authorization is durable before either display event. */
+export function budgetQuestion(event: BudgetAuthorizationEvent): HumanGatePausedEvent | undefined {
+  const { authorization, ...identity } = event;
+  if (authorization.state !== 'paused') return;
+  const { allowance, spentMicrocents, limitMicrocents, timeoutMs, expiresAt, timeoutAction } =
+    authorization;
+  const quote = allowance.kind === 'frozen' ? allowance.quote : undefined;
+  const gate = new BudgetPauseError(spentMicrocents, limitMicrocents, 100, quote).toGateRequest();
+  return {
+    ...identity,
+    type: 'human_gate:paused',
+    gateType: gate.gateType,
+    message: gate.message,
+    timeoutMs,
+    expiresAt,
+    timeoutAction,
+    allowanceQuote: quote,
+  };
+}
+
+export function sameGate(
+  event: ReviewedGate,
+  reviewed: ReviewedGate,
+  compareQuote: boolean,
+): boolean {
+  return (
+    event.runId === reviewed.runId &&
+    event.gateId === reviewed.gateId &&
+    event.nodeId === reviewed.nodeId &&
+    event.gateType === reviewed.gateType &&
+    event.message === reviewed.message &&
+    event.expiresAt === reviewed.expiresAt &&
+    event.timeoutAction === reviewed.timeoutAction &&
+    (!compareQuote || isDeepStrictEqual(event.allowanceQuote, reviewed.allowanceQuote))
+  );
+}
 
 /**
  * A {@link Checkpointer} that rebuilds a run's `CheckpointState` from the durable event log (2.H) — the read
@@ -55,27 +101,32 @@ export function readHistoryCheckpoint(
   const fold = createCheckpointReconstructor();
   // Repeat the comparison in each strict fold, including the load
   // under the engine lease. A resolved gate keeps the ordinary settled result.
-  let matches = false;
+  let display: HumanGatePausedEvent | undefined;
+  let authority: HumanGatePausedEvent | undefined;
   store.visitRunEventsForReplay(
     runId,
     reviewed === undefined
       ? fold.apply
       : (event) => {
-          if (event.type === 'human_gate:paused' && event.gateId === reviewed.gateId) {
-            matches =
-              event.runId === reviewed.runId &&
-              event.runId === runId &&
-              event.nodeId === reviewed.nodeId &&
-              event.gateType === reviewed.gateType &&
-              event.message === reviewed.message &&
-              event.expiresAt === reviewed.expiresAt &&
-              event.timeoutAction === reviewed.timeoutAction;
-          }
+          if (event.type === 'human_gate:paused' && event.gateId === reviewed.gateId)
+            display = event;
+          if (event.type === 'budget:authorization' && event.gateId === reviewed.gateId)
+            authority = budgetQuestion(event);
           fold.apply(event);
         },
   );
   const state = fold.finish();
-  if (reviewed && !matches && state?.pendingGates.some((gate) => gate.gateId === reviewed.gateId))
+  const gate = reviewed && state?.pendingGates.find((item) => item.gateId === reviewed.gateId);
+  const tree = state?.catalogAdmissionVersion === 3;
+  const shown = display ?? (tree && gate?.isBudgetGate ? authority : undefined);
+  if (
+    reviewed &&
+    gate &&
+    (runId !== reviewed.runId ||
+      !shown ||
+      !sameGate(shown, reviewed, tree) ||
+      (tree && gate.isBudgetGate && (!authority || !sameGate(authority, reviewed, true))))
+  )
     throw new CliError(
       'invalid_invocation',
       'The gate changed. Open it again and review the question.',

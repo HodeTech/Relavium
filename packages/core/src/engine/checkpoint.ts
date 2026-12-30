@@ -126,6 +126,7 @@ export interface CheckpointState {
   readonly unresolvedDispatches?: readonly string[];
   readonly schemaVersion: number;
   readonly runStatus: RunStatus;
+  readonly failureCode?: Extract<RunEvent, { type: 'run:failed' }>['error']['code'];
   /** The surrogate `workflows.id` UUID from `run:started` — resume refuses a different workflow (identity guard). */
   readonly workflowId: string;
   /** `run:started.timestamp` as epoch ms — the resumed run keeps measuring `durationMs` from the ORIGINAL
@@ -539,6 +540,7 @@ export function createCheckpointReconstructor(): {
   };
 
   let catalogAdmissionVersion: number | undefined;
+  let failureCode: CheckpointState['failureCode'];
   let clockFloor = Number.NEGATIVE_INFINITY;
   let eventCount = 0;
   let ledgerUnpricedCalls = 0;
@@ -551,9 +553,11 @@ export function createCheckpointReconstructor(): {
       catalogAdmissionVersion,
     );
     eventCount++;
+    if (event.type === 'run:failed') failureCode = event.error.code;
     if (
       event.type === 'run:started' ||
-      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData ||
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition
     )
       clockFloor = Math.max(clockFloor, Date.parse(event.timestamp));
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
@@ -736,6 +740,7 @@ export function createCheckpointReconstructor(): {
       cumulativeUnpricedCalls: Math.max(ledgerUnpricedCalls, snapshotUnpricedCalls),
       schemaVersion: CHECKPOINT_SCHEMA_VERSION,
       runStatus,
+      ...(failureCode === undefined ? {} : { failureCode }),
       workflowId: acc.workflowId,
       ...(acc.parentRunId === undefined ? {} : { parentRunId: acc.parentRunId }),
       startedAtMs: acc.startedAtMs,
@@ -777,7 +782,8 @@ export function createCheckpointReconstructor(): {
       })),
       resolvedGateIds: acc.suspensions.resolvedGateIds(acc.runId),
       resolvedBudgetGateIds: acc.suspensions.resolvedGateIds(acc.runId, 'budget'),
-      ...(catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData
+      ...(catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData ||
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition
         ? { privateClockFloorMs: clockFloor }
         : {}),
       lastSequenceNumber: acc.lastSequenceNumber,

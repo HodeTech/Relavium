@@ -702,88 +702,95 @@ it('recognizes a real v2 dispatch hold without synthetic gate or media jobs', ()
   expect(reducer.isResumable(RUN)).toBe(false);
 });
 
-it('reuses a v2 start only with its exact final non-invocation evidence', () => {
-  const { start, marker } = markedDispatchRows();
-  const entry = row({
-    type: 'node:started',
-    nodeId: 'agent',
-    nodeType: 'agent',
-    sequenceNumber: 2,
-  });
-  const request = {
-    nodeId: 'agent',
-    model: 'offline',
-    invocation: { producerId: 'first', ordinal: 1, dispatchId: 'work', round: 0, chainAttempt: 1 },
-  };
-  const pending = row({ ...request, type: 'cost:usage_pending', sequenceNumber: 3 });
-  const disposition = (kind: string, reason: string, model = 'offline') =>
-    row({
-      ...request,
-      type: 'cost:usage_disposition',
-      model,
-      sequenceNumber: 4,
-      disposition: { kind, reason },
-    });
-  const hold = (startedSequenceNumber = 2) =>
-    row({
-      type: 'run:dispatch_blocked',
-      sequenceNumber: 5,
-      reason: 'authority_changed',
-      nodes: [{ nodeId: 'agent', nextAttemptNumber: 1, startedSequenceNumber }],
-    });
-  const release = row({
-    type: 'run:dispatch_released',
-    sequenceNumber: 6,
-    blockedSequenceNumber: 5,
-    disposition: 'continue',
-  });
-  const prefix = [start, marker, entry, pending];
-  const unsent = disposition('not_invoked', 'credentials');
-  corruption([...prefix, hold()], 'dispatch_hold_conflict');
-  corruption(
-    [...prefix, disposition('official_refusal', 'pre_content_refusal'), hold()],
-    'dispatch_hold_conflict',
-  );
-  corruption([...prefix, unsent, hold(1)], 'dispatch_hold_conflict');
-  corruption(
-    [...prefix, disposition('not_invoked', 'credentials', 'other'), hold()],
-    'dispatch_hold_conflict',
-  );
-  corruption(
-    [start, row({ type: 'run:admission_contract', version: 3, sequenceNumber: 1 }), entry, hold()],
-    'dispatch_hold_conflict',
-  );
-  const split = [
-    start,
-    marker,
-    row({
-      type: 'run:dispatch_blocked',
+it.each([2, 3])(
+  'reuses a v%i start only with its exact final non-invocation evidence',
+  (version) => {
+    const { start } = markedDispatchRows();
+    const marker = row({ type: 'run:admission_contract', version, sequenceNumber: 1 });
+    const entry = row({
+      type: 'node:started',
+      nodeId: 'agent',
+      nodeType: 'agent',
       sequenceNumber: 2,
-      reason: 'authority_changed',
-      nodes: [
-        { nodeId: 'agent', nextAttemptNumber: 1 },
-        { nodeId: 'sibling', nextAttemptNumber: 1 },
-      ],
-    }),
-    { ...release, sequenceNumber: 3, blockedSequenceNumber: 2 },
-    { ...entry, sequenceNumber: 4 },
-  ];
-  const open = fold(split);
-  expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
-  open.apply({ ...pending, sequenceNumber: 5 });
-  open.apply({ ...disposition('official_refusal', 'pre_content_refusal'), sequenceNumber: 6 });
-  expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
-  expect(open.releasedDispatchBasis(RUN)).toMatchObject([{ nodeId: 'sibling' }]);
-  const resumed = [...prefix, unsent, hold(), release];
-  const reducer = fold(resumed);
-  expect(reducer.releasedDispatchBasis(RUN)).toMatchObject([
-    { startedSequenceNumber: 2, nextAttemptNumber: 1 },
-  ]);
-  expect(reducer.unsafeReleasedDispatch(RUN)).toBe(false);
-  corruption([...resumed, { ...entry, sequenceNumber: 7 }], 'dispatch_hold_conflict');
-  reducer.apply({ ...pending, sequenceNumber: 7 });
-  expect(reducer.unsafeReleasedDispatch(RUN)).toBe(true);
-});
+    });
+    const request = {
+      nodeId: 'agent',
+      model: 'offline',
+      invocation: {
+        producerId: 'first',
+        ordinal: 1,
+        dispatchId: 'work',
+        round: 0,
+        chainAttempt: 1,
+      },
+    };
+    const pending = row({ ...request, type: 'cost:usage_pending', sequenceNumber: 3 });
+    const disposition = (kind: string, reason: string, model = 'offline') =>
+      row({
+        ...request,
+        type: 'cost:usage_disposition',
+        model,
+        sequenceNumber: 4,
+        disposition: { kind, reason },
+      });
+    const hold = (startedSequenceNumber = 2) =>
+      row({
+        type: 'run:dispatch_blocked',
+        sequenceNumber: 5,
+        reason: 'authority_changed',
+        nodes: [{ nodeId: 'agent', nextAttemptNumber: 1, startedSequenceNumber }],
+      });
+    const release = row({
+      type: 'run:dispatch_released',
+      sequenceNumber: 6,
+      blockedSequenceNumber: 5,
+      disposition: 'continue',
+    });
+    const prefix = [start, marker, entry, pending];
+    const unsent = disposition('not_invoked', 'credentials');
+    corruption([...prefix, hold()], 'dispatch_hold_conflict');
+    corruption(
+      [...prefix, disposition('official_refusal', 'pre_content_refusal'), hold()],
+      'dispatch_hold_conflict',
+    );
+    corruption([...prefix, unsent, hold(1)], 'dispatch_hold_conflict');
+    corruption(
+      [...prefix, disposition('not_invoked', 'credentials', 'other'), hold()],
+      'dispatch_hold_conflict',
+    );
+    expect(fold([start, marker, entry, hold(), release]).unsafeReleasedDispatch(RUN)).toBe(false);
+    const split = [
+      start,
+      marker,
+      row({
+        type: 'run:dispatch_blocked',
+        sequenceNumber: 2,
+        reason: 'authority_changed',
+        nodes: [
+          { nodeId: 'agent', nextAttemptNumber: 1 },
+          { nodeId: 'sibling', nextAttemptNumber: 1 },
+        ],
+      }),
+      { ...release, sequenceNumber: 3, blockedSequenceNumber: 2 },
+      { ...entry, sequenceNumber: 4 },
+    ];
+    const open = fold(split);
+    expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
+    open.apply({ ...pending, sequenceNumber: 5 });
+    open.apply({ ...disposition('official_refusal', 'pre_content_refusal'), sequenceNumber: 6 });
+    expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
+    expect(open.releasedDispatchBasis(RUN)).toMatchObject([{ nodeId: 'sibling' }]);
+    const resumed = [...prefix, unsent, hold(), release];
+    const reducer = fold(resumed);
+    expect(reducer.releasedDispatchBasis(RUN)).toMatchObject([
+      { startedSequenceNumber: 2, nextAttemptNumber: 1 },
+    ]);
+    expect(reducer.unsafeReleasedDispatch(RUN)).toBe(false);
+    corruption([...resumed, { ...entry, sequenceNumber: 7 }], 'dispatch_hold_conflict');
+    reducer.apply({ ...pending, sequenceNumber: 7 });
+    expect(reducer.unsafeReleasedDispatch(RUN)).toBe(true);
+  },
+);
 
 it('refuses an unmarked, v1, or future version dispatch suspension', () => {
   const { start, block } = markedDispatchRows();

@@ -1475,6 +1475,12 @@ export class BudgetGovernor {
     }
   }
 
+  /** A priced ancestor owns the cap. The uncapped origin still owns
+   * the receipt so that every ancestor can restore the debit once. */
+  retainTreeEstimate(model: string, microcents: number): BudgetAdmission | undefined {
+    return this.#admit(model, microcents);
+  }
+
   /** Insert globally priced money and bind its lifecycle to the already-acquired dispatch debit. */
   #admit(
     model: string,

@@ -64,6 +64,8 @@ export interface CliMediaOptions {
 
 /** Options for {@link createCliHost}. */
 export interface CliHostOptions {
+  /** Keep the foreground responsive between durable steps in a large project catalog. */
+  readonly composition?: boolean;
   /** Trusted host-only home for private filesystem staging guards; never authored or persisted. */
   readonly operatorHomeDir?: string;
   /**
@@ -235,6 +237,7 @@ export function createCliHost(
       persistEvent: async (event, context) => {
         await store.persistEvent(event, context);
         if (
+          options?.composition ||
           (event.type === 'budget:authorization' && event.authorization.state === 'decided') ||
           event.type === 'human_gate:resumed'
         ) {

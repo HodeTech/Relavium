@@ -29,12 +29,12 @@ function create(
   parent?: CompositionLane,
   limit = 1,
   action: Budget['on_exceed'] = 'fail',
-  cap = 1000000000,
+  cap: number | null = 1000000000,
 ) {
   const runId = '517c8c69-3820-404f-8cdc-' + String(++index).padStart(12, '0');
   const events: GovernorEventDraft[] = [];
   const governor = new BudgetGovernor({
-    budget: { max_cost_microcents: cap, on_exceed: action },
+    budget: { ...(cap === null ? {} : { max_cost_microcents: cap }), on_exceed: action },
     emit: (e) => {
       events.push(e);
       return Promise.resolve();
@@ -116,6 +116,22 @@ describe('one physical request across nested workflow owners', () => {
         { cumulativeConservativeMicrocents: first.reservedMicrocents },
       ]);
     }
+  });
+  it('persists one estimate at an uncapped origin and restores it under its capped ancestor', async () => {
+    const price = await cost();
+    const parent = create(undefined, 1, 'fail', price);
+    const child = create(parent.lane, 1, 'fail', null);
+    const admission = await request(child.lane);
+    expect(admission.reservedMicrocents).toBe(price);
+    admission.settleAtReservedEstimate();
+    await child.governor.flushCommitments();
+    expect(child.events.filter((e) => e.type === 'budget:estimate_committed')).toMatchObject([
+      { cumulativeConservativeMicrocents: price },
+    ]);
+    expect(parent.events.some((e) => e.type === 'budget:estimate_committed')).toBe(false);
+    const reopened = create(undefined, 1, 'fail', price);
+    reopened.governor.restoreDescendantUsage(0, child.governor.conservativeCostMicrocents);
+    await expect(request(create(reopened.lane).lane)).rejects.toBeInstanceOf(BudgetExceededError);
   });
   it('charges a restored descendant once and retains uncertain usage through the next check', async () => {
     const price = await cost();

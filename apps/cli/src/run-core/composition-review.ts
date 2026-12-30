@@ -6,7 +6,7 @@ import {
   DEFAULT_MAX_PARALLEL,
   type CompositionPlan,
 } from '@relavium/core';
-import type { HumanGatePausedEvent } from '@relavium/shared';
+import { workflowPrimaryAttempts, type HumanGatePausedEvent, type Agent } from '@relavium/shared';
 import { formatUsdExact } from '../render/notation.js';
 import { authorLine } from '../render/tui/run-card-model.js';
 import { CliError } from '../process/errors.js';
@@ -67,14 +67,56 @@ export function treeReview(
     details.push('Up to ' + String(width) + ' parallel · ' + cost + ' · ' + timeout);
     if (budget?.strict_cost_cap) details.push('Verified prices required');
     for (const { source } of plan.agents) details.push('Agent file · ' + file(source));
+    const agents = new Map<string, Agent>();
+    for (const agent of workflow.agents ?? []) if ('id' in agent) agents.set(agent.id, agent);
+    for (const { definition } of plan.agents) agents.set(definition.id, definition);
+    const nodes = new Map(workflow.nodes.map((node) => [node.id, node]));
+    const indices = new Map<string, number>();
     for (const { nodeId, route } of plan.routes) {
+      const node = nodes.get(nodeId);
+      const agent = node?.type === 'agent' ? agents.get(node.agent_ref) : undefined;
+      if (!agent || node?.type !== 'agent')
+        throw new CliError('invalid_invocation', 'The reviewed agent is unavailable.');
+      const index = indices.get(nodeId) ?? 0;
+      indices.set(nodeId, index + 1);
+      const attempts =
+        index === 0
+          ? workflowPrimaryAttempts(agent, node)
+          : agent.fallback_chain?.[index - 1]?.max_attempts;
+      if (attempts === undefined)
+        throw new CliError('invalid_invocation', 'The reviewed route is unavailable.');
       if (!showsPrices) {
-        details.push('Default output estimate · ' + String(estimate) + ' tokens');
+        details.push('Default output estimate for budgeting · ' + String(estimate) + ' tokens');
         details.push('Prices per million tokens · fallback routes in order');
         showsPrices = true;
       }
+      if (index === 0) {
+        const output = node.max_tokens ?? agent.max_tokens;
+        const retry = node.retry ?? agent.retry;
+        details.push(
+          'Text · ' +
+            label(nodeId) +
+            ' · ' +
+            (output === undefined
+              ? 'no authored output cap'
+              : String(output) + ' output tokens max') +
+            ' · ' +
+            (node.timeout_ms === undefined
+              ? 'no node timeout'
+              : String(node.timeout_ms) + ' ms node timeout') +
+            ' · node attempts up to ' +
+            String(retry?.max ?? 1),
+        );
+      }
       details.push(
-        'Text · ' + label(nodeId) + ' · ' + label(route.provider) + ' / ' + label(route.model),
+        (index === 0 ? 'Primary' : 'Fallback ' + String(index)) +
+          ' · ' +
+          label(route.provider) +
+          ' / ' +
+          label(route.model) +
+          ' · up to ' +
+          String(attempts) +
+          ' attempts per node attempt',
       );
       const price = prices.get(route.model) ?? catalogModel(route.model, route.provider);
       if (!price || price.provider !== route.provider)

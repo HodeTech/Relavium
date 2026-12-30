@@ -14,6 +14,7 @@ interface Owner {
   readonly limit: number;
   readonly current: () => boolean;
   readonly pause: boolean;
+  readonly authority?: () => boolean;
 }
 export interface TreeAllowance {
   readonly tokens: ReadonlyMap<BudgetGovernor, DispatchAllowanceToken>;
@@ -22,6 +23,7 @@ export interface TreeAllowance {
 interface Attempt {
   readonly current: () => boolean;
   readonly signal: AbortSignalLike;
+  readonly checkedAuthority?: () => boolean;
   readonly allowance?: TreeAllowance;
 }
 const unavailable = () =>
@@ -120,12 +122,23 @@ export class CompositionLane {
       throw error;
     }
   }
+  /** Also checked after asynchronous provider preparation and before a gate commits. */
+  current(checked?: () => boolean): boolean {
+    const seen = new Set([checked]);
+    for (const leg of this.#chain) {
+      const { authority } = leg.#owner;
+      if (!authority || seen.has(authority)) continue;
+      seen.add(authority);
+      if (!authority()) return false;
+    }
+    return !this.#root.failed && this.#chain.every((leg) => leg.#owner.current());
+  }
+
   #ready(attempt: Attempt) {
     if (
-      this.#root.failed ||
       attempt.signal.aborted ||
-      this.#chain.some((leg) => !leg.#owner.current()) ||
       !attempt.current() ||
+      !this.current(attempt.checkedAuthority) ||
       attempt.signal.aborted
     )
       throw unavailable();
@@ -206,6 +219,13 @@ export class CompositionLane {
             leg !== this,
           );
           if (admission) reserved.push(admission);
+          else if (leg === this) {
+            const amount = reserved.at(-1)?.reservedMicrocents;
+            if (amount !== undefined) {
+              const origin = governor.retainTreeEstimate(info.model, amount);
+              if (origin) reserved.push(origin);
+            }
+          }
           this.#ready(attempt);
         }
       });

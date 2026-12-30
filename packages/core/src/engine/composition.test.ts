@@ -357,6 +357,7 @@ it('executes the admitted child with its own ledger and uses only the named retu
   const restoredPrefix = reconstructCheckpointState(prior);
   if (!restoredPrefix) throw new Error('Missing checkpoint');
   const resumedHost = createInMemoryHost({
+    baseEpochMs: Date.parse(host.clock.now()),
     store: resumedStore,
     checkpointer: { load: () => Promise.resolve({ ...restoredPrefix, nodeDispatches: 499 }) },
   });
@@ -371,6 +372,45 @@ it('executes the admitted child with its own ledger and uses only the named retu
       outputs: new Map(Object.entries(completed.outputs)),
     });
   });
+  for (const failed of [true, false]) {
+    const start = prior.at(-1);
+    if (start?.type !== 'node:started') throw Error('Missing child dispatch');
+    const next = start.sequenceNumber + 1;
+    const prefix: RunEvent[] = [
+      ...prior,
+      { ...start, sequenceNumber: next, nodeId: 'parallel', nodeType: 'transform' },
+    ];
+    if (failed)
+      prefix.push({
+        type: 'node:failed',
+        timestamp: start.timestamp,
+        runId: rootId,
+        sequenceNumber: next + 1,
+        nodeId: 'parallel',
+        error: { code: 'validation', message: 'Cannot continue', retryable: false },
+      });
+    const state = reconstructCheckpointState(prefix);
+    expect(state?.childWaits?.size).toBe(1);
+    expect(state?.unsafeReleasedDispatch).toBe(failed ? undefined : true);
+    const held = new InMemoryRunStore(JSON.stringify(plan.definition));
+    for (const event of prefix) await held.persistEvent(event);
+    const stopped = new WorkflowEngine({
+      host: createInMemoryHost({
+        store: held,
+        checkpointer: { load: () => Promise.resolve(state) },
+      }),
+      executor: createStandardNodeExecutor({ sandbox, composition: { plan, join: rejoin } }),
+    });
+    await expect(
+      stopped.resumeFromCheckpoint({
+        runId: rootId,
+        workflow: plan.definition,
+        composition: binding,
+      }),
+    ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+    expect(held.eventsFor(rootId)).toHaveLength(prefix.length);
+    expect(rejoin).not.toHaveBeenCalled();
+  }
   const restored = new WorkflowEngine({
     host: resumedHost,
     executor: createStandardNodeExecutor({ sandbox, composition: { plan, join: rejoin } }),

@@ -5,6 +5,7 @@ import {
   writeFileSync,
   realpathSync,
   linkSync,
+  renameSync,
   symlinkSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -91,6 +92,30 @@ it.each(['catalog', 'file'])('pins every source and fallback through %s', async 
   writeFileSync(p.child, p.childDoc + ' ');
   expect(changed.current()).toBe(false);
 });
+it('rechecks every file and ancestor when many entries share the catalog', async () => {
+  const p = project();
+  const request = p.request();
+  for (let n = 1; n < 500; n++) {
+    const name = 'extra-' + String(n);
+    writeFileSync(
+      join(p.catalog, name + '.relavium.yaml'),
+      p.childDoc.replace('"id":"child"', '"id":"' + name + '"'),
+    );
+  }
+  const initial = await readCompositionTree(request);
+  expect(initial.current()).toBe(true);
+  const last = join(p.catalog, 'extra-499.relavium.yaml');
+  writeFileSync(last, p.childDoc);
+  expect(initial.current()).toBe(false);
+  writeFileSync(last, p.childDoc.replace('"id":"child"', '"id":"extra-499"'));
+  const restored = await readCompositionTree(request);
+  expect(restored.current()).toBe(true);
+  const prior = join(p.cwd, '.relavium', 'previous');
+  renameSync(p.catalog, prior);
+  mkdirSync(p.catalog);
+  renameSync(join(prior, 'child.relavium.yaml'), p.child);
+  expect(restored.current()).toBe(false);
+}, 15000);
 it('refuses ambiguity and a stale catalog', async () => {
   const p = project();
   const request = p.request();

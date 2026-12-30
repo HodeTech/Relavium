@@ -236,10 +236,7 @@ export async function readWorkflowNames(
 ): Promise<ReadonlyMap<string, WorkflowSelection> | undefined> {
   try {
     // Preserve the lazy popup boundary for the ordinary CLI catalog consumers.
-    const [{ scrubPopupText }, { validateAuthoredWorkflow }] = await Promise.all([
-      import('../popups/popup-text.js'),
-      import('@relavium/authoring'),
-    ]);
+    const { scrubPopupText, validateAuthoredWorkflow } = await import('./name-review.js');
     const { projectConfigDir, cwd, homeDir } = opts;
     const current = () =>
       findProjectConfigDir(cwd, homeDir, Number.POSITIVE_INFINITY, 'verify-budget');
@@ -804,7 +801,11 @@ function referenceDirectoryMatches(expected: ReferenceDirectoryIdentity): boolea
 
 /** Capture directory identities within the admitted root, then repeat the check around
  * a descriptor read. A changed directory or link is a refusal, never accepted content. */
-function referenceDirectoryGuard(root: ReferenceDirectoryIdentity, target: string): () => boolean {
+function referenceDirectoryGuard(
+  root: ReferenceDirectoryIdentity,
+  target: string,
+  shared?: Map<string, ReferenceDirectoryIdentity>,
+): () => boolean {
   const directories: ReferenceDirectoryIdentity[] = [];
   let path = dirname(target);
   for (;;) {
@@ -820,6 +821,13 @@ function referenceDirectoryGuard(root: ReferenceDirectoryIdentity, target: strin
     if (parent === path) throw new Error('Reference root changed.');
     path = parent;
   }
+  if (shared)
+    for (const observed of directories) {
+      const original = shared.get(observed.path);
+      if (original && !sameReferenceDirectory(original, observed))
+        throw new Error('Reference directory changed.');
+      shared.set(observed.path, observed);
+    }
   return () => directories.every(referenceDirectoryMatches);
 }
 
@@ -852,6 +860,7 @@ function readCatalogText(
   exact?: {
     readonly kind: 'agent' | 'workflow';
     readonly root: ReferenceDirectoryIdentity;
+    readonly directories?: Map<string, ReferenceDirectoryIdentity>;
     readonly bytes?: number;
   },
 ): CatalogText {
@@ -867,7 +876,9 @@ function readCatalogText(
     if (exact?.kind === 'agent' && !allowedReferencePath(exact.root.path, canonical))
       return refused(path, rel, 'outside the admitted project catalog');
     const verifyDirectories =
-      exact === undefined ? undefined : referenceDirectoryGuard(exact.root, canonical);
+      exact === undefined
+        ? undefined
+        : referenceDirectoryGuard(exact.root, canonical, exact.directories);
     const stats = statSync(canonical, { bigint: true });
     // statSync FOLLOWS a symlink, so a `.yaml` symlinked to a directory, FIFO, or character device (e.g.
     // /dev/zero) resolves here — and readFileSync on a FIFO/char-device BLOCKS INDEFINITELY (a local DoS via a
@@ -894,9 +905,19 @@ function readCatalogText(
       exact?.bytes,
     );
     if ('reason' in read) return refused(path, rel, read.reason);
-    if (exact !== undefined && !referenceIdentityMatches(path, canonical, stats, verifyDirectories))
+    if (
+      exact !== undefined &&
+      (!referenceIdentityMatches(path, canonical, stats) || !verifyDirectories?.())
+    )
       return refused(path, rel, 'file identity changed');
-    budget.checks?.push(() => referenceIdentityMatches(path, canonical, stats, verifyDirectories));
+    // Composition brackets a complete synchronous catalog pass with the
+    // same admitted directories. Keep per-file checks around the open and
+    // the original file and path identity on every pass.
+    budget.checks?.push(
+      () =>
+        referenceIdentityMatches(path, canonical, stats) &&
+        (exact?.directories !== undefined || verifyDirectories?.() === true),
+    );
     return { ok: true, yaml: read.yaml, rel, canonical, identity: `${stats.dev}:${stats.ino}` };
   } catch (err) {
     // Generic, path-free reason — never echo a raw fs `err.message` (it carries the absolute path) into the
@@ -930,12 +951,7 @@ function readCatalogDescriptor(
     closeSync(fd);
   }
 }
-function referenceIdentityMatches(
-  path: string,
-  canonical: string,
-  stats: BigIntStats,
-  verifyDirectories: (() => boolean) | undefined,
-): boolean {
+function referenceIdentityMatches(path: string, canonical: string, stats: BigIntStats): boolean {
   const final = lstatSync(canonical, { bigint: true });
   return (
     realpathSync.native(path) === canonical &&
@@ -945,8 +961,7 @@ function referenceIdentityMatches(
     final.ino === stats.ino &&
     final.mtimeNs === stats.mtimeNs &&
     final.ctimeNs === stats.ctimeNs &&
-    final.size === stats.size &&
-    verifyDirectories?.() === true
+    final.size === stats.size
   );
 }
 
@@ -1316,6 +1331,12 @@ export function openCompositionCatalog(cwd: string, homeDir: string) {
   assertProjectArtifactPath(root.path, homeDir);
   const checks: (() => boolean)[] = [];
   const budget = newScanBudget('workflows', checks);
+  const directories = new Map<string, ReferenceDirectoryIdentity>();
+  const currentDirectories = () => {
+    for (const directory of directories.values())
+      if (!referenceDirectoryMatches(directory)) return false;
+    return true;
+  };
   const directory = join(root.path, '.relavium', 'workflows');
   let ids: Map<string, string> | undefined;
   function read(path: string, kind: 'agent' | 'workflow', bytes: number, limit = budget) {
@@ -1331,7 +1352,12 @@ export function openCompositionCatalog(cwd: string, homeDir: string) {
           )
     )
       return refuse();
-    const text = readCatalogText(path, root.path, root.path, limit, homeDir, { kind, root, bytes });
+    const text = readCatalogText(path, root.path, root.path, limit, homeDir, {
+      kind,
+      root,
+      bytes,
+      directories,
+    });
     if (!text.ok || path !== text.canonical) return refuse();
     return {
       identity: text.identity,
@@ -1376,7 +1402,9 @@ export function openCompositionCatalog(cwd: string, homeDir: string) {
         return (
           resolveWorkRoot(cwd, homeDir).root === root.path &&
           referenceDirectoryMatches(root) &&
-          checks.every((check) => check())
+          currentDirectories() &&
+          checks.every((check) => check()) &&
+          currentDirectories()
         );
       } catch {
         return false;

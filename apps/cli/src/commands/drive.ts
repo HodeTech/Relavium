@@ -493,6 +493,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
             resolveGateInline(
               child ?? engine,
               {
+                composition: !!deps.tree,
                 requestCancellation,
                 mayPrompt,
                 expectTerminal: () => {
@@ -678,6 +679,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
 }
 
 interface InlineGateLifecycle {
+  readonly composition: boolean;
   readonly requestCancellation: () => void;
   readonly mayPrompt: () => boolean;
   readonly expectTerminal: () => void;
@@ -793,12 +795,12 @@ async function resolveGateInline(
       return true;
     }
     if (
-      budget !== undefined &&
+      (lifecycle.composition || budget !== undefined) &&
       err instanceof EngineStateError &&
       err.code === 'invalid_decision'
     ) {
       io.writeErr(
-        `budget gate ${budgetIdentifier(event.gateId)} remains pending: ${sanitizeUntrustedInline(err.message)}\n`,
+        `${budget ? 'budget' : 'workflow'} gate ${budgetIdentifier(event.gateId)} remains pending: ${sanitizeUntrustedInline(err.message)}\n`,
       );
       return false;
     }
