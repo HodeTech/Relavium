@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { DELEGATION_DEFAULT_MAX_ACTIVE, DELEGATION_WORKER_TIMEOUT_MS } from '@relavium/shared';
+import {
+  tighterTurnLimit,
+  DELEGATION_DEFAULT_MAX_ACTIVE,
+  DELEGATION_WORKER_TIMEOUT_MS,
+} from '@relavium/shared';
 import type { AgentDefinition } from '@relavium/core';
 import type { DelegationHostOptions } from './host.js';
 import { formatUsdExact } from '../render/notation.js';
@@ -46,11 +50,17 @@ export function workerRequest(
 /** The host retains these closures. Only the bounded review goes to the terminal. */
 export function reviewDestinations(options: DelegationHostOptions, agent: AgentDefinition) {
   const providers = options.providers;
-  if (!providers?.captureConnection) return;
+  if (
+    !providers?.captureConnection ||
+    flowLine(agent.id) !== agent.id ||
+    looksLikeProviderKey(agent.id)
+  )
+    return;
   const root = structuredClone(options.route());
   const grant = [...options.parentTools];
   const routes = [agent, ...(agent.fallback_chain ?? [])];
   const checks: (() => boolean)[] = [];
+  const destinations: string[] = [];
   for (const route of [root, ...routes]) {
     // A scrubbed destination could be mistaken for a different route.
     if (
@@ -64,6 +74,13 @@ export function reviewDestinations(options: DelegationHostOptions, agent: AgentD
         ? options.parentDeployment
         : providers.inspectModelDeployment?.(route.provider, route.model);
     const deployment = original ? structuredClone(original) : undefined;
+    const local = deployment?.route;
+    if (
+      local !== undefined &&
+      (!local.trim() || flowLine(local) !== local || looksLikeProviderKey(local))
+    )
+      return;
+    destinations.push(route.provider + '/' + route.model + (local ? ' · connection ' + local : ''));
     const check = providers.captureConnection(route.provider, original);
     if (!check) return;
     checks.push(
@@ -80,6 +97,7 @@ export function reviewDestinations(options: DelegationHostOptions, agent: AgentD
   }
   const mode = options.mode();
   const limits = () => [
+    options.childTurns,
     options.childMaxCostMicrocents,
     options.childMaxTotalTokens,
     options.parentMaxCostMicrocents,
@@ -93,7 +111,17 @@ export function reviewDestinations(options: DelegationHostOptions, agent: AgentD
   const captured = structuredClone(limits());
   const cost = (amount?: number) => (amount ? formatUsdExact(amount) : 'off');
   const details = [
-    'Worker · ' + routes.map((item) => item.provider + '/' + item.model).join(' → '),
+    'Worker · ' + destinations.slice(1).join(' → '),
+    'Turns ' +
+      String(tighterTurnLimit(options.childTurns?.max, agent.limits?.max_turns) ?? 'unlimited') +
+      ' · Tool rounds per turn ' +
+      String(
+        tighterTurnLimit(options.childTurns?.tools, agent.limits?.max_tool_turns) ?? 'unlimited',
+      ),
+    'Output tokens per request · ' +
+      String(agent.max_tokens ?? 'provider default') +
+      ' · Effort ' +
+      (agent.reasoning_effort ?? 'default'),
     'Read-only · ' + (agent.tools?.join(', ') || 'no tools'),
     'Worker cap ' +
       cost(options.childMaxCostMicrocents) +
@@ -109,7 +137,7 @@ export function reviewDestinations(options: DelegationHostOptions, agent: AgentD
       cost(options.parentMaxCostMicrocents) +
       ' · ' +
       mode,
-    'Task and result may go to ' + root.provider + '/' + root.model + '.',
+    'Task and result may go to ' + destinations[0] + '.',
     'Worker and parent turns can cost money. Activity and chat may retain excerpts.',
   ];
   return {

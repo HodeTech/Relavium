@@ -49,7 +49,8 @@ const ALLOWED: readonly Allowance[] = [
   {
     characters: /[␊␍␉]/u,
     files: ['render/tui/native-prompt-channel.ts'],
-    reason: 'literal control pictures encode pasted LF, CR and tab in editable text and must round-trip independently of the selected status glyphs',
+    reason:
+      'literal control pictures encode pasted LF, CR and tab in editable text and must round-trip independently of the selected status glyphs',
   },
   {
     characters: /≤/u,

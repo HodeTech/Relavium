@@ -69,7 +69,11 @@ export function assignmentLines(assignment: WorkerAssignment): string[] {
       : []),
     ...assignment.followUps.flatMap((item) =>
       block(
-        'Follow-up ' + String(item.order) + ' · ' + item.status,
+        'Follow-up ' +
+          String(item.order) +
+          ' · ' +
+          item.status +
+          (item.sender ? ' · ' + (item.sender === 'operator' ? 'Operator' : 'Parent agent') : ''),
         item.omitted ? 'Text omitted' : item.text,
       ),
     ),

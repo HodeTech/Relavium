@@ -2516,6 +2516,7 @@ interface ReplWiring {
     readonly maxDepth?: number | undefined;
     readonly childMaxCostMicrocents?: number | undefined;
     readonly childMaxTotalTokens?: number | undefined;
+    readonly childTurns?: ReturnType<typeof delegationLimits>['childTurns'];
   };
   /** The assembled `/doctor` probes (2.5.C S5) — the replCtx's `runDoctor` runs them over the notice channel. */
   readonly doctorProbes: DoctorProbes;
@@ -3727,6 +3728,7 @@ export function createChatLineHandler(
           parentReasoningEffort: () => built.session.reasoningEffort,
           parentDeployment: built.context.modelDeployment,
           parentTools: built.wiredTools,
+          childTurns: wiring.delegation.childTurns,
           ...(wiring.delegation.maxActive === undefined
             ? {}
             : { maxActive: wiring.delegation.maxActive }),
@@ -7333,7 +7335,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           ),
           saveStartupDefault: async (mode: ChatMode, inChat: ChatMode, acceptRisks?: true) => {
             // Loaded when first asked for, as the popups are (`lazy-load.test.ts`): the confirmation is the popup code's.
-            const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
+            const { saveChatStartupDefault } = await import('../popups/mode-startup.js');
             return saveChatStartupDefault(
               {
                 runtime,

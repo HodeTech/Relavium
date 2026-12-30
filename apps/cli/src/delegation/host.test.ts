@@ -178,6 +178,7 @@ class FakeChild implements DelegatedChildSession {
 
 function rig(options?: {
   readonly operator?: () => boolean;
+  readonly workerDeployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
   readonly parentModel?: string;
   readonly uuid?: () => string;
   readonly failStart?: boolean;
@@ -231,6 +232,9 @@ function rig(options?: {
               throw new Error('No transport');
             },
             ...(options.operator ? { captureConnection: () => options.operator } : {}),
+            ...(options.workerDeployment
+              ? { inspectModelDeployment: () => options.workerDeployment }
+              : {}),
             endpointKind: () => options.endpoint ?? 'official',
           },
         }
@@ -1048,7 +1052,7 @@ describe('the delegation host (2.6.N)', () => {
     expect(sent.worker.status).toBe('running');
     await host.status([launch.worker.id], 1_000);
     expect(children[0]?.sent).toHaveLength(2);
-    expect(children[0]?.sent[1]).toContain('[Follow-up from the main chat agent or operator');
+    expect(children[0]?.sent[1]).toContain('[Follow-up from the parent agent');
     expect(outcomes).toHaveLength(2);
     await host.close();
   });
@@ -4992,6 +4996,8 @@ describe('operator worker reviews', () => {
           'provider: openai',
           'model: o3',
           'system_prompt: ' + task,
+          'max_tokens: 2048',
+          'limits: { max_turns: 6, max_tool_turns: 4 }',
           'tools: [read_file, write_file]',
         ].join('\n'),
       );
@@ -5001,6 +5007,18 @@ describe('operator worker reviews', () => {
       projectConfigDir,
       endpoint: 'official',
       operator: () => ready,
+      parentDeployment: {
+        provider: 'anthropic',
+        model: 'claude-test',
+        route: 'original-route',
+        routeKey: 'a'.repeat(64),
+      },
+      workerDeployment: {
+        provider: 'openai',
+        model: 'o3',
+        route: 'worker-route',
+        routeKey: 'b'.repeat(64),
+      },
     });
     const review = () => {
       const value = host.reviewOperator(
@@ -5040,8 +5058,20 @@ describe('operator worker reviews', () => {
       expect(children).toHaveLength(0);
       const current = review();
       expect(current.details.join(' ')).toContain('read_file');
+      expect(current.details.join(' ')).toContain('connection original-route');
+      expect(current.details.join(' ')).toContain('connection worker-route');
+      expect(current.details.join(' ')).not.toContain('a'.repeat(64));
+      expect(current.details.join(' ')).toContain('Turns 6 · Tool rounds per turn 4');
+      expect(current.details.join(' ')).toContain('Output tokens per request · 2048');
       expect(current.details.join(' ')).not.toContain('write_file');
-      expect(await current.confirm()).toContain('Starting work-');
+      const reply = await current.confirm();
+      expect(reply).toContain('Starting work-');
+      const id = reply.split(' ')[1] ?? '';
+      await host.status([id], 1000);
+      const tell = host.reviewOperator({ kind: 'tell', target: id, text: 'Continue' }, () => true);
+      if (typeof tell === 'string') throw Error(tell);
+      expect(tell.details.join(' ')).toContain('Catalog agent · reader');
+      expect(tell.details.join(' ')).toContain('Turns 6 · Tool rounds per turn 4');
       expect(await current.confirm()).toContain('changed');
       expect(built).toHaveLength(1);
       expect(built[0]?.agent.tools).toEqual(['read_file']);
@@ -5049,6 +5079,64 @@ describe('operator worker reviews', () => {
     } finally {
       await host.close();
       rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+  it('expires only the queued operator message and wakes the prior revision before a replacement settles', async () => {
+    vi.useFakeTimers();
+    const { host, children } = rig({
+      endpoint: 'official',
+      operator: () => true,
+      hang: true,
+      now: Date.now,
+      workerTimeoutMs: 600000,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'reader', task: 'Compare' });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const id = launch.worker.id;
+      await vi.advanceTimersByTimeAsync(1);
+      const tell = async (text: string) => {
+        const review = host.reviewOperator({ kind: 'tell', target: id, text }, () => true);
+        if (typeof review === 'string') throw Error(review);
+        expect(await review.confirm()).toContain('Queued');
+      };
+      await tell('Original');
+      await vi.advanceTimersByTimeAsync(299999);
+      expect(host.operator.inspect(id)?.followUps[0]?.status).toBe('queued');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(host.operator.inspect(id)?.followUps[0]).toMatchObject({
+        sender: 'operator',
+        status: 'expired',
+      });
+      await tell('Replacement');
+      const status = vi.fn();
+      void host.status([id], 10000).then(status);
+      children[0]?.release();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(children[0]?.sent[1]).toContain('[Follow-up from the operator');
+      expect(children[0]?.sent[1]).toContain('Replacement');
+      expect(status).toHaveBeenCalledWith([
+        expect.objectContaining({
+          status: 'refused',
+          reason: 'The assignment changed. Check the current worker status.',
+        }),
+      ]);
+      await host.control({ id, action: 'send', message: 'Agent follow-up' });
+      children[0]?.release();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(children[0]?.sent[2]).toContain('[Follow-up from the parent agent');
+      expect(
+        host.operator.inspect(id)?.followUps.map((item) => [item.sender, item.status]),
+      ).toEqual([
+        ['operator', 'expired'],
+        ['operator', 'sent'],
+        ['agent', 'sent'],
+      ]);
+      children[0]?.release();
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+      await host.close();
     }
   });
   it.each(['send', 'expire', 'stop', 'withdraw', 'changed', 'budget', 'unavailable'] as const)(

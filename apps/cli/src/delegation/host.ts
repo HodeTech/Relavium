@@ -171,6 +171,9 @@ export interface DelegationHostOptions {
   readonly childMaxCostMicrocents?: number;
   /** The per-worker token cap, checked before each turn after the first. Absent/0 ⇒ none. */
   readonly childMaxTotalTokens?: number;
+  readonly childTurns?:
+    | { readonly max: number | undefined; readonly tools: number | undefined }
+    | undefined;
   readonly parentMaxCostMicrocents: number | undefined;
   readonly parentCostWarn?: boolean;
   /** The root chat's realized spend now, read by the root's launch gate. */
@@ -412,6 +415,7 @@ interface Worker {
   usageComplete: boolean;
   readonly turnTokens: { input: number; output: number };
   readonly receipts: { input: number; output: number };
+  steeringTimer?: ReturnType<typeof setTimeout>;
   readonly pending: {
     text: string;
     summary: string;
@@ -1247,6 +1251,9 @@ export class DelegationHost {
     return {
       details: [
         (running ? 'Queue for ' : 'Continue ') + target + ' · revision ' + String(revision),
+        ...(worker.source === 'catalog'
+          ? ['Catalog agent · ' + worker.agent.id]
+          : ['One-off worker']),
         'The worker keeps its previous context.',
         ...destination.details,
         'Message · ' + text,
@@ -1791,7 +1798,38 @@ export class DelegationHost {
       );
     return undefined;
   }
+  #clearSteeringTimer(worker: Worker) {
+    if (worker.steeringTimer !== undefined) clearTimeout(worker.steeringTimer);
+    delete worker.steeringTimer;
+  }
+  #retireSteering(worker: Worker) {
+    const next = worker.pending[0]?.operator;
+    if (!next) return;
+    const now = this.#options.now();
+    const expired = !Number.isFinite(now) || now < next.admitted || now >= next.expires;
+    if (!expired && next.current()) return;
+    this.#clearSteeringTimer(worker);
+    worker.pending.shift();
+    this.#projection.assignments.retireOperator(worker.id, expired ? 'expired' : 'withdrawn');
+    this.#options.onProgress(
+      'Follow-up for ' + worker.id + (expired ? ' expired.' : ' cancelled after a change.'),
+    );
+    this.#updateActivity(worker);
+  }
+  #armSteering(worker: Worker, operator: QueuedOperatorMessage) {
+    this.#clearSteeringTimer(worker);
+    worker.steeringTimer = setTimeout(
+      () => {
+        if (worker.pending[0]?.operator !== operator) return;
+        this.#retireSteering(worker);
+        if (worker.pending[0]?.operator === operator) this.#armSteering(worker, operator);
+      },
+      Math.max(1, operator.expires - this.#options.now()),
+    );
+    worker.steeringTimer.unref?.();
+  }
   #followUpMessage(worker: Worker, message: string, renewal: boolean) {
+    this.#retireSteering(worker);
     if (worker.pending.some((item) => item.operator))
       return refusal('An operator follow-up is waiting. Check /activity.');
     if (worker.pending.length >= DELEGATION_MAX_PENDING)
@@ -1884,9 +1922,10 @@ export class DelegationHost {
         'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',
       );
     }
+    const sender = operator ? 'operator' : 'agent';
     const followUp = {
       ...(operator ? { operator } : {}),
-      text: renderFollowUp(control.message),
+      text: renderFollowUp(control.message, sender),
       summary: summaryOf(this.#inert(displayText(control.message))),
       additional: control.deliverable === 'additional',
     };
@@ -1897,7 +1936,8 @@ export class DelegationHost {
     if (renewal) this.#renew(worker);
     for (const fact of facts) worker.disclosures.add(fact);
     if (!reopening) worker.pending.push(followUp);
-    this.#projection.assignments.queue(worker.id, control.message);
+    this.#projection.assignments.queue(worker.id, control.message, sender);
+    if (operator && !reopening) this.#armSteering(worker, operator);
     this.#options.onProgress(
       `Follow-up queued for ${worker.name}${worker.turnRunning ? ' · it will be delivered at the next safe boundary' : ''}.`,
     );
@@ -2518,6 +2558,7 @@ export class DelegationHost {
     try {
       if (followUp !== undefined) {
         worker.revision++;
+        notifySettlement(worker);
         this.#waits.changed(worker.id);
         worker.taskSummary = followUp;
       }
@@ -2558,31 +2599,27 @@ export class DelegationHost {
     await this.#settle(worker);
   }
   async #runPending(worker: Worker): Promise<void> {
+    this.#retireSteering(worker);
+    if (!worker.pending.length) return this.#settle(worker);
     // The previous answer is complete. A hold before dispatch is not a
     // failed follow-up. Never let a late receipt replay queued messages.
     const hold = this.#continuationRefusal(worker);
     if (hold !== undefined) {
+      this.#clearSteeringTimer(worker);
       worker.pending.length = 0;
       this.#options.onProgress(hold + ' Queued follow-ups not sent. Check again before retrying.');
       await this.#settle(worker);
       return;
     }
+    this.#retireSteering(worker);
+    this.#clearSteeringTimer(worker);
     const next = worker.pending.shift();
-    if (next?.operator) {
-      const now = this.#options.now();
-      const expired = now < next.operator.admitted || now >= next.operator.expires;
-      if (expired || !next.operator.current()) {
-        this.#options.onProgress(
-          'Follow-up for ' + worker.id + (expired ? ' expired.' : ' cancelled after a change.'),
-        );
-        await this.#settle(worker);
-        return;
-      }
-    }
+    if (!next) return this.#settle(worker);
     if (next !== undefined && this.#archive(worker, next.additional)) {
       await this.#runTurn(worker, next.text, next.summary);
       return;
     }
+    this.#clearSteeringTimer(worker);
     worker.pending.length = 0;
     this.#options.onProgress(
       'Report history is full. Follow-ups not sent. Collect pending reports.',
@@ -3288,6 +3325,7 @@ export class DelegationHost {
     if (this.#depth === 0) worker.selection?.finish();
     this.#tree.reports.settle(worker.id, false, this.#options.now(), () => undefined);
     worker.settling = false;
+    this.#clearSteeringTimer(worker);
     worker.pending.length = 0;
     this.#wakeChild(worker);
     if (worker.nested && (!this.#closed || this.#preserveReports))
@@ -3391,6 +3429,7 @@ export class DelegationHost {
     if (worker.settledOnce) return;
     worker.settling = false;
     if (isTerminated(worker)) {
+      this.#clearSteeringTimer(worker);
       worker.pending.length = 0;
       this.#wakeChild(worker);
       // No further turn can drain the subtree. Cancel it and join its bounded

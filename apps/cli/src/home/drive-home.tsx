@@ -1688,7 +1688,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 ),
             ),
             saveStartupDefault: async (mode, inChat, acceptRisks) => {
-              const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
+              const { saveChatStartupDefault } = await import('../popups/mode-startup.js');
               return saveChatStartupDefault(
                 {
                   runtime: startingModes,
@@ -3546,7 +3546,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ),
           ),
           save: async (mode, acceptRisks) => {
-            const { saveHomeStartupDefault } = await import('../popups/mode-home.js');
+            const { saveHomeStartupDefault } = await import('../popups/mode-startup.js');
             return saveHomeStartupDefault(
               {
                 runtime: startingModes,
