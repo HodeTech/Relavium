@@ -227,10 +227,13 @@ Compare recorded attempts only. For started steps compare the engine's
 [execution types](../../../packages/core/src/dag.ts) with the authored
 definitions. Unstarted rows can use the authored name. Match each
 completion, failure and intermediate retry to its latest start on the
-same node and attempt. Reconcile the number of starts and the durable
-status of every row before summarizing attempts. A budget continuation
-can repeat the same ordinal. The writer closes all matching rows at
-once. A gate or interruption can leave a step running without a terminal
+same node and attempt. A skipped node cannot also have a dispatch.
+An ordinal above one must follow a retry for its immediate predecessor.
+Cancellation during backoff can finish that predecessor without another
+start. Reconcile the number of starts and every durable status with the
+events in order. A budget continuation can restart at one, even after
+a higher attempt number. The writer closes all matching rows at once.
+Use the latest observed state for the step, regardless of ordinal. A gate or interruption can leave a step running without a terminal
 event. Conflicting evidence or failure to read either history leaves
 the comparison unavailable.
 

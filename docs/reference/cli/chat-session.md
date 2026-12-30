@@ -1874,6 +1874,12 @@ to leave. The offer lasts up to 30 minutes. The five-minute
 work and live inspection window starts at approval. A pause
 keeps the same deadline. Closing the popup leaves work running.
 Open the same row to inspect individual readings or see the gaps.
+When another gap takes priority, returning from a detail keeps the
+selection on the inspected attempt while it remains available.
+A labelled repeat of the key that closed Activity still belongs to
+that view even if another key moved the selection. Release the key
+and press it again to act on the restored card. Terminals without
+key event labels have only a short repeat guard.
 
 - Pause new readers to let active readers finish. Pause new
   spending to hold further requests too. Sent requests can

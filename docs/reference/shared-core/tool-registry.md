@@ -309,7 +309,13 @@ release check. The registry admits a direct built-in replacement with
 no append or directory creation, or a built-in command without
 environment, timeout or working directory overrides. Other calls on
 that restricted context fail closed. Pass the same frozen target,
-including the literal argument vector for a command. For a replacement
+including the literal argument vector for a command. Require the
+[prepared session claim](effect-journal.md) for this dispatch.
+The slot and tool must match. The host also checks the physical
+row, session, turn and current candidate. A managed command uses
+the same claim at the second check immediately before release.
+A missing or different claim blocks dispatch. A different row at
+settlement leaves the effect uncertain. For a replacement
 also pass the parsed content privately to the host for comparison with
 the approved bytes. Keep this check local and out of events and
 diagnostics. No permission comes from this hook. Replay skips both
@@ -346,7 +352,7 @@ interface ToolDispatchContext {
   readonly askUserTurn?: AskUserTurnState; // the per-turn skip state (no card count), built once per session turn and shared by reference; travels WITH askUser
   readonly limits?: ToolResultLimits;      // the result-bounding ceilings; absent ⇒ DEFAULT_TOOL_RESULT_LIMITS
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void; // synchronous admission immediately before dispatch
-  readonly beforeLocalDispatch?: (toolId: ToolId, target: PolicyTarget, replacement?: string) => void;
+  readonly beforeLocalDispatch?: (toolId: ToolId, target: PolicyTarget, claim: PreparedSessionEffect, replacement?: string) => void;
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview; // trusted local inspection only
   readonly networkReceipt?: () => {
     readonly summary: string;

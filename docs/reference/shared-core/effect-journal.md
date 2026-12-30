@@ -636,6 +636,14 @@ cost recognized credentials always carry. Unrecognized public fields and ordinar
 contribute their complete surviving values to identity. These projections do not change
 the arguments dispatched to the host.
 
+A successful local session prepare returns a frozen `sessionClaim`
+on the `proceed` verdict. It contains the inserted row ID and its
+scope, slot and tool identity. The session projection in `recordsFor`
+includes the same ID as `recordId`. The
+[editing host](tool-registry.md) needs this exact row at dispatch and
+settlement. The claim stays in process and supplies no permission or
+session ownership. Run preparation and replay omit it.
+
 A **session** row's `result_json` is always SQL NULL; even a supplied result whose serializer throws is never
 examined. A matching prepare refuses rather than replaying, and session audit readers omit the stored
 result column entirely; run readers retain replay results.
