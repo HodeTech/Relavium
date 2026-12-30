@@ -309,9 +309,9 @@ test('secrets workload corrections retain independent complete-count and reader-
   for (const [id, file, expectedTests] of [
     ['run-dispatch-stdin-forwarding', 'apps/cli/src/commands/dispatch.test.ts', 33],
     ['run-commander-diagnostic-projection', 'apps/cli/src/run.test.ts', 50],
-    ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 87],
-    ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 87],
-    ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 79],
+    ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 98],
+    ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 98],
+    ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 91],
     ['export-command-review-notice', 'apps/cli/src/commands/chat-export.test.ts', 20],
     // Seventeen interruption-disclosure and five denial-printer cases extend 143; MVP-4's chat `/permissions` cases and the chat-mode wiring take it to 171; MVP-8 step 3's /workflows case takes it to 172; MVP-8 step 5 and its follow-ups (the /agent, /agents, /import and /pricing entries and the typed-word rule) take it to 185; MVP-6's delegation, activity and authoring cases take it to 201.
     // PR #106 adds five provider-selection and restored-chat cases.

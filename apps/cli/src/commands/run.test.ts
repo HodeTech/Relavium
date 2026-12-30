@@ -2671,4 +2671,4 @@ it('compares real CLI split and join histories without importing the saved examp
   } finally {
     client.sqlite.close();
   }
-}, 20000);
+});

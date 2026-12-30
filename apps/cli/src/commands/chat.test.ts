@@ -5379,8 +5379,8 @@ describe('chatResumeCommand (2.N)', () => {
     ).toHaveLength(51);
   });
 
-  // Every turn uses real storage. Allow contention with the other suites
-  // while keeping the full 257 rounds and the exact replay limits below.
+  // Keep all 257 rounds on real storage. Inherit each runner's timeout so
+  // the isolated controls keep their stricter budget under a serial load.
   it('reopens a durable transcript after 257 tool rounds with bounded receipts', async () => {
     const store = createSessionStore(client.db);
     const sentinel = 'synthetic-round-content-not-replayed';
@@ -5428,7 +5428,7 @@ describe('chatResumeCommand (2.N)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  }, 30_000);
+  });
 
   it('seeds the view header (model · cost · prior turns) and the resume intro from the reconstructed state', async () => {
     const store = createSessionStore(client.db);
