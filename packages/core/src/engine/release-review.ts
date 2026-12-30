@@ -1,3 +1,4 @@
+import { ReviewAdmissionError } from './review-error.js';
 import {
   REVIEW_LIMITS,
   ReleaseReviewSchema,
@@ -36,6 +37,11 @@ interface Entry {
   readonly lease: ReleaseLease;
   readonly activation: ReturnType<ReleaseAssignments['claim']>;
   state: Disposition | 'running';
+  settlement?: {
+    readonly missing: readonly string[];
+    readonly requests: number | undefined;
+    readonly microcents: number | undefined;
+  };
   revision: number;
 }
 export interface ReleaseReceipt {
@@ -83,7 +89,8 @@ function key(work: Work) {
 function verify(row: ReleaseRow, receipt: ReleaseReceipt) {
   const { originals } = row;
   const baseline = originals[0]?.value;
-  if (baseline === undefined) throw Error('Missing comparison baseline');
+  if (baseline === undefined)
+    throw new ReviewAdmissionError('invalid_review', 'Missing comparison baseline');
   const expected = originals.map((item, i) => ({
     ...item,
     baseline: i === 1 ? baseline : item.value,
@@ -103,7 +110,7 @@ function verify(row: ReleaseRow, receipt: ReleaseReceipt) {
     const verdict = claim.differences.length ? 'different' : 'equal';
     return verdict === report.data.verdict ? verdict : 'disputed';
   };
-  return { reads, result: decide() };
+  return { reads, result: decide(), missing: seen.missing };
 }
 
 /** ADR-0288. Synchronous transitions. The foreground host owns the
@@ -118,6 +125,7 @@ export class ReleaseBook {
   readonly #expires: number;
   readonly #operation: string;
   readonly #capacity: number;
+  readonly #started: number;
   #now: number;
   #ceiling: number;
   #generation = 1;
@@ -129,6 +137,9 @@ export class ReleaseBook {
   #repair: ReleaseRepair | undefined;
   #replacement: Work | undefined;
   readonly #sections = new Map<string, 'active' | 'paused' | 'stopped'>();
+  readonly #order: string[] = [];
+  readonly #queue = new Map<string, Work[]>();
+  #cursor = 0;
   #running = 0;
   #requests = 0;
   #microcents = 0;
@@ -137,8 +148,11 @@ export class ReleaseBook {
   #stop: 'uncertain' | 'expired' | 'stopped' | 'withdrawn' | undefined;
   constructor(input: unknown, limit: ReleaseLimit) {
     if (!measure(input, REVIEW_LIMITS.proposalBytes))
-      throw Error('Release inventory is too large.');
-    const plan = ReleaseReviewSchema.parse(input);
+      throw new ReviewAdmissionError('review_capacity', 'Release inventory is too large.');
+    const parsed = ReleaseReviewSchema.safeParse(input);
+    if (!parsed.success)
+      throw new ReviewAdmissionError('invalid_review', 'Invalid release inventory.');
+    const plan = parsed.data;
     const { now, expires, attempts, residents } = limit;
     this.#capacity = plan.sections.length * 10;
     if (
@@ -150,7 +164,11 @@ export class ReleaseBook {
       residents > 4 ||
       attempts !== this.#capacity
     )
-      throw Error('The release cannot fit the initial allowance.');
+      throw new ReviewAdmissionError(
+        'review_capacity',
+        'The release cannot fit the initial allowance.',
+      );
+    this.#started = now;
     this.#operation = plan.operation;
     this.#inventory = plan.inventory;
     this.#recipient = plan.recipient;
@@ -166,6 +184,11 @@ export class ReleaseBook {
       return { section: id, members: comparisons.map((row) => row.id) };
     });
     this.#allocations = new ReleaseAssignments(sections);
+    for (const { section } of sections) {
+      this.#order.push(section);
+      this.#queue.set(section, []);
+    }
+    for (const work of this.#base.values()) this.#queue.get(work.section)?.push(work);
   }
   #change() {
     this.#revision++;
@@ -209,14 +232,17 @@ export class ReleaseBook {
   #ready(): Work | undefined {
     if (this.#replacement && this.#sections.get(this.#replacement.section) === 'active')
       return this.#replacement;
-    for (const work of this.#base.values()) {
-      if (this.#current.has(work.row.id) || this.#sections.get(work.section) !== 'active') continue;
-      if (!work.after || supported(this.#current.get(work.after)?.state)) return work;
-    }
-    for (const target of this.#allocations.inspect().due) {
-      const base = this.#base.get(target.member);
-      if (base && this.#sections.get(base.section) === 'active')
-        return { row: base.row, section: base.section, role: 'recheck', target };
+    const due = this.#allocations.inspect().due;
+    for (let i = 0; i < this.#order.length; i++) {
+      const section = this.#order[(this.#cursor + i) % this.#order.length];
+      if (!section || this.#sections.get(section) !== 'active') continue;
+      for (const work of this.#queue.get(section) ?? []) {
+        if (this.#current.has(work.row.id)) continue;
+        if (!work.after || supported(this.#current.get(work.after)?.state)) return work;
+      }
+      const target = due.find((t) => t.section === section);
+      const base = target && this.#base.get(target.member);
+      if (base && target) return { row: base.row, section, role: 'recheck', target };
     }
     return;
   }
@@ -253,6 +279,13 @@ export class ReleaseBook {
       state: 'running',
       revision: (this.#current.get(key(work))?.revision ?? 0) + 1,
     };
+    // The first wave of sources can feed one round of comparisons.
+    // Continue equal-cost rotation without allowing a hot section to
+    // restart at the head of the inventory after every completion.
+    this.#cursor =
+      lease.assignment === this.#residents
+        ? 0
+        : (this.#order.indexOf(work.section) + 1) % this.#order.length;
     this.#running++;
     this.#replacement = undefined;
     this.#current.set(key(work), entry);
@@ -290,13 +323,19 @@ export class ReleaseBook {
       this.#requests += requests;
       this.#microcents += microcents;
     }
-    const { reads, result } =
-      measure(receipt.reads, 16384) && measure(receipt.answer, 32768)
-        ? verify(work.row, receipt)
-        : { reads: 0, result: 'disputed' as const };
+    const { reads, result, missing } = measure(receipt.reads, 16384)
+      ? verify(
+          work.row,
+          measure(receipt.answer, 32768) ? receipt : { ...receipt, answer: undefined },
+        )
+      : {
+          reads: 0,
+          result: 'disputed' as const,
+          missing: work.row.originals.map((o) => o.member),
+        };
     this.#reads += reads;
     const status =
-      !reliable || result === 'uncertain'
+      !reliable || receipt.uncertain || result === 'uncertain'
         ? 'uncertain'
         : !live
           ? 'stopped'
@@ -304,12 +343,17 @@ export class ReleaseBook {
             ? 'disputed'
             : result;
     entry.state = status;
+    entry.settlement = Object.freeze({
+      missing: Object.freeze(missing),
+      requests: reliable ? requests : undefined,
+      microcents: reliable ? microcents : undefined,
+    });
     if (status === 'uncertain') this.stop('uncertain');
     if (activation) this.#allocations.settle(activation, supported(status));
     if (work.role === 'comparison') {
       const observation = status === 'uncertain' || status === 'stopped' ? 'missing' : status;
       if (!this.#allocations.record(work.row.id, entry.revision, observation))
-        throw Error('Invalid comparison revision.');
+        throw new ReviewAdmissionError('invalid_review', 'Invalid comparison revision.');
     }
     return true;
   }
@@ -410,6 +454,47 @@ export class ReleaseBook {
     this.#accepted = true;
     return true;
   }
+  /** Detailed rows are for a local inspection frame. Keep the scheduler's
+   * inner loop on the bounded summary. */
+  progress(now: number) {
+    const status = this.inspect(now);
+    const visible = status.reason !== 'withdrawn' && status.reason !== 'expired';
+    const history = visible
+      ? this.#history.map((entry) => {
+          const { lease, state, settlement, work } = entry;
+          return {
+            attempt: lease.assignment,
+            generation: lease.generation,
+            section: lease.section,
+            role: lease.role,
+            subject: lease.subject,
+            occurrence: lease.occurrence,
+            state,
+            settlement,
+            current: this.#current.get(key(work)) === entry,
+            affected: work.role === 'source' ? 9 : 1,
+          };
+        })
+      : [];
+    return {
+      ...status,
+      history,
+      elapsedMs: this.#now - this.#started,
+      primary: this.#base.size,
+      conditional: this.#sections.size,
+      canRepair:
+        visible &&
+        !this.#stop &&
+        !this.#accepted &&
+        !this.#hold &&
+        !this.#running &&
+        !status.ready &&
+        this.#generation === 1 &&
+        status.missing.length === 1 &&
+        history.some((r) => r.current && r.state === 'missing') &&
+        status.sections.every((s) => s.state === 'active'),
+    };
+  }
   inspect(now: number) {
     this.#advance(now);
     const visible = this.#stop !== 'expired' && this.#stop !== 'withdrawn';
@@ -441,6 +526,16 @@ export class ReleaseBook {
         : [],
       held: this.#hold,
       reason: this.#stop,
+      expiredSummary:
+        this.#stop === 'expired'
+          ? {
+              unresolvedSections: selection.waiting.length,
+              undecided:
+                selection.settled && !selection.uncovered.length ? 0 : selection.unassigned,
+              missing: missing.length,
+              unchecked: selection.uncovered.length,
+            }
+          : undefined,
       remainingMs: visible ? this.#expires - this.#now : 0,
       microcents: this.#microcents,
       reads: this.#reads,

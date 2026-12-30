@@ -94,6 +94,7 @@ export {
   DEFAULT_MAX_PARALLEL,
   collectAgentCeilingIssues,
 } from './limits.js';
+export { ReviewAdmissionError } from './engine/review-error.js';
 export { buildRunPlan } from './dag.js';
 export type { BuildRunPlanOptions } from './dag.js';
 export type {

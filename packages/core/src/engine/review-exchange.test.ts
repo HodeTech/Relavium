@@ -56,7 +56,7 @@ function setup(size = 1, width = 2) {
     }
   }
   const revoked = new Set<string>();
-  const policy = { time: 1, proof: true, reply: true };
+  const policy = { time: 1, proof: true, reply: true, clarify: true };
   const owner: ExchangeOwner = {
     profile: size === 1 && width === 2 ? 'pilot' : 'control',
     operator,
@@ -67,7 +67,10 @@ function setup(size = 1, width = 2) {
     qualify: (p) => p.operation === plan.operation && p.project === 'project' && p.chat === 'chat',
     identity: (p) => positions.get(p.position),
     check: (p, id) => id.startsWith(p.position + '-'),
-    allow: (e, k) => !revoked.has(e.reader) && (k !== 'reply' || policy.reply),
+    allow: (e, k) =>
+      !revoked.has(e.reader) &&
+      (k !== 'reply' || policy.reply) &&
+      (k !== 'clarify' || policy.clarify || e.reader !== '1'),
     originals: (e, r) => {
       const { member, version, unit, value } = r;
       const base = { member, version, unit, value, origin: e.source, conclusive: true };
@@ -288,4 +291,33 @@ it('retires all eight consumers before a rejected correction and blocks unsuppor
   expect(exchange.inspect(operator)?.stale).toHaveLength(64);
   expect(exchange.inspect(operator)?.receipts).toBe(8);
   expect(exchange.inspect(operator)?.exposures).toBe(8);
+});
+
+it('retires the answer and frees unsent entries after a clarification loses its grant', () => {
+  const { exchange, actor, operator, take, policy } = setup();
+  exchange.publish(actor(0), fact());
+  for (const reader of [1, 2]) {
+    const observation = take(reader);
+    exchange.send(actor(reader), observation);
+    expect(exchange.use(actor(reader), observation, [])).toBe(true);
+  }
+  const challenge = { kind: 'clarify', source: 'm0', version: 'v1', report: 1 };
+  expect(exchange.ask(actor(1), challenge)).toBe(1);
+  const question = take(0);
+  exchange.send(actor(0), question);
+  expect(exchange.use(actor(0), question, [])).toBe(true);
+  expect(exchange.reply(actor(0), 1)).toBe(true);
+  const reply = take(1);
+  exchange.send(actor(1), reply);
+  expect(exchange.use(actor(1), reply, ['1-verified'])).toBe(true);
+  for (let n = 2; n <= 9; n++) expect(exchange.ask(actor(1), challenge)).toBe(n);
+  policy.clarify = false;
+  expect(exchange.ask(actor(2), challenge)).toBe(10);
+  expect(exchange.inspect(operator)).toMatchObject({ pending: 1, stale: ['1-verified'] });
+  expect(exchange.retained(actor(1), reply)).toBe(false);
+  expect(exchange.send(actor(0), take(0))?.kind).toBe('clarify');
+  policy.clarify = true;
+  expect(exchange.retained(actor(1), reply)).toBe(false);
+  expect(exchange.ask(actor(1), challenge)).toBe(11);
+  expect(exchange.send(actor(0), take(0))?.kind).toBe('clarify');
 });

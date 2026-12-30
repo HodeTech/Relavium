@@ -1,9 +1,9 @@
 /** ADR-0290. A local snapshot contains no authority to run a reader.
  * Reconstruct the supported set from exact requirements and evidence. */
+import { ReviewAdmissionError } from './review-error.js';
 import { z } from 'zod';
 import { REVIEW_LIMITS as cap } from '@relavium/shared';
 import { readingSchema } from './review-coverage.js';
-import { ReviewSelection } from './review-selection.js';
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,95}$/u);
 const position = z.number().int().positive().max(cap.positions);
@@ -107,19 +107,11 @@ export type RecoveryItem =
 type Support = Absence | 'gap' | 'uncertain' | 'disputed' | 'supported' | 'stopped';
 export function recoverReview(items: readonly RecoveryItem[], release: boolean) {
   if (!items.length || items.length > cap.positions || (release && items.length % 10))
-    throw Error('Invalid recovered review.');
+    throw new ReviewAdmissionError('invalid_review', 'Invalid recovered review.');
   const verified = new Map<number, ReviewCapture>();
   const targets = new Set<number>();
   const results: { position: number; state: Support }[] = [];
   const primary = release ? (items.length * 9) / 10 : items.length;
-  const selection = release
-    ? new ReviewSelection(
-        Array.from({ length: items.length / 10 }, (_, i) => ({
-          section: String(i),
-          members: Array.from({ length: 8 }, (_, j) => String(9 * i + j + 2)),
-        })),
-      )
-    : undefined;
   function check(item: RecoveryItem): Support {
     if (item.state !== 'captured') return item.state;
     const { requirement: r, capture: c, position: n } = item;
@@ -133,7 +125,7 @@ export function recoverReview(items: readonly RecoveryItem[], release: boolean) 
         c.target > primary ||
         base.role !== 'comparison' ||
         targets.has(c.target) ||
-        !selection?.inspect().targets.some((t) => t.member === String(c.target))
+        verified.get(c.target)?.verdict !== 'different'
       )
         return 'gap';
     } else if (c.target !== n) return 'lost';
@@ -159,31 +151,32 @@ export function recoverReview(items: readonly RecoveryItem[], release: boolean) 
     }
     const difference =
       base.originals.length > 1 && base.originals[0]?.value !== base.originals[1]?.value;
+    if (base.role === 'source' && difference) return 'disputed';
     if (c.verdict !== (difference ? 'different' : 'equal')) return 'disputed';
     if (recheck) targets.add(c.target);
     verified.set(n, c);
     return 'supported';
   }
   for (const [i, item] of items.entries()) {
-    if (item.position !== i + 1) throw Error('Missing recovery position.');
+    if (item.position !== i + 1)
+      throw new ReviewAdmissionError('invalid_review', 'Missing recovery position.');
     const state = check(item);
     results.push({ position: i + 1, state });
-    if (selection && i < primary && i % 9 !== 0) {
-      const verdict = verified.get(i + 1)?.verdict;
-      selection.record(
-        String(i + 1),
-        1,
-        verdict === 'equal' || verdict === 'different' ? verdict : 'missing',
-      );
-    }
   }
-  const allocation = selection?.inspect();
+  // Reopening checks the actual historical target, independent of
+  // how spare capacity would be assigned in a new release.
   const missing = results.filter((r) => r.position <= primary && r.state !== 'supported');
-  const unchecked = [
-    ...(allocation?.uncovered ?? []),
-    ...(allocation?.targets.filter((t) => !targets.has(Number(t.member))).map((t) => t.member) ??
-      []),
-  ].map(Number);
+  const unchecked = release
+    ? [...verified]
+        .filter(
+          ([p, c]) =>
+            p <= primary &&
+            items[p - 1]?.requirement?.role === 'comparison' &&
+            c.verdict === 'different' &&
+            !targets.has(p),
+        )
+        .map(([p]) => p)
+    : [];
   return {
     results,
     unchecked,

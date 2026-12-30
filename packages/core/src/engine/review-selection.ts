@@ -1,3 +1,4 @@
+import { ReviewAdmissionError } from './review-error.js';
 import { REVIEW_LIMITS } from '@relavium/shared';
 
 type Observation = 'equal' | 'different' | 'missing' | 'disputed';
@@ -25,13 +26,14 @@ export class ReviewSelection {
   readonly #entries = new Map<string, Entry>();
   readonly #sections = new Map<string, Section>();
   readonly #targets = new Map<string, Target>();
+  readonly #basis = new WeakMap<Target, number>();
   #settled = false;
   #epoch = 0;
   constructor(
     sections: readonly { readonly section: string; readonly members: readonly string[] }[],
   ) {
     if (!sections.length || sections.length > REVIEW_LIMITS.positions)
-      throw new Error('Invalid section count.');
+      throw new ReviewAdmissionError('invalid_review', 'Invalid section count.');
     const name = /^[a-z0-9][a-z0-9_-]{0,95}$/u;
     for (const { section, members } of sections) {
       if (
@@ -40,11 +42,11 @@ export class ReviewSelection {
         !members.length ||
         members.length + this.#entries.size > REVIEW_LIMITS.positions
       )
-        throw new Error('Invalid review section.');
+        throw new ReviewAdmissionError('invalid_review', 'Invalid review section.');
       const entries: Entry[] = [];
       for (const member of members) {
         if (!name.test(member) || this.#entries.has(member))
-          throw new Error('Invalid comparison identity.');
+          throw new ReviewAdmissionError('invalid_review', 'Invalid comparison identity.');
         const entry: Entry = { member, section, status: 'missing', revision: 0 };
         this.#entries.set(member, entry);
         entries.push(entry);
@@ -89,14 +91,26 @@ export class ReviewSelection {
       spare.push(...others);
     }
     if (this.#settled) next.push(...spare.slice(0, this.#sections.size - next.length));
+    const primary = new Set(
+      next.filter((e) => this.#sections.get(e.section)?.differences[0] === e),
+    );
     const previous = new Map(this.#targets);
     this.#targets.clear();
     for (const { member, section, revision } of next) {
       const prior = previous.get(member);
-      this.#targets.set(
-        member,
-        prior?.revision === revision ? prior : Object.freeze({ member, section, revision }),
-      );
+      const entry = this.#entries.get(member);
+      const local = entry && primary.has(entry);
+      // Section first choices depend only on that section. Every spare
+      // depends on the settled global allocation, even at the same index.
+      const basis = local
+        ? (this.#sections.get(section)?.members.reduce((n, m) => n + m.revision, 0) ?? 0)
+        : -this.#epoch;
+      const target =
+        prior?.revision === revision && this.#basis.get(prior) === basis
+          ? prior
+          : Object.freeze({ member, section, revision });
+      this.#basis.set(target, basis);
+      this.#targets.set(member, target);
     }
   }
   inspect() {

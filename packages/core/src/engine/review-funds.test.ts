@@ -261,3 +261,28 @@ it('applies the direct launch threshold once per release assignment and charges 
   plan.release();
   await expect(plan.assignments[1]?.read.preEgress(request())).rejects.toThrow(BudgetExceededError);
 });
+
+it('renews the outstanding pair atomically and only for the original owner and price', async () => {
+  const unit = await price();
+  const root = governor(6 * unit);
+  const terms = { ...route, assignments: 2, perRequest: unit, retry: false };
+  const plan = root.reserveRelease(terms);
+  if (!plan) throw Error();
+  const [first, other] = plan.assignments;
+  if (!first || !other) throw Error();
+  for (const ticket of [first.read, first.answer])
+    (await ticket.preEgress(request()))?.settle(unit);
+  expect(plan.remaining()).toBe(2 * unit);
+  expect(root.reserveRelease(terms, {})).toBeUndefined();
+  expect(root.reserveRelease({ ...terms, model: 'changed' }, plan.renewal)).toBeUndefined();
+  expect(root.reserveRelease({ ...terms, assignments: 3 }, plan.renewal)).toBeUndefined();
+  expect(plan.remaining()).toBe(2 * unit);
+  const repair = root.reserveRelease(terms, plan.renewal);
+  expect(repair?.remaining()).toBe(4 * unit);
+  plan.release();
+  expect(repair?.current()).toBe(true);
+  await expect(other.read.preEgress(request())).rejects.toThrow(BudgetExceededError);
+  await expect(root.checkPreEgress(request())).rejects.toThrow(BudgetExceededError);
+  repair?.release();
+  expect(root.exposureMicrocents).toBe(2 * unit);
+});

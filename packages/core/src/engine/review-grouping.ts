@@ -1,6 +1,7 @@
 /** ADR-0288. A grouping changes who collects pending evidence. It
  * cannot edit the obligations or create capabilities. This control
  * owns the assignments of an isolated, divisible review only. */
+import { ReviewAdmissionError } from './review-error.js';
 import { REVIEW_LIMITS as limits, type ReviewPosition } from '@relavium/shared';
 import type { assessReview } from './review-admission.js';
 
@@ -109,7 +110,7 @@ export class ReviewGrouping {
       bound > limits.generations - admitted.plan.generation ||
       admitted.plan.replacement
     )
-      throw new Error('Invalid discovery bound or contingency.');
+      throw new ReviewAdmissionError('review_capacity', 'Invalid discovery bound or contingency.');
     this.#root = root;
     this.#bound = bound;
     this.#admitted = admitted;
@@ -117,12 +118,17 @@ export class ReviewGrouping {
     this.#clock = admitted.start;
     for (const p of admitted.plan.positions) {
       const authority = audiences.get(p.id);
-      if (!authority || p.when) throw new Error('Expected unconditional work with named readers.');
+      if (!authority || p.when)
+        throw new ReviewAdmissionError(
+          'review_authority',
+          'Expected unconditional work with named readers.',
+        );
       this.#positions.set(p.id, p);
       this.#audience.set(p.id, authority);
     }
     const batches = this.#partition(initial);
-    if (!batches) throw new Error('Incompatible initial assignments.');
+    if (!batches)
+      throw new ReviewAdmissionError('invalid_review', 'Incompatible initial assignments.');
     this.#pending = batches;
   }
 

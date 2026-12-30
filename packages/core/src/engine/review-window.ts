@@ -7,6 +7,7 @@ export interface ReviewSend {
   readonly deadline: number;
   readonly current: boolean;
   readonly held: boolean;
+  readonly comparison?: true;
   readonly priced: boolean;
 }
 
@@ -16,6 +17,7 @@ type Pressure =
   | { readonly kind: 'reset'; readonly at: number; probe?: object };
 
 export class ReviewWindow {
+  readonly #comparisons = new Set<object>();
   readonly #active = new Map<object, Pressure>();
   #pressure: Pressure = { kind: 'clear' };
   #clock = 0;
@@ -66,7 +68,8 @@ export class ReviewWindow {
     if (pressure.kind === 'hold') return { state: 'review' } as const;
     if (pressure.kind === 'reset' && pressure.at > send.now)
       return { state: 'cooldown', at: pressure.at } as const;
-    if (this.#active.size >= this.limit || (pressure.kind === 'reset' && pressure.probe))
+    const cap = send.comparison || this.#comparisons.size ? Math.min(2, this.limit) : this.limit;
+    if (this.#active.size >= cap || (pressure.kind === 'reset' && pressure.probe))
       return { state: 'busy' } as const;
     return { state: 'ready' } as const;
   }
@@ -77,6 +80,7 @@ export class ReviewWindow {
     const pressure = this.#pressure;
     const permit = Object.freeze({});
     this.#active.set(permit, pressure);
+    if (send.comparison) this.#comparisons.add(permit);
     const probe = pressure.kind === 'reset';
     if (probe) pressure.probe = permit;
     return { state: 'ready', permit, probe } as const;
@@ -91,6 +95,7 @@ export class ReviewWindow {
   /** An older completion, even a success, cannot clear newer pressure. */
   release(permit: object, outcome: 'success' | 'uncertain' | 'cancelled') {
     if (!this.#active.delete(permit)) return false;
+    this.#comparisons.delete(permit);
     if (this.#pressure.kind === 'reset' && this.#pressure.probe === permit)
       this.#pressure = outcome === 'success' ? { kind: 'clear' } : { kind: 'hold' };
     return true;

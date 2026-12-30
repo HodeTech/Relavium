@@ -47,3 +47,21 @@ it('keeps unknown pressure and newer resets despite an old probe or a later hint
   pool.throttle(500, 501);
   expect(pool.acquire({ ...send, now: 1000 })).toEqual({ state: 'review' });
 });
+
+it('limits comparisons to two across a shared four-permit release and keeps pressure', () => {
+  const window = new ReviewWindow(4);
+  const request = { now: 10, deadline: 100, current: true, held: false, priced: true };
+  const a = window.acquire(request);
+  const b = window.acquire({ ...request, comparison: true });
+  if (a.state !== 'ready' || b.state !== 'ready') throw Error();
+  expect(window.acquire(request).state).toBe('busy');
+  window.release(b.permit, 'success');
+  expect(window.acquire(request).state).toBe('ready');
+  expect(window.acquire({ ...request, comparison: true }).state).toBe('busy');
+  expect(window.acquire(request).state).toBe('ready');
+  window.throttle(11);
+  for (const comparison of [true, undefined] as const)
+    expect(
+      window.inspect({ ...request, now: 12, ...(comparison ? { comparison } : {}) }).state,
+    ).toBe('review');
+});

@@ -264,3 +264,90 @@ it('holds a pending section while siblings finish, then resumes the original wor
   expect(drain(book)).toHaveLength(10);
   expect(book.inspect(1)).toMatchObject({ verified: 20, complete: true });
 });
+
+it('exposes the first missing read independently of further scheduling and late arrivals', () => {
+  const book = new ReleaseBook(inventory(20), limits);
+  const claim = () => {
+    const lease = book.claim(1);
+    if (!lease) throw Error('Expected assignment');
+    return lease;
+  };
+  const sources = Array.from({ length: 4 }, claim);
+  expect(sources.every((l) => l.role === 'source')).toBe(true);
+  for (const source of sources) book.settle(source, receipt(source), 1);
+  const [gap, ...running] = Array.from({ length: 4 }, claim);
+  if (!gap) throw Error('missing comparison');
+  book.settle(gap, receipt(gap, true), 1);
+  const early = book.progress(1);
+  expect(early).toMatchObject({
+    attempts: 8,
+    verified: 4,
+    running: 3,
+    missing: [5],
+    reads: 24,
+    microcents: 35,
+  });
+  expect(early.history[4]).toMatchObject({
+    state: 'missing',
+    section: 's0',
+    settlement: { missing: ['s0-c1-m4'] },
+  });
+  for (const other of running) book.settle(other, receipt(other), 1);
+  drain(book);
+  expect(book.progress(1)).toMatchObject({
+    attempts: 199,
+    verified: 198,
+    running: 0,
+    missing: [5],
+    unassigned: 1,
+    canRepair: true,
+  });
+  expect(book.repair(1)).toMatchObject({ required: 201, pending: 2 });
+  expect(early.history[5]?.state).toBe('running');
+  book.stop('withdrawn');
+  expect(book.progress(2).history).toHaveLength(0);
+});
+
+it('makes early progress on every section and retires a tentative spare promoted to primary', () => {
+  const book = new ReleaseBook(inventory(20), limits);
+  const attempts = drain(book);
+  expect(new Set(attempts.slice(0, 24).map((x) => x.section)).size).toBe(20);
+  const changes = new ReleaseAssignments([
+    { section: 'a', members: ['a1', 'a2'] },
+    { section: 'b', members: ['b1'] },
+  ]);
+  for (const key of ['a1', 'a2', 'b1'])
+    changes.record(key, 1, key === 'b1' ? 'equal' : 'different');
+  const spare = changes.inspect().targets[1];
+  if (!spare) throw Error();
+  expect(changes.record('a1', 2, 'equal')).toBe(true);
+  expect(changes.claim(spare)).toBeUndefined();
+  const promoted = changes.inspect().targets[0];
+  if (!promoted) throw Error();
+  expect(changes.claim(promoted)).toBeDefined();
+});
+it('keeps known reads under uncertainty and refuses a differing source pair', () => {
+  expect(
+    () =>
+      new ReleaseBook(
+        inventory(20, () => true),
+        limits,
+      ),
+  ).toThrow();
+  const book = new ReleaseBook(inventory(20), limits);
+  const source = book.claim(1);
+  if (!source) throw Error();
+  book.settle(source, { ...receipt(source), uncertain: true, answer: 'x'.repeat(32769) }, 2);
+  expect(book.inspect(2)).toMatchObject({
+    reason: 'uncertain',
+    reads: 5,
+    requests: 2,
+    microcents: 7,
+  });
+  expect(book.claim(2)).toBeUndefined();
+  expect(book.progress(300000)).toMatchObject({
+    remainingMs: 0,
+    expiredSummary: { unresolvedSections: 20 },
+    history: [],
+  });
+});

@@ -1,5 +1,6 @@
 /** ADR-0289. The transport is a bounded in-process mailbox. A notice
  * is an opaque locator. Having it grants neither a read nor a send. */
+import { ReviewAdmissionError } from './review-error.js';
 import {
   EXCHANGE_LIMITS as cap,
   REVIEW_LIMITS,
@@ -51,9 +52,10 @@ interface Edge {
 interface Lane {
   issued: number;
   received: number;
+  readonly retired: Set<number>;
   gap: boolean;
 }
-const lane = (): Lane => ({ issued: 0, received: 0, gap: false });
+const lane = (): Lane => ({ issued: 0, received: 0, gap: false, retired: new Set() });
 interface Notice {
   readonly sequence: number;
   readonly kind: Kind;
@@ -82,7 +84,7 @@ function checkGraph(plan: ReviewExchangePlan) {
     peers.size !== plan.peers.length ||
     new Set(plan.peers.map((p) => p.execution)).size !== peers.size
   )
-    throw Error('Ambiguous peer.');
+    throw new ReviewAdmissionError('invalid_review', 'Ambiguous peer.');
   const deps = new Map(plan.peers.map((p) => [p.position, new Set(p.after)]));
   for (const c of plan.channels) deps.get(c.reader)?.add(c.publisher);
   const height = new Map<string, number>(),
@@ -92,18 +94,22 @@ function checkGraph(plan: ReviewExchangePlan) {
     const cached = height.get(id);
     if (cached) return cached;
     const after = deps.get(id);
-    if (!after || seen.has(id)) throw Error('Missing or cyclic prerequisite.');
+    if (!after || seen.has(id))
+      throw new ReviewAdmissionError('invalid_review', 'Missing or cyclic prerequisite.');
     seen.add(id);
     edges += after.size;
     const depth = 1 + Math.max(0, ...[...after].map(level));
     if (depth > REVIEW_LIMITS.depth || edges > REVIEW_LIMITS.edges)
-      throw Error('Review graph too large.');
+      throw new ReviewAdmissionError('review_capacity', 'Review graph too large.');
     height.set(id, depth);
     return depth;
   }
   for (const p of plan.peers) {
     if (p.blind && (p.after.length || p.method !== 'independent'))
-      throw Error('Blind review requires an isolated original.');
+      throw new ReviewAdmissionError(
+        'invalid_review',
+        'Blind review requires an isolated original.',
+      );
     level(p.position);
     Object.freeze(p.after);
     Object.freeze(p);
@@ -129,8 +135,10 @@ export class ReviewExchange {
   #closed = false;
   constructor(value: unknown, owner: ExchangeOwner) {
     if ((serialisedByteLength(value) ?? Infinity) > cap.bytes)
-      throw Error('Review plan too large.');
-    const plan = ReviewExchangeSchema.parse(value);
+      throw new ReviewAdmissionError('review_capacity', 'Review plan too large.');
+    const parsed = ReviewExchangeSchema.safeParse(value);
+    if (!parsed.success) throw new ReviewAdmissionError('invalid_review', 'Invalid exchange.');
+    const plan = parsed.data;
     const peers = checkGraph(plan);
     this.#plan = plan;
     this.#owner = Object.freeze({
@@ -157,11 +165,12 @@ export class ReviewExchange {
       !valid(owner.questions, cap.questions) ||
       !owner.qualify(plan)
     )
-      throw Error('Unapproved exchange.');
+      throw new ReviewAdmissionError('review_authority', 'Unapproved exchange.');
     const actors = new Set<object>([owner.operator]);
     for (const p of peers.values()) {
       const actor = owner.identity(p);
-      if (!actor || actors.has(actor)) throw Error('Missing independent execution.');
+      if (!actor || actors.has(actor))
+        throw new ReviewAdmissionError('review_authority', 'Missing independent execution.');
       this.#actors.set(p, actor);
       actors.add(actor);
       this.#queues.set(p, new Set());
@@ -178,7 +187,7 @@ export class ReviewExchange {
         channel.expires <= this.#now ||
         (!channel.ask && channel.reply)
       )
-        throw Error('Invalid audience.');
+        throw new ReviewAdmissionError('review_authority', 'Invalid audience.');
       let stream = this.#streams.get(channel.source);
       if (!stream) {
         stream = {
@@ -198,7 +207,7 @@ export class ReviewExchange {
         this.#streams.size > (control ? cap.sections : 1) ||
         stream.edges.length >= (control ? cap.controlReaders : cap.readers)
       )
-        throw Error('Unreviewed fan-out.');
+        throw new ReviewAdmissionError('review_authority', 'Unreviewed fan-out.');
       stream.edges.push({
         channel,
         reader,
@@ -246,6 +255,7 @@ export class ReviewExchange {
       }
     for (const l of [edge.forward, edge.reverse]) {
       l.received = l.issued;
+      l.retired.clear();
       l.gap = false;
     }
   }
@@ -258,6 +268,33 @@ export class ReviewExchange {
     }
     return this.#allowed(edge, kind) && edge.stream.current === report;
   }
+  #advanceLane(l: Lane) {
+    while (l.retired.delete(l.received + 1)) l.received++;
+    if (l.received === l.issued) l.gap = false;
+  }
+  #retire(m: Message) {
+    if (m.stale) return;
+    m.stale = true;
+    this.#queues.get(m.target)?.delete(m);
+    if (!m.sent) {
+      m.lane.retired.add(m.notice.sequence);
+      this.#advanceLane(m.lane);
+    }
+    const reply = this.#questions.get(m.question)?.answer;
+    if (reply && reply !== m) this.#retire(reply);
+  }
+  #current(m: Message): boolean {
+    if (m.stale) return false;
+    const q = m.notice.kind === 'reply' ? this.#questions.get(m.question) : undefined;
+    if (
+      (m.notice.kind === 'reply' && (!q || q.answer !== m || !this.#current(q.message))) ||
+      !this.#supported(m.edge, m.report, m.notice.kind)
+    ) {
+      this.#retire(m);
+      return false;
+    }
+    return !m.stale;
+  }
   #enqueue(edge: Edge, kind: Kind, question = 0) {
     const report = edge.stream.current;
     if (!report || !this.#supported(edge, report, kind)) return;
@@ -265,6 +302,7 @@ export class ReviewExchange {
     const lane = reverse ? edge.reverse : edge.forward;
     const target = reverse ? edge.stream.publisher : edge.reader;
     const queue = this.#queues.get(target);
+    if (queue) for (const prior of queue) this.#current(prior);
     if (
       !queue ||
       queue.size >= cap.entries ||
@@ -392,9 +430,8 @@ export class ReviewExchange {
   reply(actor: object, question: number) {
     const entry = this.#questions.get(question);
     if (!entry || entry.answer || !entry.message.used || entry.message.stale) return false;
-    const { edge, report, notice } = entry.message;
-    if (!this.#is(edge.stream.publisher, actor) || !this.#supported(edge, report, notice.kind))
-      return false;
+    const { edge } = entry.message;
+    if (!this.#is(edge.stream.publisher, actor) || !this.#current(entry.message)) return false;
     const answer = this.#enqueue(edge, 'reply', question);
     if (!answer) return false;
     entry.answer = answer;
@@ -408,18 +445,22 @@ export class ReviewExchange {
     for (const [peer, queue] of this.#queues) {
       if (!this.#is(peer, actor)) continue;
       for (const m of queue)
-        if (!m.stale && this.#supported(m.edge, m.report, m.notice.kind)) {
+        if (this.#current(m)) {
           if (recover && m.lane.gap && m.notice.sequence === m.lane.received + 1) {
-            const remaining = [...queue].filter((item) => item.lane === m.lane);
+            const remaining = [...queue].filter(
+              (item) => item.lane === m.lane && this.#current(item),
+            );
+            let expected = m.lane.received;
             const charge = remaining.reduce((sum, item) => sum + item.bytes, 0);
             if (
               this.#bytes + charge > this.#owner.bytes ||
               this.#messages.size + this.#replayed + remaining.length > this.#owner.receipts ||
-              !remaining.every(
-                (item, index) =>
-                  item.notice.sequence === m.lane.received + 1 + index &&
-                  this.#supported(item.edge, item.report, item.notice.kind),
-              )
+              !remaining.every((item) => {
+                do {
+                  expected++;
+                } while (m.lane.retired.has(expected));
+                return item.notice.sequence === expected && this.#current(item);
+              })
             )
               continue;
             this.#bytes += charge;
@@ -434,24 +475,7 @@ export class ReviewExchange {
   #replayed = 0;
   #eligible(actor: object, notice: Notice) {
     const m = this.#messages.get(notice);
-    if (
-      !m ||
-      m.stale ||
-      !this.#is(m.target, actor) ||
-      !this.#supported(m.edge, m.report, m.notice.kind) ||
-      m.stale
-    )
-      return;
-    if (m.notice.kind === 'reply') {
-      const q = this.#questions.get(m.question);
-      if (
-        !q ||
-        q.answer !== m ||
-        q.message.stale ||
-        !this.#supported(m.edge, m.report, q.message.notice.kind)
-      )
-        return;
-    }
+    if (!m || !this.#is(m.target, actor) || !this.#current(m)) return;
     return m;
   }
   /** Bind the physical host and its exact reviewed execution.
@@ -481,6 +505,7 @@ export class ReviewExchange {
       return;
     }
     m.lane.received++;
+    this.#advanceLane(m.lane);
     m.sent = true;
     this.#queues.get(m.target)?.delete(m);
     return this.#body(m);
@@ -524,8 +549,7 @@ export class ReviewExchange {
   inspect(operator: object) {
     if (operator !== this.#owner.operator) return;
     this.#open();
-    for (const m of this.#messages.values())
-      if (!m.stale && !this.#supported(m.edge, m.report, m.notice.kind)) m.stale = true;
+    for (const m of this.#messages.values()) this.#current(m);
     const stale = [...this.#depends]
       .filter(([, deps]) => [...deps].some((m) => m.stale))
       .map(([id]) => id);

@@ -679,9 +679,9 @@ export class BudgetGovernor {
     );
   }
 
-  #canReserveReview() {
+  #canReserveReview(prior?: ReviewFunds) {
     return !(
-      this.#review ||
+      this.#review !== prior ||
       this.#budget.on_exceed === 'warn' ||
       this.#commitmentFailure ||
       this.#legacyMediaJobNodes.size ||
@@ -702,7 +702,9 @@ export class BudgetGovernor {
     });
   }
 
-  reserveRelease(quote: ReleaseQuote) {
+  reserveRelease(quote: ReleaseQuote, renewal?: object) {
+    const prior = renewal === undefined ? undefined : this.#review;
+    if (renewal !== undefined && !prior?.replaces(renewal, quote)) return;
     const plan = new ReviewFunds({
       provider: quote.provider,
       model: quote.model,
@@ -711,12 +713,13 @@ export class BudgetGovernor {
       close: 0,
     });
     const retry = quote.retry;
-    if (!this.#canReserveReview()) return;
+    if (!this.#canReserveReview(prior)) return;
     const allocation = plan.pair(this.#usdCap, this.exposureMicrocents, retry);
     if (!allocation) return;
     this.#review = plan;
     const { ticket, ...controls } = this.#reviewControls(plan);
     return Object.freeze({
+      renewal: plan.renewal,
       assignments: Object.freeze(
         allocation.pairs.map(({ read, answer }) =>
           Object.freeze({ read: ticket(read), answer: ticket(answer) }),

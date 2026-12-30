@@ -32,6 +32,23 @@ export class ReviewFunds {
   readonly #starts = new Set<object>();
   readonly #answers = new Map<object, object>();
   readonly #waiting = new Map<object, object>();
+  readonly #renewal = Object.freeze({});
+  get renewal() {
+    return this.#renewal;
+  }
+  replaces(key: object, quote: ReleaseQuote) {
+    return (
+      key === this.#renewal &&
+      this.#paired &&
+      !this.#held &&
+      !quote.retry &&
+      quote.perRequest === this.#quote.perAttempt &&
+      quote.provider === this.#quote.provider &&
+      quote.model === this.#quote.model &&
+      quote.assignments === this.#answers.size + 1 &&
+      this.#starts.size === this.#answers.size * 2
+    );
+  }
   #paired = false;
   #close: object | undefined;
   #held = false;
