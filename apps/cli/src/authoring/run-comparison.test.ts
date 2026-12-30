@@ -1,4 +1,5 @@
 import { it, expect, beforeEach, afterEach } from 'vitest';
+import { previewRows } from './private-preview.js';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -31,7 +32,7 @@ const original = {
   system_prompt: 'PRIVATE_RULE',
   tools: ['read_file'],
 };
-async function seed(id: string, agent = original, redispatch = false) {
+async function seed(id: string, agent = original, redispatch = false, retry = false) {
   const definition = {
     schema_version: '1.0',
     workflow: {
@@ -77,8 +78,21 @@ async function seed(id: string, agent = original, redispatch = false) {
           ] as const)
         : []),
       { type: 'node:started', nodeId: 'read', nodeType: 'agent' },
+      ...(retry
+        ? ([
+            {
+              type: 'node:retrying',
+              nodeId: 'read',
+              attemptNumber: 1,
+              error: { code: 'provider_unavailable', message: 'temporary', retryable: true },
+              delayMs: 10,
+            },
+            { type: 'node:started', nodeId: 'read', nodeType: 'agent', attemptNumber: 2 },
+          ] as const)
+        : []),
       {
         type: 'node:completed',
+        ...(retry ? { attemptNumber: 2 } : {}),
         nodeId: 'read',
         output: 'PRIVATE_ANSWER',
         tokensUsed: { input: 12, output: 10 },
@@ -140,6 +154,9 @@ it.each([
   "UPDATE run_events SET payload_json=json_set(payload_json,'$.nodeType','transform') WHERE run_id=? AND seq=1",
   "UPDATE run_events SET payload_json=json_set(payload_json,'$.attemptNumber',2) WHERE run_id=? AND seq=1",
   "UPDATE run_events SET payload_json=json_set(payload_json,'$.attemptNumber',2,'$.toolActivityTruncated',3) WHERE run_id=? AND seq=2",
+  "UPDATE step_executions SET status='failed' WHERE run_id=?",
+  "UPDATE step_executions SET status='running' WHERE run_id=?",
+  "UPDATE run_events SET event_type='node:skipped', payload_json=json_set(payload_json,'$.type','node:skipped','$.reason','branch_not_taken') WHERE run_id=? AND seq=2",
   'DELETE FROM step_executions WHERE run_id=?',
   'DELETE FROM run_events WHERE run_id=? AND seq=1',
   'DELETE FROM run_events WHERE run_id=? AND seq=3',
@@ -162,9 +179,9 @@ it('reports the total including truncated activity and limits the claim to the l
       "UPDATE run_events SET payload_json=json_set(payload_json,'$.toolActivityTruncated',3) WHERE run_id=? AND seq=2",
     )
     .run(second);
-  expect(compareHistory({ home, cwd }, first, second)).toContain(
-    'last terminal · 3 tool calls recorded (3 omitted)',
-  );
+  const report = compareHistory({ home, cwd }, first, second);
+  expect(report).toContain('3 tool calls recorded (3 omitted)');
+  expect(previewRows(report ?? '').join(' ')).not.toContain('U+');
 });
 it('pairs each start after budget approval even when the attempt number repeats', async () => {
   await seed(first);
@@ -190,6 +207,16 @@ it('retains unstarted definitions but refuses a terminal borrowed from a differe
     .prepare(
       "UPDATE run_events SET payload_json=json_set(payload_json,'$.nodeId','other') WHERE run_id=? AND seq=2",
     )
+    .run(second);
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
+
+it('keeps a retry distinct from a contradictory failed-attempt status', async () => {
+  await seed(first);
+  await seed(second, original, false, true);
+  expect(compareHistory({ home, cwd }, first, second)).toContain('completed, 2 starts');
+  client.sqlite
+    .prepare("UPDATE step_executions SET status='running' WHERE run_id=? AND attempt_number=1")
     .run(second);
   expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
 });

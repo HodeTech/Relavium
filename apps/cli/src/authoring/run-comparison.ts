@@ -57,12 +57,17 @@ function selected(db: Db, projectRoot: string, runId: string) {
   const steps = reader.listStepSummaries(runId);
   // A budget approval can redispatch under the same attempt
   // number. Require one durable row per start before collapsing.
-  const attempts = new Map<string, number>();
+  const attempts = new Map<
+    string,
+    { remaining: number; status: 'running' | 'completed' | 'failed' }
+  >();
   const key = (id: string, attempt: number) => JSON.stringify([id, attempt]);
   for (const step of steps) {
     const attempt = key(step.nodeId, step.attemptNumber);
     if (types.get(step.nodeId) !== step.nodeType) return;
-    attempts.set(attempt, (attempts.get(attempt) ?? 0) + 1);
+    const expected = attempts.get(attempt);
+    if (expected) expected.remaining++;
+    else attempts.set(attempt, { remaining: 1, status: 'running' });
   }
   // Keep the current node dispatch across pages. A budget continuation
   // can redispatch with the same ordinal. Only the latest start may
@@ -76,18 +81,29 @@ function selected(db: Db, projectRoot: string, runId: string) {
       loadRunEventsAfter: (id, after, limit) => {
         const page = reader.loadRunEventsAfter(id, after, limit);
         for (const event of page.events) {
-          if (event.type === 'node:completed' || event.type === 'node:failed') {
-            if (active.get(event.nodeId) !== (event.attemptNumber ?? 1)) consistent = false;
+          if (event.type === 'node:started') {
+            const ordinal = event.attemptNumber ?? 1;
+            const expected = attempts.get(key(event.nodeId, ordinal));
+            if (
+              !expected ||
+              expected.remaining === 0 ||
+              expected.status !== 'running' ||
+              types.get(event.nodeId) !== event.nodeType
+            )
+              consistent = false;
+            else expected.remaining--;
+            active.set(event.nodeId, ordinal);
+          } else if (
+            event.type === 'node:completed' ||
+            event.type === 'node:failed' ||
+            event.type === 'node:retrying'
+          ) {
+            const ordinal = event.attemptNumber ?? 1;
+            const expected = attempts.get(key(event.nodeId, ordinal));
+            if (!expected || active.get(event.nodeId) !== ordinal) consistent = false;
+            else expected.status = event.type === 'node:completed' ? 'completed' : 'failed';
             active.delete(event.nodeId);
-            continue;
           }
-          if (event.type !== 'node:started') continue;
-          active.set(event.nodeId, event.attemptNumber ?? 1);
-          const attempt = key(event.nodeId, event.attemptNumber ?? 1);
-          const count = attempts.get(attempt);
-          if (!count || types.get(event.nodeId) !== event.nodeType) consistent = false;
-          else if (count === 1) attempts.delete(attempt);
-          else attempts.set(attempt, count - 1);
         }
         return page;
       },
@@ -97,7 +113,13 @@ function selected(db: Db, projectRoot: string, runId: string) {
     snapshotJson: source,
     terminalHeld: false,
   });
-  if (loaded.kind !== 'ready' || !consistent || attempts.size) return;
+  if (loaded.kind !== 'ready' || !consistent) return;
+  // The writer closes every durable row for a node and ordinal in the
+  // same transaction. An interrupted dispatch or gate may stay running.
+  for (const step of steps) {
+    const expected = attempts.get(key(step.nodeId, step.attemptNumber));
+    if (!expected || expected.remaining || expected.status !== step.status) return;
+  }
   const { detail } = loaded;
   if (
     detail.directory !== 'here' ||
@@ -155,9 +177,9 @@ function declaration(h: History, node: Step) {
 function summary(h: History) {
   const { header } = h;
   return [
-    header.runId + ' · ' + header.status,
-    header.costText +
-      ' · ' +
+    header.runId + ' - ' + header.status,
+    header.costText.replaceAll(' · ', ' - ') +
+      ' - ' +
       (header.durationMs === undefined ? 'duration unknown' : header.durationMs + ' ms'),
     h.nodes.size + ' declared steps',
   ];
@@ -165,7 +187,7 @@ function summary(h: History) {
 function attempt(row: NodeRow) {
   const trace = row.toolActivity;
   const activity = trace.recorded
-    ? 'last terminal · ' +
+    ? 'last terminal - ' +
       (trace.entries.length + trace.truncated) +
       ' tool calls recorded' +
       (trace.truncated ? ' (' + trace.truncated + ' omitted)' : '')
@@ -186,15 +208,15 @@ function describe(a: History, b: History) {
   const lines = [
     ...summary(a),
     ...summary(b),
-    'By declared step ID · ' +
+    'By declared step ID - ' +
       shared.length +
       ' shared, ' +
       added.length +
       ' added, ' +
       removed.length +
       ' removed.',
-    ...removed.map((id) => 'Removed · ' + id),
-    ...added.map((id) => 'Added · ' + id),
+    ...removed.map((id) => 'Removed - ' + id),
+    ...added.map((id) => 'Added - ' + id),
     'A rename is unresolved. Read status as execution history only.',
     isDeepStrictEqual(a.workflow, b.workflow)
       ? 'Same recorded workflow definition.'
@@ -228,10 +250,10 @@ function describe(a: History, b: History) {
     }
     lines.push(
       id +
-        ' · ' +
-        (changes.length ? 'Changed or unknown · ' + changes.join(', ') : 'same recorded step'),
-      'First selection · ' + attempt(before),
-      'Second selection · ' + attempt(after),
+        ' - ' +
+        (changes.length ? 'Changed or unknown - ' + changes.join(', ') : 'same recorded step'),
+      'First selection - ' + attempt(before),
+      'Second selection - ' + attempt(after),
     );
   }
   return lines.join('\n');

@@ -1,4 +1,5 @@
 import { procedureDraft, suppliedExamples } from '@relavium/authoring';
+import { previewRows } from '../authoring/private-preview.js';
 import { compareHistory } from '../authoring/run-comparison.js';
 import { createRunHistoryReader } from '@relavium/db';
 import { TREE_ROOT, TREE_LEAF } from '../run-core/composition.test-support.js';
@@ -1812,9 +1813,11 @@ it.each(['compare', 'joint-approval'] as const)(
       const second = await launch(true);
       const text = compareHistory({ cwd, home }, first, second);
       expect(text).toContain('Same recorded workflow');
-      expect(text).toContain('split · same recorded step');
-      expect(text).toContain('combine · same recorded step');
-      if (objective === 'joint-approval') expect(text).toContain('a · same recorded step');
+      const shown = previewRows(text ?? '').join('\n');
+      expect(shown).not.toContain('U+');
+      expect(shown).toContain('split - same recorded step');
+      expect(shown).toContain('combine - same recorded step');
+      if (objective === 'joint-approval') expect(shown).toContain('a - same recorded step');
       expect(runCount()).toBe(2);
     } finally {
       await host.close();
