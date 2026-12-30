@@ -1597,3 +1597,28 @@ and three routes, one to four seats and 65,536 retained questions.
 These controls used the built engine and synthetic observations.
 The full 199 to 201 case still needs two starts and fresh approval.
 An unsupported selected difference never becomes an unassigned place.
+
+### I–K · Cumulative verification
+
+The final functional review of `0c19a9650..e278a5924` found no
+remaining issue in the controlled profiles. The independent allocator
+matched all 6,515 choices across 576 cases. Five more sparse and
+mixed releases each renewed one failed independent check with a
+single additional start and exact settlement. The [mixed-route
+regression](#mixed-route-capacity-under-question-pressure) remains
+an engine test. Comparison workers never ask.
+
+On the same revision, `pnpm coverage packages/ --maxWorkers=6 --minWorkers=1`
+passed 14,982 tests with 13 skipped, 94.46% lines and 91.29% branches.
+The LCOV totals below include all subdirectories.
+
+| Package | Lines hit / measured | Branches hit / measured |
+|---|---:|---:|
+| Core | 33,763 / 35,201 | 15,090 / 16,427 |
+| LLM | 17,817 / 18,400 | 6,761 / 7,298 |
+| MCP | 2,748 / 2,822 | 1,223 / 1,314 |
+
+The 403rd request is a reservation exercise. Synthetic grouping,
+opinion comparisons and recovery trials do not establish reliability
+on an installed, independently qualified real provider profile. Keep
+the controlled pilots off by default.
