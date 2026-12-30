@@ -95,7 +95,7 @@ export {
   collectAgentCeilingIssues,
 } from './limits.js';
 export { ReviewAdmissionError } from './engine/review-error.js';
-export { buildRunPlan } from './dag.js';
+export { buildRunPlan, engineType as engineNodeType } from './dag.js';
 export type { BuildRunPlanOptions } from './dag.js';
 export type {
   RunPlan,
@@ -755,3 +755,10 @@ export {
   type ReviewCapture,
   type ReviewRequirement,
 } from './engine/review-recovery.js';
+export { inspectRunPlan, reviewConcatSize } from './inspect-plan.js';
+export {
+  IntegrationReview,
+  type IntegrationPlan,
+  type IntegrationFinding,
+  type IntegrationObservation,
+} from './engine/integration-review.js';

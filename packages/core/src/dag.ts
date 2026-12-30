@@ -769,7 +769,7 @@ function extractCycle(
 }
 
 /** Map an authored node type to its engine vertex type (node-types.md §engine enum). */
-function engineType(node: WorkflowNode): EngineNodeType {
+export function engineType(node: Pick<WorkflowNode, 'type'>): EngineNodeType {
   switch (node.type) {
     case 'parallel':
       return 'fan_out';

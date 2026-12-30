@@ -513,3 +513,351 @@ it('runs 200 separate sessions on four seats through a route outage and a slow c
   });
   delivery.close();
 }, 15000);
+
+// Phase 2.7.M. These reader fixtures use the ordinary authored profile.
+// Each leg must pass the engine's structural check before its own independent
+// transform verifies the original clause. A human choice stays separate.
+const extraction = {
+  type: 'object',
+  required: ['profile', 'subject', 'comparison', 'value', 'unit', 'span'],
+  additionalProperties: false,
+  properties: {
+    profile: { type: 'string', enum: ['local', 'override'] },
+    subject: { type: 'string', enum: ['duration'] },
+    comparison: { type: 'string', enum: ['<', '<='] },
+    value: { type: 'integer', minimum: 0, maximum: 60000 },
+    unit: { type: 'string', enum: ['s', 'ms'] },
+    span: { type: 'string' },
+  },
+};
+const checkedReader = (id: string, key: string) => [
+  {
+    id,
+    type: 'agent',
+    agent_ref: 'reader',
+    prompt_template: 'Extract {{inputs.' + key + '}}',
+    output_schema: extraction,
+  },
+  {
+    id: 'check-' + id,
+    type: 'transform',
+    transform:
+      "((r,source)=>({reader:'" +
+      id +
+      "',rule:r,valid:r.span===source && source===['" +
+      key +
+      "',r.profile,r.subject,r.comparison,r.value,r.unit].join(' '),ms:r.unit==='s'?r.value*1000:r.value}))(run.outputs." +
+      id +
+      ',inputs.' +
+      key +
+      ')',
+  },
+];
+const limitGraph = parseWorkflow(
+  JSON.stringify({
+    schema_version: '1.0',
+    workflow: {
+      id: 'check-limit',
+      inputs: readers.workflow.inputs,
+      agents: [
+        {
+          id: 'reader',
+          provider: 'anthropic',
+          model: 'claude-opus-4-8',
+          system_prompt:
+            'Extract the complete limit including label, subject, active profile, operator, value, unit and source span.',
+        },
+      ],
+      nodes: [
+        { id: 'start', type: 'input' },
+        { id: 'both', type: 'parallel', parallel_of: ['documented', 'actual'] },
+        ...checkedReader('documented', 'guide'),
+        ...checkedReader('actual', 'observed'),
+        { id: 'rules', type: 'merge', merge_strategy: 'concat' },
+        {
+          id: 'choice',
+          type: 'condition',
+          expression:
+            "((a,b)=>!a.valid||!b.valid||a.reader!=='documented'||b.reader!=='actual'||a.rule.profile!==b.rule.profile?'gap':a.ms===b.ms&&a.rule.comparison===b.rule.comparison?'same':'review')(run.outputs.rules[0],run.outputs.rules[1])",
+          branches: [
+            { when: 'same', target_node: 'same' },
+            { when: 'review', target_node: 'exception' },
+          ],
+          default: 'gap',
+        },
+        {
+          id: 'exception',
+          type: 'human_gate',
+          gate_type: 'approval',
+          message_template: 'Accept this difference for this release?',
+        },
+        ...['same', 'gap', 'review'].map((id) => ({
+          id,
+          type: 'transform',
+          transform:
+            "({outcome:'" +
+            id +
+            "',sources:run.outputs.rules" +
+            (id === 'review' ? ',decision:run.outputs.exception.decision' : '') +
+            '})',
+        })),
+        { id: 'answer', type: 'output' },
+      ],
+      edges: [
+        ['start', 'both'],
+        ['documented', 'check-documented'],
+        ['actual', 'check-actual'],
+        ['check-documented', 'rules'],
+        ['check-actual', 'rules'],
+        ['rules', 'choice'],
+        ['exception', 'review'],
+        ['same', 'answer'],
+        ['gap', 'answer'],
+        ['review', 'answer'],
+      ].map(([from, to]) => ({ from, to })),
+    },
+  }),
+);
+
+it.each([
+  ['equal', '<=', '<=', 'same'],
+  ['converted', '<', '<', 'same'],
+  ['strict first', '<', '<=', 'review'],
+  ['strict second', '<=', '<', 'review'],
+  ['threshold', '<=', '<=', 'review'],
+  ['override', '<=', '<=', 'gap'],
+  ['bare', '<=', '<', 'gap'],
+  ['unsupported', '<=', '<', 'gap'],
+  ['wrong source', '<=', '<', 'gap'],
+  ['forged', '<=', '<', 'gap'],
+  ['invalid', '<=', '<', 'failed'],
+] as const)(
+  'verifies the effective authored limit and actual gate for %s',
+  async (fault, left, right, expected) => {
+    const guide = 'guide local duration ' + left + ' 10 s';
+    const profile = fault === 'override' ? 'override' : 'local';
+    const value = fault === 'converted' ? 10000 : fault === 'threshold' ? 11 : 10;
+    const unit = fault === 'converted' ? 'ms' : 's';
+    const observed = [
+      'observed',
+      profile,
+      'duration',
+      ...(fault === 'unsupported' ? [] : [right]),
+      value,
+      unit,
+    ].join(' ');
+    const requests: LlmRequest[] = [];
+    const provider = scriptProvider(requests, (request) => {
+      const text = JSON.stringify(request.messages);
+      if (text.includes(guide))
+        return {
+          subject: 'duration',
+          profile: 'local',
+          value: 10,
+          unit: 's',
+          comparison: left,
+          span: guide,
+        };
+      return {
+        subject: 'duration',
+        profile,
+        value,
+        unit,
+        ...(fault === 'invalid' ? {} : { comparison: fault === 'forged' ? left : right }),
+        span: fault === 'bare' ? '10' : fault === 'wrong source' ? guide : observed,
+      };
+    });
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: createStandardNodeExecutor({
+        sandbox,
+        agent: {
+          resolveProvider: () => provider,
+          tools: [],
+          registry: {
+            has: () => false,
+            list: () => [],
+            dispatch: () => Promise.reject(new Error('Unexpected tool')),
+          },
+          keyFor: () => 'fixture',
+          sleep: () => Promise.resolve(),
+          now: () => 1,
+        },
+      }),
+    });
+    const handle = engine.start({ workflow: limitGraph, inputs: { guide, observed } });
+    const trace: RunEvent[] = [];
+    for await (const event of handle.events) {
+      trace.push(event);
+      if (event.type === 'human_gate:paused') {
+        expect(event.nodeId).toBe('exception');
+        await engine.resume(handle.runId, event.gateId, {
+          decision: 'approved',
+          decidedBy: 'fixture',
+        });
+      }
+    }
+    expect(await handle.depart()).toMatchObject({ kind: 'closed' });
+    expect(
+      requests.map((r) => [guide, observed].filter((s) => JSON.stringify(r).includes(s))).sort(),
+    ).toEqual([[guide], [observed]]);
+    const gates = trace.filter((e) => e.type === 'human_gate:resumed');
+    expect(gates).toHaveLength(expected === 'review' ? 1 : 0);
+    if (expected === 'failed') {
+      expect(trace.at(-1)?.type).toBe('run:failed');
+      expect(trace.some((e) => e.type === 'node:failed' && e.nodeId === 'actual')).toBe(true);
+      return;
+    }
+    const terminal = trace.at(-1);
+    expect(terminal).toMatchObject({
+      type: 'run:completed',
+      outputs: {
+        answer: {
+          outcome: expected,
+          sources: [
+            { reader: 'documented', valid: true, rule: { comparison: left, span: guide } },
+            {
+              reader: 'actual',
+              valid: expected !== 'gap' || fault === 'override',
+              rule: { profile, comparison: fault === 'forged' ? left : right, value, unit },
+            },
+          ],
+          ...(expected === 'review' ? { decision: 'approved' } : {}),
+        },
+      },
+    });
+  },
+);
+
+// A virtual provider advances only when the test releases a due call.
+// Yield the event loop between ticks so all engine microtasks drain.
+it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
+  'schedules two authored chains without an intervening barrier · %s',
+  async (mode) => {
+    const link = (from: string, to: string) => ({ from, to });
+    const gated = mode === 'gate';
+    const definition = parseWorkflow(
+      JSON.stringify({
+        schema_version: '1.0',
+        workflow: {
+          id: 'chains',
+          max_parallel: mode === 'serial' ? 1 : 2,
+          agents: readers.workflow.agents,
+          nodes: [
+            { id: 'start', type: 'input' },
+            { id: 'split', type: 'parallel', parallel_of: ['short', 'long'] },
+            ...['short', 'long', 'next'].map((id) => ({
+              id,
+              type: 'agent',
+              agent_ref: 'reader',
+              prompt_template: 'stage-' + id,
+            })),
+            ...(gated
+              ? [
+                  {
+                    id: 'wait',
+                    type: 'human_gate',
+                    gate_type: 'approval',
+                    message_template: 'Continue?',
+                  },
+                ]
+              : []),
+            { id: 'collect', type: 'merge', merge_strategy: 'concat' },
+            { id: 'out', type: 'output' },
+          ],
+          edges: [
+            link('start', 'split'),
+            ...(gated ? [link('short', 'wait'), link('wait', 'next')] : [link('short', 'next')]),
+            link('next', 'collect'),
+            link('long', 'collect'),
+            link('collect', 'out'),
+          ],
+        },
+      }),
+    );
+    const active = new Map<string, { finish: number; release: () => void }>();
+    const starts = new Map<string, number>();
+    const ends = new Map<string, number>();
+    let tick = 0;
+    const requests: LlmRequest[] = [];
+    const script = scriptProvider(requests, (r) =>
+      JSON.stringify(r.messages).includes('stage-next') ? 'next' : 'long',
+    );
+    const provider: LlmProvider = {
+      ...script,
+      async *stream(request, key, options) {
+        const id = ['short', 'long', 'next'].find((k) =>
+          JSON.stringify(request.messages).includes('stage-' + k),
+        );
+        if (!id || starts.has(id)) throw Error('Unexpected request');
+        if (mode === 'throttled' && id === 'next')
+          await new Promise<void>((release) => active.set('throttle', { finish: 7, release }));
+        starts.set(id, tick);
+        await new Promise<void>((release) =>
+          active.set(id, { finish: tick + (id === 'short' ? 2 : id === 'next' ? 3 : 8), release }),
+        );
+        ends.set(id, tick);
+        yield* script.stream(request, key, options);
+      },
+    };
+    const host = createInMemoryHost();
+    const engine = new WorkflowEngine({
+      host,
+      executor: createStandardNodeExecutor({
+        sandbox,
+        agent: {
+          resolveProvider: () => provider,
+          tools: [],
+          registry: {
+            has: () => false,
+            list: () => [],
+            dispatch: () => Promise.reject(new Error('Unexpected tool')),
+          },
+          keyFor: () => 'fixture',
+          sleep: () => Promise.resolve(),
+          now: () => tick,
+        },
+      }),
+    });
+    const handle = engine.start({ workflow: definition, inputs: {} });
+    let resume: string | undefined;
+    const events: RunEvent[] = [];
+    let join: number | undefined;
+    handle.subscribe((e) => {
+      if (e.type === 'human_gate:paused') resume = e.gateId;
+      if (e.type === 'node:started' && e.nodeId === 'collect') join = tick;
+    });
+    const collect = async () => {
+      for await (const event of handle.events) events.push(event);
+    };
+    const live = mode === 'slow observer' ? undefined : collect();
+    for (; tick <= 16; tick++) {
+      if (tick === 9 && resume)
+        await engine.resume(handle.runId, resume, { decision: 'approved', decidedBy: 'operator' });
+      for (const [key, job] of active)
+        if (job.finish <= tick) {
+          active.delete(key);
+          job.release();
+        }
+      await new Promise<void>((r) => setImmediate(r));
+      if (join !== undefined) break;
+    }
+    if (join === undefined) handle.cancel();
+    await (live ?? collect());
+    expect(await handle.depart()).toMatchObject({ kind: 'closed' });
+    expect(requests).toHaveLength(3);
+    expect(join).toBe(mode === 'serial' ? 13 : mode === 'throttled' ? 10 : gated ? 12 : 8);
+    if (mode !== 'serial') {
+      expect(starts.get('short')).toBe(0);
+      expect(ends.get('long')).toBe(8);
+      expect(starts.get('next')).toBe(mode === 'throttled' ? 7 : gated ? 9 : 2);
+      expect(ends.get('next')).toBe(join === 8 ? 5 : join);
+    }
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:completed',
+      // This join consumes one successor and one original parallel
+      // branch. ADR-0091 uses their node declaration order.
+      outputs: { out: ['"long"', '"next"'] },
+    });
+  },
+);
