@@ -1,6 +1,6 @@
 # Phase 2.7 — Agent and workflow coordination
 
-> Status: [Implementation in progress](phase-2.7/README.md) · Product Phase 1 · Updated 2026-12-30 · Qualification pending
+> Status: [Controlled implementation under review](phase-2.7/README.md#review-checkpoint) · Product Phase 1 · Updated 2026-12-30 · Qualification open
 
 **Related** — [Live execution order](../current.md) · [Phase index](../README.md#phase-index) ·
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
@@ -495,6 +495,12 @@ must require zero manager calls.
 | Final answer races with a new gap | Compare and commit the frozen revision only while it is current. A later change marks an earlier publication outdated | Show the difference and preserve unaffected results |
 
 ## Workstreams
+
+Read checked items with the [recorded conditions](phase-2.7/qualification-results.md#o--which-results-apply).
+A controlled result covers the named fixture and profile. It grants no
+additional availability. Keep a combined check open when only part of
+it has direct evidence. The [review checkpoint](phase-2.7/README.md#review-checkpoint)
+links each step and identifies the outstanding qualification work.
 
 | Start with the question | Workstream owners and checks |
 |---|---|
@@ -1045,7 +1051,7 @@ Neither optimization is a prerequisite for honest bounded scheduling.
 
 **Acceptance**
 
-- [ ] Six jobs on two slots finish and transfer while the root model is
+- [x] Six jobs on two slots finish and transfer while the root model is
   unavailable but holds no required permit. Repeated simultaneous claims
   produce exactly one initial dispatch per eligible assignment attempt. Reversing completion order preserves the required set.
 - [ ] At width one, each of B continuously eligible equal-cost branches
@@ -1068,14 +1074,14 @@ Neither optimization is a prerequisite for honest bounded scheduling.
   eligible independent work before admitting the first 19 questioners.
   Advance that work with the parent busy. Test all-question, one-slot,
   nested, timeout and late-answer cases. Count every resident until release.
-- [ ] Extend the [slow-consumer trial](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#compare-policies-under-a-controlled-bottleneck)
+- [x] Extend the [slow-consumer trial](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#compare-policies-under-a-controlled-bottleneck)
   with a long chain among short jobs, clustered and scattered slow items,
   reversed order and 1,000 seeded placements shared across policies.
   Compare arrival order, rotation, staggered starts and critical-path
   priority. Measure time until every branch starts, worst ready age, last
   delivery, missed deadlines and idle capacity. An earlier first result
   alone cannot change the default.
-- [ ] Offer 200 ready positions with four live places and two routes.
+- [x] Offer 200 ready positions with four live places and two routes.
   Block the first route. No waiting descriptor constructs a session,
   prepares a private prompt or occupies a connection before its claim.
   Eligible work on the second route advances without moving the blocked
@@ -1175,12 +1181,12 @@ independent reads within the existing response rules.
   send or unverified price substitution is accepted. Record a turn that
   crosses its token cap in full and block the next governed turn. Test
   money separately with an unaffordable request that never leaves the host.
-- [ ] In two chats on a verified shared pool, inject a 429 with a 90-second
+- [x] In two chats on a verified shared pool, inject a 429 with a 90-second
   reset while retries and new sends are pending. A capped hint alone cannot
   release the queue. With a verified reset, no affected request starts at
   60 seconds. At 90 seconds release at most one eligible probe. Expired
   requests stay expired. An unrelated pool can continue.
-- [ ] Run separate chats sharing a process and independent processes.
+- [x] Run separate chats sharing a process and independent processes.
   Report actual scope. Demonstrate a bounded queue, timely cancellation,
   teardown and no leaked permit. Retain the fixed policy if gains are unclear.
 - [ ] With a `$10` root cap, zero other cost and serial direct workers at
@@ -1189,11 +1195,11 @@ independent reads within the existing response rules.
   Test one microcent below the 90% boundary, equality, concurrent
   settlements, nested spend, an unpriced close and a separately approved
   feasible plan. Keep the direct-launch rule scoped to its existing owner.
-- [ ] Reserve the final verification and close. Race an optional review
+- [x] Reserve the final verification and close. Race an optional review
   against them, then raise the required cost mid-run. No optional grant
   consumes the protected amount. Report local evidence without a paid
   fallback when the revised close cannot be funded.
-- [ ] Compare a stronger eligible reviewer with one extra local check on
+- [x] Compare a stronger eligible reviewer with one extra local check on
   the same disputed claim and budget. Show the proposed and actual model,
   effort, permitted audience and choice lifetime. A cheaper ineligible
   route remains excluded. Under the serial cost example above, compare
@@ -1512,7 +1518,7 @@ journey at the authorized 100-position pilot.
 
 **Acceptance**
 
-- [ ] Test single lists of 499, 500, 501 and 1,000 distinct valid IDs.
+- [x] Test single lists of 499, 500, 501 and 1,000 distinct valid IDs.
   Under the current guard only the first two fit. Verify all 1,000
   observations through the [two checks](#verifying-coverage-at-both-scales).
   Remove one ID on a page and repeat another on a different page. With
@@ -1525,20 +1531,20 @@ journey at the authorized 100-position pilot.
   No stale conclusion can survive by meeting a count target.
   Repeat the [six-position repair](#first-integrated-test) before leaving
   M2.7-2. Require the specific admission decision for its seventh start.
-- [ ] Port the [reduction controls](../../analysis/agent-workflow-improvement/reduction-trial-2026-12-29.md#experiment). Omit each
+- [x] Port the [reduction controls](../../analysis/agent-workflow-improvement/reduction-trial-2026-12-29.md#experiment). Omit each
   of 500 observations and duplicate another. Expect 499 keys, 99 complete
   rows and recovery only with the correct current fact. Move the sole 21
   versus 12 difference through 100 rows and three orders. Keep all 300
   expected exception sets.
-- [ ] Return four of five checks from attempt A and only the fifth from B.
+- [x] Return four of five checks from attempt A and only the fifth from B.
   Reject completion under a fresh whole-assignment rule. Accept a combined
   result only in the explicit incremental-reuse control with current
   sources. Under the fresh rule require five current reads from one attempt.
-- [ ] Check 1 second against 1,000 milliseconds, strict versus inclusive
+- [x] Check 1 second against 1,000 milliseconds, strict versus inclusive
   limits, reversed attribution, stale documentation, conflicting sources
   and unsupported claims with valid references. A well-formed report alone
   fails the semantic test.
-- [ ] Start with 100 supported scripted reports numbered 1–100. Every
+- [x] Start with 100 supported scripted reports numbered 1–100. Every
   tenth source requires `< 10` and its probe is exactly 10. Include correct
   examples of both rules at 9, 10 and 11 in the other 90. Change only
   reports 10, 20, …, 100 to claim `<= 10` and pass. Preserve their real
@@ -1553,14 +1559,14 @@ journey at the authorized 100-position pilot.
 - [ ] Change or withdraw one source during synthesis. No stale result is
   accepted. Only affected conclusions lose support. A repeated commit
   cannot create a second accepted answer or another charge.
-- [ ] In three sections with three comparisons each, reserve one recheck
+- [x] In three sections with three comparisons each, reserve one recheck
   per section, then redistribute spare slots in section and entry order.
   For all 512 mismatch patterns flip each of nine bits separately. Compare
   incremental selection with an independent full allocation across 4,608
   directed changes. Exactly 900 alter another section's selected set, 450
   removing a selection there. Hand the fixture to I for the separate
   [incomplete cases](#selection-with-missing-inputs).
-- [ ] Seed three missed discrepancies among 140 apparently clean results
+- [x] Seed three missed discrepancies among 140 apparently clean results
   alongside 20 reported ones. Confirming all 20 cannot establish recall.
   Include a fixed blind sample that catches an error and one that misses
   all three. Score both against all 23. With no extra approved capacity
@@ -1655,20 +1661,20 @@ completions. Consider only sections already complete in the pattern.
   and dispersed exceptions with both completion orders. Require the same
   selected targets and exact uncovered set. These variants extend the
   scripted fixture, which assumes one difference per section.
-- [ ] Remove a mandatory input before admission. Reject the infeasible
+- [x] Remove a mandatory input before admission. Reject the infeasible
   group with zero starts. Contrast this with a fifth read that fails after
   launch. Only the latter must reproduce the 199-start intermediate state.
-- [ ] Run steps 1–5 of the [release journey](#a-release-review-that-must-work-end-to-end)
+- [x] Run steps 1–5 of the [release journey](#a-release-review-that-must-work-end-to-end)
   with controlled providers and actual host receipts. Step 6 belongs to
   [2.7.M](#p27-m). Packaged scale qualification belongs to [2.7.O](#p27-o).
   Under the 200-start cap refuse the combined repair plan before consuming
   its last start. After approval account for 201 attempts and 1,000 current
   observations. Distinguish the 900 distinct original files from repeated
   observations in the clean fixture.
-- [ ] Reject duplicate or stale revisions, cyclic splits and a proposed
+- [x] Reject duplicate or stale revisions, cyclic splits and a proposed
   replacement that loses independence. Race a revision against cancellation,
   an operator answer and an in-flight report. Keep one authoritative outcome.
-- [ ] For the same 200 checks compare one investigator, 10 groups of 20,
+- [x] For the same 200 checks compare one investigator, 10 groups of 20,
   40 groups of five and 200 fresh workers where feasible. Change the
   overlap after the sample. Verify exact remaining membership, per-item
   evidence and accounting through an accepted, declined and stale regrouping.
@@ -1746,7 +1752,7 @@ decision. Use [cooperation patterns](../../analysis/agent-workflow-improvement/c
 - [ ] Pilot one publisher, two permitted readers and one blind reviewer.
   A blocked parent does not delay the two eligible readers. Withhold the
   blind opinion until commitment. Test a targeted recheck as a distinct case.
-- [ ] Give 99 reports one common source and one report a contrary
+- [x] Give 99 reports one common source and one report a contrary
   independent measurement. Preserve both origins and the dissent in
   either order. Correct a shared unit from seconds to minutes. Reopen
   both readers' affected conclusions. Keep the blind reviewer isolated
@@ -1763,7 +1769,7 @@ decision. Use [cooperation patterns](../../analysis/agent-workflow-improvement/c
   results are marked stale. A pooled gain cannot qualify a losing workload.
   Retain independent work if a benefit is unproven. An audience violation
   blocks promotion.
-- [ ] After separate audience and capacity review, run the
+- [x] After separate audience and capacity review, run the
   [20-section routing control](../../analysis/agent-workflow-improvement/directed-communication-2026-12-29.md#a-routing-experiment).
   For 21 versions expect 168 targeted deliveries, 189 relay hops and 4,179
   simulated broadcast attempts. Keep the broad comparison synthetic.
@@ -1773,12 +1779,12 @@ decision. Use [cooperation patterns](../../analysis/agent-workflow-improvement/c
   concurrent edits, a feedback cycle and a full queue. Inspect actual
   recipient requests. No content crosses an ineligible edge, including
   through summaries. Measure useful corrections per added token and delay.
-- [ ] Introduce a false premise with eight readers and 64 downstream
+- [x] Introduce a false premise with eight readers and 64 downstream
   conclusions. Use dependency tracking without forwarding peer content.
   Count one originating error. Block high-impact use without the required
   check. In a correction control invalidate the exact affected set and
   keep unrelated views usable even if one reader cannot receive the fix.
-- [ ] In the worker-limit fixture let a consumer acknowledge the rule but
+- [x] In the worker-limit fixture let a consumer acknowledge the rule but
   ignore the project limit of four when the operator explicitly chose
   zero. The [integrated check](#p27-n) must fail. Change the exception
   after acceptance and reject the old verification against the new rule.
@@ -1867,7 +1873,7 @@ Reconcile charges separately even when content is removed or unreadable.
   acknowledgement boundary, after expiry, with one corrupt record and
   after selective deletion. Distinguish intentional withholding from loss.
   A level 3 trial must also fence a second owner and avoid redoing the 186.
-- [ ] Repeat the [repair trial](#selective-repair-trial) at level 2.
+- [x] Repeat the [repair trial](#selective-repair-trial) at level 2.
   In the stable incremental case reopen before repair and after restoring
   97. Verify 96 then 97 supported, gaps at 98 and 99 after correction,
   the dispute at 100 and any unresolved cost. In a separate copy revoke
@@ -2379,7 +2385,7 @@ node, imports a past grant or turns a new execution into a resume.
 
 **Acceptance**
 
-- [ ] Reproduce the [fixed workflow control](../../analysis/agent-workflow-improvement/workflows-2026-12-29.md#a-workflow-control-that-can-run-today).
+- [x] Reproduce the [fixed workflow control](../../analysis/agent-workflow-improvement/workflows-2026-12-29.md#a-workflow-control-that-can-run-today).
   Reverse completion order. Verify `first` by declaration under [ADR-0091](../../decisions/0091-first-means-first-declared-not-first-to-finish.md),
   the overwritten key with `object_merge` and both labelled records with
   `concat`. Only a comparison using both required values may establish
@@ -2504,27 +2510,27 @@ resources. Require the final integration checks on the exact candidate.
 
 **Acceptance**
 
-- [ ] Exercise the worker-limit example against an independently specified
+- [x] Exercise the worker-limit example against an independently specified
   expectation table covering the [worker limit cases](#worker-limit-cases).
   Include absent, positive, zero, workspace and project
   combinations. Confirm that an unrelated budget or depth setting stays
   unchanged. Use the reviewed decision as the oracle.
-- [ ] Reproduce a failure before editing. Make a test filter select a
+- [x] Reproduce a failure before editing. Make a test filter select a
   different passing test, then select none. Neither verifies the fix.
   Show the intended check passing on the exact integrated candidate and
   failing again when the fault is restored in an isolated copy. Keep
   diagnosis, write approval and any later publication separate.
-- [ ] Introduce an overlapping recommendation, a user edit during review,
+- [x] Introduce an overlapping recommendation, a user edit during review,
   metadata refusal, interrupted write and stale verification result. No
   unrelated work is lost. No earlier result proves a changed candidate.
-- [ ] Compare a passing test, no tests selected, failed existing baseline,
+- [x] Compare a passing test, no tests selected, failed existing baseline,
   denied command, unsupported platform and uncertain effect. Only verified
   outcomes appear as passed. No child writes to the user's project.
-- [ ] Run every [scenario](#coding-scenarios) with a planted fault and a
+- [x] Run every [scenario](#coding-scenarios) with a planted fault and a
   passing control. Keep a held-out regression per scenario. Compare escaped
   defects, unnecessary edits, time, cost and operator interventions. Check
   the final diff against allowed paths and the exact initial user changes.
-- [ ] Convert the portable read-only part of the CI diagnosis into a tested
+- [x] Convert the portable read-only part of the CI diagnosis into a tested
   workflow. Change the input log and platform. It must find a different
   cause or identify insufficient evidence. No diagnostic result grants
   permission to edit, run commands or publish.
@@ -2564,10 +2570,10 @@ owners. **Requires** — [2.7.M](#p27-m) and [2.7.N](#p27-n). Follow the
 - [ ] Demonstrate each disable path on a partially occupied system.
   Existing history remains readable as authorized. Charges reconcile
   without replay. Ordinary chat and prior workflows remain usable.
-- [ ] Every claimed profile has a completed comparison and recorded
+- [x] Every claimed profile has a completed comparison and recorded
   limits. Operators can find those limits in the product and support
   documentation. No unmeasured capacity is advertised.
-- [ ] Reconcile every [claim](#qualification-by-claim) with the planned
+- [x] Reconcile every [claim](#qualification-by-claim) with the planned
   trials, actual attempts and spend. A missing combination, exhausted
   trial budget or inconclusive comparison withholds the affected claim.
   Record a pass, restricted pilot or hold for each profile and identify
@@ -3024,14 +3030,14 @@ configured limit leaves the missing qualification open.
   after reopening, the [limit comparisons](#limit-comparisons) and the
   [two-gate matrix](#two-gate-matrix) including recovery. Detect every
   planted faulty binding and condition.
-- [ ] The [coding suite](#coding-scenarios) preserves user changes,
+- [x] The [coding suite](#coding-scenarios) preserves user changes,
   verifies the integrated candidate and reproduces planted failures.
   A read-only workflow repeats an eligible diagnosis with new inputs.
 - [ ] Publish the measured quality, cost, latency, pressure, accessibility
   and platform limits in the acceptance record. Keep automatic policies
   behind their promotion criteria. Verify rollback under load and document
   residual limits and ownership.
-- [ ] Apply D64 and the [review](../../standards/code-review.md) and
+- [x] Apply D64 and the [review](../../standards/code-review.md) and
   [security review](../../standards/security-review.md) procedures. Sensitive
   increments require a rigor pass, a new complete cumulative round without
   blocker, high or medium findings and a separate security sitting. Record
@@ -3048,7 +3054,7 @@ configured limit leaves the missing qualification open.
   core and the provider seam. Check canonical [event names and sequenceNumber](../../reference/contracts/sse-event-schema.md)
   per run or session, including recovery after a gap. No secrets enter
   events, logs or retained test evidence.
-- [ ] Canonical contracts, operator instructions, troubleshooting and
+- [x] Canonical contracts, operator instructions, troubleshooting and
   rollout status agree with verified behavior. Keep any pending qualification
   explicit. Phase acceptance cannot authorize publication. Production
   qualification and protected release approval remain under [ADR-0121](../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md).

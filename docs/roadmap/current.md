@@ -16,12 +16,17 @@ trials on the current revision. The [phase plan](phases/cli-native-distribution.
 still governs acceptance. Public installation remains on npm 0.2.0.
 Production signing, publishing and a website switch remain pending.
 
-**Agent and workflow coordination · In progress on `development` · 2026-12-30.** [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md)
-defines a local follow-up to the Phase 2.6 delegation and composition work.
-Its [first milestone](phases/phase-2.7-agent-workflow-coordination.md#milestones)
-starts with an individual agent and a reproducible baseline. The maintainer scheduled the [implementation plan](phases/phase-2.7/implementation-plan.md).
-Start with controlled evidence. The [dependency matrix](phases/phase-2.7/dependency-matrix.md)
-tracks the Wave 6 and 7 integration requirements. Phase 3 entry conditions are unchanged.
+**Agent and workflow coordination · Under review on `development` · 2026-12-30.**
+[Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
+[six-step implementation record](phases/phase-2.7/README.md#review-checkpoint).
+The [controlled trials](phases/phase-2.7/qualification-results.md#o--scope-of-the-six-claims)
+cover bounded teams, review and recovery in both CLI hosts. Keep larger
+jobs, directed sharing and editing in their tested profiles. Local
+workflow examples, rehearsal and comparison require operator opt-in.
+The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
+remains open for full acceptance cases, qualified models, performance,
+human trials, platform results and CI. Preserve ordinary execution and
+the published 0.2.0 baseline. Phase 3 entry conditions are unchanged.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)

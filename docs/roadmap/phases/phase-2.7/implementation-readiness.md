@@ -1,6 +1,6 @@
 # Phase 2.7 implementation readiness
 
-> In progress · 2026-12-30 · [Workspace](README.md) · [Phase ownership](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership)
+> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Phase ownership](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership)
 
 Record what the implementing agent can establish on the inspected revision.
 Separate observed behavior from design intent and prior qualification.

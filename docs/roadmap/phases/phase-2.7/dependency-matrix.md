@@ -1,6 +1,6 @@
 # Phase 2.7 dependency matrix
 
-> In progress · 2026-12-30 · [Workspace](README.md) · [Phase dependencies](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership) · [Delivery order](../phase-2.7-agent-workflow-coordination.md#delivery-order)
+> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Phase dependencies](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership) · [Delivery order](../phase-2.7-agent-workflow-coordination.md#delivery-order)
 
 Add one row per dependency discovered by the implementing agent. Name
 the consumer and the exact operation affected. Distinguish a prerequisite

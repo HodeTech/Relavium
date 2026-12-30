@@ -43,7 +43,7 @@ release and Phase 6 retain their gates. Milestones are phase-relative.
 | 2.6 · CLI distribution | [cli-native-distribution.md](cli-native-distribution.md) | Phase 1 | Paused during private rehearsal. [Implementation and qualification](cli-native-distribution/implementation-log.md). |
 | 2.6 · Runtime | [node-runtime-upgrade.md](node-runtime-upgrade.md) | Phase 1 | Historical analysis behind the Node floor change in ADR-0067. |
 | 2.6 · Command isolation | [command-isolation.md](command-isolation.md) | Phase 1 | On `main` through PR #110. Platform qualification is tracked separately. |
-| 2.7 | [phase-2.7-agent-workflow-coordination.md](phase-2.7-agent-workflow-coordination.md) | Phase 1 | Planned agent and workflow coordination. See the [delivery order](phase-2.7-agent-workflow-coordination.md#delivery-order) and [qualification matrix](phase-2.7-agent-workflow-coordination.md#qualification-matrix). |
+| 2.7 | [phase-2.7-agent-workflow-coordination.md](phase-2.7-agent-workflow-coordination.md) | Phase 1 | [Controlled implementation under review](phase-2.7/README.md#review-checkpoint). [Qualification](phase-2.7-agent-workflow-coordination.md#qualification-matrix) remains open. |
 | 3 | [phase-3-desktop.md](phase-3-desktop.md) | Phase 1 | The Tauri v2 desktop **agent-management center** — canvas, run monitoring, keychain, Rust-delegated LLM egress (not an IDE). |
 | 4 | [phase-4-vscode.md](phase-4-vscode.md) | Phase 1 | The standalone VS Code extension — inline triggering and gate handling, bundling the engine in-process. |
 | 5 | [phase-5-managed-inference.md](phase-5-managed-inference.md) | **Phase 2** | Relavium clients, official provider reader, device login, local Managed execution and acceptance evidence for the Portal roadmap. |

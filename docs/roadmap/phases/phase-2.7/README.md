@@ -1,10 +1,58 @@
 # Phase 2.7 implementation workspace
 
-> In progress on `development` · 2026-12-30 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
+> Under review on `development` · 2026-12-30 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
 Start with the [six implementation steps](implementation-plan.md#delivery-sequence). The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
 owns scope and acceptance. [Current work](../../current.md) owns scheduling.
 Only measured profiles can be promoted. Keep the blank sections below each record for reuse.
+
+## Review checkpoint
+
+Use the [implementation log](implementation-log.md) for revisions and
+the [results](qualification-results.md#o--scope-of-the-six-claims) for
+what each comparison supports. The [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+remains open. No production model, larger default window, automatic
+routing, automatic recovery or release is approved here.
+
+| Step | Review focus | Evidence and limit |
+|---|---|---|
+| 1 · A | [Baseline and failure controls](implementation-log.md#2026-12-30--a--second-independent-review) | [Both entry points](qualification-results.md#a--comparisons-and-failure-controls) with controlled inputs and known errors |
+| 2 · B–D | [Scoped assignment and guidance](implementation-log.md#2026-12-30--bd--cumulative-recheck) | [Local model readings](qualification-results.md#o--local-limit-reading) missed decisions even with exact source spans. Keep explicit review |
+| 3 · E–H | [Scheduling, dispatch and verified delivery](implementation-log.md#2026-12-30--eh--second-integrated-review-and-cumulative-checks) | [Changing routes](qualification-results.md#o--changing-routes-and-obligations) and [six-reader outcomes](qualification-results.md#o--installed-six-reader-decisions). The comparison pilot has no questioners |
+| 4 · I–K | [Changes, readers and durability](implementation-log.md#2026-12-30--ik-implementation-review-complete) | [Authorized inspection](qualification-results.md#k--committed-results-and-independent-accounting) preserves charges without restarting work |
+| 5 · L–N | [Operator decisions, procedures and editing](implementation-log.md#2026-12-30--ln--implementation-review-complete) | [Changed obligations](qualification-results.md#m--changed-obligations-and-historical-evidence) require fresh evidence. [Coding controls](qualification-results.md#n--matched-runs-after-review) require a trusted host |
+| 6 · O | [Qualification and rollback](implementation-log.md#2026-12-30--o--controlled-qualification) | [Installed drivers](qualification-results.md#o--installed-release-drivers) used scripted providers. [Claim decisions](qualification-results.md#o--which-results-apply) name the next evidence owners |
+
+### What remains before acceptance
+
+- Improve and repeat the [launch measurement](qualification-results.md#o--visible-partial-progress)
+  on the 200-position Home workload. The last run reached 111 ms
+  across all jobs at p95. Keep the 100 ms target. Verify stop feedback
+  and resource settlement separately.
+- Keep the group, directed delivery and code integration controls in
+  their reviewed profiles. Promotion needs complete end-to-end trials
+  across capture, guidance, grant changes, pressure, withdrawal,
+  interruption, eligible recovery and cleanup. Local inspection cannot
+  reinstate permission or resume an interrupted operation.
+- Review workflow conversion and launch at each supported producer.
+  Rehearsal cannot prove real approvals, composition, changed external
+  grants or model-backed outcomes. Retain separate verification for
+  these [workflow cases](../phase-2.7-agent-workflow-coordination.md#p27-m).
+
+- Compare the complete mandatory matrix on qualified model profiles,
+  including unseen examples, live time and cost, the two large sizes,
+  both packaged hosts and independent scoring. The local result rules
+  out promoting the tested wording. Live accounts need separate permission.
+- Verify the [operator study](operator-study.md) on actual terminals
+  with new and experienced users, including assistive technology.
+  Key handling and rendering checks alone cannot establish comprehension.
+- Verify applicable platform and required CI results for the reviewed
+  revision. Preserve each [compatibility boundary](dependency-matrix.md).
+  Keep the published CLI and release approval separate.
+- Follow every unchecked [acceptance case](../phase-2.7-agent-workflow-coordination.md#workstreams)
+  at its original scope. A partial control leaves its full case open.
+  Use the [diagnostic procedure](qualification-results.md#o--diagnose-a-reported-gap)
+  to inspect missing or withdrawn evidence before repeating any work.
 
 ## Where to record information
 

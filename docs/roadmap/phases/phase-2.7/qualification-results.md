@@ -1,6 +1,6 @@
 # Phase 2.7 qualification results
 
-> In progress · 2026-12-30 · [Workspace](README.md) · [Qualification matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Promotion criteria](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
+> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Qualification matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Promotion criteria](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
 
 Use one entry per claim and tested configuration. Keep controlled,
 real-model and packaged evidence distinguishable. Record the evaluation
@@ -2663,3 +2663,30 @@ lag, 2,897 ms to full result and 450 ms to inspect twice. All ten
 200-position Home launches took at least 100 ms. One Activity key
 took 256 ms. Keep the launch target open. This repeats the same
 fixtures. No independent holdout or change in supported capacity.
+
+### O · Installed package after both reviews
+
+On `00de51505` the tarball SHA-256 was
+`32492e6f9f4bce2afaa2895c9b360aae1cc2469afa6513b746a4b1f2bb970adb`.
+All ten installed command cases passed, including the exact pending
+approval after the first decision on both store histories. Recheck
+all 421 files before each set. The four [six-reader controls](#o--installed-six-reader-decisions)
+and twelve [release cases](#o--installed-release-drivers) passed
+with the same exact outcomes and accounting as on `72bfce78a`.
+The table gives the elapsed milliseconds rounded up. Keep these
+independent of the mounted display timings above.
+
+| Driver | Positions | Arm | Time |
+|---|---:|---|---:|
+| Standalone | 20 | Clean | 2685 |
+| Home | 20 | Clean | 3459 |
+| Standalone | 20 | Repair | 2747 |
+| Home | 20 | Repair | 3628 |
+| Standalone | 100 | Clean | 12735 |
+| Home | 100 | Clean | 16763 |
+| Standalone | 100 | Repair | 12900 |
+| Home | 100 | Repair | 17120 |
+| Standalone | 200 | Clean | 26078 |
+| Home | 200 | Clean | 33861 |
+| Standalone | 200 | Repair | 25964 |
+| Home | 200 | Repair | 33354 |

@@ -1,6 +1,6 @@
 # Phase 2.7 implementation plan
 
-> In progress · 2026-12-30 · [Workspace](README.md) · [Workstreams](../phase-2.7-agent-workflow-coordination.md#workstreams) · [Milestones](../phase-2.7-agent-workflow-coordination.md#milestones)
+> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Workstreams](../phase-2.7-agent-workflow-coordination.md#workstreams) · [Milestones](../phase-2.7-agent-workflow-coordination.md#milestones)
 
 The maintainer scheduled the full phase on 2026-12-30. Copy the section below for each package.
 Keep observed outcomes in the [implementation log](implementation-log.md).
@@ -63,14 +63,14 @@ A step may span commits in several packages. Review their cumulative diff.
 
 ### Review and verification
 
-- [ ] For each step, run the [standards checks](../../../standards/code-review.md)
+- [x] For each step, run the [standards checks](../../../standards/code-review.md)
   and [tests](../../../standards/testing.md), commit on `development`, then run two
   independent rounds with fresh reviewers in the second. Verify each finding,
   add a regression control and commit corrections before the next round.
-- [ ] Apply D64 to sensitive changes. Require a clean cumulative round and
+- [x] Apply D64 to sensitive changes. Require a clean cumulative round and
   a separate [security review](../../../standards/security-review.md).
   Record exact revisions and remaining gates in the [log](implementation-log.md).
-- [ ] Compare against the [declared protocol](qualification-results.md).
+- [x] Compare against the [declared protocol](qualification-results.md).
   Revert exposure on failed eligibility, preserve authorized inspection and
   reconcile usage. Check the [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
   before requesting phase acceptance or opening the integrated PR.
