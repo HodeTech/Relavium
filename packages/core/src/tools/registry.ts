@@ -10,6 +10,7 @@
 import {
   type DurableMediaPart,
   type EffectPrepareVerdict,
+  type PreparedSessionEffect,
   type EffectTier,
   byCodeUnit,
   decodeRetainedEffectEnvelope,
@@ -791,9 +792,16 @@ async function dispatch(
     };
   }
   const { effective, args, target } = admitArgs(def, toolCall, ctx);
+  let localClaim: PreparedSessionEffect | undefined;
   const admitDispatch = () => {
     ctx.beforeDispatch?.(def.id, target);
     if (!ctx.beforeLocalDispatch) return;
+    if (
+      !localClaim ||
+      localClaim.identity.slot !== ctx.effectSlot ||
+      localClaim.identity.toolId !== def.id
+    )
+      throw new ToolUnavailableError(def.id, 'prepared session operation');
     if (def.source === 'builtin' && isRecord(args)) {
       if (
         def.id === 'write_file' &&
@@ -801,14 +809,14 @@ async function dispatch(
         !args['append'] &&
         !args['createDirs']
       )
-        return ctx.beforeLocalDispatch(def.id, target, args['content']);
+        return ctx.beforeLocalDispatch(def.id, target, localClaim, args['content']);
       if (
         def.id === 'run_command' &&
         args['env'] === undefined &&
         args['cwd'] === undefined &&
         args['timeoutMs'] === undefined
       )
-        return ctx.beforeLocalDispatch(def.id, target);
+        return ctx.beforeLocalDispatch(def.id, target, localClaim);
     }
     throw new ToolUnavailableError(def.id, 'reviewed local operation');
   };
@@ -1021,6 +1029,7 @@ async function dispatch(
           const verdict = await prepareEffect(def, tier, projection, ctx);
           effectDispatched = true;
           if (verdict.outcome === 'replay') await savedResult(verdict.result);
+          else localClaim = verdict.sessionClaim;
         }
       }
       if (replayed === NOT_REPLAYED) {

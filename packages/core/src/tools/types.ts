@@ -15,6 +15,7 @@ import type {
   DurableMediaPart,
   EffectDispatchPort,
   EffectAttemptId,
+  PreparedSessionEffect,
   SessionTurnCompletedEvent,
   EffectSlot,
   EffectTier,
@@ -1044,12 +1045,14 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    */
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
   /** An additional synchronous check for a reviewed local replacement or command.
-   * Receives only the plain replacement bytes for a direct write, or the
+   * Requires the actual prepared session row and address. Receives
+   * the plain replacement bytes for a direct write, or the
    * literal argv via the target for a command with no invocation overrides.
    * Private to the editing host. Other operations fail closed. */
   readonly beforeLocalDispatch?: (
     toolId: ToolId,
     target: PolicyTarget,
+    claim: PreparedSessionEffect,
     replacement?: string,
   ) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
