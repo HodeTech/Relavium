@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { SessionTurnCompletedEvent } from '@relavium/shared';
-import type { StreamChunk } from '@relavium/llm';
-import type { AgentDefinition } from '@relavium/core';
+import { estimateRequestTokens, type LlmRequest, type StreamChunk } from '@relavium/llm';
+import { captureSuppliedReview } from '../chat/review-source.js';
+import { ReviewReads } from '../chat/review-reads.js';
+import { createInMemoryHost, parseWorkflow, type AgentDefinition } from '@relavium/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -18,7 +20,12 @@ import {
   pairCases,
   pairReader,
 } from '../chat/coordination-pairs.test-support.js';
-import { buildChatSession as buildSingleReader } from '../chat/session-host.test-support.js';
+import { buildEngine } from '../engine/build-engine.js';
+import { DELEGABLE_READ_TOOLS, type RunEvent } from '@relavium/shared';
+import {
+  callWithArgs,
+  buildChatSession as buildSingleReader,
+} from '../chat/session-host.test-support.js';
 import { noInstructions } from '../instructions/options.js';
 import { resolveConfig } from '../config/resolve.js';
 import { DelegationHost, type DelegatedOutcome } from './host.js';
@@ -566,3 +573,322 @@ it('2.7.A rejects incomplete and uncertain turns even with the expected tokens',
   expect(finishedOnce([{ ...end, deliveryUncertain: true }])).toBe(false);
   expect(finishedOnce([{ ...end, toolStop: { uncertain: true } }])).toBe(false);
 });
+
+it.each(
+  ['root', 'catalog', 'generated', 'last-depth', 'workflow'].flatMap((role) =>
+    [false, true].map((denyWrite) => ({ role, denyWrite })),
+  ),
+)(
+  '2.7.C inspects the actual read-only offer and result for $role (deny write $denyWrite)',
+  async ({ role, denyWrite }) => {
+    const path = 'rule.txt';
+    const value = 'local duration < 10 s';
+    writeFileSync(join(cwd, path), value);
+    const requests: LlmRequest[] = [];
+    const agent = { ...CHILD, tools: [...DELEGABLE_READ_TOOLS] };
+    const providers = scriptedResolver(
+      [
+        callWithArgs('inspect', 'read_file', { path }),
+        denyWrite
+          ? callWithArgs('excluded', 'write_file', { path, content: 'not permitted' })
+          : textTurn('read only'),
+      ],
+      agent.provider,
+      (q) => requests.push(q),
+    );
+    const seen: string[] = [];
+    const results: string[] = [];
+    const watch = (built: Awaited<ReturnType<typeof buildChatSession>>) =>
+      built.handle.subscribe((e) => {
+        if (e.type === 'agent:tool_result' && e.success) seen.push(e.toolId);
+        if (e.type === 'session:turn_completed') results.push(e.stopReason);
+      });
+    if (role === 'workflow') {
+      const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: review
+  agents:
+    - {id: reader, provider: anthropic, model: claude-haiku-4-5, system_prompt: inspect, tools: [${agent.tools.join(', ')}]}
+  nodes:
+    - {id: read, type: agent, agent_ref: reader, prompt_template: inspect}
+  edges: []
+`);
+      const engine = await buildEngine({
+        host: createInMemoryHost(),
+        providers,
+        toolEnv: { workspaceDir: cwd, operatorHomeDir: home, fsScopeTier: 'sandboxed' },
+      });
+      const handle = engine.start({ workflow });
+      const events: RunEvent[] = [];
+      for await (const e of handle.events) {
+        events.push(e);
+        if (e.type === 'agent:tool_result' && e.success) seen.push(e.toolId);
+      }
+      await handle.depart();
+      expect(events.at(-1)?.type).toBe(denyWrite ? 'run:failed' : 'run:completed');
+    } else if (role === 'root') {
+      const built = await buildSingleReader({
+        agent,
+        providers,
+        cwd,
+        operatorHomeDir: home,
+        projectConfigDir: undefined,
+        requestContext: 'none',
+        instructions: noInstructions,
+        disableMcp: true,
+        oneShot: true,
+        agentRef: undefined,
+        now: Date.now,
+        uuid: () => 'single',
+        chat: resolveConfig({}).chat,
+      });
+      const detach = watch(built);
+      try {
+        built.session.start();
+        await built.session.sendMessage('Inspect the rule.');
+      } finally {
+        detach();
+        built.session.cancel();
+        await built.whenHostSafeToClose();
+        await built.closeOutputStore?.();
+        await built.closeMcp?.();
+      }
+    } else {
+      const projectConfigDir = join(cwd, '.relavium');
+      mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+      writeFileSync(
+        join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+        [
+          'id: reader',
+          'name: Reader',
+          'provider: anthropic',
+          'model: claude-haiku-4-5',
+          'system_prompt: Inspect.',
+          'tools: [' + [...agent.tools, 'write_file'].join(', ') + ']',
+          '',
+        ].join('\n'),
+      );
+      let serial = 0;
+      const common = {
+        cwd,
+        homeDir: home,
+        projectConfigDir,
+        now: Date.now,
+        uuid: () => 'worker-' + ++serial,
+      };
+      const host = new DelegationHost({
+        ...common,
+        ownerSessionId: 'owner',
+        parentAgent: agent,
+        parentTools: [...agent.tools, 'write_file'],
+        parentMaxCostMicrocents: undefined,
+        parentCostMicrocents: () => 0,
+        maxActive: 1,
+        maxDepth: role === 'last-depth' ? 1 : 3,
+        mode: () => 'ask',
+        route: () => ({ provider: agent.provider, model: agent.model }),
+        assertAdmitting: () => {},
+        onProgress: () => {},
+        onSettled: (out) => host.recordDelivery(out, { state: 'sent' }),
+        buildSession: createDelegationSessionFactory({
+          ...common,
+          providers,
+          chat: resolveConfig({}).chat,
+          parentUsage: testLedger(),
+          buildSession: async (options) => {
+            const built = await buildChatSession(options);
+            const detach = watch(built);
+            return {
+              ...built,
+              closeOutputStore: async () => {
+                detach();
+                await built.closeOutputStore?.();
+              },
+            };
+          },
+        }),
+      });
+      try {
+        const launch =
+          role === 'catalog'
+            ? await host.invokeCatalog('reader', { task: 'Inspect the rule.' })
+            : await host.delegateTask({
+                name: 'Reader',
+                task: 'Inspect the rule.',
+                tools: [...agent.tools, 'write_file'],
+              });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        expect(launch.worker.grant?.remainingDepth).toBe(role === 'last-depth' ? 0 : 2);
+        await host.status([launch.worker.id], 5000);
+        const outcome = host.result(launch.worker.id);
+        if (outcome.status !== 'ok') throw new Error('Missing child result');
+        if (denyWrite) {
+          expect(outcome.worker.error).toContain('write_file` is not granted');
+          expect(outcome.result).toBeUndefined();
+        } else expect(outcome.result).toBe('read only');
+      } finally {
+        await host.close();
+      }
+    }
+    if (role !== 'workflow') expect(results).toEqual([denyWrite ? 'error' : 'stop']);
+    expect(seen).toEqual(['read_file']);
+    expect(readFileSync(join(cwd, path), 'utf8')).toBe(value);
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      const tools = request.tools ?? [];
+      expect(tools.map((tool) => tool.name).sort()).toEqual([...agent.tools].sort());
+      expect(tools.find((tool) => tool.name === 'read_file')?.parameters).toMatchObject({
+        type: 'object',
+        properties: { path: { type: 'string' } },
+      });
+    }
+    const outputs = requests[1]?.messages.flatMap((m) =>
+      m.content.filter((p) => p.type === 'tool_result'),
+    );
+    expect(outputs).toHaveLength(1);
+    expect(checkedRead(outputs?.[0], 'inspect', value, false)).toBe(value);
+  },
+);
+
+// Same predetermined five observations for each form. Never count a
+// supplied observation as evidence that a worker inspected a file.
+it.each(['separate', 'batch', 'supplied'])(
+  '2.7.C compares five independent reads with %s delivery',
+  async (form) => {
+    const scale = process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1';
+    const size = scale ? 200 : 3;
+    const slots = Array.from({ length: size }, (_, n) =>
+      Array.from({ length: 5 }, (_, j) => ({
+        id: 's' + n + '-' + j,
+        path: 's' + n + '-' + j + '.txt',
+        version: 'v1',
+        text: 'fact-' + n + '-' + j + '=' + ((n + j) % 7),
+      })),
+    );
+    const all = slots.flat();
+    for (const item of all) writeFileSync(join(cwd, item.path), item.text);
+    const root = {};
+    const readers = slots.map(() => ({}));
+    const source = captureSuppliedReview(
+      {
+        project: 'fixture',
+        selector: 'all',
+        excluded: [],
+        current: () => true,
+        canRead: (path, version, reader) =>
+          version === 'v1' &&
+          (reader === root ||
+            slots[readers.indexOf(reader)]?.some((item) => item.path === path) === true),
+      },
+      root,
+      [{ offset: 0, total: all.length, final: true, items: all }],
+    );
+    if (!source) throw new Error('Missing fixture');
+    const reads = new ReviewReads(source);
+    const stats = {
+      sends: 0,
+      observations: 0,
+      workerReads: 0,
+      estimatedInput: 0,
+      charge: 0,
+      usage: 0,
+    };
+    const start = performance.now();
+    try {
+      for (const [n, items] of slots.entries()) {
+        const reader = readers[n];
+        if (!reader) throw new Error('Missing owner');
+        const requested = items.map((item) =>
+          callWithArgs(item.id, 'read_file', { path: item.path }),
+        );
+        const rounds =
+          form === 'separate'
+            ? requested
+            : form === 'batch'
+              ? [[...requested.flatMap((chunks) => chunks.slice(0, -1)), stop('tool_use')]]
+              : [];
+        const answer = items.map((item) => item.text).join(', ');
+        const sends: LlmRequest[] = [];
+        const providers = scriptedResolver([...rounds, textTurn(answer)], CHILD.provider, (q) =>
+          sends.push(q),
+        );
+        const built = await buildSingleReader({
+          providers,
+          cwd,
+          projectConfigDir: undefined,
+          operatorHomeDir: home,
+          now: Date.now,
+          uuid: () => 'reader-' + n,
+          oneShot: true,
+          requestContext: 'none',
+          instructions: noInstructions,
+          chat: resolveConfig({}).chat,
+          agentRef: undefined,
+          agent: CHILD,
+          disableMcp: true,
+        });
+        const terminals: SessionTurnCompletedEvent[] = [];
+        const tokens: string[] = [];
+        const detach = built.handle.subscribe((event) => {
+          if (event.type === 'session:turn_completed') terminals.push(event);
+          if (event.type === 'agent:token') tokens.push(event.token);
+          if (event.type === 'cost:updated') {
+            expect(event.priced).not.toBe(false);
+            stats.charge += event.costMicrocents;
+            stats.usage += event.inputTokens + event.outputTokens;
+          }
+        });
+        try {
+          built.session.start();
+          const question =
+            'Report these five facts in order. ' + items.map((item) => item.path).join(', ');
+          const prepared =
+            form === 'supplied'
+              ? items.map(({ id }) => {
+                  const handle = reads.observe(id, { reader, current: () => true });
+                  const item = handle && reads.view(handle, reader);
+                  if (!item) throw new Error('Missing supplied fact');
+                  return item.text;
+                })
+              : [];
+          await built.session.sendMessage([question, ...prepared].join('\n'));
+          expect(finishedOnce(terminals)).toBe(true);
+          expect(tokens.join('')).toBe(answer);
+          expect(sends.length).toBe(rounds.length + 1);
+          const last = sends.at(-1);
+          const results =
+            last?.messages.flatMap((m) => m.content.filter((p) => p.type === 'tool_result')) ?? [];
+          expect(results.length).toBe(form === 'supplied' ? 0 : 5);
+          for (const [i, item] of items.entries()) {
+            if (form === 'supplied') expect(JSON.stringify(last?.messages)).toContain(item.text);
+            else expect(checkedRead(results[i], item.id, item.text, false)).toBe(item.text);
+            stats.observations++;
+          }
+          stats.workerReads += results.length;
+          stats.sends += sends.length;
+          stats.estimatedInput += sends.reduce(
+            (total, request) =>
+              total + estimateRequestTokens({ ...request, system: request.system ?? '' }),
+            0,
+          );
+        } finally {
+          detach();
+          built.session.cancel();
+          await built.whenHostSafeToClose();
+          await built.closeOutputStore?.();
+          await built.closeMcp?.();
+        }
+      }
+      expect(stats.sends).toBe(size * (form === 'separate' ? 6 : form === 'batch' ? 2 : 1));
+      expect(stats.usage).toBe(stats.sends * 15);
+      expect(stats.charge).toBe(stats.sends * 3500);
+      expect(stats.observations).toBe(size * 5);
+      expect(reads.counts.logical + stats.workerReads).toBe(size * 5);
+      if (scale)
+        console.info('Five facts', { form, ...stats, elapsedMs: performance.now() - start });
+    } finally {
+      reads.close();
+    }
+  },
+  120000,
+);

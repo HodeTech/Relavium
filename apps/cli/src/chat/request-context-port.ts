@@ -371,7 +371,7 @@ function activeFrameOrigin(kind: ActiveBody['kind']): 'skill' | 'rule file' | 'i
   return kind === 'rule' ? 'rule file' : 'instruction file';
 }
 
-function frameActive(nonce: string, body: ActiveBody, first = false): string {
+export function frameActive(nonce: string, body: ActiveBody, first = false): string {
   const attrs = body.kind === 'skill' ? { name: body.label } : { path: body.label };
   return (
     frameRequestContext(

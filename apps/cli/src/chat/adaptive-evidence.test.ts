@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { adaptiveJobDocument } from '@relavium/authoring';
 import type { AdaptiveAssignment } from '@relavium/core';
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import { observedReview } from './review-source.js';
 import { AdaptiveEvidence } from './adaptive-evidence.js';
 import { runInlineWorkflow } from './inline-workflow.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
@@ -142,3 +143,56 @@ describe('live read witnesses on the inline engine', () => {
     expect(result.status).toBe('failed');
   });
 });
+
+it.each(['edit', 'replace', 'permission', 'membership', 'cancel'])(
+  '2.7.B holds live results on %s',
+  async (change) => {
+    const listing = change === 'membership';
+    const { evidence, dir, result, sent } = listing
+      ? await run(
+          {
+            ...task,
+            inputs: [{ id: 'item', kind: 'directory', path: 'docs' }],
+            tools: ['list_directory'],
+          },
+          read('docs', 'list_directory'),
+        )
+      : await run(task, read('docs/item'));
+    expect(result.status).toBe('completed');
+    expect(JSON.stringify(sent[1])).toContain(listing ? 'item' : 'permitted');
+    let authorized = true;
+    let tick = 1;
+    const owner = {
+      current: () => authorized,
+      finished: () => result.status === 'completed',
+      startedAt: 0,
+      now: () => ++tick,
+    };
+    expect(
+      observedReview('worktree', evidence, { ...owner, finished: () => false }),
+    ).toBeUndefined();
+    expect(observedReview('snapshot', evidence, owner)).toBeUndefined();
+    expect(observedReview('git', evidence, owner)).toBeUndefined();
+    const view = observedReview('worktree', evidence, owner);
+    if (!view) throw new Error('Missing observation');
+    const control = new AbortController();
+    expect(await view.recheck(control.signal)).toEqual({
+      source: 'worktree',
+      startedAt: 0,
+      observedThrough: 3,
+      members: ['item'],
+    });
+    if (change === 'permission') authorized = false;
+    if (change === 'edit') writeFileSync(join(dir, 'docs', 'item'), 'new bytes');
+    if (change === 'membership') writeFileSync(join(dir, 'docs', 'added'), 'extra');
+    if (change === 'replace') {
+      rmSync(join(dir, 'docs', 'item'));
+      symlinkSync('../other', join(dir, 'docs', 'item'));
+    }
+    if (change === 'cancel') control.abort();
+    expect(await view.recheck(control.signal)).toBeUndefined();
+    authorized = true;
+    expect(await view.recheck(new AbortController().signal)).toBeUndefined();
+    view.close();
+  },
+);
