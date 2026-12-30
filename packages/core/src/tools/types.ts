@@ -1052,7 +1052,11 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly beforeLocalDispatch?: (
     toolId: ToolId,
     target: PolicyTarget,
-    claim: PreparedSessionEffect,
+    claim: PreparedSessionEffect & {
+      /** In-process result of this registry dispatch. Only an explicit
+       * refusal before execution or a committed exit is observable. */
+      readonly commandOutcome: () => number | 'denied' | undefined;
+    },
     replacement?: string,
   ) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */

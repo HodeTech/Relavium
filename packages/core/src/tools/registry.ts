@@ -10,7 +10,6 @@
 import {
   type DurableMediaPart,
   type EffectPrepareVerdict,
-  type PreparedSessionEffect,
   type EffectTier,
   byCodeUnit,
   decodeRetainedEffectEnvelope,
@@ -495,11 +494,13 @@ async function journalDispatchFailure(
  * the conservative outcome, reached by the longer route. Rethrowing would discard the dispatch error that
  * actually explains what happened.
  */
-async function discardQuietly(ctx: ToolDispatchContext, toolId: ToolId): Promise<void> {
+async function discardQuietly(ctx: ToolDispatchContext, toolId: ToolId): Promise<boolean> {
   try {
     await ctx.effects.discard(ctx.effectSlot, toolId);
+    return true;
   } catch {
     // Left `prepared`; resume treats it as unresolved, which is the safe reading.
+    return false;
   }
 }
 
@@ -792,7 +793,10 @@ async function dispatch(
     };
   }
   const { effective, args, target } = admitArgs(def, toolCall, ctx);
-  let localClaim: PreparedSessionEffect | undefined;
+  let localClaim:
+    | Parameters<NonNullable<ToolDispatchContext['beforeLocalDispatch']>>[2]
+    | undefined;
+  let commandOutcome: number | 'denied' | undefined;
   const admitDispatch = () => {
     ctx.beforeDispatch?.(def.id, target);
     if (!ctx.beforeLocalDispatch) return;
@@ -1029,7 +1033,13 @@ async function dispatch(
           const verdict = await prepareEffect(def, tier, projection, ctx);
           effectDispatched = true;
           if (verdict.outcome === 'replay') await savedResult(verdict.result);
-          else localClaim = verdict.sessionClaim;
+          else if (ctx.beforeLocalDispatch && verdict.sessionClaim) {
+            localClaim = Object.freeze({
+              id: verdict.sessionClaim.id,
+              identity: verdict.sessionClaim.identity,
+              commandOutcome: () => commandOutcome,
+            });
+          }
         }
       }
       if (replayed === NOT_REPLAYED) {
@@ -1135,9 +1145,10 @@ async function dispatch(
           ) {
             // Prepared structural hosts use this type only before a workspace
             // mutation, including a native refusal that proves it never ran.
-            if (tier !== undefined) await discardQuietly(ctx, def.id);
+            const discarded = tier !== undefined && (await discardQuietly(ctx, def.id));
             effectDispatched = false;
             if (cause.reason === 'confinement_release_declined') {
+              if (discarded) commandOutcome = 'denied';
               progress.dispatchStarted = false;
               throw new ToolDeniedByUserError(def.id, 'user_rejected', cause.message);
             }
@@ -1224,6 +1235,14 @@ async function dispatch(
           } else await settleCommitted(ctx, def.id, { ...bounded, value: null }, null, null);
         }
         throwIfAborted(ctx, def.id);
+        if (
+          localClaim &&
+          def.id === 'run_command' &&
+          isRecord(output) &&
+          typeof output['exitCode'] === 'number' &&
+          Number.isInteger(output['exitCode'])
+        )
+          commandOutcome = output['exitCode'];
         // Provisional always authority is committed only once a real non-replay call succeeds.
         if (!failedResponse && prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
