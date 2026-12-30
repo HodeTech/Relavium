@@ -531,9 +531,18 @@ budgets operator controls. The canonical counts and behavior are in
 
 The global names live in `[preferences]`; the `[chat]` names live in `project.toml` / `workspace.toml`. Resolution is
 lower-only: a repository value and a positive operator value resolve to the smaller; `0` means "no cap" and never
-erases a positive cap from the other layer; absent at both layers takes the default. The operator values are what
+erases a positive cap from the other layer; apply the live worker default below before comparing the layers. The operator values are what
 [`/settings`](../cli/settings.md#agents--budgets) edits. A cost row is entered in USD and stored as integer
 micro-cents; a token row is a whole count; `0` reads `Off` (`Unlimited` for the live ceiling).
+
+For `delegation_max_active`, use the project value when present, even
+when it is zero. Otherwise use the workspace value. The operator ceiling
+is the saved preference or 20 when absent. Apply the smaller positive
+limit. Only an explicit operator zero removes that ceiling. For example,
+project zero over workspace four leaves 20 with no operator preference
+and allows unlimited live workers with an explicit operator zero. Previously
+an unset preference let project 100 or zero raise or remove the limit.
+See the [ADR-0202 clarification](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md).
 
 **Enforcement.** The live ceiling is a shared `DelegationTree`, not a per-host count, so nested hosts cannot
 multiply past it. Depth is a grant boundary: a worker at the floor receives no child delegation tools. Cost stays

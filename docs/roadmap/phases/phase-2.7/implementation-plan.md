@@ -74,3 +74,45 @@ A step may span commits in several packages. Review their cumulative diff.
   Revert exposure on failed eligibility, preserve authorized inspection and
   reconcile usage. Check the [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
   before requesting phase acceptance or opening the integrated PR.
+
+## B–D · One investigator and review admission
+
+Codex, 2026-12-30. Start with the [A controls](qualification-results.md#a--second-review-retest).
+First apply the independently accepted ADR-0202 clarification as
+a compatibility fix. Compare both profiles against A before changing
+the resolver. This preserves the operator default and corrects the
+previous repository override. M2.7-1 then keeps that production
+delegation path unchanged. The [dependencies](dependency-matrix.md)
+permit isolated local review. Group dispatch, persistent task facts and new child tools
+stay outside this milestone. The bounded proposal must fail before claiming
+that a group is available.
+
+| Owner | Change | Check before integration |
+|---|---|---|
+| [CLI resolution](../../../../apps/cli/src/config/resolve.ts), delegation driver and [settings](../../../../apps/cli/src/popups/operator-settings-session.ts) | One value and source description for the live-worker ceiling. Keep the running driver's current values separate from reloaded preferences. | Show the three changes among the 19 predeclared rows. Include workspace zero and 100 and a higher explicit operator limit. Test the correction through both displays and the actual shared coordinator. Protect depth and both budget types. |
+| [Shared](../../../../packages/shared/src/delegation.ts) and [core](../../../../packages/core/src/engine/adaptive-run.ts) | Strict proposal and source types. Check membership, dependency order, start claims, recipients, local routing and feasibility. | Reject unknown fields, aliases, incomplete pages, cycles, changed revisions and infeasible reservations before allocation. Check negative and quoted EN/TR requests in the CLI. |
+| CLI read owners and core evidence | Bind comparison and freshness to reviewed supplied inputs. Validate effective rules, scoped occurrences and actual tool receipts. | A supplied set cannot establish the state of the worktree. Recheck permission before use. Keep missing, disputed, unsupported and equal results distinct. |
+| CLI guidance and core task record | Resolve eligible scoped guidance and one complete procedure. Isolate short-lived facts by owner. | Check origin after compaction, an undersized context, same-named procedures, an edited premise, withdrawal and sibling exclusion. Compare requests and verified answers separately. |
+
+The [tool cases](../phase-2.7-agent-workflow-coordination.md#p27-c)
+belong to core registry and turn tests, CLI delegation and LLM request
+tests. Compare final serialized offers for the root, catalog, generated,
+nested and workflow paths. Include read-only refusals, revised inputs,
+repeated calls, exhausted pages and the 20, 100 and 200 reader trials.
+Count logical and physical reads separately. Test incompatible audiences
+and independence before reusing a read.
+
+The [guidance cases](../phase-2.7-agent-workflow-coordination.md#p27-d)
+belong to the CLI instruction and skill owners, host and core task record.
+Exercise Auto staging and explicit reload, opt-outs, held-out skill
+cases, competing methods and private facts after compaction. Keep
+projection separately disabled outside the pilot. Include a diagnosis
+of the masked comparison from inspectable evidence. Record the human
+trial separately from the scripted explanation.
+
+Run the original scripted cases, the amended cases and a matched check
+on both CLI entry points. Track setup, tool and answer calls separately.
+Do not claim a speedup from uncontrolled local load. Require two new review
+rounds, a dedicated security review and documented gate results on the
+final implementation. Revert exposure of a new operation if it cannot
+preserve the current grant. Keep protected operator defaults in force.

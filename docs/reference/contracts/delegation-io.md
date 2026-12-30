@@ -484,9 +484,38 @@ the durable session total (or the worker's recorded tokens) is the authority, so
 recorded honestly rather than silently truncated. Cost stays the pre-egress governor.
 
 `[preferences]` keys set the operator defaults and ceilings; `[chat]` in `project.toml` or `workspace.toml` may
-only lower them (a repository `0` never erases a positive operator cap). The keys and their `/settings` rows are
+only lower them. For live workers an absent operator preference applies the
+default ceiling of 20. A repository zero cannot remove it. The keys and their `/settings` rows are
 documented in [config-spec.md](config-spec.md#delegation-and-budgets--phase-26n) and
 [settings.md](../cli/settings.md#agents--budgets).
+
+## Finite review plans
+
+[ADR-0278](../../decisions/0278-admit-finite-read-only-review-plans.md)
+governs a read-only proposal in the originating chat. This is an internal
+review contract. It adds no tool to the model offer. Group execution
+remains unavailable. Existing direct calls retain their response limits
+and ordinary child permissions.
+
+The host owns the current request, approved recipient, source material
+and resource allowance. It can refuse an incomplete or unaffordable
+proposal without constructing a child. A preview has no activation
+effect. The plan must account for its full inventory and each conditional
+attempt, including any one permitted replacement and the work to close.
+A proposal cannot grant access, extend a task permission past the
+originating turn or restore a withdrawn route.
+
+For a supplied collection, the review describes the exact supplied
+members only. A verified empty selection is distinct from a failed
+inspection. A live scan carries no guarantee that the whole workspace
+matched one instantaneous revision. A fixed Git claim requires its own
+qualified source reader.
+
+The [assignment decision](../../decisions/0279-scope-live-assignment-guidance-and-facts.md)
+keeps instruction and skill loading disabled for ordinary workers.
+A working record belongs to one task owner and stays in live memory.
+A changed premise invalidates dependent results before reuse. No record
+can authorize a tool, reviewer, automatic delivery or persistent note.
 
 ## Saving a specialist
 

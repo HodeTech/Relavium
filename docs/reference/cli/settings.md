@@ -205,8 +205,14 @@ again before you send. For the other budgets, compare **This chat** with
 A model switch that rebuilds the chat also reloads them.
 
 **Live workers** limits concurrent workers across the whole chat tree.
-The default is 20. Enter `0` to remove your ceiling or set it from 1 to
-256. A lower repository limit still applies. **Delegation depth** starts at 3. Set it to 1 for direct workers,
+The default of 20 also applies if the project requests 100 or unlimited.
+Enter `0` to remove your ceiling or set it from 1 to 256. A lower repository
+limit still applies. A project value takes precedence over the workspace,
+even when the project specifies zero. Compare **This chat** with **On reload**
+before you change the preference. **Reset** restores your ceiling of 20.
+Reopen the chat to apply the new limit.
+
+**Delegation depth** starts at 3. Set it to 1 for direct workers,
 2 to let them start workers or 3 for one further level. See
 [config precedence and budgets](../contracts/config-spec.md#delegation-and-budgets--phase-26n) and
 [delegation limits](../contracts/delegation-io.md#limits).
