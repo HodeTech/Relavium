@@ -247,3 +247,22 @@ The fixed workspace passed all 14 Turbo tasks in 13 minutes 32 seconds,
 six from cache. Core passed 7,096 tests with one skipped. CLI passed
 39,279 with 92 skipped, including a pass on the earlier failed range.
 Step 3 remains open through host integration and both review rounds.
+
+## 2026-12-30 · E–H · First lineage integration
+
+[Child accounting](qualification-results.md#eh--child-accounting) landed
+in `d0e5fe6b5`, `5659b7125` and `bf1369f2a`. The delegate comment and
+[contracts](../../../reference/contracts/sse-event-schema.md#child-and-nested-run-attribution)
+follow in `12638ef82` and `17eedba89`. The schema check matched the
+committed migration. Lint and type checks passed 20 tasks. The workspace
+retest passed 14 tasks in 11 minutes 51 seconds with 12 from cache.
+CLI passed 39,280 with 92 skipped. Build passed seven tasks. Test
+isolation and seven link checks passed. These checks cover the event
+contract for nested workflows. Their execution remains under Wave 7.
+
+The [child lifecycle review](decision-register.md#step-3--decisions-after-review)
+required distinct consent for storage and steering, positive visibility
+for activity identifiers and a separate time limit for queued messages.
+Exercise the keyboard, budget withdrawal, pending capture, two reopens
+and cancellation before any recovery claim. Keep the formal Step 3
+review rounds open through integration.

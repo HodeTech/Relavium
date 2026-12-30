@@ -509,3 +509,32 @@ forecast includes outstanding amounts and closing cost when supplied.
 These controls establish local state transitions. They do not measure
 physical provider pressure, operator latency, rate sharing across processes
 or the accuracy of model answers. They do not enable production groups.
+
+## E–H · Child accounting
+
+Test [migration 0067](../../../../packages/db/src/migration-0067-upgrade.test.ts)
+against a 0066 database with a settled charge and an outstanding receipt.
+Upgrade and reopen twice. Keep both, create no fictional child and run
+the foreign key check. [Child usage](../../../../packages/db/src/session-child-usage.test.ts)
+checks duplicate registration, a copied or foreign owner, invalid
+ancestry, two assignments, a late settlement and rollback of a failed
+root write. Read after removal, rotation, restoration and hiding the chat.
+Page through 32 direct children per read and bound the nested report to
+200. Show the root total once.
+
+The first workspace run exposed eight DB failures. SQLite's delete plan
+now checks the foreign key on the new invocation link. The query guard
+expects an exact indexed receipt lookup and the indexed probe for that
+cascade only on delete. An unindexed cascade still fails the control.
+The next run passed all 1,657 DB tests including 100,000 settlements.
+CLI had four failures, 39,276 passes and 92 skips. Two fixtures built
+workers directly and two called the delegated usage writer directly.
+All bypassed the host's pre-dispatch child registration. The corrected
+fixtures now use real bindings. A direct unbound call must still fail.
+The six-file retest passed all 31 tests.
+
+Keep the [delegated delivery](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+integration separate from the direct writer fixtures. It exercises
+the chat host and the immediate parent of a nested worker. The local
+provider checks use scripted or offline responses. This check grants
+no live workflow composition, new provider or approval authority.
