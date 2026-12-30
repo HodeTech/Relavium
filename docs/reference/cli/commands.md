@@ -822,6 +822,15 @@ inspect history before taking action. The package version
 in an unreleased build may be unchanged. Use the exact reviewed build
 for that profile.
 
+For the private workflow pilot the minimum reader and writer includes
+[migration 0073](../../../packages/db/drizzle/0073_private_admission_writer.sql)
+and [ADR-0285](../../decisions/0285-resume-a-started-private-attempt-before-provider-entry.md).
+Even an earlier build that reads version 2 holds lacks the private
+delivery guard. Use the original compatible chat to review an outstanding
+decision or interruption. A new start can incur a second charge. A
+pending terminal result needs recovery before a released run can be
+cancelled. The released CLI packages do not provide this recovery.
+
 ### `relavium budget resume`
 
 Resolve a budget gate from another process or a non-interactive shell. The engine validates and

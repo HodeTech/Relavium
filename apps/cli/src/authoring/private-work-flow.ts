@@ -170,25 +170,33 @@ async function confirmLaunch(
     workspace.path,
     ...routes,
   ].join('\n');
+  const reviewed = new Set<string>();
+  const sections = new Map([
+    ['scope', ['Scope and charges', scope] as const],
+    ['inputs', ['Task and inputs', inputs] as const],
+    ['yaml', ['Untrusted definition', choice.review.content] as const],
+  ]);
   while (!signal.aborted) {
+    const next = [...sections.keys()].find((key) => !reviewed.has(key));
     const option = await flow.at(2).select({
+      initialValue: next ?? 'confirm',
       message: 'Review temporary ' + choice.kind,
       details: [headline, ...limits],
       options: [
-        { value: 'scope', label: 'Workspace, routes and charges' },
-        { value: 'inputs', label: 'Inspect exact data to send' },
-        { value: 'yaml', label: 'Inspect effective YAML' },
-        { value: 'confirm', label: 'Continue to confirmation' },
+        ...[...sections].map(([value, [title]]) => ({
+          value,
+          label: title + (reviewed.has(value) ? ' - reviewed' : ''),
+        })),
+        ...(next === undefined ? [{ value: 'confirm', label: 'Continue to confirmation' }] : []),
         { value: 'cancel', label: 'Back to draft' },
       ],
       escape: 'back',
     });
     if (option === 'cancel' || typeof option !== 'string') return false;
-    if (option === 'scope') await inspectPages(flow, signal, 'Scope and charges', scope);
-    if (option === 'inputs') await inspectPages(flow, signal, 'Task and inputs', inputs);
-    if (option === 'yaml')
-      await inspectPages(flow, signal, 'Untrusted definition', choice.review.content);
-    if (option === 'confirm') {
+    const section = sections.get(option);
+    if (section && (await inspectPages(flow, signal, section[0], section[1], true)))
+      reviewed.add(option);
+    if (option === 'confirm' && next === undefined) {
       const answer = await flow.at(2).chord({
         message: 'Start this temporary ' + choice.kind + '?',
         details: [

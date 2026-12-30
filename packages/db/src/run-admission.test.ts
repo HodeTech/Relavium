@@ -189,6 +189,34 @@ describe('durable run admission contract', () => {
     expect(reserve).toThrow(RunAdmissionContractError);
   });
 
+  it('retires a direct failure after the admission append consumed sequence one', async () => {
+    const { owner, custody, pending, admission, event } = reserve();
+    store.armCatalogAdmission(admission);
+    await store.persistEvent(event);
+    const lease = store.leases.acquire(owner.runId, 'owner', 1000);
+    if (!lease) throw new Error('missing fixture lease');
+    const fence = { ownerId: lease.ownerId, generation: lease.generation };
+    await store.persistEvent(
+      {
+        runId: owner.runId,
+        timestamp: TS,
+        type: 'run:failed',
+        sequenceNumber: 2,
+        error: { code: 'internal', message: 'Interrupted', retryable: false },
+        partialOutputs: {},
+      },
+      { fence },
+    );
+    const retiring = await custody.retire(
+      { ...pending, state: 'entered' },
+      'delivered',
+      () => undefined,
+    );
+    custody.finish(retiring);
+    expect(custody.pending('chat')).toEqual([]);
+    expect(store.loadRun(owner.runId)?.status).toBe('failed');
+  });
+
   it('holds both history owners through start, settlement and interrupted scratch removal', async () => {
     const { owner, custody, pending, admission, event } = reserve();
     const id = owner.runId;

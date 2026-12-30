@@ -1,0 +1,113 @@
+import type { RunHistoryReader } from '@relavium/db';
+import type {
+  HostedExitFact,
+  HostedLaunch,
+  HostedLegEnd,
+  HostedRefusal,
+} from '../home/run-host.js';
+import { safetyRank, type WorkflowSafetyExit } from '../process/exit-observations.js';
+import { formatUsdExact } from '../render/notation.js';
+
+/** Private hosts are short lived. Keep the strongest notice across chat swaps.
+ * The hosted lifetime remains the sole publisher of the actual exit code. */
+export class PrivateExitReport {
+  #rank = 0;
+  #safety: HostedExitFact | undefined;
+  #abandoned: HostedExitFact | undefined;
+  observe(facts: readonly HostedExitFact[], safety: WorkflowSafetyExit | undefined) {
+    for (const fact of facts) {
+      if (fact.kind === 'abandoned') this.#abandoned = fact;
+      else if (safetyRank(safety) > this.#rank) {
+        this.#rank = safetyRank(safety);
+        this.#safety = fact;
+      }
+    }
+  }
+  facts(): readonly HostedExitFact[] {
+    return [this.#safety, this.#abandoned].filter((fact) => fact !== undefined);
+  }
+}
+
+const refusals: Record<HostedRefusal, string> = {
+  busy: 'Another workflow is active.',
+  closing: 'The session is closing.',
+  other_project: 'Return to the original workspace.',
+  directory_changed: 'Restore the reviewed workspace.',
+  stopped: 'Stopped before launch.',
+  unavailable: 'Private execution is unavailable in this session.',
+  rejected: 'Check the original workspace, model access, spending limit and latest decision.',
+};
+export function privateRefusal(result: Exclude<HostedLaunch, { kind: 'started' }>): string {
+  return result.kind === 'settled'
+    ? 'Workflow already settled. Refresh /author.'
+    : 'Workflow did not start. ' + refusals[result.reason] + ' Review /author.';
+}
+export function privateOutcome(end: HostedLegEnd): string {
+  const { terminal } = end;
+  return [
+    terminal.headline,
+    terminal.remedy?.replaceAll('/workflows', '/author'),
+    end.fault
+      ? 'The workflow host reported a fault. Check its recorded state before retrying.'
+      : undefined,
+    end.retirement === 'retained' ? 'Cleanup is unconfirmed. Do not restart.' : undefined,
+    'Inspect private work and costs in /author.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** Keep model and charge evidence for inspected attempts only. A successful
+ * workflow lifecycle does not imply complete text delivery. */
+export function privateDelivery(
+  reader: Pick<RunHistoryReader, 'visitRunEventsForReplay'>,
+  runId: string,
+) {
+  let warning: string | undefined;
+  const lines: string[] = [];
+  let omitted = 0;
+  const agents = new Set<string>();
+  const add = (line: string) => {
+    if (lines.length < 512) lines.push(line);
+    else omitted++;
+  };
+  reader.visitRunEventsForReplay(runId, (event) => {
+    if (event.type === 'node:started' && event.nodeType === 'agent') agents.add(event.nodeId);
+    if (event.type === 'cost:attempt_settled') {
+      add(
+        [
+          event.nodeId,
+          event.model,
+          event.priced === false ? 'unpriced' : formatUsdExact(event.costMicrocents),
+        ].join(' - '),
+      );
+    } else if (event.type === 'cost:usage_disposition') {
+      add([event.nodeId, event.model, event.disposition.kind].join(' - '));
+    } else if (
+      (event.type === 'node:completed' ||
+        event.type === 'node:failed' ||
+        event.type === 'node:retrying') &&
+      agents.has(event.nodeId)
+    ) {
+      const evidence = event.evidence;
+      const delivery = evidence?.delivery;
+      const model = event.type === 'node:completed' ? event.tokensUsed.model : undefined;
+      if (event.type === 'node:completed' && delivery !== 'visible' && delivery !== 'structured')
+        warning ??= 'Check response - ' + (delivery ?? 'delivery unverified');
+      add(
+        [
+          event.nodeId + ' #' + String(event.attemptNumber ?? 1),
+          event.type.slice(5),
+          model,
+          delivery,
+          evidence?.stopReason,
+          evidence?.requestEvidence ? 'effort ' + evidence.requestEvidence.effort : undefined,
+        ]
+          .filter(Boolean)
+          .join(' - '),
+      );
+    }
+  });
+  if (omitted) lines.push(String(omitted) + ' more records in run history.');
+  return { warning, lines };
+}

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import { CATALOG_ADMISSION_VERSIONS } from '@relavium/shared';
 import type { Db, TxDb } from './client.js';
 import { readStoredEventRow } from './run-history-store.js';
@@ -241,12 +241,19 @@ export function createPrivateRunCustody(db: Db) {
                 payloadJson: runEvents.payloadJson,
               })
               .from(runEvents)
-              .where(and(eq(runEvents.runId, runId), eq(runEvents.seq, 1)))
+              .where(and(eq(runEvents.runId, runId), gt(runEvents.seq, 0)))
+              .orderBy(runEvents.seq)
+              .limit(1)
               .get();
             const barrier = row && readStoredEventRow(runId, row);
-            // A starter may terminate before the barrier without entering a node.
+            // The admission append may consume sequence one before failing.
+            // Only a direct failure/cancellation may follow the starter in that gap.
             if (
-              !(barrier?.type === 'run:admission_contract' && barrier.version === run.version) &&
+              !(
+                row?.seq === 1 &&
+                barrier?.type === 'run:admission_contract' &&
+                barrier.version === run.version
+              ) &&
               !(barrier?.type === 'run:cancelled' && run.status === 'cancelled') &&
               !(barrier?.type === 'run:failed' && run.status === 'failed')
             )

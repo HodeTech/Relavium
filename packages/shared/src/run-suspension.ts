@@ -309,6 +309,19 @@ export class RunSuspensionReducer {
     }
     const alreadyResolved = isResolved(history);
     if (!alreadyResolved && !history.active) corrupt();
+    // ADR-0100 makes the acknowledged authority decisive even if the process
+    // exits before publishing its companion. Consume the old attempt once.
+    // A repeated authority or companion must never erase a later start.
+    if (
+      supportsHolds(this.#contractVersions.get(event.runId)) &&
+      state.decision === 'approved' &&
+      state.approvedAmountMicrocents !== undefined
+    ) {
+      const attempts = this.#dispatchAttempts.get(event.runId);
+      const life = attempts?.get(event.nodeId);
+      if (!life || life.nodeType !== 'agent' || life.nextRetry !== undefined) corruptDispatch();
+      attempts?.delete(event.nodeId);
+    }
     history.authorityDecision = state;
     history.active = false;
     if (state.decision === 'rejected') this.#retireNode(history);
@@ -395,20 +408,6 @@ export class RunSuspensionReducer {
       return undefined;
     }
     if (history.authorityDecision !== undefined) {
-      // A held-contract budget approval re-enters the agent at attempt one. Consume
-      // the old dispatch exactly once, after both durable records agree.
-      // A duplicate companion cannot reset a later dispatch.
-      if (
-        supportsHolds(this.#contractVersions.get(event.runId)) &&
-        history.budget &&
-        event.decision === 'approved' &&
-        history.authorityDecision.approvedAmountMicrocents !== undefined
-      ) {
-        const attempts = this.#dispatchAttempts.get(event.runId);
-        const life = attempts?.get(event.nodeId);
-        if (!life || life.nodeType !== 'agent' || life.nextRetry !== undefined) corruptDispatch();
-        attempts?.delete(event.nodeId);
-      }
       history.humanDecision = event;
       return undefined;
     }
@@ -764,17 +763,47 @@ export class RunSuspensionReducer {
   }
   /** A release is insufficient if a later send may have entered, including an official refusal. */
   unsafeReleasedDispatch(runId: string): boolean {
-    return this.releasedDispatchBasis(runId).some(
-      (node) =>
-        node.startedSequenceNumber !== undefined &&
-        !this.#dispatchAttempts.get(runId)?.get(node.nodeId)?.entry?.unsent,
+    if (this.#contractVersions.get(runId) !== CATALOG_ADMISSION_VERSIONS.textData) return false;
+    // A sibling may have consumed its release or started independently before
+    // the interruption. A pending question cannot authorize restarting it.
+    const bases = this.#releasedDispatchBases.get(runId);
+    const held = new Set(this.#dispatchHolds.get(runId)?.nodes.map((node) => node.nodeId));
+    const pending = new Set(this.pendingGates(runId).map((gate) => gate.nodeId));
+    const answered = new Set(
+      [...(this.#gates.get(runId)?.values() ?? [])]
+        .filter((gate) => !gate.budget && isResolved(gate))
+        .map((gate) => gate.nodeId),
     );
+    for (const [id, life] of this.#dispatchAttempts.get(runId) ?? []) {
+      if (
+        held.has(id) ||
+        pending.has(id) ||
+        answered.has(id) ||
+        this.#terminalNodes.get(runId)?.has(id)
+      )
+        continue;
+      const basis = bases?.get(id);
+      if (!basis) return true;
+      if (basis.startedSequenceNumber !== undefined) {
+        if (life.entry?.startedSequenceNumber !== basis.startedSequenceNumber || !life.entry.unsent)
+          return true;
+      } else if (life.nextRetry !== basis.nextAttemptNumber) return true;
+    }
+    return false;
   }
   assertReplayComplete(runId: string): void {
     if (this.#abandoning.has(runId)) corruptDispatch();
   }
   isResumable(runId: string): boolean {
     this.assertReplayComplete(runId);
+    // The recorded rejection already decided this private run. Allow the
+    // existing fenced terminal repair even when another question survives.
+    if (
+      this.#contractVersions.get(runId) === CATALOG_ADMISSION_VERSIONS.textData &&
+      !this.#dispatchHolds.has(runId) &&
+      this.budgetRejections(runId).length
+    )
+      return false;
     return (
       !this.#terminalRuns.has(runId) &&
       (this.pendingDispatchHold(runId) !== undefined ||

@@ -149,6 +149,7 @@ export interface PrivateRunSourceOptions {
   readonly currentDraft: () => PrivateDraftReceipt | undefined;
   /** Current host policy and lifetime, not a model-controlled setting. */
   readonly canPrepare: () => boolean;
+  readonly currentMaximum?: () => number | undefined;
   readonly assertAdmitting: () => void;
   readonly providers: () => ProviderResolver;
 }

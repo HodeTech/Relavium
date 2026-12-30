@@ -73,3 +73,10 @@ on the workflow ledger. Sibling waits preserve position, assignment,
 independent failure and question ownership. The generation sitting,
 reader trials and latency checks precede exposure. See the
 [analysis plan](implementation-plan.md#generation-analysis-plan).
+
+[ADR-0285](../../../decisions/0285-resume-a-started-private-attempt-before-provider-entry.md)
+distinguishes a started, proven unsent attempt from a fresh dispatch.
+Preserve the original clock and the recorded spending state. A private
+gate cannot restart an unfinished sibling without exact evidence. The
+[writer guard](../../../reference/shared-core/database-schema.md#temporary-workflow-custody)
+applies for the entire delivery period, including after release.

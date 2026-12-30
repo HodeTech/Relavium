@@ -384,6 +384,21 @@ it('legacy rejection is retained as a fatal budget cause while ordinary sibling 
   expect(r.pendingGates(RUN)).toMatchObject([{ gateId: 'sibling' }]);
   expect(r.isResumable(RUN)).toBe(true);
 });
+it('lets a private rejection settle despite another pending question', () => {
+  const { start, marker } = markedDispatchRows();
+  const r = fold([
+    start,
+    marker,
+    { ...humanPause('sibling', 'human'), sequenceNumber: 2 },
+    { ...paused(), sequenceNumber: 3 },
+    {
+      ...decided('g1', 'agent', { decision: 'rejected', approvedAmountMicrocents: undefined }),
+      sequenceNumber: 4,
+    },
+  ]);
+  expect(r.pendingGates(RUN)).toMatchObject([{ gateId: 'sibling' }]);
+  expect(r.isResumable(RUN)).toBe(false);
+});
 it('ordinary payload and rejection preserve their human transition without budget fatality', () => {
   const r = fold([humanPause()]);
   expect(
@@ -738,6 +753,27 @@ it('reuses a v2 start only with its exact final non-invocation evidence', () => 
     [start, row({ type: 'run:admission_contract', version: 3, sequenceNumber: 1 }), entry, hold()],
     'dispatch_hold_conflict',
   );
+  const split = [
+    start,
+    marker,
+    row({
+      type: 'run:dispatch_blocked',
+      sequenceNumber: 2,
+      reason: 'authority_changed',
+      nodes: [
+        { nodeId: 'agent', nextAttemptNumber: 1 },
+        { nodeId: 'sibling', nextAttemptNumber: 1 },
+      ],
+    }),
+    { ...release, sequenceNumber: 3, blockedSequenceNumber: 2 },
+    { ...entry, sequenceNumber: 4 },
+  ];
+  const open = fold(split);
+  expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
+  open.apply({ ...pending, sequenceNumber: 5 });
+  open.apply({ ...disposition('official_refusal', 'pre_content_refusal'), sequenceNumber: 6 });
+  expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
+  expect(open.releasedDispatchBasis(RUN)).toMatchObject([{ nodeId: 'sibling' }]);
   const resumed = [...prefix, unsent, hold(), release];
   const reducer = fold(resumed);
   expect(reducer.releasedDispatchBasis(RUN)).toMatchObject([
@@ -1080,7 +1116,7 @@ it.each([2, 3])('re-enters exactly once after a matching v%s budget decision pai
   ];
   const companion = { ...resume(), sequenceNumber: 5 };
   const again = { ...begin, sequenceNumber: 6 };
-  corruption([...before, again], 'dispatch_hold_conflict');
+  expect(fold([...before, again]).pendingGates(RUN)).toEqual([]);
   expect(fold([...before, companion, again]).pendingGates(RUN)).toEqual([]);
   corruption(
     [

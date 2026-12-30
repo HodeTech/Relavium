@@ -1,4 +1,8 @@
-import { verifyPrivateOwner, type PrivateResumeReview } from './private-resume.js';
+import {
+  assertPrivateTerminalClear,
+  verifyPrivateOwner,
+  type PrivateResumeReview,
+} from './private-resume.js';
 import { randomUUID } from 'node:crypto';
 import { createRunHistoryStore, loadRunSnapshot, type Db } from '@relavium/db';
 import {
@@ -68,9 +72,11 @@ export async function abandonProtectedDispatch(
     const hold = checkpoint.pendingDispatchHold;
     if ('released' in request) {
       verifyPrivateOwner(db, request.released, request.runId, checkpoint.lastSequenceNumber);
+      assertPrivateTerminalClear(request.released, request.runId);
       if (
         hold ||
-        !checkpoint.releasedDispatchBasis?.length ||
+        (!checkpoint.releasedDispatchBasis?.length && !checkpoint.pendingGates.length) ||
+        checkpoint.budgetRejections.length ||
         (checkpoint.runStatus !== 'paused' && checkpoint.runStatus !== 'running') ||
         checkpoint.executionMode !== 'local' ||
         checkpoint.pendingMediaJobs.length
@@ -82,7 +88,7 @@ export async function abandonProtectedDispatch(
       signal.throwIfAborted();
       if (!store.leases.heartbeat(request.runId, lease.ownerId, lease.generation, RUN_LEASE_TTL_MS))
         throw new CliError('run_owned_elsewhere', 'Run ownership changed. Review it again.');
-      // Continuation already released this hold. Cancel the exact remainder
+      // No hold remains. Cancel the exact pending decision or interrupted work
       // under its lease. No second release, source read or authority lookup.
       await store.persistEvent(
         {

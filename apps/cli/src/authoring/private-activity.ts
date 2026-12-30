@@ -1,3 +1,4 @@
+import { privateDelivery } from './private-delivery.js';
 import { createRunHistoryReader, loadRunSnapshot, type PrivateRunReceipt } from '@relavium/db';
 import { isUsageCoverageComplete, type GateDecision } from '@relavium/shared';
 import { budgetApprovalDecision, budgetPromptDetails, budgetPromptLabel } from '../gate/budget.js';
@@ -235,12 +236,14 @@ async function showWorkflow(
   row: PrivateRunReceipt,
 ) {
   const { runId } = row;
-  const { detail, parked, released, afterRelease, unsafe, lastSequenceNumber } = work.inspect(row);
+  const { detail, parked, released, afterRelease, cancellable, unsafe, lastSequenceNumber } =
+    work.inspect(row);
   const gates = unsafe || parked?.degraded || !parked ? [] : cardGatesOf(parked);
   const hold = parked?.dispatchHold;
   const terminal = detail && ['failed', 'cancelled', 'completed'].includes(detail.status);
   const reader = createRunHistoryReader(work.db);
   const usage = detail ? readRunUsageCoverage(reader, runId) : undefined;
+  const delivery = detail ? privateDelivery(reader, runId) : undefined;
   const totals = usage
     ? [
         formatUsdExact(usage.totalCostMicrocents) +
@@ -272,7 +275,7 @@ async function showWorkflow(
   while (!signal.aborted) {
     const selected = await flow.at(2).select({
       message: label('Workflow - ' + (detail?.status ?? row.state)),
-      details: [label(runId), ...totals, label(note)],
+      details: [label(runId), ...totals, label(delivery?.warning ?? note)],
       options: [
         ...(detail
           ? [
@@ -285,7 +288,14 @@ async function showWorkflow(
           value: 'gate-' + String(i),
           label: label((isBudgetGate(gate) ? 'Budget - ' : 'Question - ') + gate.nodeId),
         })),
-        ...(afterRelease ? [{ value: 'abandon', label: 'Cancel interrupted workflow' }] : []),
+        ...(cancellable
+          ? [
+              {
+                value: 'abandon',
+                label: afterRelease ? 'Cancel interrupted workflow' : 'Cancel paused workflow',
+              },
+            ]
+          : []),
         ...(released ? [{ value: 'continue', label: 'Resume interrupted dispatch' }] : []),
         ...(hold
           ? [
@@ -329,12 +339,20 @@ async function showWorkflow(
         flow,
         signal,
         'Recorded steps',
-        steps
-          .map((s) => s.nodeId + ' - ' + String(s.attemptNumber) + ' - ' + s.status)
-          .join('\n') || 'No steps recorded.',
+        [
+          steps
+            .map((s) => s.nodeId + ' - ' + String(s.attemptNumber) + ' - ' + s.status)
+            .join('\n') || 'No steps recorded.',
+          ...(delivery?.lines ?? []),
+        ].join('\n'),
       );
     } else if (selected === 'output' && detail) {
-      await inspectPages(flow, signal, 'Untrusted output', outputs(runId, detail.outputJson));
+      await inspectPages(
+        flow,
+        signal,
+        'Untrusted output',
+        [delivery?.warning, outputs(runId, detail.outputJson)].filter(Boolean).join('\n'),
+      );
     } else if (selected === 'release' && (terminal || row.state !== 'entered')) {
       if (
         !(await decision(
@@ -361,7 +379,7 @@ async function showWorkflow(
       await flow.done({ message: 'Temporary files released.', lines: [] });
       return;
     } else if (
-      ((selected === 'abandon' && (hold || afterRelease)) ||
+      ((selected === 'abandon' && (hold || cancellable)) ||
         (selected === 'continue' && (hold || released))) &&
       lastSequenceNumber !== undefined
     ) {
@@ -373,7 +391,10 @@ async function showWorkflow(
           stop ? 'End this workflow?' : 'Resume this workflow?',
           [
             label(runId),
-            label(hold?.reason ?? 'Interrupted after release.'),
+            label(
+              hold?.reason ??
+                (afterRelease ? 'Interrupted after release.' : 'Waiting for a decision.'),
+            ),
             stop
               ? 'Ends the run without a model call.'
               : 'Original inputs, routes and limits apply.',
@@ -383,7 +404,7 @@ async function showWorkflow(
         ))
       )
         continue;
-      if (stop) await work.abandon(row, lastSequenceNumber, signal, afterRelease);
+      if (stop) await work.abandon(row, lastSequenceNumber, signal, cancellable);
       else work.resume(row, lastSequenceNumber, { kind: 'private-dispatch' });
       await flow.done({
         message: stop ? 'Workflow cancelled.' : 'Continuation submitted.',

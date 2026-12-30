@@ -170,13 +170,20 @@ export interface PrepareRunRequest {
 export interface PrivateTextRunPreparation {
   readonly runId: string;
   readonly source: PrivateTemporaryRunSource;
+  readonly minimumAuthority?: number;
   readonly store: PrivateRunSourceStore;
 }
 
 function assertFreshPrivateLaunch(input: PrivateTextRunPreparation): void {
   const { options } = input.store;
   options.assertAdmitting();
-  if (!options.canPrepare())
+  if (
+    !options.canPrepare() ||
+    (input.minimumAuthority !== undefined &&
+      (!Number.isSafeInteger(input.minimumAuthority) ||
+        input.minimumAuthority <= 0 ||
+        input.minimumAuthority > (options.currentMaximum?.() ?? Number.MAX_SAFE_INTEGER)))
+  )
     throw new CliError(
       'invalid_invocation',
       'Private workflow preparation is unavailable in the current mode.',
@@ -492,6 +499,9 @@ export function assertPrivateDefinition(
     throw new CliError('invalid_invocation', 'A verified private route is required.');
   const inspected = inspectMarkedTextProfile(privateSource.content, homeDir, resolver);
   if (
+    authored.workflow.nodes.some(
+      (node) => node.type === 'human_gate' && node.timeout_action === 'approve',
+    ) ||
     inspected.parsed.kind !== 'workflow' ||
     JSON.stringify(authored) !== privateSource.definitionJson ||
     !isDeepStrictEqual(inspected.routes, privateSource.binding.routes)

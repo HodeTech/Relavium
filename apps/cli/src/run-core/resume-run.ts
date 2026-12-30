@@ -1,5 +1,6 @@
 import {
   pendingPrivateRelease,
+  assertPrivateTerminalClear,
   restorePrivateReview,
   verifyPrivateOwner,
   type PrivateResumeReview,
@@ -611,8 +612,12 @@ function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): ParkedRun {
       );
     // Even an unknown-version budget rejection must prove row/event agreement.
     verifyResumeCatalogContract(row, current, true);
-    if (ports.privateReview)
+    if (ports.privateReview) {
       verifyPrivateOwner(opened.db, ports.privateReview, id, current.lastSequenceNumber);
+      // The second load is under the lease, after the ordinary reconcile pass.
+      if (admissionSequence !== undefined && !current.pendingDispatchHold)
+        assertPrivateTerminalClear(ports.privateReview, id);
+    }
     // The first read selects the leg; the engine subsequently loads under its
     // lease. A changed checkpoint can change a budget rejection into ordinary
     // continuation. A marked leg cannot switch to fresh dispatch.

@@ -1,3 +1,6 @@
+import { privateDelivery, privateOutcome, PrivateExitReport } from './private-delivery.js';
+import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
+import { terminalOutboxPath } from '../history/open.js';
 import type { Key } from 'ink';
 import { nativePopupGeometry, nativePopupFrameLines } from '../popups/popup-slot.js';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
@@ -13,7 +16,10 @@ import {
   createClient,
   createModelCatalogStore,
   createProviderStore,
+  createRunHistoryReader,
+  createRunHistoryStore,
   runMigrations,
+  loadRunSnapshot,
 } from '@relavium/db';
 import type { LlmRequest } from '@relavium/llm';
 import { expect, it, afterEach, vi } from 'vitest';
@@ -41,7 +47,10 @@ const GATED = AUTHORING_EXAMPLE.replace(
   'from: start, to: review }\n    - { from: review, to: summarize',
 );
 
-function fixture(content = GATED) {
+function fixture(
+  content = GATED,
+  scripts: Parameters<typeof scriptedResolver>[0] = [textTurn('Private response.')],
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'private-work-')));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const cwd = join(home, 'workspace');
@@ -73,15 +82,13 @@ function fixture(content = GATED) {
     init.sqlite.close();
   }
   const requests: LlmRequest[] = [];
-  const scripted = scriptedResolver([textTurn('Private response.')], 'anthropic', (req) =>
-    requests.push(req),
-  );
+  const scripted = scriptedResolver(scripts, 'anthropic', (req) => requests.push(req));
   const providers = {
     ...createProviderResolver({ RELAVIUM_ANTHROPIC_API_KEY: 'test-key' }),
     ...scripted,
     ...offlineResolution(scripted.resolveProvider),
   };
-  const policy = { enabled: true };
+  const policy = { enabled: true, maximum: Number.MAX_SAFE_INTEGER };
   const canRun = () => policy.enabled;
   const assertAdmitting = () => undefined;
   const draft = {
@@ -113,6 +120,9 @@ function fixture(content = GATED) {
         chat: resolveConfig({}).chat,
         parentUsage: {
           sessionId,
+          get usdMaximum() {
+            return policy.maximum;
+          },
           begin: () => {
             throw new Error('unexpected chat spend');
           },
@@ -148,7 +158,7 @@ function fixture(content = GATED) {
 const settled = async (work: PrivateWork) =>
   vi.waitFor(() => expect(work.active).toBeUndefined(), { timeout: 5000 });
 it('starts once under the originating chat, restores an exact gate and retires after delivery', async () => {
-  const { open, cwd, requests, notices } = fixture();
+  const { open, cwd, requests, notices, policy } = fixture();
   const first = open();
   const review = first.reviewWorkflow([['text', 'Başlık\nİkinci satır']], 50000000);
   first.launch(review);
@@ -180,6 +190,12 @@ it('starts once under the originating chat, restores an exact gate and retires a
   await settled(next);
   expect(requests).toHaveLength(0);
   expect(next.inspect(row).detail?.status).toBe('paused');
+  policy.maximum = 49_999_999;
+  next.resume(row, lastSequenceNumber, answer);
+  await settled(next);
+  expect(next.inspect(row).lastSequenceNumber).toBe(lastSequenceNumber);
+  expect(requests).toHaveLength(0);
+  policy.maximum = 50_000_000;
   next.resume(row, lastSequenceNumber, answer);
   await settled(next);
   expect(requests).toHaveLength(1);
@@ -333,13 +349,17 @@ it.each(['chat', 'home'] as const)(
     await select('temporary');
     await text('Başlık\nİkinci satır');
     await text('0.5');
-    await select('scope');
-    while ((await wait('select')).options.some((o) => o.value === 'next')) await select('next');
-    await select('back');
+    const read = async (section: string) => {
+      await select(section);
+      while ((await wait('select')).options.some((o) => o.value === 'next')) await select('next');
+      await select('finish');
+    };
+    await read('scope');
     expect(frames.join(' ')).toContain('claude-sonnet-4-6');
     expect(frames.join(' ')).toContain('effort');
-    await select('inputs');
-    await select('back');
+    await read('inputs');
+    expect((await wait('select')).options.some((o) => o.value === 'confirm')).toBe(false);
+    await read('yaml');
     await select('confirm');
     await wait('chord');
     channel.ui.input('', enter);
@@ -384,4 +404,246 @@ it.each(['chat', 'home'] as const)(
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
   },
   20000,
+);
+
+it('keeps truncated text visible as partial delivery on reopen with actual accounting', async () => {
+  const { open } = fixture(AUTHORING_EXAMPLE, [
+    [
+      { type: 'text_delta', text: 'Short.' },
+      {
+        type: 'stop',
+        stopReason: 'length',
+        usage: { kind: 'complete', usage: { inputTokens: 5, outputTokens: 2 } },
+      },
+    ],
+  ]);
+  const first = open();
+  first.launch(first.reviewWorkflow([['text', 'Title']], 50000000));
+  await settled(first);
+  const [row] = first.pending();
+  if (!row) throw new Error('missing receipt');
+  await first.close();
+  const next = open();
+  expect(next.inspect(row).detail?.status).toBe('completed');
+  const summary = privateDelivery(createRunHistoryReader(next.db), row.runId);
+  expect(summary.warning).toContain('truncated');
+  expect(summary.lines.join(' ')).toContain('claude-sonnet-4-6');
+  expect(summary.lines.join(' ')).toContain('length');
+});
+
+it('does not let an expired rejection authorize a temporary launch', () => {
+  const { open } = fixture(
+    GATED.replace(
+      'gate_type: approval',
+      'gate_type: approval, timeout_ms: 500, timeout_action: approve',
+    ),
+  );
+  const work = open();
+  expect(() => work.reviewWorkflow([['text', 'Example']], 50000000)).toThrow(/timeout/);
+  expect(work.pending()).toEqual([]);
+});
+
+it('preserves a terminal in the real outbox and checks read failures under the cancellation lease', async () => {
+  const { open, home, requests } = fixture();
+  const work = open();
+  work.launch(work.reviewWorkflow([['text', 'Title']], 50000000));
+  await settled(work);
+  const [row] = work.pending();
+  if (!row) throw new Error('missing fixture');
+  const { lastSequenceNumber, cancellable } = work.inspect(row);
+  if (!lastSequenceNumber) throw new Error('missing gate');
+  expect(cancellable).toBe(true);
+  const cancel = () => work.abandon(row, lastSequenceNumber, new AbortController().signal, true);
+  const path = terminalOutboxPath(home);
+  mkdirSync(path);
+  await expect(cancel()).rejects.toThrow(/could not be read/);
+  rmSync(path, { recursive: true });
+  const outbox = createFileTerminalOutbox(path);
+  await outbox.put({
+    runId: row.runId,
+    timestamp: new Date().toISOString(),
+    sequenceNumber: lastSequenceNumber + 1,
+    type: 'run:failed',
+    error: { code: 'internal', message: 'fixture', retryable: false },
+    partialOutputs: {},
+  });
+  await expect(cancel()).rejects.toThrow(/waiting for recovery/);
+  expect(work.inspect(row).lastSequenceNumber).toBe(lastSequenceNumber);
+  expect(await outbox.list()).toHaveLength(1);
+  await outbox.remove(row.runId);
+  await cancel();
+  expect(work.inspect(row).detail?.status).toBe('cancelled');
+  expect(requests).toHaveLength(0);
+});
+
+it('preserves the strongest exit fact and surfaces retained cleanup without raw fault text', () => {
+  const report = new PrivateExitReport();
+  const strong = { kind: 'safety', runId: 'run', line: 'Verify billing.' } as const;
+  report.observe([strong], 8);
+  report.observe([{ kind: 'safety', runId: 'next', line: 'Check status.' }], 5);
+  expect(report.facts()).toEqual([strong]);
+  const message = privateOutcome({
+    runId: 'run',
+    leg: 'start',
+    handedOff: false,
+    retirement: 'retained',
+    fault: 'sensitive details',
+    terminal: {
+      disposition: 'uncertain',
+      safety: 8,
+      headline: 'Check billing.',
+      remedy: 'Open /workflows.',
+    },
+  });
+  expect(message).toContain('Check billing.');
+  expect(message).toContain('/author');
+  expect(message).toContain('Cleanup is unconfirmed');
+  expect(message).not.toContain('sensitive details');
+});
+
+it.each(['question', 'released', 'started', 'refused'] as const)(
+  'recovers the exact SQLite prefix after an interrupted %s',
+  async (cut) => {
+    const gated = GATED.replace(
+      '    - { id: review,',
+      '    - { id: other, type: human_gate, gate_type: approval }\n    - { id: review,',
+    ).replace(
+      '  edges:',
+      '  edges:\n    - { from: start, to: other }\n    - { from: other, to: result }',
+    );
+    const { open, requests, cwd } = fixture(gated);
+    const producer = open();
+    producer.launch(producer.reviewWorkflow([['text', 'Title']], 50000000));
+    await settled(producer);
+    const [receipt] = producer.pending();
+    if (!receipt) throw new Error('Missing receipt');
+    const { runId } = receipt;
+    const { lastSequenceNumber, parked } = producer.inspect(receipt);
+    const selected = parked?.gates.find((g) => g.nodeId === 'review');
+    const other = parked?.gates.find((g) => g.nodeId === 'other');
+    const snapshot = loadRunSnapshot(producer.db, runId);
+    if (!selected || !other || !lastSequenceNumber || !snapshot) throw new Error('Missing gates');
+    const store = createRunHistoryStore(producer.db, {
+      uuid: randomUUID,
+      now: Date.now,
+      projectRoot: cwd,
+      workflow: {
+        slug: 'short-summary',
+        name: 'short-summary',
+        definitionJson: snapshot.workflowDefinitionSnapshot,
+      },
+    });
+    const lease = store.leases.acquire(runId, 'interrupted', 30000);
+    if (!lease) throw new Error('Missing lease');
+    const fence = { ownerId: lease.ownerId, generation: lease.generation };
+    const stamp = () => ({ runId, timestamp: new Date().toISOString(), sequenceNumber: ++seq });
+    let seq = lastSequenceNumber;
+    const guard = () => ({ fence, expectedLastSequenceNumber: seq - 1 });
+    await store.persistEvent(
+      {
+        ...stamp(),
+        type: 'human_gate:resumed',
+        nodeId: selected.nodeId,
+        gateId: selected.gateId,
+        decision: 'approved',
+        decidedBy: 'cli',
+      },
+      guard(),
+    );
+    const nodeId = 'summarize';
+    if (cut !== 'question') {
+      await store.persistEvent(
+        {
+          ...stamp(),
+          type: 'run:dispatch_blocked',
+          reason: 'authority_changed',
+          nodes: [{ nodeId, nextAttemptNumber: 1 }],
+        },
+        guard(),
+      );
+      await store.persistEvent(
+        {
+          ...stamp(),
+          type: 'run:dispatch_released',
+          disposition: 'continue',
+          blockedSequenceNumber: seq - 1,
+        },
+        guard(),
+      );
+      if (cut === 'released')
+        await store.persistEvent(
+          {
+            ...stamp(),
+            type: 'human_gate:resumed',
+            nodeId: other.nodeId,
+            gateId: other.gateId,
+            decision: 'approved',
+            decidedBy: 'cli',
+          },
+          guard(),
+        );
+      else {
+        await store.persistEvent(
+          { ...stamp(), type: 'node:started', nodeId, nodeType: 'agent' },
+          guard(),
+        );
+        if (cut === 'refused') {
+          const fields = {
+            nodeId,
+            model: 'claude-sonnet-4-6',
+            invocation: {
+              producerId: 'first',
+              ordinal: 1,
+              dispatchId: 'step',
+              round: 0,
+              chainAttempt: 1,
+            },
+          };
+          await store.persistEvent({ ...stamp(), ...fields, type: 'cost:usage_pending' }, guard());
+          await store.persistEvent(
+            {
+              ...stamp(),
+              ...fields,
+              type: 'cost:usage_disposition',
+              disposition: { kind: 'official_refusal', reason: 'pre_content_refusal' },
+            },
+            guard(),
+          );
+        }
+      }
+    }
+    expect(producer.inspect(receipt).parked).toBeUndefined();
+    store.leases.release(runId, fence.ownerId, fence.generation);
+    await producer.close();
+    const restored = open();
+    const state = restored.inspect(receipt);
+    const answer = {
+      kind: 'human' as const,
+      gate: other.gateId,
+      reviewedGate: other,
+      decision: approvalDecision(),
+    };
+    if (cut === 'started' || cut === 'refused') {
+      expect(state.unsafe).toBe(true);
+      restored.resume(receipt, seq, answer);
+      await settled(restored);
+      expect(restored.inspect(receipt).lastSequenceNumber).toBe(seq);
+      expect(state.cancellable).toBe(true);
+      await restored.abandon(receipt, seq, new AbortController().signal, true);
+      expect(restored.inspect(receipt).detail?.status).toBe('cancelled');
+      expect(requests).toHaveLength(0);
+    } else {
+      if (cut === 'question') expect(state.parked?.gates).toMatchObject([{ gateId: other.gateId }]);
+      else expect(state.released).toBe(true);
+      restored.resume(receipt, seq, cut === 'released' ? { kind: 'private-dispatch' } : answer);
+      await settled(restored);
+      expect(restored.inspect(receipt).detail?.status).toBe('completed');
+      expect(requests).toHaveLength(1);
+    }
+    expect(
+      createRunHistoryReader(restored.db)
+        .loadRunEventLogForReplay(runId)
+        .filter((e) => e.type === 'node:started' && e.nodeId === nodeId),
+    ).toHaveLength(1);
+  },
 );

@@ -175,6 +175,8 @@ export interface CheckpointState {
   /** Kind evidence for operator idempotency; absence on an external checkpoint proves no budget kind. */
   readonly resolvedBudgetGateIds?: readonly string[];
   /** The highest persisted `sequenceNumber` — the resumed run seeds its counter to this + 1 (gap-free). */
+  /** Latest durable private event time. A resumed clock must not precede it. */
+  readonly privateClockFloorMs?: number;
   readonly lastSequenceNumber: number;
   /** Running token totals (summed from `node:completed`), restored so a resumed run's `run:completed` totals stay correct. */
   readonly totalInputTokens: number;
@@ -537,6 +539,7 @@ export function createCheckpointReconstructor(): {
   };
 
   let catalogAdmissionVersion: number | undefined;
+  let clockFloor = Number.NEGATIVE_INFINITY;
   let eventCount = 0;
   let ledgerUnpricedCalls = 0;
   let snapshotUnpricedCalls = 0;
@@ -548,6 +551,11 @@ export function createCheckpointReconstructor(): {
       catalogAdmissionVersion,
     );
     eventCount++;
+    if (
+      event.type === 'run:started' ||
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData
+    )
+      clockFloor = Math.max(clockFloor, Date.parse(event.timestamp));
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
     // Only the coverage fold can accept a disposition for a live invocation. Its
@@ -702,6 +710,16 @@ export function createCheckpointReconstructor(): {
     }
     const pendingDispatchHold = acc.suspensions.pendingDispatchHold(acc.runId);
     const releasedDispatchBasis = acc.suspensions.releasedDispatchBasis(acc.runId);
+    const gates = acc.suspensions.pendingGates(acc.runId);
+    // A crash can split a gate event and the aggregate pause. For private
+    // text runs only, read the actual outstanding decisions under the lease.
+    const runStatus =
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      (acc.runStatus === 'running' || acc.runStatus === 'paused')
+        ? pendingDispatchHold || gates.length || acc.suspensions.pendingMediaJobs(acc.runId).length
+          ? 'paused'
+          : 'running'
+        : acc.runStatus;
     const completedNodeIds = [...acc.nodeStates]
       .filter(([, s]) => s.status === 'completed')
       .map(([id]) => id);
@@ -717,7 +735,7 @@ export function createCheckpointReconstructor(): {
       // A queued snapshot may already include later ledger rows, so never add these two counts.
       cumulativeUnpricedCalls: Math.max(ledgerUnpricedCalls, snapshotUnpricedCalls),
       schemaVersion: CHECKPOINT_SCHEMA_VERSION,
-      runStatus: acc.runStatus,
+      runStatus,
       workflowId: acc.workflowId,
       ...(acc.parentRunId === undefined ? {} : { parentRunId: acc.parentRunId }),
       startedAtMs: acc.startedAtMs,
@@ -732,7 +750,7 @@ export function createCheckpointReconstructor(): {
       ...(acc.childWaits.size ? { childWaits: acc.childWaits } : {}),
       nodeStates: acc.nodeStates,
       completedNodeIds,
-      pendingGates: acc.suspensions.pendingGates(acc.runId).map((gate) => ({
+      pendingGates: gates.map((gate) => ({
         nodeId: gate.nodeId,
         gateId: gate.gateId,
         isBudgetGate: gate.isBudgetGate,
@@ -759,6 +777,9 @@ export function createCheckpointReconstructor(): {
       })),
       resolvedGateIds: acc.suspensions.resolvedGateIds(acc.runId),
       resolvedBudgetGateIds: acc.suspensions.resolvedGateIds(acc.runId, 'budget'),
+      ...(catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData
+        ? { privateClockFloorMs: clockFloor }
+        : {}),
       lastSequenceNumber: acc.lastSequenceNumber,
       totalInputTokens: acc.totalInputTokens,
       totalOutputTokens: acc.totalOutputTokens,

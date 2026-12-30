@@ -601,6 +601,7 @@ function restoredDispatchClockBases(
   if (
     !Number.isFinite(nowMs) ||
     !Number.isFinite(checkpoint.startedAtMs) ||
+    !(nowMs >= (checkpoint.privateClockFloorMs ?? checkpoint.startedAtMs)) ||
     nowMs < (hold ? Date.parse(hold.timestamp) : checkpoint.startedAtMs) ||
     (plan.timeoutMs !== undefined && nowMs >= checkpoint.startedAtMs + plan.timeoutMs)
   )
@@ -609,7 +610,22 @@ function restoredDispatchClockBases(
     const vertex = plan.vertices.get(node.nodeId);
     if (vertex?.config.kind !== 'agent') return refuse();
     if (node.nextAttemptNumber === 1 && node.startedSequenceNumber === undefined) {
-      if (node.deadlineAt !== undefined || checkpoint.nodeLifeClocks.has(node.nodeId)) refuse();
+      if (node.deadlineAt !== undefined) refuse();
+      if (checkpoint.pendingBudgetContinuationNodeIds.includes(node.nodeId)) {
+        // A budget redispatch starts at attempt one but keeps the first
+        // start's absolute clock. An interrupted approval brings no grant.
+        const life = checkpoint.nodeLifeClocks.get(node.nodeId);
+        const timeout = vertex.config.node.timeout_ms;
+        if (
+          life?.kind !== 'valid' ||
+          !Number.isFinite(life.startedAtMs) ||
+          life.startedAtMs < checkpoint.startedAtMs ||
+          nowMs < life.startedAtMs ||
+          (timeout !== undefined && nowMs >= life.startedAtMs + timeout)
+        )
+          return refuse();
+        clocks.set(node.nodeId, life.startedAtMs - checkpoint.startedAtMs);
+      } else if (checkpoint.nodeLifeClocks.has(node.nodeId)) refuse();
       continue;
     }
     clocks.set(node.nodeId, restoredRetryClock(vertex.config, node, checkpoint, nowMs, refuse));
@@ -1144,6 +1160,17 @@ class RunExecution {
   readonly #childWaits = new Map<string, number>();
   readonly #parkedChildren = new Map<string, string>();
   #nodeDispatches = 0;
+  // Reserve before an asynchronous start or retry promise. Consume in the
+  // same turn as incrementing the durable-event counter, or release on exit.
+  readonly #dispatchReservations = new Set<string>();
+  #dispatchHeadroom(): number {
+    return Math.max(
+      0,
+      ADMISSION_CEILINGS.nodeDispatchesPerRun -
+        this.#nodeDispatches -
+        this.#dispatchReservations.size,
+    );
+  }
   /** Serialised bytes of every node output kept so far — `CR-32`'s workflow-state bound. */
   #workflowStateBytes = 0;
   #cumulativeCostMicrocents = 0;
@@ -2145,6 +2172,7 @@ class RunExecution {
     // wall-clock (pre- + post-resume), not just the post-resume segment. NO `run:started` is re-emitted —
     // it is already in the persisted log.
     this.#startEpochMs = cp.startedAtMs;
+    this.#v2AdmissionClockMs = cp.privateClockFloorMs ?? cp.startedAtMs;
     this.#markedStarterStamped = true;
   }
 
@@ -2316,7 +2344,10 @@ class RunExecution {
       )
         refuse();
     }
-    if (this.#abort.signal.aborted || this.#cancelling) refuse();
+    const checked = Date.parse(this.#host.clock.now());
+    if (this.#abort.signal.aborted || this.#cancelling || checked < now) refuse();
+    restoredDispatchClockBases(this.runId, this.#plan, checkpoint, hold, checked);
+    this.#v2AdmissionClockMs = checked;
   }
 
   /** Hold cancellation and timer actors before the resumed execution becomes observable. */
@@ -2583,6 +2614,9 @@ class RunExecution {
     } catch {
       // A lost authority proof never authorizes the answer.
     }
+    const current = Date.parse(this.#host.clock.now());
+    if (!Number.isFinite(current) || !(current >= this.#v2AdmissionClockMs)) authorized = false;
+    else this.#v2AdmissionClockMs = current;
     // Synchronous route and source validation can itself cross a deadline.
     // A restored selected gate has no armed timer. Deliver the same expiry
     // as the live owner instead of abandoning the lease on an invalid answer.
@@ -2998,6 +3032,10 @@ class RunExecution {
         });
         this.#disarmNodeDeadline(gate.vertexId);
       } else {
+        if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData) {
+          this.#lastAttemptByVertex.delete(gate.vertexId);
+          this.#privateEntries.delete(gate.vertexId);
+        }
         if (amountMicrocents !== undefined && preparation !== undefined)
           this.#budgetApprovals.set(gate.vertexId, {
             amountMicrocents,
@@ -3204,7 +3242,7 @@ class RunExecution {
     // Clamping the CLAIM rather than breaking the dispatch loop is the fix that works: a mid-loop bail would
     // leave the already-claimed remainder `running` with nothing behind it, which is the hang this file's
     // comment above records as a measured 60 s timeout.
-    const headroom = Math.max(0, ADMISSION_CEILINGS.nodeDispatchesPerRun - this.#nodeDispatches);
+    const headroom = this.#dispatchHeadroom();
     const ready = this.#claimReady(running, headroom);
     if (ready.length === 0) {
       if (this.#dispatchAdmissionBlocked !== undefined) {
@@ -3249,7 +3287,10 @@ class RunExecution {
         unstarted.delete(vertex.id);
         this.#unstartedClaims.delete(vertex.id);
         const fresh = wait === undefined && continuation?.startedSequenceNumber === undefined;
-        if (fresh) this.#nodeDispatches += 1;
+        if (fresh) {
+          this.#dispatchReservations.delete(vertex.id);
+          this.#nodeDispatches += 1;
+        }
         // An approved redispatch opens attempt 1 before its start append can yield to grace.
         this.#lastAttemptByVertex.set(vertex.id, firstAttempt);
         // A fresh attempt starts a fresh tool trace (ADR-0140 §4).
@@ -3316,6 +3357,7 @@ class RunExecution {
       // Claims without a node:started entry are still pending work, not abandoned executors.
       // Releasing them prevents an abort while waiting for the reader from inventing running work.
       for (const vertexId of unstarted) {
+        this.#dispatchReservations.delete(vertexId);
         this.#unstartedClaims.delete(vertexId);
         const state = this.#states.get(vertexId);
         if (state?.status === 'running') state.status = 'pending';
@@ -3438,7 +3480,10 @@ class RunExecution {
       state.status = 'running';
       this.#unstartedClaims.add(vertexId);
       claimed.push(vertex);
-      if (!rejoining) fresh++;
+      if (!rejoining) {
+        fresh++;
+        this.#dispatchReservations.add(vertexId);
+      }
       running += 1;
     }
     return claimed;
@@ -3507,7 +3552,6 @@ class RunExecution {
     };
   }
 
-  /** An already entered attempt cannot be announced as an unentered first-attempt hold. */
   /** An already-started attempt can wait only while the operator can
    * safely resume that same attempt. Receipt checks finish before handoff. */
   #refuseBeforeSend(
@@ -4140,7 +4184,7 @@ class RunExecution {
       // so checking afterwards meant a run could wait a full day to be refused, having told every surface it
       // was about to try again. Routed through `#onOutcome` so it takes the same settled-status guard and the
       // same terminal path every other outcome takes.
-      if (this.#nodeDispatches >= ADMISSION_CEILINGS.nodeDispatchesPerRun) {
+      if (this.#dispatchHeadroom() === 0) {
         await this.#onOutcome(
           vertex,
           {
@@ -4148,7 +4192,7 @@ class RunExecution {
             ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
             error: {
               code: 'turn_limit',
-              message: `the run made ${this.#nodeDispatches} node dispatches, its limit of ${ADMISSION_CEILINGS.nodeDispatchesPerRun}`,
+              message: `the run has no remaining capacity within its limit of ${ADMISSION_CEILINGS.nodeDispatchesPerRun} node dispatches`,
               retryable: false,
             },
           },
@@ -4157,42 +4201,47 @@ class RunExecution {
         );
         return;
       }
-      const delayMs = this.#backoffMs(retry, attempt);
-      await this.#emitDurable({
-        type: 'node:retrying',
-        ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
-        runId: this.runId,
-        nodeId: vertex.id,
-        attemptNumber: attempt,
-        error: {
-          code: outcome.error.code,
-          message: outcome.error.message,
-          retryable: outcome.error.retryable,
-        },
-        delayMs,
-      });
-      const sleptFully = await this.#abortableSleep(delayMs);
-      if (this.#settled) {
-        return; // the run settled (e.g. a sibling failure/cancel) while we waited — drop this re-dispatch
-      }
-      if (this.#cancelling || this.#abort.signal.aborted || !sleptFully) {
-        // Cancellation/sibling abort can interrupt sleep or arrive on the tick it finishes. In either
-        // case, do not re-dispatch; settle this node's last failure. #settleFailed
-        // honours precedence: it won't overwrite an already-set #failure (a sibling's root cause) nor set one
-        // while cancelling — so the run closes as the sibling's run:failed, or run:cancelled, accordingly.
-        await this.#onOutcome(vertex, outcome, startedAtMs, attempt);
-        return;
-      }
-      const admission = this.#retryAdmission(vertex, attempt + 1);
-      if (admission.kind === 'held') return;
-      if (admission.kind === 'failed') {
-        await this.#onOutcome(
-          vertex,
-          { kind: 'failed', error: admission.error },
-          startedAtMs,
-          attempt,
-        );
-        return;
+      this.#dispatchReservations.add(vertex.id);
+      try {
+        const delayMs = this.#backoffMs(retry, attempt);
+        await this.#emitDurable({
+          type: 'node:retrying',
+          ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
+          runId: this.runId,
+          nodeId: vertex.id,
+          attemptNumber: attempt,
+          error: {
+            code: outcome.error.code,
+            message: outcome.error.message,
+            retryable: outcome.error.retryable,
+          },
+          delayMs,
+        });
+        const sleptFully = await this.#abortableSleep(delayMs);
+        if (this.#settled) {
+          return; // the run settled (e.g. a sibling failure/cancel) while we waited — drop this re-dispatch
+        }
+        if (this.#cancelling || this.#abort.signal.aborted || !sleptFully) {
+          // Cancellation/sibling abort can interrupt sleep or arrive on the tick it finishes. In either
+          // case, do not re-dispatch; settle this node's last failure. #settleFailed
+          // honours precedence: it won't overwrite an already-set #failure (a sibling's root cause) nor set one
+          // while cancelling — so the run closes as the sibling's run:failed, or run:cancelled, accordingly.
+          await this.#onOutcome(vertex, outcome, startedAtMs, attempt);
+          return;
+        }
+        const admission = this.#retryAdmission(vertex, attempt + 1);
+        if (admission.kind === 'held') return;
+        if (admission.kind === 'failed') {
+          await this.#onOutcome(
+            vertex,
+            { kind: 'failed', error: admission.error },
+            startedAtMs,
+            attempt,
+          );
+          return;
+        }
+      } finally {
+        this.#dispatchReservations.delete(vertex.id);
       }
       attempt += 1;
       // Capture the entered retry before its append can yield to grace abandonment.
@@ -6999,6 +7048,11 @@ class RunExecution {
       }
       if (acknowledgement.kind === 'persisted') {
         if (event.type === 'run:admission_contract') this.#markedBarrierPersisted = true;
+        if (this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData)
+          this.#v2AdmissionClockMs = Math.max(
+            this.#v2AdmissionClockMs,
+            Date.parse(event.timestamp),
+          );
         if (
           this.#catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
           'nodeId' in event &&

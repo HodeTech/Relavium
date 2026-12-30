@@ -1,3 +1,4 @@
+import { privateRefusal, privateOutcome, type PrivateExitReport } from './private-delivery.js';
 import { readHistoryCheckpoint } from '../engine/checkpointer.js';
 import { pendingPrivateRelease } from '../run-core/private-resume.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -17,7 +18,7 @@ import {
   type HostedResumeRequest,
   type RunHostOptions,
 } from '../home/run-host.js';
-import { readRunGates } from '../home/run-gates.js';
+import { gatesOfRun, readRunGates } from '../home/run-gates.js';
 import { projectRootOf } from '../history/project-root.js';
 import { CliError } from '../process/errors.js';
 import { namesCredential, scrubLeaves } from '../render/output-masking.js';
@@ -36,6 +37,7 @@ export interface PrivateWorkOptions extends PrivateAgentContext {
   readonly run: Pick<RunHostOptions, 'invocation' | 'db' | 'global' | 'io'>;
   readonly kept: PrivateDraftStore;
   readonly announce: (message: string) => void;
+  readonly exits?: PrivateExitReport;
 }
 
 interface WorkflowReview {
@@ -125,6 +127,7 @@ export class PrivateWork {
       assertAdmitting: ctx.assertAdmitting,
       canPrepare: () => !this.#closed && ctx.canRun(),
       providers: () => host.providers,
+      currentMaximum: () => host.parentUsage?.usdMaximum,
     });
   }
   maximum(draft: ArtifactDraft) {
@@ -195,6 +198,12 @@ export class PrivateWork {
     )
       return refuse('Select a current private workflow on verified official text routes.');
     const original = parseWorkflow(receipt.draft.content);
+    if (
+      original.workflow.nodes.some(
+        (node) => node.type === 'human_gate' && node.timeout_action === 'approve',
+      )
+    )
+      return refuse('Temporary work cannot approve on timeout. Set the timeout action to reject.');
     const authored = original.workflow.budget;
     const maximum = () =>
       Math.min(
@@ -321,24 +330,38 @@ export class PrivateWork {
       const detail = current.state === 'entered' ? reader.loadRunDetail(runId) : undefined;
       if (current.state === 'entered' && !detail)
         return refuse('The original private history is unavailable.');
-      const parked =
-        detail?.status === 'paused'
-          ? readRunGates(reader, projectRootOf(this.#ctx.host.cwd), runId)
-          : undefined;
       const checkpoint =
         detail?.status === 'paused' || detail?.status === 'running'
           ? readHistoryCheckpoint(reader, runId)
           : undefined;
-      const afterRelease =
-        !!checkpoint?.releasedDispatchBasis?.length &&
-        !checkpoint.pendingDispatchHold &&
+      const available =
+        checkpoint &&
+        !checkpoint.budgetRejections.length &&
         (reader.loadRunLeases([runId]).get(runId)?.expiresAt ?? 0) <= Date.now();
+      const root = projectRootOf(this.#ctx.host.cwd);
+      const parked =
+        !available || !detail || checkpoint.runStatus !== 'paused'
+          ? undefined
+          : checkpoint.pendingDispatchHold
+            ? readRunGates(reader, root, runId)
+            : detail.projectRoot === root
+              ? gatesOfRun({ loadRunStateEvents: reader.loadRunEventLogForReplay }, detail)
+              : undefined;
+      const afterRelease =
+        !!available &&
+        !!checkpoint.releasedDispatchBasis?.length &&
+        !checkpoint.pendingDispatchHold;
+      const cancellable =
+        !!available &&
+        !checkpoint.pendingDispatchHold &&
+        (afterRelease || !!checkpoint.pendingGates.length);
       const unsafe = checkpoint?.unsafeReleasedDispatch === true;
       const released = afterRelease && !unsafe && pendingPrivateRelease(checkpoint);
       return {
         receipt: current,
-        detail,
+        detail: detail && checkpoint ? { ...detail, status: checkpoint.runStatus } : detail,
         parked,
+        cancellable,
         released,
         afterRelease,
         unsafe,
@@ -405,22 +428,26 @@ export class PrivateWork {
       const cancel = () => host.cancel();
       try {
         const result = await launch(host, signal);
-        if (result.kind !== 'started')
-          return 'The workflow did not start. Check private work in /author.';
+        if (result.kind !== 'started') return privateRefusal(result);
         if (result.runId !== id) throw new Error('Unexpected private run.');
         signal.addEventListener('abort', cancel, { once: true });
         if (signal.aborted) cancel();
         const end = await result.ended;
-        return end.handedOff
-          ? 'Private workflow paused. Review it in /author.'
-          : 'Private workflow stopped running. Inspect status and costs in /author.';
+        return privateOutcome(end);
       } finally {
         signal.removeEventListener('abort', cancel);
-        await host.close();
-        if (host.abandoned)
-          ctx.host.workOwner?.cleanupUncertain(
-            new Error('Private workflow cleanup is unconfirmed.'),
-          );
+        try {
+          await host.close();
+        } finally {
+          const end = host.snapshot().last;
+          const facts = host.exitFacts();
+          ctx.exits?.observe(facts, end?.terminal.safety);
+          if (host.abandoned || end?.retirement === 'retained') {
+            ctx.host.workOwner?.cleanupUncertain(
+              new Error('Private workflow cleanup is unconfirmed.'),
+            );
+          }
+        }
       }
     });
   }

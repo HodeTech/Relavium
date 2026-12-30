@@ -1553,6 +1553,18 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
           releasedDispatchSequenceNumber: released - 1,
         }),
       ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+      now -= 1550;
+      await expect(
+        restore().resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          ...(gateId
+            ? { gateId, decision: { decision: 'approved', decidedBy: 'operator' } as const }
+            : { releasedDispatchSequenceNumber: released }),
+        }),
+      ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+      expect(attempts).toEqual([]);
+      now += 1550;
       const resumed = await restore().resumeFromCheckpoint({
         runId,
         workflow: definition,
@@ -7101,6 +7113,55 @@ ${edges}
     // Never a sleep the consumer was not told about.
     expect(backoffArms).toBe(retrying.length);
   }, 60_000);
+
+  it('reserves the final dispatch before two simultaneous retries can claim it', async () => {
+    const max = ADMISSION_CEILINGS.nodeDispatchesPerRun;
+    const ids = Array.from({ length: max - 3 }, (_, i) => 'n' + String(i));
+    const nodes = ids.map(
+      (id, i) =>
+        '    - { id: ' + id + (i ? ", type: transform, transform: 'x' }" : ', type: input }'),
+    );
+    const edges = ids.slice(1).map((id, i) => '    - { from: ' + ids[i] + ', to: ' + id + ' }');
+    for (const id of ['left', 'right']) {
+      nodes.push(
+        '    - { id: ' +
+          id +
+          ", type: agent, agent_ref: ag, prompt_template: 'go', retry: { max: 2, backoff: linear, backoff_ms: 100 } }",
+      );
+      edges.push('    - { from: ' + ids.at(-1) + ', to: ' + id + ' }');
+    }
+    const plan = workflow(
+      [
+        '  id: two-retries',
+        '  agents:',
+        '    - { id: ag, provider: anthropic, model: claude-opus-4-8, system_prompt: test }',
+        '  nodes:',
+        ...nodes,
+        '  edges:',
+        ...edges,
+      ].join('\n'),
+    );
+    let ready = 0;
+    let release!: () => void;
+    const both = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fail: Handler = async () => {
+      if (++ready === 2) release();
+      await both;
+      return {
+        kind: 'failed',
+        error: { code: 'provider_unavailable', message: 'retry', retryable: true },
+      };
+    };
+    const host = createInMemoryHost();
+    const handle = engineWith({ left: fail, right: fail }, host).start({ workflow: plan });
+    // The second refusal aborts the first backoff before a timer need be armed.
+    const events = await drain(handle);
+    expect(events.filter((e) => e.type === 'node:retrying')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'node:started').length).toBeLessThanOrEqual(max);
+    expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'turn_limit' } });
+  });
 
   it('a WIDE ready batch cannot straddle the dispatch cap (ADR-0086 §4)', async () => {
     // **The overshoot both earlier cap tests were blind to.** Each of them uses a linear chain, so

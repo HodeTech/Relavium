@@ -1,3 +1,5 @@
+import { readHeldTerminalRunIds } from '../engine/terminal-outbox.js';
+import { terminalOutboxPath } from '../history/open.js';
 import type { CheckpointState, WorkflowDefinition } from '@relavium/core';
 import {
   createPrivateRunCustody,
@@ -37,6 +39,14 @@ export function pendingPrivateRelease(checkpoint: CheckpointState) {
     !checkpoint.pendingMediaJobs.length &&
     !checkpoint.budgetRejections.length
   );
+}
+
+export function assertPrivateTerminalClear(review: PrivateResumeReview, runId: string) {
+  if (readHeldTerminalRunIds(terminalOutboxPath(review.store.options.home)).has(runId))
+    throw new CliError(
+      'invalid_invocation',
+      'A workflow outcome is waiting for recovery. Check status before proceeding.',
+    );
 }
 
 export function verifyPrivateOwner(
@@ -113,7 +123,20 @@ export function restorePrivateReview(
     return undefined;
   if (!deps.providers) return refuse();
   const source = store.reopenAssociated(receipt.artifactId, receipt.sourceDigest, runId);
-  const selected = { source, store, runId };
+  const amount =
+    request.kind === 'budget' && request.decision.decision === 'approved'
+      ? (request.decision.approvedAmountMicrocents ?? 0)
+      : 0;
+  const minimumAuthority = Math.max(
+    workflow.workflow.budget?.max_cost_microcents ?? 0,
+    Math.max(checkpoint.cumulativeCostMicrocents, checkpoint.conservativeCostMicrocents) + amount,
+  );
+  const selected = {
+    source,
+    store,
+    runId,
+    ...(store.options.currentMaximum ? { minimumAuthority } : {}),
+  };
   if (
     source.binding.workspace.path !== snapshot.projectRoot ||
     snapshot.workflowDefinitionSnapshot !== source.definitionJson ||
