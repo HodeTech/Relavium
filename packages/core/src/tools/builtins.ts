@@ -1515,10 +1515,8 @@ const invokeAgentTool = defineBuiltin({
   },
   // A delegate-backed orchestration tool (NOT an os action) — the non-governed delegate policy, not OS_POLICY.
   policy: MEDIA_POLICY,
-  // **`CR-73`.** Nothing in the tree sets `ctx.invokeAgent`, so before this the tool was advertised to every
-  // model that was granted it and answered `tool_unavailable` to every call. The dispatch guard below was the
-  // only gate, and a backstop that fires after the model has already committed a turn to the call is not a
-  // substitute for never offering it.
+  // CR-73. The chat host can supply this delegate for catalog work. Keep it out
+  // of the physical offer whenever the caller has no invocation owner.
   requiresDelegate: 'invokeAgent',
   dispatch: (args, _host, ctx) => {
     if (ctx.invokeAgent === undefined) {
