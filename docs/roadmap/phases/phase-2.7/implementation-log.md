@@ -1358,3 +1358,30 @@ The initial Windows ARM64 installation job also timed out at
 35 seconds while starting the first PowerShell case. Its test
 and installer sources are unchanged. Check the next run of
 [PR #118](https://github.com/HodeTech/Relavium/pull/118) separately.
+
+## 2026-12-31 · O · First review of the integration corrections
+
+Two new reviewers inspected `8ce16423c..3ba105f89` independently.
+They verified the two reported regressions against the
+[route and obligation controls](qualification-results.md#o--changing-routes-and-obligations),
+the runner budgets, inventory pins, source digests and both hosts'
+rendering and approval boundaries. No blocker, high or medium finding.
+The author confirmed three low findings.
+
+- The current tool guides still listed the former case counts. Update
+  the [command inventories](../../../../tools/secrets-controls/README.md)
+  and [permanent suite](../../../../tools/usage-coverage-controls/README.md).
+  Keep previous measurements dated.
+- Replacing one visible label with another needs its own regression
+  check. Switch directly from `Release review` to `2 reviews` and
+  require exactly one more flush. Keep removal and reappearance.
+- The Activity key timing included two harness flushes. Preserve the
+  original observations as assisted measurements and repeat all 60
+  trials with [passive sampling](qualification-results.md#o--passive-activity-sampling).
+  The launch observation already used passive sampling.
+
+A copy that subscribed only to the presence of a label failed
+the new replacement check. With the text dependency preserved,
+all 151 focused tests passed. Both source hashes across the
+static checks, tests, seven builds and migration check matched.
+The two edits to CLI tests leave the shipped renderer unchanged.

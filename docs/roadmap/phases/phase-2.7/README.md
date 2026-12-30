@@ -25,10 +25,10 @@ routing, automatic recovery or release is approved here.
 
 ### What remains before acceptance
 
-- Repeat the [dock feedback measurement](qualification-results.md#o--dock-feedback-after-review)
-  on actual terminals. After a 111 ms launch p95, the next 60 controlled
-  jobs reached 34 ms. Check cold Activity access, stop feedback and
-  resource settlement separately.
+- Repeat the [dock feedback measurement](qualification-results.md#o--passive-activity-sampling)
+  on actual terminals. After a 111 ms launch p95, the next two sets
+  of 60 controlled jobs reached 34 ms and 33 ms. Check cold Activity
+  access, stop feedback and resource settlement separately.
 - Keep the group, directed delivery and code integration controls in
   their reviewed profiles. Promotion needs complete end-to-end trials
   across capture, guidance, grant changes, pressure, withdrawal,

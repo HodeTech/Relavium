@@ -2703,8 +2703,10 @@ clock. The source diff in `apps/cli/src` from `8ce16423c` had SHA-256
 `399fa8ffa6ebaa4320674ef9b80837d0f8039544c3f432eda3aad35aef7c73ab`.
 
 Nearest-rank p95 in milliseconds for each group of five follows
-the [same timing definitions](#o--host-frame-limit). All 60 trials
-passed. The 30 initial gaps and 30 repairs again reconciled 6,430
+the [same timing definitions](#o--host-frame-limit). The key column
+includes two harness flushes per press in this and the earlier sets.
+Use the [passive repeat](#o--passive-activity-sampling) to assess
+Activity input feedback. All 60 trials passed. The 30 initial gaps and 30 repairs again reconciled 6,430
 attempts, 12,860 requests, 32,120 reads and 45,010,000 synthetic
 microcents.
 
@@ -2726,7 +2728,44 @@ microcents.
 Pooled p95 was 34 ms for launch, 5 ms for Activity, 128 ms to first
 result, 247 ms to ten, 2,593 ms to checked difference, 127 ms for
 warning lag, 2,843 ms to the full result and 439 ms to inspect twice.
-The ten 200-position Home launches took 31–41 ms. Launch and key
-feedback meet the 100 ms p95 target on this workload. One Activity
+The ten 200-position Home launches took 31–41 ms. Launch met
+the 100 ms p95 target on this workload. One assisted Activity
 key took 253 ms. Retain the cold case. No general terminal latency,
 stop feedback, resource settlement or unaided use claim follows.
+
+### O · Passive Activity sampling
+
+On 2026-12-31 repeat the [dock trials](#o--dock-feedback-after-review)
+at the same size, frame limit and order with [the same command](#o--controlled-release-trials).
+After Down and Enter, sample the screen every 5 ms without calling
+the test driver's `settle()`. Keep the popup identity, visible prompt,
+resume action and zero-request checks. The 2,300 ms advance models
+key separation on the harness clock. The elapsed time uses the real
+clock. The source diff in `apps/cli/src` from `3ba105f89` had SHA-256
+`d41b5d4c93c8c37b28fa8dcac06afb5306744ab7f4f0257a02d5eab3da35fafa`.
+
+| Host | Positions | Arm | Launch | Key | First | Ten | Checked difference | Lag | Verified total | Inspect twice |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Home | 20 | Clean | 12 | 222 | 353 | 458 | 562 | 21 | 594 | 17 |
+| Standalone | 20 | Clean | 10 | 6 | 125 | 186 | 269 | 22 | 303 | 14 |
+| Home | 20 | Repair | 10 | 6 | 127 | 225 | 274 | 30 | 304 | 13 |
+| Standalone | 20 | Repair | 10 | 6 | 116 | 202 | 246 | 27 | 296 | 13 |
+| Home | 100 | Clean | 19 | 6 | 110 | 279 | 1299 | 102 | 1363 | 129 |
+| Standalone | 100 | Clean | 19 | 6 | 109 | 211 | 1142 | 102 | 1196 | 124 |
+| Home | 100 | Repair | 20 | 6 | 115 | 215 | 1208 | 95 | 1348 | 128 |
+| Standalone | 100 | Repair | 19 | 6 | 109 | 215 | 1251 | 90 | 1330 | 127 |
+| Home | 200 | Clean | 35 | 7 | 129 | 248 | 2602 | 127 | 2880 | 466 |
+| Standalone | 200 | Clean | 33 | 7 | 128 | 266 | 2545 | 125 | 2857 | 455 |
+| Home | 200 | Repair | 33 | 7 | 125 | 236 | 2580 | 129 | 2802 | 444 |
+| Standalone | 200 | Repair | 33 | 6 | 131 | 233 | 2555 | 127 | 2831 | 446 |
+
+The table shows nearest-rank p95 in milliseconds over five trials per
+row. All 60 passed with the same exact receipts, work and charges as
+the previous set. Pooled p95 was 33 ms to launch, 7 ms for Activity,
+128 ms to first result, 248 ms to ten, 2,558 ms to checked difference,
+127 ms for warning lag, 2,831 ms to full result and 448 ms to inspect
+twice. All ten 200-position Home launches took 31–35 ms. One Activity
+key took 222 ms. Keep the first observation in the sample. The 100 ms
+input feedback target holds at p95 for this controlled workload.
+Real terminals, stop feedback and resource settlement still require
+separate evidence.
