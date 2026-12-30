@@ -517,6 +517,41 @@ A working record belongs to one task owner and stays in live memory.
 A changed premise invalidates dependent results before reuse. No record
 can authorize a tool, reviewer, automatic delivery or persistent note.
 
+### Evidence and private context
+
+The [shared plan](../../../packages/shared/src/review-plan.ts) defines the
+finite dimensions. In the supplied text profile every page declares the
+same total. Require contiguous ordered offsets, one final page and unique
+member names and literal paths. Refuse aliasing, exclusions and incomplete
+pages. A retained read belongs to the exact reader. Coalescing requires
+a host decision that scope, purpose, grant, operation and method agree.
+Omit that decision for independent checks. Each consumer has a separate
+receipt that expires on withdrawal. A successful tool call alone cannot
+verify a conclusion.
+
+[Comparison verification](../../../packages/core/src/engine/review-verification.ts)
+checks the expected producer, member, version, unit and value on each
+side before computing the direction. The controlled limit profile needs
+a complete literal clause, for example `local duration < 10 s`. Resolve the
+active override from the complete reviewed set. A documentation discrepancy
+remains visible even if the current probe gives the same answer.
+
+The [task record](../../../packages/core/src/engine/review-record.ts) holds
+up to 128 facts and unresolved checks within 64 KiB per owner. A proposed
+change names the current revision, additions and resolutions, and the
+next check. Validate every cited source and require the owner to approve
+a resolution before replacing a fact. Reject the update as a unit if it
+cannot fit. A changed premise reopens the check. Closing the record
+discards its contents.
+
+The private projection uses the [existing instruction owner](../cli/instruction-files.md)
+and [skills](../cli/skills.md). It may include approved project guidance
+and one explicitly reviewed read-only method. A recommendation can only
+identify an active candidate. It cannot load files, grant a tool or start
+a session. Preserve source order, reserve room for tools and the reply,
+and hold mandatory work on any missing approval, incomplete source or
+insufficient space. The pilot has no ordinary child activation path.
+
 ## Saving a specialist
 
 `save_agent({ id, destination: 'project' | 'library' })` saves one **completed ephemeral** specialist:

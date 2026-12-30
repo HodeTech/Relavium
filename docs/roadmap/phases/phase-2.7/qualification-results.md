@@ -247,3 +247,103 @@ in the system field all fail the associated controls. The missing file is
 a fixture condition. Its generic read error does not identify a filesystem
 cause. The first child was waiting to close after eviction and every
 created child closed after release.
+
+## C · Five independent facts per position
+
+2026-12-30, macOS arm64, Node 22.23.1. Run the
+[trial](../../../../apps/cli/src/delegation/coordination-trial.test.ts)
+from the repository root. Without the environment flag the regression
+uses three positions per method.
+
+```bash
+RELAVIUM_COORDINATION_TIMINGS=1 pnpm exec vitest run --maxWorkers=1 --minWorkers=1 apps/cli/src/delegation/coordination-trial.test.ts -t 'five independent reads'
+```
+
+Each row uses 200 fresh single readers in sequence, with the same five
+paths and expected values for each position, one scripted provider,
+one model and one read tool. Check the receipt ID, value and size at
+the final request, or the supplied facts on the first request. Require
+one clean terminal and the complete expected answer for every position.
+No external request, planning pass or review call was made. The fixture
+reports ten input and five output tokens per send. The input estimate
+uses the constructed request instead. The charges use the fixture's
+reported usage, in microcents. No money was spent.
+
+| Method | Sends | File reads through tools | Supplied observations | Checked answers | Estimated input tokens | Scripted total tokens | Scripted charge | Elapsed ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| One read per round | 1,200 | 1,000 | 0 | 200 | 664,890 | 18,000 | 4,200,000 | 3,952 |
+| Five independent reads in one round | 400 | 1,000 | 0 | 200 | 220,030 | 6,000 | 1,400,000 | 2,779 |
+| Five supplied values | 200 | 0 | 1,000 | 200 | 79,970 | 3,000 | 700,000 | 1,470 |
+
+Elapsed time includes reader construction, execution and cleanup after
+fixture creation. Other checks ran concurrently. These
+figures do not measure isolated provider latency, quality, a simultaneous
+group or sustained throughput. Supplied values cannot satisfy a request
+to inspect the files independently.
+
+In the [recheck trial](../../../../apps/cli/src/chat/review-reads.test.ts),
+20, 100 and 200 positions required 100, 500 and 1,000 logical observations.
+Each member was read once and checked twice, at completion and at close.
+That is 2,000 rechecks at 200, compared with 100,500 for repeatedly
+scanning the entire completed prefix. This measurement counts in-memory
+operations. It excludes directory and worktree I/O. Three equivalent
+recipients shared one physical read. A different grant and two independent
+readers each required a separate read. Cancelling one recipient and
+withdrawing another left only the third eligible for that shared read.
+
+A second run of the complete 27-case file after making the optional
+system field explicit reproduced all counts and estimates. Elapsed
+times were 4,157, 3,021 and 1,495 ms respectively. The table above
+records the first run.
+
+## B–D · Which question the evidence answers
+
+The five role checks use the real host registry with scripted streams.
+They inspect the provider request at the Relavium seam. They do not
+capture vendor-specific wire formats. The read-only root, catalog child,
+generated child, last-depth child and workflow each received six tools.
+Each read reached the model with the expected call ID and complete content.
+A separate ungranted write ended each run or turn before a third send.
+No target changed. The original test expected a recoverable tool result.
+The engine treats a call outside the grant as fatal, so the corrected test
+checks the terminal outcome independently.
+
+The [live reader](../../../../apps/cli/src/chat/adaptive-evidence.test.ts)
+observed individual files or the visible members of a directory. An edit,
+a changed directory, replacement by a link, permission loss or cancellation
+blocked a later use. A moving Git name and an instantaneous snapshot are
+unsupported by this reader, even after a successful read. A complete
+[supplied collection](../../../../apps/cli/src/chat/review-source.test.ts)
+remains independent of later edits to the objects used at capture.
+
+The [comparison checks](../../../../packages/core/src/engine/review-verification.test.ts)
+identified B's left producer, expected 21 and observed 12. Restoring
+21 left B as the sole difference. Each of the six separately changed
+values produced the declared set of differences. Omitting any value
+returned the pair and side even when no answer arrived. The literal
+threshold check required the complete operator and unit. Changing the
+documentation alone produced a rule discrepancy at all three probes.
+Only 10 changed the verdict. A matching override changed the effective
+rule. The other profile did not. Missing coverage of the override set
+withheld the answer.
+
+The [guidance tests](../../../../apps/cli/src/chat/review-guidance.test.ts)
+inspect two actual requests per case with the exception at the beginning,
+middle and end. They instantiate an AgentSession for each recipient profile.
+Each first scripted answer reversed the verdict and the second used it
+correctly. The language and the answer were scripted together. This cannot
+measure relative language quality. The [loader](../../../../apps/cli/src/instructions/loader.test.ts)
+kept its prior capture until reload. A low-risk edit then yielded a new
+version. A later edit adding a URL required consent. Skipping it excluded
+the incomplete method. The [active catalog](../../../../apps/cli/src/skills/session.test.ts)
+matched an eligible description and kept the same source as direct selection.
+The disabled, missing-tool and no-match controls selected nothing.
+The [compaction test](../../../../packages/core/src/engine/session-compaction-reliability.test.ts)
+saw the refutation only in the intended foreground request. A change
+to its premise reopened the check. No private fact entered the summary
+request or the event stream.
+
+These checks do not qualify a new delivery path. The recipient profile
+exercise does not switch on guidance in ordinary children. Independent
+human diagnosis, held-out model effectiveness, downstream recipient
+enforcement and physical transfer still need their own evidence.

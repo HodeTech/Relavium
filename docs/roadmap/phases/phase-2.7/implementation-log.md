@@ -151,3 +151,23 @@ one-slot comparison reached the existing worker-choice owner for both
 task and chat grants. An unchanged plan with revoked permission failed.
 These tests exercise preflight. They cannot establish a physical send,
 a reservation, model quality or group delivery.
+
+## 2026-12-30 · C–D · Individual review candidate
+
+Core `bc8aac829` checks all six operands and the effective literal rule
+and keeps the working record private to one reader. CLI `424bcc08f`
+checks live and supplied reads, selects eligible guidance and exercises
+the existing role grants. See the [five-fact measurements](qualification-results.md#c--five-independent-facts-per-position)
+and [scope of the evidence](qualification-results.md#bd--which-question-the-evidence-answers).
+
+Before the final three sizing cases, a broader selection passed one
+shared, 439 core and 1,279 CLI tests. After correcting a matcher and
+making the optional system field explicit for the token estimator,
+the targeted Turbo run passed 383 core and 36 CLI tests. The complete
+27-case delegation trial passed with the larger fixture. Workspace
+lint and type checking passed 20 tasks, build passed seven, the seven
+link checks and the test isolation guard passed. No timeout was widened.
+
+Review the cumulative change from `20892485d` before assessing M2.7-1.
+Keep the static proposal, scripted answers, actual tool dispatch and
+human evidence separate. Ordinary children still load no instructions.
