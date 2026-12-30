@@ -1,6 +1,6 @@
 # Phase 2.7 implementation log
 
-> Blank template · [Workspace](README.md) · [Implementation plan](implementation-plan.md) · [Review standard](../../../standards/code-review.md)
+> In progress · 2026-12-30 · [Workspace](README.md) · [Implementation plan](implementation-plan.md) · [Review standard](../../../standards/code-review.md)
 
 Append a dated entry for each meaningful implementation checkpoint.
 Describe the actual change and preserve failed attempts. Link later
@@ -23,3 +23,38 @@ corrections to the earlier entry instead of rewriting the outcome.
 - **Qualification** — Link the [results](qualification-results.md) and distinguish local checks from required CI.
 - **Disposition** — [What was accepted, by whom, unresolved work and any rollback]
 - **Handoff** — [Next unresolved question, owner and evidence needed to continue]
+
+## 2026-12-30 · A · Initial inspection
+
+Codex started on clean `development` at `b58297aca`. Three independent
+read-only reviews covered prior lifecycle and composition, chat experiments
+and workflow controls. They identified the absent operator ceiling, the
+distinction between a terminal receipt and later eligibility, and the
+outstanding joint lineage decision. See the [assessment](implementation-readiness.md)
+and [plan](implementation-plan.md#delivery-sequence). These were preparation
+reviews. The two code review rounds follow the implementation commits.
+
+## 2026-12-30 · A · Controls on the existing engine and CLI
+
+Codex implemented [step 1](implementation-plan.md#delivery-sequence) on
+`development` with test-only changes. See the [protocol and results](qualification-results.md#a--controlled-protocol--2026-12-30)
+for inputs, failure controls, observed sets and reproduction. The
+[implementation assessment](implementation-readiness.md) still applies.
+No live account, new runtime path, permission, dependency or persistence
+format. The synthetic scripts used only their temporary projects and homes.
+
+| Check | Outcome |
+|---|---|
+| Initial workspace run | The unrestricted worker count produced failures in `active-agent-signal-native` and `chat-picker`. Stopped that run. The two files passed 20/20 with one worker. |
+| Full workspace | `pnpm turbo run test --concurrency=1 -- --maxWorkers=6 --minWorkers=1` passed 14/14 tasks. CLI had 39,145 passes and 92 skips. Fixtures evolved during the run. See the final changed-file checks separately. |
+| Corrections during measurement | An adaptive fixture used a clock that moved backwards. The guard refused its join. Monotonic timestamps fixed the control. Both hosts refuted an assumption that the last 80 settled workers must be the ones retained during a burst. Compare retained identities and usable bodies directly, allowing pinned results. |
+| Standards | Strict types, vendor seam, pure engine, dependency and documentation scans passed on the changes. The single token match records synthetic answer chunks in a local array. Test isolation, changed TypeScript formatting and all seven Markdown link checks passed. |
+| Remaining evidence | No human release diagnosis, paid inference, packaged installation, group admission or recovery was exercised. Those have distinct owners in the [plan](implementation-plan.md). The baseline authorizes no expansion. |
+
+The fixture revisions are `64081469979b15dbfdbf5d18cfd5ba459d2443e4`
+(CLI) and `256d09155342eafee14c21503a7522442059ae29` (cumulative core
+and CLI). On the final code, `pnpm turbo run lint typecheck --concurrency=2`
+passed 20/20 tasks and `pnpm turbo run build` passed 7/7. The full core
+rerun with three workers passed 7,060 tests with one skip. The CLI
+rerun with two workers passed all 394 tests in the four affected suites.
+These are local results. Independent review follows this checkpoint.

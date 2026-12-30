@@ -1,6 +1,6 @@
 # Phase 2.7 decision register
 
-> Blank template · [Workspace](README.md) · [Phase decision questions](../phase-2.7-agent-workflow-coordination.md#decisions-before-implementation) · [ADR index](../../../decisions/README.md)
+> In progress · 2026-12-30 · [Workspace](README.md) · [Phase decision questions](../phase-2.7-agent-workflow-coordination.md#decisions-before-implementation) · [ADR index](../../../decisions/README.md)
 
 Use this file to track the effect of a decision on implementation. Keep
 the decision itself in its [canonical record](../../../standards/documentation-style.md#7-adrs-english-madr).
@@ -19,3 +19,20 @@ An open question or proposal grants no authority to change behavior.
 - **Impact** — [Affected dependency rows, tests, contracts and documentation]
 - **While open** — [What remains unavailable and what is independently safe to evaluate]
 - **Supersession** — [Link any later decision and identify assumptions to recheck]
+
+## Decisions before integration · 2026-12-30
+
+Codex has delegated decision authority for this phase. The
+[decision questions](../phase-2.7-agent-workflow-coordination.md#decisions-before-implementation)
+and [readiness assessment](implementation-readiness.md) govern the order.
+The following choices scope the work. A new permission requires its own
+reviewed ADR and canonical contract before use.
+
+| Step | Choice and alternative considered | Gate |
+|---|---|---|
+| 1 · A | Use scripted streams and isolated data with exact identity checks. A timer or a count cannot prove collection. | Test-only, no new product decision. Separate simulated acknowledgements from actual requests. |
+| 2 · B–D | Preserve project precedence and apply the default operator ceiling when absent under [ADR-0202](../../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md). Explicit zero stays meaningful. Use a bounded frozen input set for coherent reviews. Keep private working facts separate from notes. | Clarify the ceiling before changing resolution. Require reviewed admission, source custody and guidance decisions before sharing. Existing child exclusions apply. |
+| 3 · E–H | Prefer lazy claims, existing [root accounting](../../../decisions/0214-delegated-attempts-use-the-root-chat-ledger.md), reserved closing work and local verification. An assigned slot grants no right to send. | Resolve question residency, expiry, authority and exact seventh-start contingency. No implicit retry or wider audience. |
+| 4 · I–K | Recompute affected selections against full allocation. Keep directed sharing one hop and blind work independent. Target recoverable evidence without automatic replay. | Decide peer permissions and retention before transfer or storage. Preserve [send-once outcomes](../../../decisions/0211-send-once-and-recover-by-operation-outcome.md). |
+| 5 · L–N | One reviewed integration owner. Keep objective and tests distinct from [workflow YAML](../../../reference/contracts/workflow-yaml-spec.md). | Decide test custody before saving. Preserve separate preview, save and launch decisions and [producer profiles](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md). |
+| 6 · O | Retain the simpler method when evidence is inconclusive. | Qualify each route and host separately. Production release remains under [ADR-0121](../../../decisions/0121-pre-1-0-releases-publish-the-smoke-verified-package-test-tarball.md). |

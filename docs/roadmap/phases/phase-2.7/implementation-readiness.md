@@ -1,6 +1,6 @@
 # Phase 2.7 implementation readiness
 
-> Blank template · [Workspace](README.md) · [Phase ownership](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership)
+> In progress · 2026-12-30 · [Workspace](README.md) · [Phase ownership](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership)
 
 Record what the implementing agent can establish on the inspected revision.
 Separate observed behavior from design intent and prior qualification.
@@ -22,3 +22,23 @@ Separate observed behavior from design intent and prior qualification.
 - **Readiness judgment** — [What can proceed, what is blocked and the supporting evidence]
 - **Follow-up** — [Link affected dependencies and decisions, identify who can resolve each gap]
 - **Recheck trigger** — [Change that would invalidate this assessment]
+
+## A through O · Inspection on 2026-12-30
+
+Codex inspected clean `development` at `b58297aca0ec6f1c37ec2b1dbbfe1116e8de8d7c`
+on macOS arm64. The [experiments](../../../analysis/agent-workflow-improvement/README.md)
+predate this checkout. Reproduce them before relying on their counts.
+
+| Capability | Owner and evidence | Finding and consequence |
+|---|---|---|
+| A–B · Request | [Intent](../../../../apps/cli/src/chat/work-mandate.ts), [limits](../../../../packages/core/src/limits.ts), [config tests](../../../../apps/cli/src/config/resolve.test.ts) | A response admits at most 16 calls. The default live count currently applies only after repository resolution. Exercise the absent-operator case before correcting it. |
+| C–D · Child | [Factory](../../../../apps/cli/src/delegation/session.ts), [session tests](../../../../apps/cli/src/delegation/session.test.ts) | A real child has its own tools and conversation. Capture actual requests. A parent offer cannot establish a child grant. |
+| E–G · Return | [Host](../../../../apps/cli/src/delegation/host.ts), [retention](../../../../apps/cli/src/delegation/agent-retention.ts), [delivery tests](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts) | Separate live, held and retired records. A worker can finish without a later eligible parent projection. Trace identities through both hosts. |
+| H–J · Verification | [Assessment](../../../../packages/core/src/engine/deliverable.ts), [origin](../../../../packages/core/src/engine/session-evidence.ts) | Structural coverage cannot decide the truth of a comparison. A single list is bounded. Check each occurrence and the whole inventory independently. |
+| K–L · Continuity | [Usage](../../../../packages/db/src/session-usage-receipt.ts), [activity](../../../../apps/cli/src/delegation/worker-activity.ts) | An accounting entry or display row cannot restore a grant or prove recoverable results. Test expiry across reopen. |
+| M–N · Repeatability | [Engine tests](../../../../packages/core/src/engine/node-handlers/node-handlers.e2e.test.ts), [workflow schema](../../../../packages/shared/src/workflow.ts), [command isolation](../command-isolation.md) | Authored 1.0 handles a fixed comparison. Nested execution requires P. Recheck user edits and actual test selection at integration. |
+| O · Qualification | [Previous results](../mvp-12/results.md), [release](../mvp-10.md) | Neither prior package checks nor a scripted stream qualifies a new route or capacity. |
+
+Recheck on a reader, policy, limit, host or storage change. The isolated
+baseline can proceed now. See [dependencies](dependency-matrix.md) and
+[decisions](decision-register.md) before enabling a new operation.

@@ -1,10 +1,10 @@
 # Phase 2.7 implementation workspace
 
-> Templates for the implementing agent · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
+> In progress on `development` · 2026-12-30 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
-Use these templates when work is assigned. The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
+Start with the [six implementation steps](implementation-plan.md#delivery-sequence). The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
 owns scope and acceptance. [Current work](../../current.md) owns scheduling.
-No work package, execution order or approval is implied by these files.
+Only measured profiles can be promoted. Keep the blank sections below each record for reuse.
 
 ## Where to record information
 

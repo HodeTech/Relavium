@@ -1,6 +1,6 @@
 # Phase 2.7 — Agent and workflow coordination
 
-> Status: Planned · Product Phase 1 · Updated 2026-12-30 · Implementation and qualification pending
+> Status: [Implementation in progress](phase-2.7/README.md) · Product Phase 1 · Updated 2026-12-30 · Qualification pending
 
 **Related** — [Live execution order](../current.md) · [Phase index](../README.md#phase-index) ·
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·

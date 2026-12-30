@@ -1,6 +1,6 @@
 # Phase 2.7 dependency matrix
 
-> Blank template · [Workspace](README.md) · [Phase dependencies](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership) · [Delivery order](../phase-2.7-agent-workflow-coordination.md#delivery-order)
+> In progress · 2026-12-30 · [Workspace](README.md) · [Phase dependencies](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership) · [Delivery order](../phase-2.7-agent-workflow-coordination.md#delivery-order)
 
 Add one row per dependency discovered by the implementing agent. Name
 the consumer and the exact operation affected. Distinguish a prerequisite
@@ -22,3 +22,22 @@ for integration or rollout from a constraint on isolated work.
 - **Integration** — [Who combines the changes, required order and joint regression check]
 - **Unresolved dependency** — [Blocker or cycle, resolution owner and evidence that clears it]
 - **Last checked** — [Date, revision and link to updated assessment]
+
+## Integration order · 2026-12-30
+
+[Readiness](implementation-readiness.md) applies to all rows. Codex owns
+integration on the same branch. Multiple reviewers inspect fixed revisions.
+Changes to a shared owner land in dependency order.
+
+| Consumer | Required evidence before the operation | Independent work while open |
+|---|---|---|
+| [A](../phase-2.7-agent-workflow-coordination.md#p27-a) | Existing isolated CLI and core test infrastructure. Available at `b58297aca` | No permission or production change |
+| B–D | A controls, [delegation](../../../reference/contracts/delegation-io.md), approved source and guidance decisions before exposing new data | Test proposal, limits, projections and local comparison without group dispatch |
+| E–H | [Wave 6](../../current.md#wave-6--hands-voice-and-lineage) child ownership and [Wave 7](../../current.md#wave-7--orchestration-and-the-gate) joint D52 identity, N remainder, row 14 → P → row 13 with generation review → O sibling outcomes before integrating even catalog groups | Pure state transitions, capacity forecasts, loss and selection controls. No second scheduler for ordinary workflows |
+| I–K | Both six-position repair outcomes, qualified 20, current authorized delivery, shared ledger and reviewed storage before recovery | Simulate late results, selection drift and withdrawal. No reuse of an expired permission |
+| L–N | Both hosts, lifecycle and partial results, [producer admission](../mvp-6/authoring-from-chat-follow-up.md), P before nested graphs and [isolation](../command-isolation.md) before a command | Rehearse existing fixed graphs and synthetic coding cases. D57 still excludes dynamic invocation |
+| O | Reviewed integrated candidate, clean and upgraded package, matched model profiles and user study before promotion | Report each available cell. Keep D106, Windows and release decisions separate |
+
+The CLI owns consent, storage adapters and display. Core owns pure checks.
+Run the same accepted and refused cases across both when these meet.
+Revisit this matrix on every change to the [predecessors](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership).
