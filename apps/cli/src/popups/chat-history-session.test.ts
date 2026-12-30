@@ -1271,6 +1271,7 @@ describe.each(['alt', 'inline'] as const)('history tasks · %s', (renderer) => {
     ['agent runs', 'activity-history'],
     ['agent history', 'activity-history'],
     ['workflow history', 'workflow-history'],
+    ['workflow runs', 'workflow-history'],
   ] as const)('finds %s and focuses its owner', async (query, target) => {
     const ui = rig(renderer);
     await ui.settings('/settings');

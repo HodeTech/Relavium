@@ -218,6 +218,21 @@ function progress(status: Status): PopupContent {
       detail: status.reason ?? 'View limits and cost · ' + String(status.active) + ' active',
     },
   ];
+  // The coverage gap set also includes readers still in flight.
+  // Lead with a settled exception and a checked difference, leaving
+  // room for the local controls even on a very short terminal.
+  const differences = new Set(status.differences);
+  const issue = (state: string) => state === 'missing' || state === 'disputed';
+  const firstGap = status.positions.find((job) => issue(job.state));
+  const firstChange = status.positions.find((job) => differences.has(job.id));
+  const position = (job: Status['positions'][number]) => ({
+    id: 'row/' + job.id,
+    label: job.id,
+    detail: differences.has(job.id) ? 'Checked difference' : job.state,
+    enterVerb: 'inspect',
+  });
+  if (firstGap) rows.push(position(firstGap));
+  if (firstChange) rows.push(position(firstChange));
   const extra = checkAction(status);
   if (extra) rows.push(extra);
   if (!status.finished && !status.stopped) {
@@ -237,12 +252,12 @@ function progress(status: Status): PopupContent {
       { id: 'stop', label: 'Stop comparison', detail: 'Review cancellation before stopping.' },
     );
   }
-  const issue = (name: string) => status.disputes.includes(name) || status.gaps.includes(name);
-  for (const job of [...status.positions].sort(
-    (a, b) => Number(issue(b.id)) - Number(issue(a.id)),
-  )) {
-    rows.push({ id: 'row/' + job.id, label: job.id, detail: job.state, enterVerb: 'inspect' });
+  const rest: PopupListRow[] = [];
+  for (const job of status.positions) {
+    if (job === firstGap || job === firstChange) continue;
+    (issue(job.state) || differences.has(job.id) ? rows : rest).push(position(job));
   }
+  rows.push(...rest);
   if (status.finished && status.check?.state !== 'waiting' && status.check?.state !== 'settling')
     rows.push({
       id: 'dismiss',
@@ -292,7 +307,9 @@ function overview(status: Status) {
     ...(status.reason ? ['Status · ' + status.reason] : []),
     'Differences · ' + (status.differences.join(', ') || 'none verified'),
     'Disputes · ' + (status.disputes.join(', ') || 'none'),
-    'Missing · ' + (status.gaps.join(', ') || 'none'),
+    (status.finished ? 'Missing' : 'Awaiting evidence') +
+      ' · ' +
+      (status.gaps.join(', ') || 'none'),
     'No result is added to chat history. Closing the chat discards the live comparison.',
   ]);
 }
@@ -301,6 +318,7 @@ function detail(run: ComparisonRun, member: string, status: Status) {
   if (!value) return report(['This reading is no longer available.']);
   const reading = value.report?.observations?.[0];
   return report([
+    counts(status) + (status.complete ? ' · complete' : ' · incomplete'),
     'Local comparison',
     ...rowLines(value.row),
     'Independent reading',
@@ -418,10 +436,22 @@ export function openComparison(
     child.goToStep(index);
   };
   const observe = (child: PopupContext, active: ComparisonRun) => {
+    let announced = false;
     const update = () => {
       if (child.signal.aborted) return;
       const status = active.inspect();
-      child.setContent(live, progress(status));
+      const step = child.stepIndex();
+      // Refresh on return from a decision. Off-screen updates must
+      // neither reset its dwell nor retain evidence past withdrawal.
+      if (step === live || !status.positions.length) child.setContent(live, progress(status));
+      if (announced && !status.differences.length) {
+        child.discardNotices();
+        announced = false;
+      }
+      if (!announced && status.differences.length && (step === live || step === inspect)) {
+        announced = true;
+        child.notify('Checked difference available.');
+      }
       if (child.stepIndex() === check && !status.check) {
         clean();
         child.setContent(check, report([]));
@@ -587,6 +617,7 @@ export function openComparison(
           const approved = reviewed;
           reviewed = undefined;
           child.setContent(check, report([]));
+          child.setContent(live, progress(run.inspect()));
           child.goToStep(live);
           if (
             !approved ||
@@ -599,9 +630,11 @@ export function openComparison(
           }
         } else if (step === cancelCheck) {
           run.check?.stop();
+          child.setContent(live, progress(run.inspect()));
           child.goToStep(live);
         } else if (step === stop) {
           run.stop();
+          child.setContent(live, progress(run.inspect()));
           child.goToStep(live);
         } else if (step === dismiss) {
           unsubscribe?.();
@@ -622,6 +655,11 @@ export function openComparison(
     },
     stepChanged: (_child, from, to) => {
       if (from === live) return _child.close();
+      if (from === inspect) {
+        selected = undefined;
+        _child.setContent(inspect, report([]));
+      }
+      if (to === live && run) _child.setContent(live, progress(run.inspect()));
       if (from === initial || from === extra || from === check) clean();
       if (to === entry) {
         local = undefined;

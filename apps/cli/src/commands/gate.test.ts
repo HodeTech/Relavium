@@ -1,3 +1,4 @@
+import { procedureDraft, suppliedExamples } from '@relavium/authoring';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { workflowFinalizerControl } from './workflow-expired-cleanup.test-support.js';
 import { createCliInvocation } from '../process/invocation.js';
@@ -1639,6 +1640,88 @@ workflow:
       gateCommand({ runId: 'any', approve: true, reject: true }, deps(io)),
     ).rejects.toMatchObject({ code: 'invalid_invocation' });
   });
+
+  // ADR-0292. Real checkpoints and CLI resume are independent of
+  // the in-memory rehearsal. Force a fresh ownership check on each answer.
+  it.each(
+    [true, false].flatMap((a) =>
+      [true, false].flatMap((b) => ['a', 'b', 'concurrent'].map((order) => ({ a, b, order }))),
+    ),
+  )(
+    'executes the reviewed two-gate procedure with parked decisions $a / $b in order $order',
+    async ({ a, b, order }) => {
+      const yaml = procedureDraft(
+        suppliedExamples('joint-approval', 'two-decisions'),
+        'two-decisions',
+      );
+      const { runId } = await setupPausedRun(yaml, {});
+      const history = () => reader().loadRunEvents(runId);
+      const decisions = () => history().filter((e) => e.type === 'human_gate:resumed');
+      const guarded = () =>
+        history().filter((e) => e.type === 'node:started' && e.nodeId === 'allowed');
+      const ask = (node: string) => {
+        const pause = history().find((e) => e.type === 'human_gate:paused' && e.nodeId === node);
+        if (pause?.type !== 'human_gate:paused') throw Error('Missing gate');
+        return pause.gateId;
+      };
+      const choice = [
+        { id: 'a', gate: ask('a'), approve: a },
+        { id: 'b', gate: ask('b'), approve: b },
+      ] as const;
+      const answer = ({ gate, approve }: (typeof choice)[number], opposite = false) =>
+        gateCommand(
+          { runId, gate, ...(approve !== opposite ? { approve: true } : { reject: true }) },
+          deps(captureIo().io),
+        );
+      expect(decisions()).toHaveLength(0);
+      expect(guarded()).toHaveLength(0);
+      if (order === 'concurrent') {
+        const results = await Promise.allSettled(choice.map((p) => answer(p)));
+        expect(
+          results.some((r) => r.status === 'fulfilled' && r.value === EXIT_CODES.gatePaused),
+        ).toBe(true);
+        // The second owner may see the first lease. Inspect the current
+        // checkpoint and submit only the missing decision.
+        for (const c of choice) {
+          if (decisions().some((e) => e.nodeId === c.id)) continue;
+          expect(guarded()).toHaveLength(0);
+          expect(await answer(c)).toBe(EXIT_CODES.success);
+        }
+      } else {
+        const first = order === 'a' ? choice[0] : choice[1],
+          second = order === 'a' ? choice[1] : choice[0];
+        expect(await answer(first)).toBe(EXIT_CODES.gatePaused);
+        expect(decisions().map((e) => e.nodeId)).toEqual([first.id]);
+        expect(guarded()).toHaveLength(0);
+        const parked = history();
+        await answer(first);
+        await answer(first, true);
+        expect(history()).toEqual(parked);
+        expect(await answer(second)).toBe(EXIT_CODES.success);
+      }
+      expect(decisions()).toHaveLength(2);
+      for (const c of choice)
+        expect(decisions()).toContainEqual(
+          expect.objectContaining({
+            nodeId: c.id,
+            runId,
+            decidedBy: 'cli',
+            decision: c.approve ? 'approved' : 'rejected',
+          }),
+        );
+      expect(guarded()).toHaveLength(a && b ? 1 : 0);
+      expect(history().at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: { answer: { value: a && b ? 'YES' : 'NO' } },
+      });
+      const before = history();
+      for (const c of choice) {
+        await answer(c);
+        await answer(c, true);
+      }
+      expect(history()).toEqual(before);
+    },
+  );
 
   it('requires --gate when more than one gate is pending, then resolves the named one', async () => {
     const { runId, gateIds } = await setupPausedRun(TWO_GATES, {});

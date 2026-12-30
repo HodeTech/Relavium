@@ -1,3 +1,6 @@
+import { procedureDraft, suppliedExamples } from '@relavium/authoring';
+import { compareHistory } from '../authoring/run-comparison.js';
+import { createRunHistoryReader } from '@relavium/db';
 import { gateCommand } from './gate.js';
 import { TREE_ROOT, TREE_LEAF } from '../run-core/composition.test-support.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -2623,3 +2626,49 @@ it('parks an unattended child when a root decision expires with the card still o
     client.sqlite.close();
   }
 }, 8000);
+
+it('compares real CLI split and join histories without importing the saved examples', async () => {
+  const { openHistoryStore } = await import('../history/open.js');
+  const cwd = realpathSync(root);
+  const slug = 'repeat-pairs';
+  const examples = suppliedExamples('compare', slug);
+  const dir = join(cwd, '.relavium', 'workflows');
+  mkdirSync(dir, { recursive: true });
+  const workflow = join(dir, slug + '.relavium.yaml');
+  writeFileSync(workflow, procedureDraft(examples, slug));
+  writeFileSync(join(dir, slug + '.relavium.cases.json'), 'invalid companion');
+  const launch = async (extra: string[]) => {
+    const { io } = captureIo();
+    return runCommand(
+      { workflow, input: ['ar=5', 'bl=21', 'br=12', 'cl=0', 'cr=0', ...extra], allowMcpStdio: [] },
+      {
+        io,
+        global: globalOptions({ cwd, json: true }),
+        invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
+        openRunStore: openHistoryStore,
+      },
+    );
+  };
+  await expect(launch([])).rejects.toMatchObject({ code: 'invalid_invocation' });
+  for (const value of ['al=5', 'al=7']) expect(await launch([value])).toBe(EXIT_CODES.success);
+  const client = createClient(join(home, '.relavium', 'history.db'));
+  try {
+    const reader = createRunHistoryReader(client.db);
+    const ids = client.sqlite
+      .prepare('SELECT id FROM runs ORDER BY rowid')
+      .all()
+      .flatMap((row) =>
+        row && typeof row === 'object' && 'id' in row && typeof row.id === 'string' ? [row.id] : [],
+      );
+    const [first, second] = ids;
+    if (!first || !second || ids.length !== 2) throw Error('Expected two completed histories');
+    for (const id of ids)
+      expect(reader.loadRunEvents(id).at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: { answer: { direction: [id === first ? 0 : 1, 1, 0] } },
+      });
+    expect(compareHistory({ cwd, home }, first, second)).toContain('Same recorded workflow');
+  } finally {
+    client.sqlite.close();
+  }
+}, 20000);

@@ -129,6 +129,16 @@ describe('opening (ADR-0148 §2)', () => {
     expect(notifications.getSnapshot().queued).toBe(0);
   });
 
+  it('keeps ordinary authority checks in force inside an inspection', () => {
+    const { host } = rig();
+    host.bindOpenGate((reason) => (reason === 'activity' ? undefined : 'card-open'));
+    expect(host.openForUser(spec(), {}, { allowTurn: true }).opened).toBe(false);
+    expect(host.openForUser(spec({ id: 'activity' })).opened).toBe(false);
+    const result = host.openForUser(spec({ id: 'activity' }), {}, { allowTurn: true });
+    if (!result.opened) throw Error();
+    expect(result.context.activityIdle?.()).toBe(false);
+    host.dispose();
+  });
   it('allows only the activity inspection through a running turn, never a card or a sheet refusal', () => {
     const { host } = rig();
     host.bindOpenGate(() => 'turn-running');

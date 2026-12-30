@@ -1165,6 +1165,19 @@ describe('operator Settings', () => {
     );
   });
 
+  it.each(['workflow_examples', 'workflow_rehearsal', 'workflow_comparison'] as const)(
+    'stores only the chosen local workflow control · %s',
+    (field) => {
+      const test = rig('delegation');
+      for (let i = 0; i < 12 && test.rows().highlighted !== 'preferences.' + field; i++)
+        test.key('', DOWN);
+      expect(test.rows().highlighted).toBe('preferences.' + field);
+      test.key('', ENTER);
+      expect(test.stored()?.preferences?.[field]).toBeUndefined();
+      test.answer();
+      expect(test.stored()?.preferences).toEqual({ [field]: true });
+    },
+  );
   it('edits token budgets before money and reviews one operator value at a time', () => {
     const test = rig('delegation');
     expect(test.rows().all).toEqual([
@@ -1174,6 +1187,9 @@ describe('operator Settings', () => {
       'Worker cost budget Off',
       'Live workers 20',
       'Delegation depth 3',
+      'Workflow examples Off',
+      'Rehearse workflow examples Off',
+      'Compare workflow runs Off',
     ]);
     test.key('', ENTER);
     expect(test.lines().join(' ')).toContain('0 = Off');
@@ -1927,6 +1943,10 @@ describe('operator Settings', () => {
     ['command timeout', 'preferences.command_timeout_seconds'],
     ['reset settings', 'restore'],
     ['delegation', 'preferences.chat_max_total_tokens'],
+    ['compare workflow runs', 'preferences.workflow_comparison'],
+    ['workflow history comparison', 'preferences.workflow_comparison'],
+    ['rehearse workflow', 'preferences.workflow_rehearsal'],
+    ['workflow examples', 'preferences.workflow_examples'],
   ] as const)('finds a task by “%s” without making a change', (query, target) => {
     const test = rig();
     test.key('/');

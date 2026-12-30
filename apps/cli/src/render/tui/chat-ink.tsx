@@ -1,6 +1,6 @@
 import { withRowKeys } from './row-keys.js';
 import { withDiagnosticStatus, useDiagnosticStatus } from './diagnostic-status.js';
-import { opensPreferences } from './chat-input.js';
+import { opensActivity, opensPreferences } from './chat-input.js';
 import { launchText } from './launch-summary.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { sanitizeInline, sanitizeUntrustedInline } from '../sanitize.js';
@@ -140,6 +140,7 @@ import {
   interruptContextFrom,
   occupiesRows,
   overlayOwnsKeyboard,
+  inspectionOverlays,
   pasteFlagsFrom,
   pointerBlocked,
   promptHidden,
@@ -352,6 +353,7 @@ import {
   agentsPanelHeight,
   activityAvailable,
   useWorkerDock,
+  useReviewDock,
   visibleWorkerCount,
   workflowCount as countWorkflows,
   type AgentsPanelState,
@@ -1482,13 +1484,15 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const page = useWorkerDock(activityPort);
   const dockTime = page ? Date.now() : props.nowMs;
   const workflowCount = countWorkflows(activityPort);
+  const reviewLabel = useReviewDock(activityPort);
+  const workersVisible = visibleWorkerCount(page, workers, dockTime);
   const agentPanelRows =
     props.cardDocked === true ||
     props.hidden === true ||
     props.displaySuspended === true ||
     props.paletteOpen === true
       ? 0
-      : agentsPanelHeight(agentsPanel, visibleWorkerCount(page, workers, dockTime), workflowCount);
+      : agentsPanelHeight(agentsPanel, workersVisible, workflowCount + Number(!!reviewLabel));
   // The chat's grid (unit 9, `chat-grid.ts`): a margin the host owns and a content column that holds every word a person or a model wrote. Computed
   // ONCE here and read by every part of the frame, so the transcript, the live region and the prompt block cannot disagree about where the content is.
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
@@ -2103,6 +2107,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
             columns={hostColumns}
             workers={workers}
             workflows={workflowCount}
+            review={reviewLabel}
             state={agentsPanel}
             page={page}
             nowMs={dockTime}
@@ -2116,6 +2121,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           (ADR-0147 §1): the prompt, its rule, the status line and the hint are not drawn, and the in-flight turn stays above the sheet. */}
       {props.cardDocked === true ? (
         <DockedTurn
+          activity={!!reviewLabel || workersVisible > 0 || workflowCount > 0}
           state={state}
           color={color}
           running={running}
@@ -2374,6 +2380,7 @@ function dockedTone(tone: DockedTurnRow['tone'], color: boolean): Partial<TextPr
  */
 function DockedTurn(
   props: Readonly<{
+    activity: boolean;
     state: SessionViewState;
     color: boolean;
     running: boolean;
@@ -2397,7 +2404,8 @@ function DockedTurn(
     ? state.liveToolCalls.filter((call) => state.liveObserver !== true || !call.resolved)
     : [];
   const plain = usePlainGlyphs(props.color);
-  const rows = withGlyphForm(plain, () =>
+  const maxRows = sheetTranscriptRows(terminalRows ?? DOCKED_FALLBACK_ROWS);
+  const content = withGlyphForm(plain, () =>
     dockedTurnRows({
       warnings: state.warnings,
       toolLines: calls.map((call) => describeCall(call, props.toolDisplays?.get(call.id))),
@@ -2407,9 +2415,17 @@ function DockedTurn(
           ? legend([{ text: 'Interrupting' }], leavesAgain(props.host), plain)
           : undefined,
       columns: props.grid.content,
-      maxRows: sheetTranscriptRows(terminalRows ?? DOCKED_FALLBACK_ROWS),
+      maxRows,
     }),
   );
+  // Use spare space only. An interrupt or warning always has priority.
+  const rows =
+    props.activity && content.length < maxRows && props.grid.content >= 26
+      ? [
+          ...content,
+          { tone: 'note' as const, text: plain ? 'Ctrl+Down · Activity' : 'Ctrl+↓ · Activity' },
+        ]
+      : content;
   if (rows.length === 0) return null;
   return (
     <Box flexDirection="column" flexShrink={0}>
@@ -2591,19 +2607,26 @@ export function chatSheetSources(
  * A card is open (an approval or its review, a question, a checkpoint), a native card is, a turn, a submit or a `!` command runs, the interrupt
  * keymap is armed, or another overlay owns the keyboard. A stand-alone chat is never starting and has no native action.
  */
-export function chatPopupRefusal(facts: {
-  readonly overlays: OverlayFlags;
-  readonly turn: TurnFacts;
-  readonly interruptArmed: boolean;
-}): PopupRefusal | undefined {
-  const { overlays } = facts;
-  return popupRefusal({
-    cards: overlays.review || dockedCardOpen(overlays),
-    sheet: overlays.nativePrompt,
-    turn: facts.turn,
-    armed: facts.interruptArmed,
-    overlay: overlayOwnsKeyboard(overlays),
-  });
+export function chatPopupRefusal(
+  facts: {
+    readonly overlays: OverlayFlags;
+    readonly turn: TurnFacts;
+    readonly interruptArmed: boolean;
+    readonly review?: Parameters<typeof inspectionOverlays>[2];
+  },
+  inspection?: 'activity',
+): PopupRefusal | undefined {
+  const overlays = inspectionOverlays(facts.overlays, inspection, facts.review);
+  return popupRefusal(
+    {
+      cards: overlays.review || dockedCardOpen(overlays),
+      sheet: overlays.nativePrompt,
+      turn: facts.turn,
+      armed: facts.interruptArmed,
+      overlay: overlayOwnsKeyboard(overlays),
+    },
+    inspection,
+  );
 }
 export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const clipboardFeedbackMounted = useRef(true);
@@ -2944,15 +2967,19 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       popups,
       acknowledgement: popupAcknowledgement,
       // The opening rules (ADR-0148 §2), read now: no card, no native card, no turn or submit, nothing armed, no other overlay.
-      gate: () =>
-        chatPopupRefusal({
-          // The popup host checks its own stack before opening. Activity
-          // rechecks this gate from inside its popup for other owners.
-          overlays: overlaysWith(closedPopupsSnapshot()),
-          turn: liveTurnFacts(),
-          interruptArmed: interruptRef.current.armedAt !== undefined,
-        }),
-      // A popup that opens over a card (a race) resets the card's acknowledgement and dwell origin, synchronously.
+      gate: (inspection) =>
+        chatPopupRefusal(
+          {
+            review: storeRef.current.getSnapshot().review,
+            // The popup host checks its own stack before opening. Activity
+            // rechecks this gate from inside its popup for other owners.
+            overlays: overlaysWith(closedPopupsSnapshot()),
+            turn: liveTurnFacts(),
+            interruptArmed: interruptRef.current.armedAt !== undefined,
+          },
+          inspection,
+        ),
+      // A popup that opens over a card (inspection or a race) resets the card's acknowledgement and dwell origin, synchronously.
       // A file selected before the popup can arrive after its closing Enter.
       onReturn: () => {
         if (
@@ -4158,6 +4185,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     cancelSelectionDrag();
 
     if (props.alternateScreen === true && decisionScroll.key(key)) return;
+    if (opensActivity(char, key) && popups && props.reports?.activity) {
+      props.store.noteForeignInput(char, key);
+      openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
+      return;
+    }
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') {
       // Closing a sheet returns Enter to a possibly nonempty composer.

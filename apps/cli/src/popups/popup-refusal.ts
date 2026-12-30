@@ -27,11 +27,15 @@ export interface PopupRefusalFacts {
 }
 
 /** The first reason a popup may not open, in the one order, or `undefined` when it may. */
-export function popupRefusal(facts: PopupRefusalFacts): PopupRefusal | undefined {
+export function popupRefusal(
+  facts: PopupRefusalFacts,
+  inspection?: 'activity',
+): PopupRefusal | undefined {
   if (facts.starting === true) return 'starting';
   if (facts.cards) return 'card-open';
   if (facts.sheet) return 'sheet-open';
-  if (turnInFlight(facts.turn)) return 'turn-running';
+  // A running turn cannot hide a second keyboard owner from Activity.
+  if (inspection !== 'activity' && turnInFlight(facts.turn)) return 'turn-running';
   if (facts.armed) return 'armed';
   if (facts.overlay) return 'overlay-open';
   return undefined;

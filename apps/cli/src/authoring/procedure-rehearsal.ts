@@ -1,0 +1,254 @@
+/** ADR-0292. A rehearsal owns only memory, a controlled clock and an
+ * expression sandbox. No ambient launch profile or chat session. */
+import { createHash } from 'node:crypto';
+import { reviewProcedure } from '@relavium/authoring';
+import {
+  WorkflowEngine,
+  createExpressionSandbox,
+  createStandardNodeExecutor,
+  createInMemoryHost,
+  resolveAndValidateWorkflowInputs,
+  type ExpressionSandbox,
+} from '@relavium/core';
+import {
+  canonicalJson,
+  type RunEvent,
+  type ComparisonCases,
+  type JointApprovalCases,
+} from '@relavium/shared';
+
+type Review = ReturnType<typeof reviewProcedure>;
+type Decision = JointApprovalCases['cases'][number];
+type Comparison = ComparisonCases['cases'][number];
+type Example =
+  | {
+      readonly kind: 'compare';
+      readonly items: ComparisonCases['items'];
+      readonly sample: Comparison;
+    }
+  | {
+      readonly kind: 'approval';
+      readonly gates: JointApprovalCases['items'][0];
+      readonly sample: Decision;
+    };
+export interface CaseResult {
+  readonly id: string;
+  readonly state: 'passed' | 'failed' | 'untested';
+  readonly issue?: string;
+  readonly steps: readonly string[];
+  /** Per-session only. Retain no raw node payload for a later comparison. */
+  readonly outputs?: ReadonlyMap<string, string>;
+}
+const equal = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
+const decision = (value: Decision['first']) => (value === 'approve' ? 'approved' : 'rejected');
+
+function verdict(plan: Review['plan'], example: Example, events: readonly RunEvent[]) {
+  const starts = events.filter((e) => e.type === 'node:started');
+  // A 1.0 human gate completes with human_gate:resumed. Require the
+  // matching decision below instead of a second node:completed.
+  const completions = events.filter((e) => e.type === 'node:completed');
+  const skips = events.filter((e) => e.type === 'node:skipped');
+  const terminal = events.at(-1);
+  const completed = (key: string) => completions.find((e) => e.nodeId === key);
+  const unselected =
+    example.kind === 'approval'
+      ? example.sample.expected
+        ? 'denied'
+        : example.gates.guarded
+      : undefined;
+  for (const id of plan.order) {
+    const count = id === unselected ? 0 : 1;
+    if (
+      starts.filter((s) => s.nodeId === id).length !== count ||
+      completions.filter((c) => c.nodeId === id).length !==
+        (plan.vertices.get(id)?.type === 'human_in_the_loop' ? 0 : count)
+    )
+      return 'Execution count at ' + id;
+  }
+  if (terminal?.type !== 'run:completed' || terminal.totalCostMicrocents !== 0)
+    return 'Missing local completion';
+  let expected: unknown;
+  if (example.kind === 'compare') {
+    if (skips.length) return 'Skipped comparison';
+    const { sample, items } = example;
+    const sources: { label: string; value: number }[] = [];
+    for (const item of items) {
+      for (const [producer, label] of [
+        [item.leftProducer, item.left],
+        [item.rightProducer, item.right],
+      ] as const) {
+        const value = sample.values[label];
+        if (value === undefined || !equal(completed(producer)?.output, { label, value }))
+          return 'Incorrect observation at ' + producer;
+        sources.push({ label, value });
+      }
+    }
+    if (items.length && !equal(completed('combine')?.output, sources))
+      return 'Order or value at combine';
+    expected = { sources, unit: items[0]?.unit ?? 'count', direction: sample.expected };
+    if (!equal(completed('check')?.output, expected)) return 'Directions, sources or unit at check';
+  } else {
+    const { sample, gates } = example;
+    const pauses = events.filter((e) => e.type === 'human_gate:paused');
+    const resumed = events.filter((e) => e.type === 'human_gate:resumed');
+    const first = resumed[0],
+      second = resumed[1];
+    if (pauses.length !== 2 || resumed.length !== 2 || !first || !second)
+      return 'Missing or repeated decision';
+    for (const side of ['first', 'second'] as const) {
+      const original = pauses.find((e) => e.nodeId === gates[side]);
+      const answer = resumed.find((e) => e.nodeId === gates[side]);
+      if (
+        !original ||
+        !answer ||
+        (answer.gateId !== undefined && answer.gateId !== original.gateId) ||
+        answer.decision !== decision(sample[side]) ||
+        answer.decidedBy !== 'rehearsal'
+      )
+        return 'Wrong decision at ' + gates[side];
+    }
+    if (sample.order !== 'concurrent' && first.nodeId !== gates[sample.order])
+      return 'Decision order changed';
+    const selected = sample.expected ? gates.guarded : 'denied';
+    if (!equal(completed('decide')?.selected, [selected])) return 'Wrong choice at decide';
+    const start = starts.find((e) => e.nodeId === selected);
+    if (!start || events.indexOf(start) < events.indexOf(second))
+      return 'Execution before both decisions';
+    if (
+      skips.length !== 1 ||
+      skips[0]?.nodeId !== unselected ||
+      skips[0]?.reason !== 'branch_not_taken'
+    )
+      return 'Unproved skipped branch';
+    expected = { value: sample.expected ? 'YES' : 'NO' };
+    if (!equal(completed(selected)?.output, expected)) return 'Wrong guarded result at ' + selected;
+  }
+  if (
+    !equal(completed('answer')?.output, expected) ||
+    !equal(terminal.outputs, { answer: expected })
+  )
+    return 'Wrong terminal answer';
+  return;
+}
+
+async function run(
+  review: Review,
+  example: Example,
+  sandbox: ExpressionSandbox,
+  signal: AbortSignal,
+): Promise<CaseResult> {
+  const { definition, plan } = review;
+  const { id } = example.sample;
+  const steps: string[] = [];
+  const outputs = new Map<string, string>();
+  function result(issue?: string): CaseResult {
+    if (issue) return { id, steps, state: 'failed', issue };
+    return { id, steps, state: 'passed', ...(outputs.size ? { outputs } : {}) };
+  }
+  const inputs = example.kind === 'compare' ? example.sample.values : {};
+  const admission = resolveAndValidateWorkflowInputs(definition, inputs);
+  if (example.kind === 'compare' && example.sample.expected === 'missing') {
+    const [key] = example.items
+      .flatMap((pair) => [pair.left, pair.right])
+      .filter((name) => !Object.hasOwn(inputs, name));
+    return result(
+      !admission.ok &&
+        key &&
+        admission.issues.length === 1 &&
+        admission.issues[0]?.name === key &&
+        admission.issues[0].message === 'missing required input'
+        ? undefined
+        : 'Incorrect omission admission',
+    );
+  }
+  if (!admission.ok) return result('Input admission refused');
+  const host = createInMemoryHost({ baseEpochMs: 1_800_000_000_000 });
+  const engine = new WorkflowEngine({ host, executor: createStandardNodeExecutor({ sandbox }) });
+  const handle = engine.start({ workflow: definition, inputs: admission.inputs });
+  const cancel = () => handle.cancel();
+  const trace: RunEvent[] = [];
+  const pending = new Map<string, string>();
+  const expires = performance.now() + 5000;
+  const timer = setTimeout(cancel, 5000);
+  let outcome: CaseResult;
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    if (signal.aborted) cancel();
+    for await (const event of handle.events) {
+      if (event.runId !== handle.runId || trace.length >= 256) throw Error();
+      trace.push(event);
+      if (event.type === 'node:started') steps.push(event.nodeId);
+      if (example.kind === 'compare' && event.type === 'node:completed')
+        outputs.set(
+          event.nodeId,
+          createHash('sha256')
+            .update(canonicalJson([event.output]))
+            .digest('hex'),
+        );
+      if (event.type !== 'human_gate:paused') continue;
+      if (example.kind !== 'approval' || pending.has(event.nodeId) || event.gateType !== 'approval')
+        throw Error();
+      const { sample, gates } = example;
+      pending.set(event.nodeId, event.gateId);
+      if (pending.size === 1) continue;
+      if (pending.size !== 2 || new Set(pending.values()).size !== 2) throw Error();
+      const resolve = async (side: 'first' | 'second') => {
+        const gate = pending.get(gates[side]);
+        if (!gate || signal.aborted) throw Error();
+        await engine.resume(handle.runId, gate, {
+          decision: decision(sample[side]),
+          decidedBy: 'rehearsal',
+        });
+      };
+      if (sample.order === 'concurrent') {
+        const answers = await Promise.allSettled([resolve('first'), resolve('second')]);
+        if (answers.some((a) => a.status === 'rejected')) throw Error();
+      } else {
+        await resolve(sample.order);
+        await resolve(sample.order === 'first' ? 'second' : 'first');
+      }
+    }
+    outcome =
+      signal.aborted || performance.now() >= expires || handle.durability() !== 'durable'
+        ? result('Interrupted rehearsal')
+        : result(verdict(plan, example, trace));
+  } catch {
+    cancel();
+    outcome = result('Incomplete rehearsal');
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+  if ((await handle.depart()).kind !== 'closed') throw Error('Rehearsal cleanup failed.');
+  return outcome;
+}
+
+export async function rehearseProcedure(
+  source: string,
+  cases: string,
+  signal: AbortSignal,
+  selected?: ReadonlySet<string>,
+) {
+  const review = reviewProcedure(source, cases);
+  const { suite, missing } = review;
+  const all: Example[] =
+    suite.objective === 'compare'
+      ? suite.cases.map((sample) => ({ kind: 'compare', items: suite.items, sample }))
+      : suite.cases.map((sample) => ({ kind: 'approval', gates: suite.items[0], sample }));
+  const ids = new Set(selected ?? all.map((x) => x.sample.id));
+  if (!ids.size || [...ids].some((id) => !all.some((x) => x.sample.id === id)))
+    throw Error('Select available examples.');
+  const results: CaseResult[] = [];
+  const timed = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+  const sandbox = await createExpressionSandbox();
+  for (const example of all) {
+    const id = example.sample.id;
+    if (!ids.has(id) || timed.aborted) results.push({ id, state: 'untested', steps: [] });
+    else results.push(await run(review, example, sandbox, timed));
+  }
+  return {
+    results,
+    missing,
+    complete: !timed.aborted && !missing.length && results.every((x) => x.state === 'passed'),
+  };
+}

@@ -13,6 +13,7 @@ import { startDisplay } from '../render/surface-display.js';
 import { transcriptBoundFor } from '../chat/terminal-state.js';
 export { transcriptBoundFor } from '../chat/terminal-state.js';
 import { textPerspectiveTurnOptions } from '../chat/text-perspective-turn.js';
+import { repeatQuestions } from '../authoring/repeat-question.js';
 import {
   createAuthoringPort,
   prepareForegroundDraft,
@@ -5763,6 +5764,8 @@ export function createChatLineHandler(
             home: built.operatorHomeDir ?? homedir(),
             ownerSessionId: built.sessionId,
             onSaved: (draft) => workflowSharing?.saved(draft),
+            readOperator: () => readLiveConfig().globalConfig,
+            repeatQuestions: () => repeatQuestions(release, comparison),
             configPath: deps.global.configPath,
             route: () => ({
               provider: built.agent.provider,

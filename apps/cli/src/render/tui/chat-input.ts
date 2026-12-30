@@ -23,6 +23,21 @@ export function opensPreferences(input: string, key: ChatKey) {
   );
 }
 
+// ADR-0291. Only an unambiguous press may move focus from a decision.
+export function opensActivity(input: string, key: ChatKey) {
+  return (
+    input === '' &&
+    key.downArrow === true &&
+    key.ctrl === true &&
+    !key.meta &&
+    !key.shift &&
+    !key.hyper &&
+    !key.super &&
+    key.eventType !== 'repeat' &&
+    key.eventType !== 'release'
+  );
+}
+
 export interface ChatKey {
   readonly eventType?: 'press' | 'repeat' | 'release' | undefined;
   readonly ctrl?: boolean;

@@ -1135,6 +1135,7 @@ export interface HomeController {
     connectionIssue?: HomeConnectionIssue,
   ) => void;
   /** Dispatch one `useInput` event (the single raw-mode owner forwards every key here). */
+  readonly inspectActivity: () => boolean;
   readonly handleKey: (input: string, key: HomeKeyEvent) => void;
   /** A key the host consumed before the controller (an open card takes every key): it still ends the armed interrupt state, so
    *  `Ctrl+C`, a key, `Ctrl+C` is two first presses and never an exit (ADR-0115 §1). */
@@ -6947,6 +6948,21 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     },
     openProviderSetup() {
       if (!exiting) openProviderSetup();
+    },
+    inspectActivity() {
+      const active = state.mode === 'chat' ? state.session : undefined;
+      if (
+        !active ||
+        exiting ||
+        tearingDown === active ||
+        state.slide ||
+        !deps.openReport ||
+        !active.reports?.activity
+      )
+        return false;
+      active.store.noteForeignInput();
+      openPopupOverChat(active, { kind: 'report', line: { kind: 'activity' } });
+      return true;
     },
     handleKey(input, key) {
       state.session?.store.noteTitleInput?.();

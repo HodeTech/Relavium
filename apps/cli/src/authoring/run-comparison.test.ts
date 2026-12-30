@@ -1,0 +1,123 @@
+import { it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createClient, runMigrations, type DbClient } from '@relavium/db';
+import { seedSnapshotRun } from '../test-support.js';
+import { compareHistory } from './run-comparison.js';
+import { WorkflowSnapshotSchema } from '@relavium/shared';
+
+const first = '11111111-0000-4000-8000-000000000001';
+const second = '11111111-0000-4000-8000-000000000002';
+let cwd: string, home: string, client: DbClient;
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'procedure-history-')));
+  cwd = join(home, 'workspace');
+  mkdirSync(cwd);
+  expect(compareHistory({ cwd: home, home }, first, second)).toBeUndefined();
+  expect(existsSync(join(home, '.relavium'))).toBe(false);
+  mkdirSync(join(home, '.relavium'));
+  client = createClient(join(home, '.relavium', 'history.db'));
+  runMigrations(client.db);
+});
+afterEach(() => {
+  client.sqlite.close();
+  rmSync(home, { recursive: true, force: true });
+});
+const original = {
+  id: 'reader',
+  provider: 'anthropic',
+  model: 'claude-haiku-4-5',
+  system_prompt: 'PRIVATE_RULE',
+  tools: ['read_file'],
+};
+async function seed(id: string, agent = original) {
+  const definition = {
+    schema_version: '1.0',
+    workflow: {
+      id: 'compare',
+      name: 'Compare',
+      agents: [agent],
+      nodes: [{ id: 'read', type: 'agent', agent_ref: 'reader' }],
+      edges: [],
+    },
+  };
+  WorkflowSnapshotSchema.parse(definition);
+  await seedSnapshotRun(client.db, {
+    slug: 'compare',
+    runId: id,
+    definitionJson: JSON.stringify(definition),
+    events: [
+      { type: 'node:started', nodeId: 'read', nodeType: 'agent' },
+      {
+        type: 'node:completed',
+        nodeId: 'read',
+        output: 'PRIVATE_ANSWER',
+        tokensUsed: { input: 12, output: 10 },
+        durationMs: 17,
+        toolActivity: [],
+      },
+      {
+        type: 'run:completed',
+        outputs: { answer: 'PRIVATE_ANSWER' },
+        totalTokensUsed: { input: 12, output: 10 },
+        totalCostMicrocents: 0,
+        durationMs: 22,
+      },
+    ],
+  });
+  client.sqlite.prepare('UPDATE runs SET project_root=? WHERE id=?').run(cwd, id);
+}
+it.each([
+  ['rule', { system_prompt: 'PRIVATE_RULE_2' }],
+  ['declared route', { model: 'alternative' }],
+  ['tool policy', { tools: [] }],
+  [
+    'rule, declared route, tool policy',
+    { model: 'alternative', system_prompt: 'PRIVATE_RULE_2', tools: [] },
+  ],
+] as const)('separates a recorded change to %s from what was used', async (reason, change) => {
+  await seed(first);
+  await seed(second, { ...original, ...change, tools: 'tools' in change ? [] : original.tools });
+  const before = client.sqlite.pragma('data_version', { simple: true });
+  const report = compareHistory({ home, cwd }, first, second);
+  expect(report).toContain(reason);
+  expect(report).toContain('0 tool calls recorded');
+  expect(report).toContain('1 shared');
+  expect(report).not.toMatch(/PRIVATE_|claude|anthropic|read_file|alternative/u);
+  expect(client.sqlite.pragma('data_version', { simple: true })).toBe(before);
+});
+it.each([
+  "private_authority_binding_json='{}'",
+  "workflow_definition_snapshot='{}'",
+  'workflow_definition_snapshot=zeroblob(1048577)',
+  'deleted_at=1',
+  'catalog_admission_version=2',
+  'catalog_admission_version=99',
+  'catalog_admission_version=1',
+  "execution_mode='cloud'",
+  "status='failed'",
+  "workflow_definition_snapshot=json_set(workflow_definition_snapshot,'$.schema_version','1.1')",
+])('withholds ambiguous histories · %s', async (patch) => {
+  await seed(first);
+  expect(compareHistory({ cwd, home }, first, second)).toBeUndefined();
+  await seed(second);
+  expect(compareHistory({ cwd, home }, first, first)).toBeUndefined();
+  expect(compareHistory({ cwd, home }, first, second)).toContain('Same recorded');
+  expect(compareHistory({ cwd: home, home }, first, second)).toBeUndefined();
+  client.sqlite.prepare('UPDATE runs SET ' + patch + ' WHERE id=?').run(second);
+  expect(compareHistory({ cwd, home }, first, second)).toBeUndefined();
+});
+it.each([
+  'DELETE FROM run_events WHERE run_id=? AND seq=1',
+  'DELETE FROM run_events WHERE run_id=? AND seq=3',
+  "UPDATE run_events SET payload_json=json_set(payload_json,'$.executionMode','cloud') WHERE run_id=? AND seq=0",
+  "UPDATE run_events SET event_type='run:admission_contract', payload_json=json_set(payload_json,'$.type','run:admission_contract','$.version',2) WHERE run_id=? AND seq=1",
+  "INSERT INTO private_run_custody(run_id,artifact_id,owner_session_id,source_digest,invocation_digest) VALUES (?, 'private','owner','digest','digest')",
+])('declines inconsistent provenance or incomplete history · %s', async (patch) => {
+  await seed(first);
+  await seed(second);
+  expect(compareHistory({ home, cwd }, first, second)).toContain('Same recorded');
+  client.sqlite.prepare(patch).run(second);
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});

@@ -215,6 +215,7 @@ function timing(row: OperatorSetting): string {
     return 'On start, resume, model switch or Refresh tools.';
   if (row.kind === 'count' && row.webLimit)
     return 'Applies on chat start, resume, model switch or Refresh tools.';
+  if (row.timing === 'authoring') return 'Applies when opening an authoring action.';
   if (row.timing === 'display') return 'Applies now and on restart.';
   if (row.timing === 'restart') return 'Applies the next time Relavium starts.';
   if (row.timing === 'model-list') return 'Applies the next time you list models from the shell.';
@@ -248,6 +249,9 @@ const ACTIVITY_HISTORY_ALIASES = historyAliases(
 );
 
 const UNAVAILABLE_SETTING_PREFIX = 'unavailable:';
+const authoringSettings = new Set<string>(
+  OPERATOR_SETTINGS.filter((row) => row.timing === 'authoring').map(settingId),
+);
 
 function explainUnavailableSetting(row: PopupListRow): PopupListRow {
   if (row.enabled !== false || row.section === true) return row;
@@ -1469,6 +1473,7 @@ export function openOperatorSettings(
   const paintSections = (context: PopupContext): void => {
     searchSections.clear();
     const rows: PopupListRow[] = [...shortcuts];
+    const authoring: PopupListRow[] = [];
     let install: PopupListRow | undefined;
     for (const { id, label, effect } of sections) {
       const steps = sectionSteps.get(id);
@@ -1498,7 +1503,9 @@ export function openOperatorSettings(
       for (const row of searchable) {
         if (row.section === true || shortcuts.some((action) => action.id === row.id)) continue;
         const unavailable = row.id.startsWith(UNAVAILABLE_SETTING_PREFIX);
-        rows.push({
+        const setting = unavailable ? row.id.slice(UNAVAILABLE_SETTING_PREFIX.length) : row.id;
+        const results = authoringSettings.has(setting) ? authoring : rows;
+        results.push({
           ...row,
           label: `${label} / ${row.label}`,
           match: [id, row.match, row.effect].filter((part) => part !== undefined).join(' '),
@@ -1510,6 +1517,9 @@ export function openOperatorSettings(
       }
     }
     if (!atHome) rows.push(historyHelp);
+    // Keep history actions first for "workflow runs" and "history".
+    // Explicit comparison and rehearsal queries still reach their settings.
+    rows.push(...authoring);
     // Prefer actionable settings over matches in the install facts.
     if (install) rows.push(install);
     context.setContent(1, { kind: 'list', lead: header, rows, initialRow: anchor?.selection });

@@ -1,3 +1,6 @@
+import { procedureDraft, suppliedExamples } from '@relavium/authoring';
+import { compareHistory } from '../authoring/run-comparison.js';
+import { createRunHistoryReader } from '@relavium/db';
 import { TREE_ROOT, TREE_LEAF } from '../run-core/composition.test-support.js';
 /**
  * The Home's leg manager ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)
@@ -1746,3 +1749,184 @@ it('reviews project dependencies and answers the linked gate inside the Home leg
     await r.host.close();
   }
 });
+
+it.each(['compare', 'joint-approval'] as const)(
+  'compares real Home histories of the saved %s procedure',
+  async (objective) => {
+    const home = mkdtempSync(join(tmpdir(), 'host-procedure-'));
+    scratch.push(home);
+    fallbackHome = home;
+    mkdirSync(join(home, '.relavium'));
+    client.sqlite.close();
+    client = createClient(join(home, '.relavium', 'history.db'));
+    runMigrations(client.db);
+    const cwd = realpathSync(root);
+    const { host } = rig({ homeDir: home }, cwd);
+    const slug = 'reopen-history';
+    const examples = suppliedExamples(objective, slug);
+    const dir = join(cwd, '.relavium', 'workflows');
+    mkdirSync(dir, { recursive: true });
+    const workflow = join(dir, slug + '.relavium.yaml');
+    writeFileSync(workflow, procedureDraft(examples, slug));
+    writeFileSync(join(dir, slug + '.relavium.cases.json'), examples);
+    const reader = createRunHistoryReader(client.db);
+    async function launch(variant: boolean) {
+      const rawInputs: Record<string, string> = {};
+      if (objective === 'compare')
+        Object.assign(rawInputs, {
+          al: variant ? '7' : '5',
+          ar: '5',
+          bl: '21',
+          br: '12',
+          cl: '0',
+          cr: '0',
+        });
+      const start = await started(host.start({ workflow, rawInputs }));
+      const { runId } = start;
+      const events = () => reader.loadRunEvents(runId);
+      if (objective === 'joint-approval') {
+        expect(start.handedOff).toBe(true);
+        const pauses = events().filter((e) => e.type === 'human_gate:paused');
+        expect(pauses).toHaveLength(2);
+        for (const pause of variant ? pauses.reverse() : pauses) {
+          const decision =
+            variant && pause.nodeId === 'a' ? rejectionDecision() : approvalDecision();
+          await started(host.resume({ runId, kind: 'human', gate: pause.gateId, decision }));
+        }
+        expect(events().filter((e) => e.type === 'human_gate:resumed')).toHaveLength(2);
+      }
+      expect(events().at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: {
+          answer:
+            objective === 'compare'
+              ? { direction: [variant ? 1 : 0, 1, 0] }
+              : { value: variant ? 'NO' : 'YES' },
+        },
+      });
+      return runId;
+    }
+    try {
+      expect(runCount()).toBe(0);
+      const first = await launch(false);
+      const second = await launch(true);
+      const text = compareHistory({ cwd, home }, first, second);
+      expect(text).toContain('Same recorded workflow');
+      expect(text).toContain('split · same recorded step');
+      expect(text).toContain('combine · same recorded step');
+      if (objective === 'joint-approval') expect(text).toContain('a · same recorded step');
+      expect(runCount()).toBe(2);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it.each(['approved', 'rejected', 'concurrent'] as const)(
+  'keeps the exact parked comparison across a new file and fresh owner · %s',
+  async (mode) => {
+    const { makeDifferenceDraft } = await import('../authoring/review-differences.js');
+    const { gateCommand } = await import('../commands/gate.js');
+    const cwd = realpathSync(root);
+    const path = join(cwd, 'history.db');
+    client.sqlite.close();
+    client = createClient(path);
+    runMigrations(client.db);
+    const first = rig({}, cwd);
+    const draft = makeDifferenceDraft({ cwd, home: first.home });
+    expect(draft.generated).toBe(false);
+    expect(draft.tools).toEqual([]);
+    expect(draft.routes).toEqual([]);
+    const workflow = writeWorkflow(draft.slug + '.relavium.yaml', draft.content);
+    const rawInputs = { al: '5', ar: '5', bl: '21', br: '12', cl: '0', cr: '0' };
+    const history = createRunHistoryReader(client.db);
+    const same = await started(
+      first.host.start({ workflow, rawInputs: { ...rawInputs, bl: '12' } }),
+    );
+    expect(history.loadRunEvents(same.runId).at(-1)).toMatchObject({
+      type: 'run:completed',
+      outputs: { answer: { review: 'unnecessary', comparison: { direction: [0, 0, 0] } } },
+    });
+    const parked = await started(first.host.start({ workflow, rawInputs }));
+    expect(parked.handedOff).toBe(true);
+    const { runId } = parked;
+    const events = () => history.loadRunEvents(runId);
+    const pause = events().find((e) => e.type === 'human_gate:paused');
+    if (!pause) throw Error('No recorded decision');
+    expect(pause.message).toContain('B 21 vs 12');
+    expect(events().some((e) => e.type === 'node:started' && e.nodeId === 'decided')).toBe(false);
+    await first.host.close();
+    writeFileSync(workflow, procedureDraft(suppliedExamples('compare', draft.slug), draft.slug));
+    const reopened = rig({ homeDir: first.home }, cwd);
+    const other = createClient(path);
+    const cli = (gate: string) => {
+      const io = captureIo();
+      return gateCommand(
+        { runId, gate, reject: true },
+        {
+          io: io.io,
+          global: { cwd, configPath: undefined, verbosity: 'normal', json: true, color: false },
+          invocation: invocationFixture().invocation,
+          openDb: () => ({ db: other.db, close: () => {} }),
+        },
+      );
+    };
+    try {
+      const resume = () =>
+        reopened.host.resume({
+          runId,
+          gate: pause.gateId,
+          kind: 'human',
+          decision: mode === 'rejected' ? rejectionDecision() : approvalDecision(),
+        });
+      const before = events();
+      await expect(cli('wrong-gate')).rejects.toMatchObject({ code: 'invalid_invocation' });
+      expect(events()).toEqual(before);
+      if (mode === 'concurrent') {
+        const [home, shell] = await Promise.allSettled([resume(), cli(pause.gateId)]);
+        if (home.status === 'fulfilled' && home.value.kind === 'started') await home.value.ended;
+        expect(
+          (home.status === 'fulfilled' && home.value.kind === 'started') ||
+            (shell.status === 'fulfilled' && shell.value === 0),
+        ).toBe(true);
+      } else await started(resume());
+      const accepted = events().filter((e) => e.type === 'human_gate:resumed');
+      expect(accepted).toHaveLength(1);
+      // Ordinary 1.0 resumes may omit the wire gate ID. Resolve the
+      // only pending pause at this point, never guess from display order.
+      const [answer] = accepted;
+      if (!answer) throw Error('Missing answer');
+      expect(answer).toMatchObject({ nodeId: 'review', runId });
+      expect(
+        events().filter(
+          (e) => e.type === 'human_gate:paused' && e.sequenceNumber < answer.sequenceNumber,
+        ),
+      ).toEqual([pause]);
+      expect(answer.gateId ?? pause.gateId).toBe(pause.gateId);
+      const decision = accepted[0]?.decision;
+      if (mode !== 'concurrent') expect(decision).toBe(mode);
+      expect(
+        events().filter((e) => e.type === 'node:started' && e.nodeId === 'decided'),
+      ).toHaveLength(1);
+      expect(events().at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: { answer: { review: decision, comparison: { direction: [0, 1, 0] } } },
+      });
+      const done = events();
+      await cli(pause.gateId);
+      expect(events()).toEqual(done);
+      const current = await started(reopened.host.start({ workflow, rawInputs }));
+      expect(current.runId).not.toBe(runId);
+      expect(history.loadRunEvents(current.runId).at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: { answer: { direction: [0, 1, 0] } },
+      });
+      expect(events()).toEqual(done);
+    } finally {
+      await reopened.host.close();
+      other.sqlite.close();
+    }
+  },
+  WAIT_MS,
+);

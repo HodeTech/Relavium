@@ -1,3 +1,4 @@
+import { previewComposition } from '@relavium/authoring';
 import { relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import { catalogModel, type PricingOverlay } from '@relavium/llm';
@@ -30,7 +31,18 @@ export function treeReview(
   prices: PricingOverlay,
   estimate = DEFAULT_MAX_TOKENS_ESTIMATE,
 ): TreeReview {
+  const effective = previewComposition(reviewed.plan, new Set(Object.keys(inputs)));
   const details = [
+    'Across all calls · ' +
+      effective.nodes +
+      ' steps · ' +
+      effective.edges +
+      ' dependencies · ' +
+      effective.waits +
+      ' human waits',
+    'Up to ' +
+      effective.attempts +
+      ' node attempts across all paths. A stop or budget hold can leave unfinished work.',
     'Manual project workflows only. No tools, file writes or project context.',
     'Each child has its own history. A request must fit every budget on its path.',
   ];
@@ -55,6 +67,28 @@ export function treeReview(
     const { workflow } = plan.definition;
     const width = Math.min(parallel, workflow.max_parallel ?? DEFAULT_MAX_PARALLEL);
     details.push(path + ' · ' + label(workflow.id) + ' · ' + file(plan.source));
+    const view = effective.workflows[count - 1]?.review;
+    if (!view || view.workflow !== workflow.id)
+      throw new CliError('invalid_invocation', 'Review the effective workflow tree again.');
+    details.push(
+      view.graph.stages +
+        ' stages at unit duration · ' +
+        view.implicit.length +
+        ' implicit dependencies',
+    );
+    for (const step of view.graph.steps) {
+      if (step.flow?.kind === 'fan_in')
+        details.push(
+          'Join ' +
+            label(step.id) +
+            ' · ' +
+            step.flow.strategy +
+            ' · ' +
+            step.flow.order.map(label).join(', '),
+        );
+      if (step.issues.length)
+        details.push('Check ' + label(step.id) + ' · ' + step.issues.join('. '));
+    }
     const timeout =
       workflow.timeout_ms === undefined
         ? 'no local timeout'

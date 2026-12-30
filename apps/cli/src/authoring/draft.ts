@@ -114,6 +114,8 @@ export interface SavedDraft {
   readonly kind: AuthoredKind;
 }
 export interface DraftHostOptions {
+  readonly repeatQuestions?: () => readonly import('./repeat-question.js').RepeatQuestion[];
+  readonly readOperator?: () => import('@relavium/shared').GlobalConfig | undefined;
   /** Bind an already published draft to its chat before asking about launch. */
   readonly onSaved?: (draft: SavedDraft) => void;
   readonly ownerSessionId?: string;
@@ -377,7 +379,45 @@ export async function saveDraft(
       );
     recheck();
   }
-  const parentPath = dirname(destination.path);
+  const artifact = await publishDraftFile(
+    adapter,
+    destination.path,
+    draft.content,
+    options,
+    signal,
+    recheck,
+  );
+  for (const site of draft.noticeSites ?? []) incident(site);
+  const identity: AuthoredLaunchIdentity = {
+    artifact,
+    project: destination.rootIdentity,
+    workspace: destination.workspaceIdentity,
+  };
+  return {
+    identity,
+    kind: draft.kind,
+    generated: draft.generated,
+    slug: draft.slug,
+    path: destination.path,
+    display: destination.display,
+    digest: workflowSourceDigest(draft.content),
+  };
+}
+
+/** One reviewed, no-clobber publication inside an existing pinned
+ * catalog. The caller revalidates the admitted destination and bytes. */
+export async function publishDraftFile(
+  adapter: Awaited<ReturnType<typeof loadNativeMetadataWriteAdapter>>,
+  path: string,
+  content: string,
+  options: DraftHostOptions,
+  signal: AbortSignal,
+  recheck: () => void,
+): Promise<PathIdentity> {
+  if (typeof adapter.preparePrivateNewMetadata !== 'function')
+    throw new CliError('invalid_invocation', 'Safe publication is unavailable on this filesystem.');
+  recheck();
+  const parentPath = dirname(path);
   const parent = normalizeNodeFsIdentity(lstatSync(parentPath, { bigint: true }));
   const checkParent = (): void => {
     recheck();
@@ -395,7 +435,7 @@ export async function saveDraft(
   const stageMask = await captureMask();
   checkParent();
   const prepared = await adapter.preparePrivateNewMetadata(
-    destination.path,
+    path,
     stageMask,
     parent.dev.toString(),
     parent.ino.toString(),
@@ -407,7 +447,7 @@ export async function saveDraft(
       adapter,
       prepared,
       before: null,
-      after: Buffer.from(draft.content),
+      after: Buffer.from(content),
       home: options.home,
       nonce: randomUUID().replaceAll('-', ''),
       stageMask,
@@ -425,27 +465,13 @@ export async function saveDraft(
   }
   let artifact: PathIdentity;
   try {
-    artifact = observePathIdentity(destination.path, 'file');
+    artifact = observePathIdentity(path, 'file');
   } catch (cause) {
     throw nativeWriteAttentionFailure(cause);
   }
   if (published?.dev !== artifact.dev || published?.ino !== artifact.ino)
     throw nativeWriteAttentionFailure();
-  for (const site of draft.noticeSites ?? []) incident(site);
-  const identity: AuthoredLaunchIdentity = {
-    artifact,
-    project: destination.rootIdentity,
-    workspace: destination.workspaceIdentity,
-  };
-  return {
-    identity,
-    kind: draft.kind,
-    generated: draft.generated,
-    slug: draft.slug,
-    path: destination.path,
-    display: destination.display,
-    digest: workflowSourceDigest(draft.content),
-  };
+  return artifact;
 }
 
 export function makeManualDraft(spec: CreateSpec, options: DraftHostOptions): ArtifactDraft {

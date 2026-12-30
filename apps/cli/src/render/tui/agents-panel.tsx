@@ -2,7 +2,7 @@ import { countWorkers, workerCountsText } from '../../delegation/worker-counts.j
 import { Box } from 'ink';
 import type { WorkerPage } from '../../delegation/worker-activity.js';
 import type { HostedActivityPort } from '../../home/hosted-activity.js';
-import { useEffect, useReducer, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useReducer, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';
 import type { DelegationSnapshot } from '@relavium/shared';
 
@@ -107,6 +107,36 @@ function visiblePage(page: WorkerPage, now: number): boolean {
   return page.counts.current > 0 && (expiry === undefined || now < expiry);
 }
 
+// Release and comparison owners do not publish ordinary worker rows.
+// Subscribe to presence only. Progress belongs to the local inspector.
+function liveReviews(port: HostedActivityPort | undefined) {
+  const operator = port?.delegations?.operator;
+  const release = operator?.release?.current;
+  const comparison = operator?.comparison?.current;
+  return release
+    ? comparison
+      ? '2 reviews'
+      : 'Release review'
+    : comparison
+      ? 'Independent readings'
+      : undefined;
+}
+export function useReviewDock(port: HostedActivityPort | undefined) {
+  const op = port?.delegations?.operator;
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const release = op?.release?.subscribe(listener);
+      const comparison = op?.comparison?.subscribe(listener);
+      return () => {
+        release?.();
+        comparison?.();
+      };
+    },
+    [op],
+  );
+  return useSyncExternalStore(subscribe, () => liveReviews(port));
+}
+
 export function activityAvailable(
   port: HostedActivityPort | undefined,
   fallback: (() => readonly DelegationSnapshot[]) | undefined,
@@ -116,7 +146,8 @@ export function activityAvailable(
   const page = port.delegations?.operator?.snapshot();
   return (
     (page ? visiblePage(page, now) : visibleAgents(fallback?.() ?? [], now).length > 0) ||
-    workflowCount(port) > 0
+    workflowCount(port) > 0 ||
+    !!liveReviews(port)
   );
 }
 
@@ -219,6 +250,7 @@ export function AgentsPanel(
     page?: WorkerPage | undefined;
     /** Inline workflow runs and the hosted saved run this chat holds, for the one-line work status. */
     workflows?: number | undefined;
+    review?: ReturnType<typeof liveReviews>;
     state: AgentsPanelState;
     nowMs: number;
     columns?: number;
@@ -238,7 +270,7 @@ export function AgentsPanel(
   };
   const visible = visibleWorkers();
   const workflows = props.workflows ?? 0;
-  if (visible.length === 0 && workflows === 0) return undefined;
+  if (visible.length === 0 && workflows === 0 && !props.review) return undefined;
   const counts = (visible.length ? props.page?.counts : undefined) ?? countWorkers(visible);
   const summary = workerCountsText(counts, separator);
   const selected = visible[Math.max(0, Math.min(props.state.selected, visible.length - 1))];
@@ -246,8 +278,14 @@ export function AgentsPanel(
     const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
     const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
     const unresolved = props.page?.unresolved ?? 0;
-    const detailed =
-      visible.length === 0
+    const detailed = props.review
+      ? [
+          'Activity',
+          props.review,
+          ...(visible.length ? [summary] : []),
+          ...(workflows ? [workflowWords] : []),
+        ].join(separator)
+      : visible.length === 0
         ? `Activity${separator}${workflowWords}`
         : [
             'Activity',
@@ -257,12 +295,14 @@ export function AgentsPanel(
           ].join(separator);
     const attention =
       props.page?.attention ?? counts.waiting + (props.page?.unresolved ?? counts.failed);
-    const compact = [
-      'Activity',
-      ...(attention ? [alerts(attention)] : []),
-      String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
-      ...(workflows ? [workflowWords] : []),
-    ].join(attention ? ' ' : separator);
+    const compact = props.review
+      ? ['Activity', props.review].join(separator)
+      : [
+          'Activity',
+          ...(attention ? [alerts(attention)] : []),
+          String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
+          ...(workflows ? [workflowWords] : []),
+        ].join(attention ? ' ' : separator);
     return { detailed, compact };
   };
   const { detailed, compact } = workerHeadings();
@@ -277,6 +317,13 @@ export function AgentsPanel(
     return detailed;
   };
   const header = activityHeader();
+  const shortcut = legendItems(
+    [
+      { keys: '↓', verb: 'open' },
+      { keys: 'Ctrl+↓', verb: 'with draft' },
+    ],
+    plain,
+  );
   const hint = props.state.open
     ? legendItems(
         [
@@ -287,7 +334,9 @@ export function AgentsPanel(
         ],
         plain,
       )
-    : legendItems([{ keys: '↓', verb: 'open' }], plain);
+    : header.length + shortcut.text.length + 3 <= (props.columns ?? 80)
+      ? shortcut
+      : legendItems([{ keys: '↓', verb: 'open' }], plain);
   // Keep a long control legend separate from the label. Reserve the
   // two side cells and a gap before deciding whether counts will fit.
   const title =

@@ -847,6 +847,8 @@ export function openHostedActivityPopup(
   const jobs = () => port.offline?.() ?? [];
   const chooseTab = (): ActivityTab => {
     if (operation) return operation.kind === 'agent' ? AGENTS_TAB : WORKFLOWS_TAB;
+    const operator = port.delegations?.operator;
+    if (operator?.release?.current || operator?.comparison?.current) return AGENTS_TAB;
     if (jobs().length && !tree.counts.current && !workflowCount()) return JOBS_TAB;
     if (!workflowCount())
       return !tree.counts.current && !tree.earlier.length && inlineRuns.length
@@ -965,7 +967,7 @@ export function openHostedActivityPopup(
         ),
         ...tree.earlierRows(earlierAgentRow),
       );
-    if (rows.length === 0)
+    if (rows.length === 0 && !release?.current && !comparison?.current)
       rows.push(
         emptyRow(
           'empty-agents',
@@ -1121,6 +1123,7 @@ export function openHostedActivityPopup(
 
   const agentsLead = (): string => {
     if (operation?.kind === 'agent') return 'Private agent · inspect or stop';
+    if (release?.current || comparison?.current) return 'Inspect progress, pause or stop';
     if (!tree.counts.current && !tree.earlier.length)
       return request.turnInFlight()
         ? 'This turn is running in the foreground; no delegated workers.'

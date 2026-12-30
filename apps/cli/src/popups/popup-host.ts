@@ -226,6 +226,8 @@ export type PopupRefusal =
   | 'depth'
   | 'closed';
 
+export type PopupGate = (inspection?: 'activity') => PopupRefusal | undefined;
+
 export type PopupOpenResult =
   /** It opened: its run, and the context through which the command starts its loads and lands their results (it is the handlers' context). */
   | { readonly opened: true; readonly runId: number; readonly context: PopupContext }
@@ -375,7 +377,7 @@ export interface PopupHost {
    * The host's gate: why a popup may not open now (a turn, a card, a sheet, an armed two-step), or `undefined`. Read at each open. With no gate
    * bound every open is refused as `closed`.
    */
-  readonly bindOpenGate: (gate: (() => PopupRefusal | undefined) | undefined) => void;
+  readonly bindOpenGate: (gate: PopupGate | undefined) => void;
   /** The acknowledgement's check: whether this exact snapshot is measured and flushed on screen now. */
   readonly bindVisibility: (check: ((snapshot: PopupHostSnapshot) => boolean) | undefined) => void;
   /**
@@ -585,7 +587,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   const listeners = new Set<() => void>();
   const clockListeners = new Set<() => void>();
   let snapshot: PopupHostSnapshot = { ...CLOSED, placement };
-  let gate: (() => PopupRefusal | undefined) | undefined;
+  let gate: PopupGate | undefined;
   let visibility: ((snapshot: PopupHostSnapshot) => boolean) | undefined;
   let pageRows: (() => number) | undefined;
   let innerWidth: (() => number) | undefined;
@@ -1484,9 +1486,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return { opened: false, reason: 'popup-open' };
       }
       // No gate bound is no permission: a host that never said what may not open (or unbound it) opens nothing, as no visibility check sees nothing.
-      const refusal = gate === undefined ? 'closed' : gate();
+      const inspect = spec.id === 'activity' && options.allowTurn === true;
+      const refusal = gate === undefined ? 'closed' : inspect ? gate('activity') : gate();
       // The activity view is an inspection surface: a running turn must not hide it. Every other reason still refuses.
-      if (refusal !== undefined && (refusal !== 'turn-running' || options.allowTurn !== true)) {
+      if (refusal !== undefined && (refusal !== 'turn-running' || !inspect)) {
         notify(refusedOpenText(spec.title, refusal));
         return { opened: false, reason: refusal };
       }

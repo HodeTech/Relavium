@@ -1,0 +1,222 @@
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Key } from 'ink';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { suppliedExamples, procedureDraft } from '@relavium/authoring';
+import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
+import { createAuthoringPort, runAuthoringFlow } from './flow.js';
+import { loadChatConfig } from '../config/load.js';
+import { makeStarterDraft } from './draft.js';
+import { openProcedure } from './procedure-store.js';
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'relavium-procedure-ui-'));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+const none: Key = {
+  upArrow: false,
+  downArrow: false,
+  leftArrow: false,
+  rightArrow: false,
+  pageDown: false,
+  pageUp: false,
+  home: false,
+  end: false,
+  return: false,
+  escape: false,
+  ctrl: false,
+  shift: false,
+  tab: false,
+  backspace: false,
+  delete: false,
+  meta: false,
+  super: false,
+  hyper: false,
+  capsLock: false,
+  numLock: false,
+};
+const enter = { ...none, return: true };
+const down = { ...none, downArrow: true };
+const ctrl = { ...none, ctrl: true };
+it.each(['home', 'chat'] as const)(
+  'uses deliberate keyboard choices for rehearsal and independent writes from %s',
+  async (origin) => {
+    let now = 0;
+    const cwd = join(root, 'project'),
+      home = join(root, 'home');
+    mkdirSync(cwd);
+    mkdirSync(home);
+    mkdirSync(join(home, '.relavium'));
+    writeFileSync(
+      join(home, '.relavium', 'config.toml'),
+      '[preferences]\nworkflow_examples=true\nworkflow_rehearsal=true\nworkflow_comparison=true\n',
+      { mode: 0o600 },
+    );
+    const readOperator = vi.fn(() => loadChatConfig({ cwd, home }).globalConfig);
+    let eligible = true;
+    const repeatQuestions = () =>
+      origin === 'chat' ? [{ source: 'release' as const, current: () => eligible }] : [];
+    const options = { cwd, home, readOperator, repeatQuestions, onSaved: vi.fn(), launch: vi.fn() };
+    const channel = createNativePromptChannel({ now: () => now });
+    const { ui } = channel;
+    ui.bindVisibility((s) => s === ui.getSnapshot());
+    const port = createAuthoringPort(options, channel.flow);
+    const draft = makeStarterDraft(options);
+    port.setCurrent(draft);
+    const press = (key: Key, text = '') => {
+      now += 1000;
+      ui.shown(ui.getSnapshot());
+      now += 1700;
+      ui.input(text, key);
+    };
+    const wait = async (kind: string) => {
+      await vi.waitFor(() => expect(ui.getSnapshot().kind, ui.getSnapshot().message).toBe(kind), {
+        timeout: 5000,
+        interval: 5,
+      });
+      return ui.getSnapshot();
+    };
+    const choose = async (label: string) => {
+      const s = await wait('select');
+      const index = s.options.findIndex((o) => o.label === label);
+      expect(
+        index,
+        s.message + ' · ' + s.options.map((o) => o.label).join(', '),
+      ).toBeGreaterThanOrEqual(0);
+      for (let i = s.selected; i < index; i++) press(down);
+      for (let i = s.selected; i > index; i--) press({ ...none, upArrow: true });
+      press(enter);
+      await new Promise<void>((done) => setImmediate(done));
+    };
+    const read = async () => {
+      for (let i = 0; i < 120; i++) {
+        const s = await wait('select');
+        if (s.options.some((o) => o.label === 'Finish reading')) return choose('Finish reading');
+        await choose('Next page');
+      }
+      throw new Error('Unbounded example');
+    };
+    const id = 'try-checks';
+    const start = async (label: string) => {
+      await choose(label);
+      if (label.startsWith('Narrow')) {
+        const prompt = await wait('chord');
+        expect(prompt.details.join(' ')).toContain('cannot repeat discovery');
+        press(ctrl, 'y');
+      }
+      await wait('text');
+      ui.shown(ui.getSnapshot());
+      now += 2000;
+      ui.paste(id);
+      press(enter);
+      await read();
+    };
+    const confirm = async (choice: string, allow: boolean) => {
+      await choose(choice);
+      await read();
+      await wait('chord');
+      press(ctrl, allow ? 'y' : 'n');
+      await new Promise<void>((done) => setImmediate(done));
+    };
+    const file = join(cwd, '.relavium', 'workflows', id + '.relavium.yaml');
+    const cases = join(cwd, '.relavium', 'workflows', id + '.relavium.cases.json');
+    const run = () => runAuthoringFlow(port, origin, false, 'procedure');
+    const operation = run();
+    try {
+      await wait('select');
+      expect(readOperator).toHaveBeenCalledTimes(1);
+      const config = join(home, '.relavium', 'config.toml');
+      writeFileSync(config, '[preferences]\nworkflow_examples=false\n');
+      await start(
+        origin === 'chat'
+          ? 'Narrow the completed release review'
+          : 'Compare three pairs of supplied counts',
+      );
+      expect(readOperator).toHaveBeenCalledTimes(1);
+      writeFileSync(
+        config,
+        '[preferences]\nworkflow_examples=true\nworkflow_rehearsal=true\nworkflow_comparison=true\n',
+      );
+      await choose('Inspect effective graph');
+      await choose('Back');
+      await confirm('Rehearse all examples', false);
+      expect((await wait('select')).details.join(' ')).toContain('untested');
+      await confirm('Rehearse all examples', true);
+      expect((await wait('select')).details.join(' ')).toContain('Full rehearsal passed');
+      await choose('Back');
+      await choose('Compare two examples');
+      await choose('baseline');
+      await choose('change-al');
+      expect((await wait('select')).details.join(' ')).toContain('3 of 3 verified');
+      await choose('Back');
+      expect(existsSync(file)).toBe(false);
+      await confirm('Review saving workflow', true);
+      await wait('select');
+      expect(existsSync(file)).toBe(true);
+      await confirm('Review saving examples', false);
+      expect(existsSync(cases)).toBe(false);
+      await confirm('Review saving examples', true);
+      await wait('select');
+      expect(openProcedure(options, id, true).cases).toBeDefined();
+      await choose('Close review');
+      await operation;
+      const second = 'next-comparison';
+      const companion = suppliedExamples('compare', second);
+      writeFileSync(
+        file.replace(id + '.relavium', second + '.relavium'),
+        procedureDraft(companion, second),
+      );
+      writeFileSync(cases.replace(id + '.relavium', second + '.relavium'), companion);
+      const reopen = run();
+      await start('Review a workflow with saved examples');
+      expect((await wait('select')).details.join(' ')).toContain('untested');
+      await confirm('Rehearse all examples', true);
+      await choose('Back');
+      await choose('Compare another saved workflow');
+      await wait('text');
+      ui.shown(ui.getSnapshot());
+      now += 2000;
+      ui.paste(second);
+      press(enter);
+      await read();
+      await read();
+      await wait('chord');
+      press(ctrl, 'y');
+      await choose('baseline');
+      await choose('change-al');
+      const comparison = (await wait('select')).details.join(' ');
+      expect(comparison).toContain(second);
+      expect(comparison).toContain(id);
+      await choose('Back');
+      writeFileSync(cases, 'changed');
+      await choose('Rehearse all examples');
+      const closed = await wait('select');
+      expect(closed.message).toContain('historical');
+      press(enter);
+      await reopen;
+      if (origin === 'chat') {
+        for (const withdraw of [false, true]) {
+          const pending = run();
+          await choose('Narrow the completed release review');
+          await wait('chord');
+          eligible = !withdraw;
+          press(ctrl, withdraw ? 'y' : 'n');
+          if (withdraw) {
+            const message = await wait('select');
+            expect(message.message).toContain('no longer available');
+            press(enter);
+          }
+          await pending;
+        }
+      }
+      expect(options.onSaved).toHaveBeenCalledOnce();
+      expect(options.launch).not.toHaveBeenCalled();
+      expect(port.current()).toBe(draft);
+    } finally {
+      channel.flow.cancel();
+      await operation;
+    }
+  },
+  25000,
+);

@@ -869,3 +869,81 @@ describe.each(VARIANTS)('Workflow Activity at 80×24 in $renderer', (variant) =>
     JOURNEY_TIMEOUT_MS,
   );
 });
+
+describe.each(VARIANTS)('Activity with a pinned card at 80×24 in $renderer', (variant) => {
+  it.each(
+    (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+      (['approval', 'question'] as const).map((card) => ({ surface, card })),
+    ),
+  )(
+    'keeps the $surface draft and $card through local inspection',
+    async ({ surface, card }) => {
+      const inline = createInlineWorkflowActivity({ now: () => 2 });
+      const stop = vi.fn();
+      const activity = createDelegationsActivityPort(
+        { list: () => [], result: () => ({ status: 'refused', reason: 'unknown' }), stop },
+        inline,
+      );
+      const setup = { reports: { surface, activity } };
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      const asking = new AbortController();
+      const answer = vi.fn();
+      try {
+        await m.settle();
+        inline.start({ workflowId: 'read-originals', id: 'reading', startedAt: 1, stop });
+        m.key('taslak');
+        await vi.waitFor(() => expect(m.text()).toContain('taslak'));
+        const request =
+          card === 'approval'
+            ? m.store.requestApproval(
+                { toolId: 'write_file', action: 'fs_write', preview: { path: 'proposal.md' } },
+                true,
+                asking.signal,
+              )
+            : m.store.requestQuestion(
+                {
+                  questions: [
+                    {
+                      header: 'Kaynak',
+                      question: 'Hangi rapor incelensin?',
+                      multiSelect: false,
+                      options: [
+                        { label: 'Yeni', description: 'Son sürüm' },
+                        { label: 'Önceki', description: 'Önceki sürüm' },
+                      ],
+                    },
+                  ],
+                },
+                asking.signal,
+              );
+        void request.then(answer, () => {});
+        await m.settle();
+        expect(m.store.getSnapshot()[card]).toBeDefined();
+        m.key('\u001b[1;5B');
+        await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+        expect(m.text()).toContain('read-originals');
+        m.skip(PAST_THE_SETTLE_MS);
+        m.key(bracketed('1\r'));
+        m.key(KEYS.ctrlY);
+        await m.settle();
+        expect(answer).not.toHaveBeenCalled();
+        m.key(KEYS.escape);
+        await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+        await m.settle();
+        expect(m.store.getSnapshot()[card]).toBeDefined();
+        expect(answer).not.toHaveBeenCalled();
+        asking.abort();
+        await vi.waitFor(() => expect(m.text()).toContain('taslak'));
+        expect(m.submitted).toEqual([]);
+        expect(stop).not.toHaveBeenCalled();
+      } finally {
+        asking.abort();
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+});

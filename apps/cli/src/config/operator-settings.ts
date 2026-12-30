@@ -108,7 +108,13 @@ export const settingsHomeSummary = `Home only: ${homeSections}.`;
 export const settingsHomeHint = `${settingsHomeSummary} Open Maintenance for Chat history, Workflow runs or Agent & inline runs. Choose Resume on Home to return to a saved chat.`;
 
 export type SettingValue = boolean | number | string;
-export type SettingsTiming = 'user-turn' | 'chat' | 'restart' | 'model-list' | 'display';
+export type SettingsTiming =
+  | 'user-turn'
+  | 'chat'
+  | 'restart'
+  | 'model-list'
+  | 'display'
+  | 'authoring';
 
 type EditableFields = {
   preferences:
@@ -117,6 +123,9 @@ type EditableFields = {
     | 'command_timeout_seconds'
     | 'terminal_palette_v1'
     | 'reduce_motion'
+    | 'workflow_examples'
+    | 'workflow_rehearsal'
+    | 'workflow_comparison'
     | 'alt_screen'
     | 'mouse'
     | 'copy_on_select'
@@ -345,6 +354,39 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     default: 3,
     bounds: { min: 1, max: 3, suggested: 3 },
     timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'workflow_examples',
+    label: 'Workflow examples',
+    tasks: 'workflow author create procedure CI',
+    detail: 'Review and save local examples in /create and /author. Each file needs approval.',
+    kind: 'toggle',
+    default: false,
+    timing: 'authoring',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'workflow_rehearsal',
+    label: 'Rehearse workflow examples',
+    tasks: 'workflow examples test procedure',
+    detail: 'Test examples locally without models or live tools. Enable Workflow examples first.',
+    kind: 'toggle',
+    default: false,
+    timing: 'authoring',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'workflow_comparison',
+    label: 'Compare workflow runs',
+    tasks: 'workflow history comparison',
+    detail: 'Compare two finished runs in this project or two rehearsed examples. No run starts.',
+    kind: 'toggle',
+    default: false,
+    timing: 'authoring',
   },
   {
     section: 'terminal',
@@ -723,6 +765,12 @@ export function settingEffect(
 ): string | undefined {
   if (before === after) return undefined;
   switch (id) {
+    case 'preferences.workflow_examples':
+    case 'preferences.workflow_rehearsal':
+    case 'preferences.workflow_comparison':
+      return after === undefined
+        ? undefined
+        : 'Remove this preference before using an older CLI that cannot read it.';
     case 'preferences.terminal_palette_v1':
       if (after === 'pastel-dark')
         return 'Use on a dark background. If unsure, cancel and choose Terminal.';

@@ -353,6 +353,8 @@ it('publishes a warning per owner and charges only the child for a real agent tu
     new Map(),
     1600,
   ).details.join(' ');
+  expect(card).toContain('Across all calls');
+  expect(card).toContain('implicit dependencies');
   expect(card).toContain('1600 tokens');
   expect(card).toContain('Root input · number · number · bound');
   expect(card).toContain('Prices per million tokens');

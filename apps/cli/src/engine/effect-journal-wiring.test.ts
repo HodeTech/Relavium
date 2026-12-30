@@ -138,6 +138,17 @@ describe('the per-attempt deadline is wired on every chain-building surface (ADR
     needles: readonly RegExp[];
   }[] = [
     {
+      file: 'authoring/procedure-rehearsal.ts',
+      what: 'reviewed local rehearsal with no provider runner and bounded case and batch times',
+      needles: [
+        /const review = reviewProcedure\(source, cases\)/,
+        /const host = createInMemoryHost\(\{ baseEpochMs: [\d_]+ \}\)/,
+        /new WorkflowEngine\(\{\s*host,\s*executor:\s*createStandardNodeExecutor\(\{ sandbox \}\)\s*\}\)/,
+        /const timer = setTimeout\(cancel, 5000\)/,
+        /AbortSignal\.timeout\(60000\)/,
+      ],
+    },
+    {
       file: 'engine/official-responses-pilot.test-support.ts',
       what: 'offline Responses qualification host',
       needles: [/setTimer:\s*hostDeadlineTimer/, /newAbortController:\s*createAbortController/],

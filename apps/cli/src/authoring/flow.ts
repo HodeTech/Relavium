@@ -1,3 +1,12 @@
+import {
+  procedureOptions,
+  noProcedures,
+  unavailableProcedures,
+  type ProcedureOptions,
+} from './procedure-options.js';
+import { makeDifferenceDraft } from './review-differences.js';
+import { makeDiagnosisDraft } from './ci-diagnosis.js';
+import { procedureFlow } from './procedure-flow.js';
 import { privateActivity } from './private-activity.js';
 import { startPrivateFlow } from './private-work-flow.js';
 import { PrivateWork, type PrivateWorkOptions } from './private-work.js';
@@ -148,6 +157,9 @@ export type AuthoringChoice =
   | 'preview-workflow'
   | 'preview-agent'
   | 'private-work'
+  | 'procedure'
+  | 'review-differences'
+  | 'ci-diagnosis'
   | 'validate-yaml'
   | 'reopen-private'
   | 'browse-library'
@@ -167,6 +179,7 @@ export type AuthoringResult =
 export function authoringChoices(
   port: AuthoringPort,
   authorOnly = false,
+  controls = procedureOptions(port.options),
 ): readonly { value: AuthoringChoice; label: string; hint?: string }[] {
   return [
     ...(port.work
@@ -266,6 +279,33 @@ export function authoringChoices(
                 },
               ]),
         ]),
+    ...(controls.examples || controls.comparison
+      ? [
+          {
+            value: 'procedure' as const,
+            label: controls.examples
+              ? controls.rehearsal
+                ? 'Review and rehearse a workflow'
+                : 'Review a workflow'
+              : 'Compare workflow history',
+            hint: 'Local review · no model calls or live effects',
+          },
+        ]
+      : []),
+    ...(controls.examples
+      ? [
+          {
+            value: 'review-differences' as const,
+            label: 'Create a comparison with human review',
+            hint: 'Three supplied pairs. Any difference pauses for one decision.',
+          },
+          {
+            value: 'ci-diagnosis' as const,
+            label: 'Create a read-only CI check',
+            hint: 'Compare two public log codes without a model',
+          },
+        ]
+      : []),
   ];
 }
 /** Source-qualified rows shared by the explicit library entry points. */
@@ -305,6 +345,9 @@ function accepted(value: string | symbol): value is AuthoringChoice {
     value === 'preview-workflow' ||
     value === 'preview-agent' ||
     value === 'private-work' ||
+    value === 'procedure' ||
+    value === 'review-differences' ||
+    value === 'ci-diagnosis' ||
     value === 'validate-yaml' ||
     value === 'reopen-private' ||
     value === 'browse-library' ||
@@ -1014,8 +1057,16 @@ async function prepareDraft(
   flow: FramedChordFlow,
   signal: AbortSignal,
   choice: AuthoringChoice,
+  controls: ProcedureOptions,
 ): Promise<ArtifactDraft | undefined> {
   switch (choice) {
+    case 'review-differences':
+      return controls.examples ? makeDifferenceDraft(port.options) : undefined;
+    case 'ci-diagnosis':
+      return controls.examples ? makeDiagnosisDraft(port.options) : undefined;
+    case 'procedure':
+      await procedureFlow(port.options, flow, signal, controls);
+      return undefined;
     case 'private-work':
       if (port.work) await privateActivity(port.work, flow, signal);
       return undefined;
@@ -1030,7 +1081,7 @@ async function prepareDraft(
         selected === 'browse-project-library' ||
         selected === 'reopen-private'
       )
-        return prepareDraft(port, flow, signal, selected);
+        return prepareDraft(port, flow, signal, selected, controls);
       return undefined;
     }
     case 'browse-bundled-library':
@@ -1950,18 +2001,20 @@ async function selectAuthoringAction(
   signal: AbortSignal,
   authorOnly: boolean,
   choice: AuthoringChoice | undefined,
+  controls: ProcedureOptions,
 ): Promise<AuthoringChoice | 'open-author' | undefined> {
   const value =
     choice ??
     (await flow.at(0).select({
-      message: 'Choose an authoring action',
-      options: authoringChoices(port, authorOnly),
+      message: controls.unavailable ? unavailableProcedures : 'Choose an authoring action',
+      options: authoringChoices(port, authorOnly, controls),
     }));
   if (!accepted(value)) return undefined;
   if (value === 'describe' && port.options.generate === undefined) return 'open-author';
   if (
     value !== 'resume' &&
     value !== 'private-work' &&
+    value !== 'procedure' &&
     value !== 'reopen-private' &&
     !isLibraryChoice(value) &&
     !(await confirmsReplacement(port, flow, signal))
@@ -1975,6 +2028,7 @@ export async function runAuthoringFlow(
   origin: NativePopupDescriptor['origin'],
   authorOnly = false,
   choice?: AuthoringChoice,
+  opening?: ProcedureOptions,
 ): Promise<AuthoringResult> {
   const title = authorOnly ? '/author' : '/create';
   const flow = framedFlow(port.flow, {
@@ -1987,10 +2041,23 @@ export async function runAuthoringFlow(
   let saved: SavedDraft | undefined;
   let launch = false;
   try {
-    const value = await selectAuthoringAction(port, flow, signal, authorOnly, choice);
+    const controls =
+      opening ??
+      (choice === undefined ||
+      choice === 'procedure' ||
+      choice === 'review-differences' ||
+      choice === 'ci-diagnosis'
+        ? procedureOptions(port.options)
+        : noProcedures);
+    if (
+      controls.unavailable &&
+      (choice === 'procedure' || choice === 'review-differences' || choice === 'ci-diagnosis')
+    )
+      throw new CliError('invalid_invocation', unavailableProcedures);
+    const value = await selectAuthoringAction(port, flow, signal, authorOnly, choice, controls);
     if (value === undefined) return closed;
     if (value === 'open-author') return { kind: 'open-author' };
-    const draft = await prepareDraft(port, flow, signal, value);
+    const draft = await prepareDraft(port, flow, signal, value, controls);
     if (
       draft === undefined ||
       signal.aborted ||

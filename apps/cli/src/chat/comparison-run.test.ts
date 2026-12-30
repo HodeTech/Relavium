@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RootCheckPort } from './comparison-check.js';
 import { BudgetGovernor, ReviewWindow, ReviewDelivery } from '@relavium/core';
 import { prepareOutputCapPlan } from '@relavium/llm';
+import { reportRig } from '../popups/report.test-support.js';
+import { highlightedRow } from '../popups/popup-reducer.js';
+import { openComparison } from '../popups/comparison-session.js';
 import { DelegationTree } from '../delegation/host.js';
 import { ComparisonRun, type ComparisonPort, type ComparisonCall } from './comparison-run.js';
 
@@ -678,3 +681,124 @@ it('does one ordered inventory read for all twenty lanes before yielding', async
   run.close();
   await run.done;
 });
+
+it.each(
+  (['home', 'chat'] as const).flatMap((origin) => [1, 100, 199].map((at) => ({ origin, at }))),
+)(
+  'surfaces difference $at while another position stays active · $origin',
+  async ({ origin, at }) => {
+    const rig = setup({ delay: 1 });
+    const root = new BudgetGovernor({
+      budget: { max_cost_microcents: seat * 240, on_exceed: 'fail' },
+      emit: () => Promise.resolve(),
+    });
+    const body = Array.from(
+      { length: 200 },
+      (_, i) => 's m' + i + ' v1 ms 1 ' + (i === at ? '2' : '1'),
+    ).join('\n');
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = ComparisonRun.start(
+      {
+        ...rig.host,
+        dispatch: async (input) => {
+          if (input.row.member === 'm0') await held;
+          return rig.host.dispatch(input);
+        },
+        attemptMs: 1200,
+        quote: { ...rig.host.quote, attempts: 200 },
+        reserve: root.reserveReview.bind(root),
+      },
+      body,
+    );
+    if (!run) throw Error('No job');
+    const r = reportRig();
+    r.host.bindPageRows(() => 8);
+    const show = () => {
+      r.show();
+      r.clock.advance(2300);
+    };
+    try {
+      const parent = r.host.openForUser({
+        id: 'activity',
+        title: 'Activity',
+        origin,
+        steps: [
+          { name: 'Group', content: { kind: 'list', rows: [{ id: 'job', label: 'Compare' }] } },
+        ],
+      });
+      if (!parent.opened) throw Error('Missing parent');
+      show();
+      openComparison(
+        parent.context,
+        origin,
+        {
+          current: run,
+          maxReaders: 20,
+          review: vi.fn(),
+          confirm: vi.fn(),
+          decide: vi.fn(),
+          subscribe: (listener) => run.subscribe(listener),
+          dismiss: () => false,
+          discard: vi.fn(),
+        },
+        () => true,
+      );
+      show();
+      // A new checked difference must not take the selection from a
+      // pause control. Its first announcement is content-free.
+      r.press('', { downArrow: true });
+      show();
+      const key = () => {
+        const current = r.host.getSnapshot().frame;
+        return current && highlightedRow(current)?.id;
+      };
+      expect(key()).toBe('starts');
+      await vi.advanceTimersByTimeAsync(2 * at - 1);
+      expect(run.inspect()).toMatchObject({
+        supported: at,
+        complete: false,
+        differences: ['m' + at],
+      });
+      expect(key()).toBe('starts');
+      expect(r.notifications.getSnapshot().current?.text).toBe('Checked difference available.');
+      r.press('', { home: true });
+      show();
+      const before = rig.requests.length;
+      const page = r.content();
+      if (page.kind !== 'list') throw Error('Missing progress');
+      expect(page.rows.slice(0, 3).map((x) => x.id)).toContain('row/m' + at);
+      r.press('', { downArrow: true });
+      show();
+      const frame = r.host.getSnapshot().frame;
+      expect(frame && highlightedRow(frame)?.id).toBe('row/m' + at);
+      r.press('', { return: true });
+      show();
+      expect(r.words()).toContain('Observed 2');
+      expect(r.words()).toContain(at + '/200 supported');
+      expect(rig.requests).toHaveLength(before);
+      await vi.advanceTimersByTimeAsync(409 - 2 * at);
+      expect(run.inspect()).toMatchObject({ supported: 199, active: 1, complete: false });
+      expect(r.words()).toContain('199/200 supported');
+      expect(r.notifications.getSnapshot().queued).toBe(0);
+      expect(r.words()).toContain('Observed 2');
+      release();
+      await vi.advanceTimersByTimeAsync(10);
+      await run.done;
+      expect(run.inspect()).toMatchObject({ supported: 200, active: 0, complete: true });
+      expect(r.words()).toContain('200/200 supported');
+      expect(rig.requests).toHaveLength(200);
+      run.close();
+      expect(r.words()).toContain('no longer available');
+      expect(r.notifications.getSnapshot().current?.text).not.toBe('Checked difference available.');
+      expect(JSON.stringify(r.host.getSnapshot())).not.toContain('Observed 2');
+    } finally {
+      release();
+      run.close();
+      r.host.dispose();
+    }
+  },
+  20000,
+);

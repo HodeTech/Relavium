@@ -1656,8 +1656,14 @@ it('binds the saved review reader to the opening chat for its full lifetime', as
   cleanups.push(() => owner.close());
   const offer = owner.review(true);
   if (!offer) throw Error('No review');
+  const { repeatQuestions } = await import('../authoring/repeat-question.js');
+  expect(repeatQuestions(owner, undefined)).toEqual([]);
   owner.confirm(offer, offer.storage);
+  expect(repeatQuestions(owner, undefined)).toEqual([]);
   await owner.current?.done;
+  const [question] = repeatQuestions(owner, undefined);
+  expect(question?.current()).toBe(true);
+  expect(Object.keys(question ?? {}).sort()).toEqual(['current', 'source']);
   const bound = owner.storage;
   if (!bound) throw Error('Missing history');
   const history = recoveryHistory(bound.db, bound.access);
@@ -1674,6 +1680,8 @@ it('binds the saved review reader to the opening chat for its full lifetime', as
   expect(() => review.unchanged()).toThrow();
   expect(() => history.remove(entry.key, review.revision, undefined, () => true)).toThrow();
   expect(recoveryHistory(client.db, access).list()).toHaveLength(1);
+  await owner.close();
+  expect(question?.current()).toBe(false);
 });
 
 it('preserves active readers across a deliberate spending hold longer than the reader clock', async () => {
@@ -1693,6 +1701,71 @@ it('preserves active readers across a deliberate spending hold longer than the r
   expect(run.inspect()).toMatchObject({ complete: true, verified: 20, requests: 40 });
   expect(tree.active).toBe(0);
 }, 15000);
+
+it.each(
+  (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+    (['alt', 'inline'] as const).map((renderer) => ({ surface, renderer })),
+  ),
+)(
+  'opens a real release without regular workers at 80×24 in $surface $renderer',
+  async ({ surface, renderer }) => {
+    const { mountHostedChat, mountStandaloneChat } =
+      await import('../render/tui/surface-matrix/chat-host.js');
+    const { KEYS } = await import('../render/tui/surface-matrix/home-host.js');
+    const { context, input, requests } = await rig(1);
+    const release = new ReleaseHost(context, () => input);
+    cleanups.push(() => release.close());
+    const operator = { ...new WorkerProjection().operator, release };
+    const activity = createDelegationsActivityPort({
+      operator,
+      list: () => [],
+      stop: () => false,
+      result: operator.result,
+    });
+    const setup = { reports: { surface, activity } };
+    const variant = { renderer, color: false, size: { cols: 80, rows: 24 } };
+    const m =
+      surface === 'home-chat'
+        ? await mountHostedChat(variant, setup)
+        : mountStandaloneChat(variant, setup);
+    const press = async (key: string) => {
+      m.skip(2300);
+      m.key(key);
+      await m.settle();
+    };
+    try {
+      await m.settle();
+      const view = release.review();
+      if (!view) throw Error();
+      const run = release.confirm(view);
+      if (!run) throw Error();
+      run.hold('starts', true);
+      await vi.waitFor(() => expect(m.text()).toContain('Release review'), { timeout: 4000 });
+      expect(m.text()).toContain('Ctrl+Down');
+      await press(KEYS.down);
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      expect(m.text()).not.toContain('No delegated workers');
+      await press(KEYS.enter);
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('release-review'));
+      expect(m.text()).toContain('0/9 verified');
+      for (let i = 0; i < 6; i++) {
+        const frame = m.popupFrame();
+        if (frame && highlightedRow(frame)?.id === 'stop') break;
+        await press(KEYS.down);
+      }
+      await press(KEYS.enter);
+      await vi.waitFor(() => expect(m.text()).toContain('Stop every outstanding reader'));
+      await press(KEYS.enter);
+      await press(KEYS.ctrlY);
+      await vi.waitFor(() => expect(run.inspect().reason).toBe('stopped'));
+      expect(requests).toHaveLength(0);
+      expect(m.submitted).toEqual([]);
+    } finally {
+      m.unmount();
+    }
+  },
+  20000,
+);
 
 it.each([1, 2, 3])(
   'ends the release after one reader denial inside fifth read check %i',
