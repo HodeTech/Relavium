@@ -92,3 +92,21 @@ originating worker tree. Keep live model admission gated by profile.
 covers the optional root check after the local close. Keep the original
 result and the new consumer separate. Require exact authorization and
 verify the complete request after any parent compaction.
+
+### Release, directed observations and recovery
+
+[ADR-0288](../../../decisions/0288-allocate-independent-rechecks-across-a-pinned-release.md)
+keeps the release selector separate from the original comparison and the
+adaptive workflow. Test the conditional assignments, authority, actual
+receipts and the 199-to-201 transition before enabling it.
+
+[ADR-0289](../../../decisions/0289-deliver-one-reviewed-fact-to-named-readers.md)
+requires independent original corroboration for shared premises. Use the
+small reviewed audience first. Keep blind work separate and wider
+synthetic routing out of live grants.
+
+[ADR-0290](../../../decisions/0290-reopen-a-local-review-without-resuming-work.md)
+requires a separately reviewed versioned manifest for group inspection
+under the existing retention ceiling. Preserve original child accounting,
+the old reader and the explicit two-read continuation. Do not resume group
+work from the inspection view.

@@ -340,6 +340,9 @@ four days after ADR-0220 was recorded.
 | 0285 | [Resume a started private attempt before provider entry](0285-resume-a-started-private-attempt-before-provider-entry.md) | Accepted | 2026-12-30 |
 | 0286 | [Review supplied comparisons in the foreground chat](0286-review-supplied-comparisons-in-the-foreground-chat.md) | Accepted | 2026-12-30 |
 | 0287 | [Verify one review input in the root session](0287-verify-one-review-input-in-the-root-session.md) | Accepted | 2026-12-30 |
+| 0288 | [Allocate independent rechecks across a pinned release](0288-allocate-independent-rechecks-across-a-pinned-release.md) | Accepted | 2026-12-30 |
+| 0289 | [Deliver one reviewed fact to named readers](0289-deliver-one-reviewed-fact-to-named-readers.md) | Accepted | 2026-12-30 |
+| 0290 | [Reopen a local review without resuming work](0290-reopen-a-local-review-without-resuming-work.md) | Accepted | 2026-12-30 |
 
 ## Creating a new ADR
 

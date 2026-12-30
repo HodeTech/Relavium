@@ -747,6 +747,266 @@ model agreement. Keep the original missing and disputed members visible.
 A failed check cannot erase eligible local results. A later ordinary
 message receives none of this packet or its reply.
 
+### Release selection
+
+[ADR-0288](../../decisions/0288-allocate-independent-rechecks-across-a-pinned-release.md)
+defines a separate, opt-in release review. Bind one finite supplied
+inventory to a foreground operation. The host needs both the original
+ordered members and a fixed expected observation set per occurrence.
+Validate every reference and its revision before admission. Use the
+existing [review limits](../../../packages/shared/src/review-plan.ts)
+across all generations. Check depth for dependency edges independently of
+worker depth. A logical section needs no resident supervisor. A live lead
+requires a complete return path for the longest chain including resident
+and waiting slots, room to capture each return and capacity for the next
+physical request. Decline an infeasible topology before starting the lead.
+Never hold a request permit across a dependency wait.
+
+The first release profile promises immediate local verification and
+operator inspection only. Consume the exact eligible handoff at capture,
+within the earliest contributing deadline, at most five minutes from its
+return. A model synthesis needs a separate review and is unavailable on
+this profile. Reserve a feasible inspection window before admission. Level
+1 inspection ends with the live operation or earlier authority loss. Level
+2 needs separate consent. Stored evidence never renews model access.
+
+A release uses nine fixed positions and one conditional slot per section.
+Use a separate typed release descriptor and its own validation before
+constructing any child. Bind each conditional slot to a finite table of
+candidate references into the original inventory, independent roles and
+maximum price, duration, request and capture cost across all its eligible
+targets. A Boolean predecessor condition in an ordinary plan cannot
+express this rule. The reviewed candidate table contains at most 160
+original comparison references. It is an index, with no additional
+original observations. Hold at most 200 current positions and 1,000
+current observations. Keep the complete list of differences even when 21
+targets compete for 20 rechecks. Before admission disclose that excess
+targets block a full answer. Hold for a new decision on any excess.
+Require explicit acceptance of the precise omissions, audience and
+revision for a partial close. No decision can expand the current set
+beyond its fixed bounds. A displaced eligible prior check can remain
+evidence for its own target. Count it against historical attempts and
+retained bytes. A gap that needs an additional current position remains
+open.
+
+Use a dedicated read-only assignment with a verified tool offer for the
+five pinned originals. Require independent physical observations and
+worker receipts. Give each eligible reader its actual model and effort,
+and only the required read procedure. In the controlled profile use four
+physical slots. Reserve two requests per assignment for a batch of five
+reads and the checked answer. Price every physical call under the original
+governor including a separately admitted known-safe retry, planning,
+checks and close. Reforecast atomically on changes. Enforce the
+direct-launch headroom rule and physical spend check on the current route.
+Do not reuse a single-call ticket or the one-row comparison reader. After
+a revision verify each retained observation against the new requirements
+and attach an eligibility reference to its original identity. Never
+rewrite its generation.
+
+For each of one through twenty sections check the source and eight
+dependent comparisons. Each uses five original observations. Reserve one
+independent recheck per section. Each recheck uses the same five original
+members as its selected comparison in a fresh session. A missing input
+before admission refuses the release. A gap after claim preserves actual
+reads and cost. It holds only work that needs it. A failed source holds
+its eight dependants. A missing primary reading holds its section's choice
+and spare distribution. A failed targeted check remains selected and
+unsupported. It cannot cause automatic substitution or reopen a completed
+primary selection. Once all comparisons in a section are verified, select
+the first difference there. Once every section is ready, give unused
+checks to the remaining differences in section and member order. Show
+unselected targets and requests for additional starts. During active
+allocation retire unused reservations only after all primary selections
+settle and all eligible differences have a target. At full or accepted
+partial close, stop, withdrawal or expiry, release unused holds. Keep
+in-flight exposure through settlement. A difference requires a recheck
+even if the original reader found it without help.
+
+Use the [current
+selection](../../../packages/core/src/engine/review-selection.ts) and a
+separate attempt history. Bind each activation to the exact target
+revision, authority and remaining envelope. Keep selected, already
+checked, displaced and uncovered sets distinct. Withdraw an obsolete
+pending assignment before preparing another. In-flight work keeps its
+owner and settlement. Preserve eligible completed evidence under its
+original subject and versions. A displaced check cannot satisfy a
+different target. A correction gives no new start and cannot spend an
+earlier selection twice. At the deadline disclose unresolved sections and
+remaining time as zero. Never claim all positions were checked on the
+strength of a selection alone.
+
+Bind a tentative target to its allocation token before constructing a
+request. A tentative binding has no resources or execution rights. Retire
+it on a change of target, premises or generation. The synchronous host
+claim rechecks that token and all current limits immediately before
+allocating a reader. Charge one attempt at claim, including a cancelled or
+unsent claim. A stale claim never moves to another target. Release
+physical slots only after teardown. Keep prior calls and outcomes in the
+ledger and never refund attempts after a claim. At close join original
+requirements to usable observations and exact target checks independently
+of the selection list.
+
+The release starts without a preapproved replacement. A post-launch
+failure may leave a terminal gap eligible for a separate root repair
+proposal. Bind this proposal to the settled occurrence, required
+independence, unchanged inputs, known disposition and still unclaimed
+conditional obligations. Check the entire worst remaining path and close
+against cumulative usage, deadlines and current authority. A repair change
+atomically admits one new assignment for that occurrence and reserves the
+remaining conditional work. It cannot change an old assignment. With 199
+attempts spent and one conditional check still needed, refuse the
+two-start change under a limit of 200 before either claim. After a fresh,
+fully displayed decision for 201, preserve 198 eligible successes and all
+prior costs. Recompute the last target only on current verified evidence.
+This admission cannot extend a grant, retry an uncertain effect, exceed
+the absolute cap or replace the original six-row contingency.
+
+Bind every root revision proposal to a current view of existing work, the
+exact pending obligations and their original rights. Validate a complete
+acyclic partition, independent reader requirements, method, compatible
+audience, cost and fresh return capacity. Show removed and proposed
+assignments, remaining limits and effect on the final check. Require a
+fresh operator decision for each revision. Count rejected proposals toward
+the discovery bound. Keep the pre-existing generation on refusal or a
+stale decision. Invalidate the view on a claim, answer, report,
+correction, expiry, stop, hold, quote, spend, authority change or
+withdrawal. Commit atomically against these terms or refresh the preview.
+Keep unrelated eligible work moving during review. Preserve completed work
+and usage. Permit flexible grouping only on separately divisible work
+without required independent readers. Require a measured sample of the
+actual obligations, expected savings greater than revision cost, and new
+evidence before reversing a change. Disclose the sample and communication
+cost. End discovery on completion, a declared bound, expiry or absence of
+new evidence.
+
+### Addressed observations
+
+[ADR-0289](../../decisions/0289-deliver-one-reviewed-fact-to-named-readers.md)
+permits a host-mediated exchange. Bind project, originating chat,
+operation, generation, purpose, publisher and reader assignments, source
+version, evidence reference, field set and expiry. Bind both executions,
+attempts, occurrences and assignment revisions, report and content
+revisions, method, destination and use receipt. Check at both ends.
+Require a reviewed grant for the exact sender, receiving role and method,
+plus independent read authority at both ends. An observation carries a
+checked identity, original version, unit and integer value. Carry the type
+and independent origin through the check. A hypothesis can request
+investigation only. Treat every delivery as data. Requests identify a
+purpose, capability and local reference. Return only the eligible role or
+an availability reason. Each direction needs its own permission. Refuse
+cyclic prerequisite or wait graphs. A single correlated reply may travel
+on a separately admitted reverse edge without creating a new wait. Bind
+its unique question identifier to issuer, responder, both assignment and
+attempt revisions, generation and expiry. A blocked, skipped, superseded,
+expired or unanswered question leaves its dependent obligation open. No
+operator question, private answer, free text, action, derivative or
+authority can use a peer edge.
+
+The initial profile allows two addressed readers of one original. A
+separately reviewed control permits up to eight per original over twenty
+sections. Use the smaller of the reviewed bounds and the remaining group
+allowance. Keep queues per reader. Limit the group to 2,000 directed
+receipts, 200 questions and 512 KiB encoded in total. Limit each pending
+queue to eight items and 16 KiB. Charge each version and reader, including
+replacement and recovery. Reserve before publication. A failed hold
+exposes an unsent result. Never discard a question or withdrawal to make
+space. Close rights on the earliest authority deadline or at five minutes
+from admission. No message extends that time.
+
+Order each edge by increasing sequence. Ignore old and duplicate receipts.
+Withhold on a gap until an authorized complete snapshot accounts for
+outstanding questions, answers and invalidations. Match questions by
+issuer, responder, assignment and version. Retire affected projections and
+downstream conclusions before even attempting to enqueue a correction.
+Reject late replies to a superseded version and retain unrelated views and
+actual charges. A correction of a report about the same pinned source uses
+a fresh reviewed revision. A changed original requires new admission. A
+later sequence cannot change the source. If a new version cannot be
+delivered, the previous version stays stale. Reveal no correction,
+progress, vote, selection reason or peer label to a blind reader. A change
+of its own source invalidates its check directly. Fix the blind sample,
+seed, strata, eligible original inputs, separate reserves and dispatch
+schedule before opinions. Use a fresh original-only brief and a schedule
+independent of other verdicts. A targeted check remains a separate
+assignment.
+
+For a premise that can change a shared limit or affect multiple
+conclusions require a matching verified independent original and
+resolution of contrary observations before use. Two independent reads from
+the same source establish only one origin. Record dissent regardless of
+count. Block use on missing or inconclusive resolution. Never take
+capacity from an independent blind or conditional check. The owner can
+accept a scoped rule after verifying its sources, scope, exceptions,
+expected examples, counterexample and tests. Record which reader applied
+which revision and whether its actual output passed every required case.
+Acknowledgement alone never meets this requirement. A correction reopens
+the affected checks even when the old outcome looks plausible.
+
+### Recoverable review
+
+Under
+[ADR-0290](../../decisions/0290-reopen-a-local-review-without-resuming-work.md)
+the host discloses the recovery level before committing a proposal. In
+either host require a fresh Ctrl+Y after the complete storage decision has
+been displayed. Only level 2 stores a bounded result set for later
+inspection. Use the originating chat's [artifact
+store](../../../packages/db/src/session-artifacts.ts) and
+[reader](../../../apps/cli/src/chat/review-artifacts.ts). Keep the
+[retention
+rules](../../decisions/0282-review-child-work-and-retain-eligible-results.md)
+and earlier visibility decisions. Check the supported profile and current
+authority before listing a candidate and again before rendering each page.
+Authenticate record ownership by the original session, operation, scope,
+recipient and execution. A content digest alone cannot establish
+ownership. Reject an unsupported record. Show a damaged position as a gap.
+A failed ownership or visibility check withholds the affected view. Retire
+its cached projections.
+
+| Material | Owner and readers | Lifetime and failure |
+|---|---|---|
+| Executable plan, scratch, questions, edges and live approvals | Foreground owner and each permitted assignment only | Live memory. Discard on close or withdrawal. A missing owner ends control. |
+| Original collection | Originating source owner and independently authorized readers | Pinned for the operation. Revalidate at use. Missing authority holds affected work. |
+| Consented manifest, observations, dependencies and dispositions | Originating session and its current local operator | Private local history until expiry or removal. Interrupted capture can leave a pending slot. No dispatch on reopening. |
+| Activity and visible summaries | Existing history owners and authorized operator | Visibility and removal remain independent of the evidence. No summary can restore it. |
+| Usage and uncertain effects | Original ledger and effect owner | Keep their existing retention and reconciliation rules. Missing receipts hold additional spending and replay. |
+| Diagnostics | Host | Show bounded reasons without private content. Never reconstruct evidence from diagnostics. |
+
+Require reader version 2 for group inspection. Reserve the entire
+manifest, all current and retained historical observations, replacement
+staging, envelopes, dependencies and index within 8 MiB. Refuse a plan
+whose worst case cannot fit. Retain only the operator-reviewed procedure
+identity, exact ordered position and member requirements, approved
+versions, baselines, comparison rules, source and recipient references,
+deadlines and execution bindings needed to reconstruct the result.
+Validate the reviewed manifest and evidence independently. Recompute
+support, gaps and disputes from eligible observations. A supported label
+or an incomplete row cannot discharge a position. A reader 1 record cannot
+stand in for a group. Preserve its existing inspection and continuation
+rules.
+
+List candidates through a bounded session and project scoped query under
+live operator authority. Use the verified manifest and original recipient
+at selection and before display. Persist a content-free operation,
+position, assignment and attempt association to the original child in the
+usage owner's lifetime before sending. Preserve it after withdrawal and
+evidence removal. Stage replacement separately, keep earlier eligible
+evidence identifiable and promote a committed disposition atomically. A
+crash while pending leaves the new work unresolved. It cannot revive a
+superseded result.
+
+A storage failure stops new dependent admissions. Continue settling
+in-flight charges once. Preserve the committed subset where eligible.
+Hiding a chat hides the review. Restoring it requires a fresh visibility
+check and never restores a withdrawn record. Hiding an activity summary
+affects only that summary. Bind irreversible position or operation removal
+to an explicitly confirmed current revision. Closing or inspecting the
+view never confirms deletion. On removal or expiry fence affected writers
+first, deny dependent use immediately, then purge affected private
+records, derivatives and cached views idempotently. Preserve unrelated
+evidence and late settlement. A group remains non-resumable after restart.
+A new job needs fresh admission. The reviewed two-read continuation has
+its own conditions and grants no group control.
+
 ## Saving a specialist
 
 `save_agent({ id, destination: 'project' | 'library' })` saves one **completed ephemeral** specialist:

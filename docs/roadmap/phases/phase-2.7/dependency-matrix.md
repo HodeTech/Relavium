@@ -53,3 +53,23 @@ The [sibling contract](../../../decisions/0284-review-generated-work-and-join-in
 keeps the immediate parent and model consumption rules. Use those
 owners in the comparison pilot. No new peer grant, model tool or
 dynamic workflow invocation follows from these prerequisites.
+
+### I–K · Existing generation and concurrency controls
+
+The prerequisite review on 2026-12-30 traced
+[2.6.O](../phase-2.6-conversational-authoring.md#26o--on-the-fly-generation--parallel-orchestration-highest-risk)
+to the [MVP-12 record](../mvp-12/implementation-log.md)
+for `a6a79a5dc..8345eaaaa`, through `e512a0c81` and
+`e512a0c81..62a559e14`. The [Q20–29 trials](../mvp-12/results.md)
+cover adaptive ownership and recipient controls.
+Preserve that profile's 16 tasks, four concurrent jobs and
+128 requests. Keep broader generated execution and inline YAML
+outside its clearance. The [attended comparison trials](qualification-results.md#eh--attended-group-and-one-root-use)
+establish both six-row outcomes and controlled twenty-row trials.
+The [local 100-position repair](qualification-results.md#h--selective-repair-and-review-quality)
+does not qualify an operator pilot. Require the reviewed selective
+repair at 100 before widening that pilot. A controlled release
+needs a fixed host-defined procedure, the actual five-member tool
+grant, independent receipts, a shared physical window and two
+separately priced requests per assignment. Keep the prior one-call
+ticket, empty tool grant and limits intact.

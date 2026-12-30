@@ -290,3 +290,71 @@ Hold the affected route on a known reset for 90 ticks. Account for
 Use prices fixed before the run. Check cancellation, a close that
 cannot fit after a price change and two separate processes. Distinguish
 the physical window from any experimental policy layered above it.
+
+## I–K · Changes, directed observations and recovery
+
+Apply the reviewed
+[allocation](../../../decisions/0288-allocate-independent-rechecks-across-a-pinned-release.md),
+[recipient](../../../decisions/0289-deliver-one-reviewed-fact-to-named-readers.md)
+and
+[recovery](../../../decisions/0290-reopen-a-local-review-without-resuming-work.md)
+decisions with the
+[scope](../phase-2.7-agent-workflow-coordination.md#p27-i) and the
+[existing prerequisites](dependency-matrix.md). These are one review step
+in dependency order. Complete H, both integrated six-row outcomes and the
+applicable 2.6.O review, then qualify 20 before integrating I. Require I
+before activating J or K. Review the 100-position pilot and its selective
+repair before widening to 200. Exercise only isolated simulations while a
+prerequisite is open. Each capability needs an independent enable
+decision. Preserve ordinary chat, task permissions, the bounded adaptive
+workflow and the existing read-only comparison.
+
+| Area | Owners and integration | Before accepting a result |
+|---|---|---|
+| Revised work | Shared finite proposal, core allocation and host claims | Reject a stale revision, dropped member, cycle, ineligible role, inadequate end budget, blind or independent reader loss. Compare the same inputs and price with and without regrouping. |
+| Release | Core selection, coverage and real CLI receipt owners | Review both six-row outcomes and 20 before controlled widening. Prove exact independent targets, changed and displaced work before, during and after dispatch. Compare missing before admission with a failure after four reads. Show 199 to 201 and refuse at 200 without spending. |
+| Exchange | Core dependency and recipient checks, host grant and dispatch | Start with two readers and a blind control. Inspect actual requests. Exercise withdrawal, blocked queues and expiry. Compare corrections and introduced errors at equal cost. Review larger synthetic routing independently. |
+| Reopen | Existing private artifact port, session storage, chat authority and display | Disclose limits before admission. Crash around every transition. Reopen twice with no sends. Recover 186 of 200. Repeat the selective repair at 100. Test deletion, expiry, access loss, accounting and stale writers. |
+
+For [I](../phase-2.7-agent-workflow-coordination.md#p27-i) compare 0, 20
+and 21 differences at both ten and twenty sections. Include the
+ten-section boundary at 10 and 11. Reuse the finite oracle. In both hosts
+check preflight, decline, stale approval, a changed quote, unrelated
+progress during deliberation, pause, both stop scopes and early and late
+[progress](../phase-2.7-agent-workflow-coordination.md#what-the-operator-sees-first).
+Measure 400 calls on a clean 200-position release and 402 with a known
+failed fifth read and approved repair. One additional known safe retry
+makes 403. Expect 994 reads and 990 observations under fully supported
+positions before repair, then 1,004 and 1,000. Count 900 unique originals.
+A missing input, omitted answer or uncertain effect needs its own
+disposition. Compare an independently verified correction on the same
+originals with a new admission after changing one original.
+
+For [J](../phase-2.7-agent-workflow-coordination.md#p27-j) commit initial
+verdicts before comparing private revision, fresh independent review, a
+directed challenge and a root relay at equal cost against exchange
+disabled. Compare introduced and corrected errors per workload. Test 99
+repetitions against one independent dissent in both orders, inconclusive
+evidence and a changed exception. Use a second independent original
+outside the shared projection to corroborate the two-reader pilot. Block
+an unverified premise with eight readers and 64 dependant conclusions.
+Separately correct an initially corroborated version and reopen that exact
+set. Validate the actual worker-limit outcome for explicit zero.
+
+For [K](../phase-2.7-agent-workflow-coordination.md#p27-k) qualify the
+reader upgrade and older-reader refusal. Document reader 2 and the
+migration under [private
+evidence](../../../reference/shared-core/database-schema.md#private-child-evidence)
+and preserve reader 1. Check both hosts for complete-display storage
+consent. Test pre-admission sizing, lost acknowledgement before and after
+replacement, removal with outstanding settlement and a second cleanup.
+Reconcile cost even when observation access fails. Test both interactive
+hosts, two active roots, a concurrent reader, storage exhaustion, an
+interrupted upgrade and rollback with the compatible reader.
+
+Use fixed synthetic inputs for failure injection and keep paid traffic
+disabled. Report actual starts separately from simulated choices. Keep the
+[promotion
+rules](../phase-2.7-agent-workflow-coordination.md#promotion-criteria) and
+each open qualification visible. No approval or branch of this step
+enables publication or group checkpoint resumption.
