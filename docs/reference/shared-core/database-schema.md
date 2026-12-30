@@ -268,6 +268,24 @@ erDiagram
         integer pending_invocations
         integer unknown_calls
     }
+    session_artifact_sets {
+        text operation PK
+        text session_id FK
+        integer expires_at
+    }
+    session_artifacts {
+        text operation PK,FK
+        integer position PK
+        text session_id FK
+        text child_run_id FK
+        integer revision
+        text state
+    }
+    session_child_continuations {
+        text session_id FK
+        text previous_child_run_id PK,FK
+        text next_child_run_id UK,FK
+    }
     session_children {
         text session_id FK
         text child_run_id PK
@@ -365,6 +383,11 @@ erDiagram
     agent_sessions ||--o{ session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_costs : "session_id CASCADE"
     agent_sessions ||--o{ session_usage_coverage : "session_id CASCADE"
+    agent_sessions ||--o{ session_artifact_sets : "session_id CASCADE"
+    session_artifact_sets ||--|{ session_artifacts : "session_id and operation"
+    session_children ||--o| session_child_continuations : "session_id and previous_child_run_id"
+    session_children ||--o| session_child_continuations : "session_id and next_child_run_id"
+    session_children |o--o{ session_artifacts : "session_id and child_run_id"
     agent_sessions ||--o{ session_children : "session_id CASCADE"
     session_children ||--o{ session_child_usage : "child_run_id CASCADE"
     session_child_usage ||--o{ session_child_invocations : "child and assignment"
@@ -1648,6 +1671,50 @@ reference is visible only for a matching current Activity row. After
 removal or eviction show its direct charge without the reference.
 Independently visible descendants keep their own labels. Historical charges
 without a child relationship stay unattributed.
+
+#### Private child evidence
+
+[Migration 0068](../../../packages/db/drizzle/0068_session_artifacts.sql)
+adds the store for the separately admitted inspection profile under
+[ADR-0282](../../decisions/0282-review-child-work-and-retain-eligible-results.md).
+Ordinary live delegation creates no evidence set. The local database
+is unencrypted. This profile excludes grants, processes, credentials,
+worker transcripts and arbitrary text. It cannot resume execution.
+
+- `session_artifact_sets` binds a random operation ID to its owning
+  session, reader version, reviewed scope digest, position count
+  (1–200), admission and exclusive expiry in epoch milliseconds.
+  Admit no later than the reviewed deadline. Expire at the earlier
+  of that deadline or 24 hours from admission. The parent reference
+  cascades on deletion. Inspecting a hidden session is refused.
+- `session_artifacts` keys each position by operation and ordinal.
+  Composite references to the operation and producing child enforce
+  the same session. Admission materializes every unstarted position.
+  Before dispatch a pending revision replaces any earlier capture.
+  Commit the child identity, revision, payload and disposition together.
+  Record withdrawal without a payload or child reference. Deleting
+  evidence leaves the usage ledger intact.
+- Reader 1 accepts the [closed observation format](../../../packages/core/src/engine/child-artifacts.ts).
+  Each capture is at most 256 KiB of UTF-8. Charge the operation
+  2 KiB for the header and each index entry against its 8 MiB limit
+  before adding payloads. Header and slot SHA-256 digests detect
+  accidental damage. Authorization requires fresh local checks.
+  A lost or withheld premise also withholds its derivatives.
+  Explicit inspection reads at most 200 positions. An acknowledgement
+  failure fences new work under this admission. A reader may still
+  inspect eligible committed results. Expiry blocks access even before
+  cleanup, which can reclaim up to four operations per batch.
+
+[Migration 0069](../../../packages/db/drizzle/0069_child_continuation.sql)
+links the two assignments in the [two-read profile](../contracts/delegation-io.md#two-read-continuation).
+The previous child is the primary key. The new child is unique and
+must differ from the first. Both references include the session and
+cascade on child deletion. This association records a consumed
+attempt. Both workers remain direct children of the same root.
+Removing the private evidence preserves the link and charges.
+The writer rechecks the original record and acknowledged usage
+inside the transaction that binds the new owner. Only the winning
+writer can proceed to dispatch.
 
 #### `session_usage_invocations`
 

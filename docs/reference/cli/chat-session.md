@@ -447,6 +447,8 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 | `/agent` | Show the **agent this chat is bound to**, read-only ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §3): its id and name (and that it is the built-in chat agent, when it is), the **provider and model the session runs on now** (a `/models` reseat builds a new session, so it shows the new pair), the temperature, the **session's current reasoning effort** (the tier the footer shows, which `/effort` and the `/models` effort step change on the session and never in the definition; where the definition declares another the row adds `(declared: …)`, as in `high (declared: medium)`, and `not set` means no tier), the tool grant as the definition declares it and the first 240 characters of the system prompt (scrubbed whole before the cut, as the `/agents` page does). **Two facts come from the host, not from the definition.** A declared tool this chat's host does not wire (the model is never offered it: a question tool where no one can answer a card, a delegate wired nowhere) is **marked `(not available in this chat)` after its name**, and the list then leads with how many are offered (`7 of 9 offered: read_file, …`); a grant the host wires whole shows no mark and no count, and the grant itself is never changed, only marked. In the popup the list wraps between names and nothing is left out; the plain chat's notice, which must fit its lines, cuts *offered* names (one `…` for each run) before it leaves out a mark, and never splits a name from its mark over two lines. The marks combine current host wiring with the ordinary turn filter for this mode. For example, Plan hides authored search and HTTP, writes and commands. Auto hides authored HTTP. Runtime Web tools appear separately. The Exa label points to `/permissions` for route management. A tool listed here still needs live authorization when called. A **`File` row** (after the name) gives the label of the file the agent was read from, **relative to the working directory and never absolute**, cut from the front when it is long so the file's name stays; it is shown for a chat started with `relavium chat --agent <ref>` or from the Home's `c` on an agent's page, and not for the built-in agent, a resumed session, or a chat after `/clear` or a `/models` reseat, which hold the definition and not the file. Nothing else of the definition is shown: no absolute path, no full prompt, no key. An interactive chat (standalone or in the Home) opens it as a **report popup** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1, §10; MVP-11 unit 4, which replaced the docked sheet; unit 8 removed the sheet's slot): one scrollable page with one field to a row, nothing cut (a long tool list or prompt head wraps where the sheet cut with `…`), `[c]` copies the page, `Esc` or `Ctrl+C` closes it, and every other key and a paste are dropped; below 80×24 a note replaces it. The view is made afresh each time the popup opens. A plain, `--json` or one-shot chat has no popup and prints the same fields as a notice on stderr, never on the `--json` stream. It takes no argument and reads and writes nothing. |
 | `/workflows` | List the project's discovered workflows + agents (the disk catalog) (**2.5.C S4**): on an interactive chat as a scrollable **report popup** (an invalid entry is flagged and never dropped; `[c]` copies, `Esc` closes; [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10), on a plain, `--json` or one-shot chat as a **notice**. A project-less cwd is reported, not an error. This is the chat's own command: the bare Home's `/workflows` is the [catalogue popup](home.md#workflows-the-workflows-popup-mvp-11-unit-8-2026-11-27) with a detail step. |
 | `/context` | Review [workspace sources](instruction-files.md#12-context-the-status-segment-the-doctor-init) and local Undo history. Select a row and press Enter for details. Press `r` to reload guidance or `t` to withdraw an approval where available. |
+| `/spawn <agent> <task>` | [Review a catalog worker](#start-or-steer-a-worker) in the current chat. |
+| `/tell <worker> <message>` | Review an addressed follow-up for a direct worker. Find its full ID in `/activity`. |
 | `/cost` | Show the session's spend as a **report popup** on an interactive chat (a **notice** on a plain, `--json` or one-shot chat) — the total, then a **per-model breakdown** (**2.5.C S4**; the breakdown is **2.6.C**, [ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md)). Read from `history.db`, not from memory, so a **resumed** session shows the whole session's models and not just this process's. A `$0` row with real tokens is flagged *price unknown* — an unpriced model is not a free one. A model carrying a **conservative budget commitment** ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §1/§4 — money a provider may already have billed for an attempt that returned no trustworthy usage) shows it as *estimated, possibly billed*, **excluded from recorded spend**; a commitment made before any completed call on that model reads `(no completed call)` rather than claiming `0 calls`. That is what explains a `$0.0000` session whose next turn the cap refuses. The interactive report groups the total, input and output, cache use, models, workers, context and budgets. The Workers section numbers each branch and shows up to 200 visible workers with their direct contributions, including cache tokens. A position such as `1.2` means the second visible child of worker 1 in this report. Match the worker reference in Activity. These amounts are already in the chat total. An older charge can lack a [worker association](../shared-core/database-schema.md#child-attribution). Chat and worker limits share a single line when all four are off and strict pricing is disabled. Press `c` to copy the report. In the popup `[r]` is offered only while a releasable estimate is held and goes to a confirmation line answered by `Ctrl+Y` (a typed `/cost --release` opens on that line); a persistent step then names what was released. Chat-only. |
 | `/cost --receipts` | Review the conversation's open USD receipts, also available with `[v]` in the cost popup. Compare the UTC time, provider, route, model and amount with the original account's billing history. Each local reference identifies a record in this conversation. A pending dispatch or unknown outcome shows the reserved estimate. A measured receipt awaiting session accounting shows the charge. Contact the provider when the records disagree. This report is read-only and sends no request. `/cost --release` cannot remove these holds or authorize a retry. See [ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md). |
 | `/mode [name]` | Switch the chat **mode** — `ask` / `plan` / `accept-edits` / `auto` (**2.5.E**, below); bare interactive `/mode` opens the [mode popup](#the-mode-popup-mvp-11-unit-8-2026-11-27): one list, where `Enter` uses a mode in this chat and `[s]` saves it as the startup default. In idle Home it configures startup only ([home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)). `Shift+Tab` cycles current modes without saving. |
@@ -467,6 +469,35 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 | `/clear` | Start a fresh chat after one [departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md). Keep the bound agent grant, resolve the configured starting mode and start new turn, usage and cost totals. Saved messages and totals remain with the previous chat in history. Use `/resume` on Home to find it. Unavailable on the bare Home and in plain and JSON streams. |
 
 An unrecognized `/…` command — or an **undeclared argument** on a known one (`/exit now`) — prints a one-line, secret-free notice and the prompt returns. A command may accept flags (`/doctor --deep`) or a single positional value (`/mode plan`); the `/` palette runs the bare form, so a flag/value is opt-in by typing it. The idle footer surfaces `/ for commands` at an empty prompt (2.5.C S6). In a TTY, **Ctrl+C** is the interrupt keymap's, not `/cancel`'s: the `ink` REPL runs in raw mode, so the kernel does not raise SIGINT and the REPL handles the key itself — the first press interrupts, clears or arms, and only a second press inside the arming window ends the session ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
+
+### Start or steer a worker
+
+Open a conversation in Home or interactive `relavium chat`. With the
+parent idle, type `/spawn reader Compare the release notes`. Replace
+`reader` with an agent ID from `/workflows`. The palette can also open a
+field for the ID and request. Enter a single line with a task of up to
+1,000 UTF-16 code units. Remove attachments first. File mentions stay
+literal. A worker may read a file through its own approved tools.
+
+Check the recipient, routes, tool ceiling, limits and full task.
+The assignment and result can reach the parent model. Worker calls
+and another parent turn may cost money. Activity and the conversation
+can retain approved excerpts. Use Ctrl+Y once the whole review is
+visible and unlocked. Ctrl+N or Esc cancels. A changed catalog,
+connection or permission requires another review. Use a shorter
+request or a taller terminal if the card cannot fit. The command itself
+stays out of input recall and the parent transcript.
+
+For a direct worker, use `/tell work-… Check the last row`, replacing
+`work-…` with its exact live ID. Check the assignment revision and
+retained context. A running worker can receive one reviewed message
+at its next turn boundary. It expires five minutes after entering
+the queue. Check `/activity` to distinguish a queued instruction from
+one sent. Stop the worker there to cancel pending work. Use the
+question card for an answer. Follow the existing continuation review
+for a one-assignment grant. A historical entry cannot receive messages.
+Both commands require the corresponding
+[delegation permission](../contracts/delegation-io.md#operator-requests).
 
 ## The transcript grid (MVP-11 unit 9, 2026-11-27)
 
@@ -1693,7 +1724,10 @@ at most Ask otherwise. Changes to the recipient, worker revision or
 session can make an attachment unavailable.
 
 **Earlier in this session** can offer **Read recorded result** or a
-summary. The journal cannot attach a report or restart its worker.
+summary. Space folds or expands a recorded branch. A surviving child
+stays visible if its parent summary has expired or was removed. A label
+such as `L2` identifies its original depth. The journal cannot attach
+a report or restart its worker.
 See [how delivery works](../contracts/delegation-io.md#delivery-to-the-parent).
 
 ## Hosted workflow activity in chat

@@ -14,8 +14,8 @@ choice binds the worker to the reviewed model and connection.
 
 ## What it is
 
-A **delegated worker** is an independent `AgentSession` started by the main chat agent (or by another worker
-while depth remains) to do one bounded job. It has its own model turn, tool loop, cost and cancellation identity.
+A **delegated worker** is an independent `AgentSession` started by the operator, the main chat agent or another worker
+while depth remains to do one bounded job. It has its own model turn, tool loop, cost and cancellation identity.
 It is not a workflow run, and it is not a tool call that blocks the parent: the launch returns a receipt
 immediately, the worker runs beside the parent, and its result reaches the parent at a safe boundary.
 
@@ -24,6 +24,21 @@ The worker's **tool grant remains read-only** (`read_file`, `list_directory`, `f
 effect-journal identity of its own: a relayed `ask_user` question, and its own delegation tools when another
 depth level remains. Direct write, command, egress and MCP tools stay out until a child has a durable effect
 identity (see [What is not in this increment](#what-is-not-in-this-increment)).
+
+## Operator requests
+
+[ADR-0282](../../decisions/0282-review-child-work-and-retain-eligible-results.md)
+adds two [interactive requests](../cli/chat-session.md#start-or-steer-a-worker).
+A catalog launch requires effective `invoke_agent` permission. An addressed
+follow-up requires `delegation_control`. Both use the existing host,
+tree limits, accounting and reviewed source restrictions. Only a literal
+operator command can open this approval. A displayed affirmative is
+single-use. The host rechecks the approved terms, tool grants, route
+and budget. Each review lasts at most five minutes. A running
+assignment admits an addressed message at the next safe boundary
+under a new queue deadline of at most five minutes. An answer to
+a worker question travels separately. A task-only permission still
+requires the existing continuation review.
 
 ## The task input
 
@@ -605,12 +620,32 @@ A persistent definition must be reviewed through operator-owned authoring. A mod
   answer is refused. Child definitions never contain a key; keys stay in the host resolver.
 - **A question is not approval.** `ask_user` relays a question and its answer; it changes no permission. A child's
   governed dispatch has no confirm hook and is fail-closed, and its grant does not include a governed tool.
-- **No durable child transcript.** A worker has no `agent_sessions` row, no full history and no private artifact
-  store. Its result is delivered into the parent's session (or its parent worker's), which is the durable record.
+- **No durable child transcript.** An ordinary worker has no `agent_sessions` row or full
+  history. Its permitted result goes to the immediate parent. The isolated
+  [private evidence store](../shared-core/database-schema.md#private-child-evidence)
+  has a separate admission and retains structured observations only.
   The session activity journal keeps only the bounded operator summary (status, task, spend, tokens and the same
   bounded result) that `/activity` can name after a resume. The separate
   [cost association](../shared-core/database-schema.md#child-attribution)
   survives journal rotation. It cannot restart a worker.
+
+## Two-read continuation
+
+The isolated [recovery profile](../../decisions/0282-review-child-work-and-retain-eligible-results.md)
+requires an explicitly admitted [private record](../shared-core/database-schema.md#private-child-evidence).
+Ordinary workers and the Activity journal cannot enter this path.
+The profile has no public start command. Tests supply a host that
+can renew the original authority, identify the catalog revision
+and quote one outstanding tool-free request.
+
+The first direct worker must have one measured, priced assignment
+and a committed partial result. Unknown usage, another attempt,
+descendants or a changed boundary close the offer. A fresh review
+shows the new input, destination, prior spend and remaining request
+limits. Confirming consumes the one link before dispatch. Only the
+newly supplied input can reach the second worker. The original
+deadline and aggregate limits still apply. Losing the dispatch
+acknowledgement leaves the link consumed.
 
 ## Viewing workers
 
