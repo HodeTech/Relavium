@@ -34,7 +34,16 @@ it('retains the exact restrictions at 255 and 256, including every batch order',
     const owner = new EvidenceGrants();
     const required = facts.slice(0, n);
     const full = owner.issue(required);
-    const combinations = new Set<string>();
+    // Compute the covered interval independently of opaque scope IDs.
+    const intervals = new Map<string, string>();
+    const remember = (start: number, end: number, reverse: boolean, audience: string) => {
+      const key = reverse ? [n - end, n - start] : [start, end];
+      const range = key.join('-');
+      const previous = intervals.get(range);
+      if (previous !== undefined && previous !== audience)
+        throw Error('Duplicate scope for ' + range);
+      intervals.set(range, audience);
+    };
     for (const width of [1, 2, 4, 8, 32])
       for (const reverse of [false, true]) {
         const values = reverse ? [...required].reverse() : required;
@@ -43,13 +52,27 @@ it('retains the exact restrictions at 255 and 256, including every batch order',
           const batch = owner.issue(values.slice(i, i + width));
           const joined = owner.intersect(total, batch);
           if (!joined) throw new Error('Missing eligible scope');
-          combinations.add(batch.audience);
-          combinations.add(joined.audience);
+          const end = Math.min(i + width, n);
+          remember(i, end, reverse, batch.audience);
+          remember(0, end, reverse, joined.audience);
           total = joined;
         }
         expect(total).toEqual(full);
       }
-    expect(combinations.size).toBeGreaterThan(n);
+    // At 255 the forward and reverse batches have different boundaries.
+    expect(intervals.size).toBe(n === 255 ? 1210 : 989);
+    expect(new Set(intervals.values()).size).toBe(intervals.size);
+    for (const purpose of ['turn', 'summary', 'continue', 'handoff', 'delegate'] as const) {
+      const seen = new Set<string>();
+      owner.bind((entry, requested) => {
+        seen.add(entry.id);
+        return requested === purpose && entry.revision === 1 && entry.source === 'worker-result';
+      });
+      expect(owner.allows(full, purpose)).toBe(true);
+      expect(seen).toEqual(new Set(required.map((item) => item.id)));
+    }
+    if (n === 256)
+      expect(() => owner.intersect(full, owner.issue(facts.slice(n)))).toThrow('Evidence limit');
     for (const blocked of [0, Math.floor(n / 2), n - 1]) {
       for (const recipient of ['turn', 'summary', 'continue', 'handoff', 'delegate'] as const) {
         owner.bind((entry, purpose) => entry.id !== String(blocked) || purpose !== recipient);
