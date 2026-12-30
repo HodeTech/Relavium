@@ -373,3 +373,18 @@ packages' verified SHA-256 digests were
 for earlier diagnostics and outstanding holds. These checks do not
 qualify a release package of the new producer, any additional platform
 or the full group.
+
+## E–H · Generated text work and sibling waits
+
+On 2026-12-30 the decision and prerequisite reviews covered existing
+foreground authoring, private custody, tool and recipient grants,
+provenance, sibling scheduling and recovery. The [decision](../../../decisions/0284-review-generated-work-and-join-independent-children.md)
+separates independent private agents, workflows, ephemeral workers and
+inline proposals. It binds one-shot charges to the originating owner,
+preserves the original deadline and pending questions during waits,
+and requires reader, rollback and performance evidence. Review
+corrections distinguish same-run continuation from a new start and
+make both the latency denominator and the generation sitting explicit.
+The [plan](implementation-plan.md#generated-work-and-sibling-requirements-within-eh)
+precedes implementation. Activation remains gated by the dedicated
+review and the full producer qualification.

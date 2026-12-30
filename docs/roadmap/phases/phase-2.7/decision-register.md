@@ -64,3 +64,12 @@ readers out of recovery. Qualify both interactive producers separately
 from generated work. The [syntax](../../../reference/contracts/workflow-yaml-spec.md#calling-another-workflow)
 and [ownership](../../../reference/shared-core/database-schema.md#workflow-composition)
 contracts are canonical.
+
+[ADR-0284](../../../decisions/0284-review-generated-work-and-join-independent-children.md)
+governs the generation and sibling prerequisites. A person reviews the
+exact private invocation, destination, price limits, data and lifetime.
+Keep standalone agent operations on the chat ledger and hosted graphs
+on the workflow ledger. Sibling waits preserve position, assignment,
+independent failure and question ownership. The generation sitting,
+reader trials and latency checks precede exposure. See the
+[analysis plan](implementation-plan.md#generation-analysis-plan).

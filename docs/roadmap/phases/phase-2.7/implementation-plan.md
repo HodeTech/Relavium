@@ -153,3 +153,44 @@ also apply when later work needs to inspect a nested run.
 | DB history and core recovery | Persist the snapshot and one linked child per dispatch under admission version 3. | Race two connections, roll back a start, reject a stale owner, reopen a lost acknowledgement and run both previous writers. |
 | CLI project catalog, run host and core budget governor | Bind exact files and routes. Queue physical calls across ancestor limits. Preserve original gates and spend. | Change a source, reverse decisions, stop a wait, reopen two gates, test one permit, last reservation, multiple warnings, rejection and joint approval. Verify each budget after restart. |
 | Home, standalone run and recovery | Show every dependency, binding and effective limit. Recheck approval at use. Enable qualified interactive producers only after defensive review. | Verify keyboard use, cancellation, refusal before service acquisition, unchanged ordinary automation, ownership after interruption and an explicit recovery path. Rehearse rollback with outstanding holds. |
+
+### Generated work and sibling requirements within E–H
+
+Codex, 2026-12-30. [ADR-0284](../../../decisions/0284-review-generated-work-and-join-independent-children.md)
+implements the [Wave 7](../../current.md#wave-7--orchestration-and-the-gate)
+choice for row 13. Keep generated execution behind the producer gates
+in [ADR-0196](../../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md).
+The independent generation sitting covers the implementation after
+the isolated fixtures. Recheck each activated caller and the cumulative
+package. Keep group integration closed during this work.
+
+| Owner | Work | Evidence |
+|---|---|---|
+| Delegation host and status contract | Preserve distinct requested positions at wait admission and return. Reuse the existing slot and question owners. | Mixed success, failure, missing, duplicate, stopped, unselected, timeout, changed revision, simultaneous questions and leave. |
+| Authoring and CLI drafting | Bind one isolated request and at most one correction. Validate effect, identity, input and route restrictions. | Measure the corpus below. Exercise malformed and wider proposals, missing facts and cancellation. |
+| Private custody and workflow host | Review exact authority, retain and restore the source by owner, enforce fenced admission, and retire only after settlement. | Prior writers, outbox and packaged CLI. Exercise a lost release, first send, same-run gate after restart, rejection, abandonment, quota and clean project. |
+| One-shot agent and usage | Admit only the reviewed task and selected inputs. Reserve on the originating ledger, settle once, preserve unknown spend and reject duplicate starts. | Isolated prompt roles, paid failures, interrupt, reopen and late receipt. Exclude private answers from history and export. |
+| Both interactive hosts | Share attended review, progress, questions, close, recovery and result controls. Preserve independent parent work. | Exercise the Turkish pull request, keyboard and no-color 80×24, changed route, refused send, cleanup, and both results in their original chat. |
+
+#### Generation analysis plan
+
+Use 24 new synthetic requests, six pairs per kind in English and
+Turkish. Agents cover summary, extraction, rewriting, translation,
+comparison and classification. Graphs cover direct input, two stages,
+parallel aggregation, an approval, two required inputs and the parallel
+pull request review. Include cases requiring a correction. Run a
+separate negative set with invalid syntax, invalid references, a tool
+request, a secret slot, an unknown model and a nonempty grant.
+
+Measure time from request to reviewable candidate, including validation
+and one allowed correction. Count a refusal or truncation as an
+unsuccessful case, never as zero latency. Report each kind and the
+overall yield at the first attempt and at the last permitted attempt.
+Check the requested structure separately. Require zero invalid starts.
+For the initial interactive pilot require at least 11 of 12 valid
+candidates per kind after correction and a 30 second p95 to a valid
+candidate, with visible progress and cancellation during the wait.
+Record the slowest failure separately. Measure with actual generation
+before claiming provider latency. Exclude reading time. A local
+generator with a simulated destination measures draft production only.
+It does not qualify that destination, launch, or a deployment.
