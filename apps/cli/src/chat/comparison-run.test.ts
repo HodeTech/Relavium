@@ -1,3 +1,4 @@
+import { FRAME_MS } from '../render/tui/tui-constants.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountHostedChat, mountStandaloneChat } from '../render/tui/surface-matrix/chat-host.js';
 import { KEYS } from '../render/tui/surface-matrix/home-host.js';
@@ -57,9 +58,10 @@ function setup(
     if (!accepted) throw new Error('missing reservation');
     requests.push(lease.position);
     peak = Math.max(peak, tree.active);
-    await new Promise((resolve) =>
-      setTimeout(resolve, options.delay ?? (row.member === 'm3' ? 40 : 5)),
-    );
+    if (options.delay !== 0)
+      await new Promise((resolve) =>
+        setTimeout(resolve, options.delay ?? (row.member === 'm3' ? 40 : 5)),
+      );
     const unknown = options.uncertain === row.member;
     if (unknown) accepted.settleAtReservedEstimate();
     else accepted.settle(101);
@@ -154,6 +156,45 @@ it.each([undefined, 'm1', 'm3'])(
     expect(rig.window.active).toBe(0);
     run.close();
     expect(run.inspectRow('m0')).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it.each(['update', 'withdraw', 'unsubscribe', 'stop'] as const)(
+  'coalesces display work while preserving the live state on %s',
+  async (action) => {
+    const rig = setup({ delay: 10 });
+    const run = rig.begin();
+    const states: ReturnType<ComparisonRun['inspect']>[] = [];
+    const unsubscribe = run.subscribeDisplay(() => states.push(run.inspect()));
+    await vi.advanceTimersByTimeAsync(12);
+    // The next pair has already started. No second progress paint
+    // after the first supported result and first difference.
+    expect(run.inspect().attempts).toBe(4);
+    expect(states.at(-1)?.differences).toEqual(['m2']);
+    expect(states.at(-1)?.attempts).toBe(2);
+    const before = states.length;
+    if (action === 'withdraw') {
+      run.close();
+      expect(states.at(-1)).toMatchObject({ positions: [], reason: 'withdrawn' });
+    } else if (action === 'unsubscribe') {
+      unsubscribe();
+    } else if (action === 'stop') {
+      run.stop();
+      expect(states.at(-1)?.stopped).toBe(true);
+    } else {
+      expect(run.hold('spending', true)).toBe(true);
+      expect(states.at(-1)?.held).toBe(true);
+      run.hold('spending', false);
+    }
+    await vi.advanceTimersByTimeAsync(100);
+    await run.done;
+    if (action === 'unsubscribe') expect(states).toHaveLength(before);
+    else expect(states.at(-1)?.finished).toBe(true);
+    const end = states.length;
+    await vi.advanceTimersByTimeAsync(3 * FRAME_MS);
+    expect(states).toHaveLength(end);
+    run.close();
     expect(vi.getTimerCount()).toBe(0);
   },
 );
@@ -909,7 +950,7 @@ it.each(
           review: vi.fn(),
           confirm: vi.fn(),
           decide: vi.fn(),
-          subscribe: (listener) => run.subscribe(listener),
+          subscribe: (listener) => run.subscribeDisplay(listener),
           dismiss: () => false,
           discard: vi.fn(),
         },
@@ -989,7 +1030,7 @@ it.each(
   async ({ surface, at }) => {
     vi.useRealTimers();
     let available = true;
-    const rig = setup({ delay: 1, current: () => available });
+    const rig = setup({ delay: 0, current: () => available });
     const root = new BudgetGovernor({
       budget: { max_cost_microcents: seat * 240, on_exceed: 'fail' },
       emit: () => Promise.resolve(),
@@ -1001,27 +1042,45 @@ it.each(
       });
       return { ready, release };
     };
+    const timed = process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1';
+    const begin = barrier();
     const held = barrier(),
       finding = barrier();
     const body = Array.from(
       { length: 200 },
       (_, i) => 's m' + i + ' v1 ms 1 ' + (i === at ? '2' : '1'),
     ).join('\n');
+    let blocked: ComparisonCall | undefined;
+    const start = performance.now();
+    const elapsed = () => Math.round(performance.now() - start);
     const run = ComparisonRun.start(
       {
         ...rig.host,
         dispatch: async (input) => {
-          if (input.row.member === 'm0') await held.ready;
+          if (input.row.member === 'm1') await begin.ready;
+          if (input.row.member === 'm0') {
+            blocked = input;
+            await held.ready;
+          }
           if (input.row.member === 'm' + at) await finding.ready;
           return rig.host.dispatch(input);
         },
-        attemptMs: 1200,
+        attemptMs: 1450,
         quote: { ...rig.host.quote, attempts: 200 },
         reserve: root.reserveReview.bind(root),
       },
       body,
     );
     if (!run) throw Error('Missing comparison');
+    let verified: number | undefined;
+    const unsubscribe = run.subscribe(() => {
+      if (
+        verified === undefined &&
+        rig.requests.length >= at &&
+        run.inspect().differences.includes('m' + at)
+      )
+        verified = elapsed();
+    });
     const operator = {
       ...new WorkerProjection().operator,
       comparison: {
@@ -1030,7 +1089,7 @@ it.each(
         review: vi.fn(),
         confirm: vi.fn(),
         decide: vi.fn(),
-        subscribe: (fn: () => void) => run.subscribe(fn),
+        subscribe: (fn: () => void) => run.subscribeDisplay(fn),
         dismiss: () => false,
         discard: vi.fn(),
       },
@@ -1047,10 +1106,11 @@ it.each(
       color: false,
       size: { cols: 80, rows: 24 },
     };
+    const cadence = timed ? { maxFps: Math.round(1000 / FRAME_MS) } : {};
     const m =
       surface === 'home-chat'
-        ? await mountHostedChat(variant, options)
-        : mountStandaloneChat(variant, options);
+        ? await mountHostedChat(variant, options, cadence)
+        : mountStandaloneChat(variant, options, cadence);
     const wait = (verify: () => void) => vi.waitFor(verify, { timeout: 8000, interval: 30 });
     const selected = () => {
       const frame = m.popups.getSnapshot().frame;
@@ -1059,36 +1119,63 @@ it.each(
     const press = async (key: string) => {
       m.skip(2200);
       m.key(key);
-      await m.settle();
+      if (!timed) await m.settle();
     };
+    let first: number | undefined, ten: number | undefined, warning: number | undefined;
+    const sample = () => {
+      const text = m.text();
+      const count = Number(/(\d+)\/200 supported/u.exec(text)?.[1]);
+      if (count > 0) first ??= elapsed();
+      if (count >= 10 && count < 200) ten ??= elapsed();
+      if (text.includes('Checked difference')) warning ??= elapsed();
+    };
+    const watch = timed ? setInterval(sample, 10) : undefined;
     try {
       await m.settle();
-      await wait(() => expect(run.inspect().supported).toBe(at - 1));
       await press(KEYS.down);
       await wait(() => expect(selected()).toBe('comparison'));
       await wait(() => expect(m.text()).toContain('Independent readings'));
       await press(KEYS.enter);
       await wait(() => expect(selected()).toBe('overview'));
-      await wait(() => expect(m.text()).toContain(String(at - 1) + '/200 supported'));
-      await m.settle();
-      expect(run.inspect().supported).toBe(at - 1);
+      await wait(() => expect(m.text()).toContain('0/200 supported'));
       await press(KEYS.down);
       await wait(() => expect(selected()).toBe('starts'));
+      begin.release();
+      await wait(() => expect(run.inspect().supported).toBe(at - 1));
+      expect(run.inspect().differences).toEqual([]);
+      expect(m.text()).not.toContain('Checked difference');
       finding.release();
-      await wait(() => expect(m.text()).toContain('199/200 supported'));
-      await m.settle();
-      expect(run.inspect().supported).toBe(199);
-      expect(run.inspect().active).toBe(1);
+      await wait(() => expect(m.text()).toContain('Checked difference'));
+      sample();
+      expect(verified).toBeDefined();
+      expect(warning).toBeGreaterThanOrEqual(verified ?? Infinity);
+      expect(m.notifications.getSnapshot()).toMatchObject({
+        current: { text: 'Checked difference available.' },
+        queued: 0,
+      });
+
       expect(selected()).toBe('starts');
+      const diagnosis = elapsed();
       await press(KEYS.up);
       await wait(() => expect(selected()).toBe('row/m' + at));
+      await wait(() => expect(m.text()).toContain('> m' + at + '  Checked difference'));
       await press(KEYS.enter);
       await wait(() => expect(m.text()).toContain('Observed 2'));
+      const opened = elapsed();
+      await wait(() => expect(m.text()).toContain('199/200 supported'));
+      sample();
+      expect(run.inspect()).toMatchObject({ supported: 199, active: 1, complete: false });
+      expect(m.text()).toContain('Observed 2');
+      const timedOut = blocked?.signal.aborted;
+      if (timed) expect(timedOut).toBe(false);
       expect(rig.requests).toHaveLength(199);
       available = false;
       run.close();
       await wait(() => expect(m.text()).toContain('no longer available'));
+      const withdrawn = elapsed();
       expect(m.text()).not.toContain('Observed 2');
+      expect(m.text()).not.toContain('Checked difference');
+      expect(m.notifications.getSnapshot().current?.text).not.toBe('Checked difference available.');
       expect(JSON.stringify(m.popups.getSnapshot())).not.toContain('row/m');
       held.release();
       await run.done;
@@ -1101,7 +1188,27 @@ it.each(
       });
       expect(rig.requests).toHaveLength(199);
       expect(m.submitted).toEqual([]);
+      if (timed)
+        process.stdout.write(
+          'Comparison timing ' +
+            JSON.stringify({
+              surface,
+              at,
+              first,
+              ten,
+              verified,
+              warning,
+              diagnosis,
+              opened,
+              timedOut,
+              withdrawn,
+            }) +
+            '\n',
+        );
     } finally {
+      clearInterval(watch);
+      unsubscribe();
+      begin.release();
       held.release();
       finding.release();
       run.close();
@@ -1135,7 +1242,7 @@ function openCheck(run: ComparisonRun) {
       review: vi.fn(),
       confirm: vi.fn(),
       decide: vi.fn(),
-      subscribe: (listener) => run.subscribe(listener),
+      subscribe: (listener) => run.subscribeDisplay(listener),
       dismiss: () => false,
       discard: vi.fn(),
     },

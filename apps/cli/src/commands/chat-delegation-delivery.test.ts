@@ -42,6 +42,7 @@ import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { loadSessionActivity } from '../chat/session-activity.js';
 import { createAskUserPort } from '../chat/ask-user-port.js';
+import { ApprovalCache } from '../chat/chat-mode.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
@@ -1543,6 +1544,134 @@ it.each([false, true])(
   },
 );
 
+function projectModelCatalog(network: () => Promise<never>): import('./chat.js').ChatModelsPort {
+  return {
+    boundModel: 'gpt-6.1-terra',
+    refresh: network,
+    refreshIfStale: network,
+    refreshNative: network,
+    load: () => ({
+      entries: [
+        {
+          provider: 'openai',
+          modelId: 'gpt-6.1-terra',
+          alias: 'local',
+          displayName: 'Parent',
+          priceKnown: false,
+          pricingSource: 'none',
+          deprecated: false,
+          available: true,
+          effortTiers: ['low', 'max'],
+          toolsQualified: true,
+        },
+      ],
+      refreshedAt: undefined,
+    }),
+    captureConnection: () => () => true,
+    changePreference: () => 'invalid',
+  };
+}
+
+it.each(
+  (['auto', 'accept-edits', 'plan'] as const).flatMap((mode) =>
+    [true, false].map((inline) => ({ inline, mode })),
+  ),
+)(
+  'guards automatic, attached and adaptive turns through the next ordinary send · $mode standalone $inline',
+  async ({ inline, mode }) => {
+    const requests: LlmRequest[] = [];
+    const parent = scriptedResolver(
+      ['Seen', 'Reviewed', 'Plan', 'Ordinary'].map((answer) => textTurn(answer)),
+      'openai',
+      (q) => requests.push(q),
+    );
+    const children = scriptedResolver([textTurn('CONTROLLED_REPORT')], 'openai');
+    const network = vi.fn(() => Promise.reject(Error('Unexpected refresh')));
+    const { built, persister, chat, handler, delegation, policies, close } = await openChat(
+      parent,
+      false,
+      true,
+      { inline, adaptive: true, children },
+      true,
+      projectModelCatalog(network),
+    );
+    const cards: boolean[] = [];
+    const stop = chat.subscribe(() => {
+      const card = chat.getSnapshot().approval;
+      if (card)
+        queueMicrotask(() => {
+          if (chat.getSnapshot().approval === card) {
+            cards.push(card.cacheable);
+            chat.answerApproval({ outcome: 'reject' });
+          }
+        });
+    });
+    try {
+      persister.start();
+      built.session.start();
+      expect(handler.onModeChange(mode)).toBe(true);
+      const grants = handler.commandApprovals;
+      if (!(grants instanceof ApprovalCache)) throw Error('Missing cache');
+      grants.rememberAlways('write_file');
+      const turns: unknown[] = [];
+      const send = built.session.sendMessage.bind(built.session);
+      vi.spyOn(built.session, 'sendMessage').mockImplementation(async (...args) => {
+        // Probe the host's selected policy at turn entry. No write is dispatched.
+        const policy = policies.mock.calls.at(-1)?.[0];
+        const preview = { path: 'status.txt' };
+        const decision = await policy?.confirm?.({
+          toolId: 'write_file',
+          action: 'fs_write',
+          preview,
+          unredactedPreview: preview,
+        });
+        turns.push([policy?.hostLabel, decision?.outcome]);
+        return send(...args);
+      });
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Source',
+        task: 'Summarize',
+        tools: [],
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const operator = handler.reports?.activity?.delegations?.operator;
+      const picker = operator?.attachment;
+      if (!picker) throw Error('Missing picker');
+      const id = launch.worker.id;
+      await vi.waitFor(() => expect(operator.delivery?.(id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      const view = picker.preview(id, 1);
+      if ('reason' in view) throw Error(view.reason);
+      expect(picker.attach(view)).toEqual({ ok: true });
+      const chips = chat.getSnapshot().resultChips;
+      if (!chips) throw Error('Missing report');
+      const text = 'Explain the result.';
+      await chips.submit({ text, display: text, source: { text }, sent: vi.fn(), pause: vi.fn() });
+      await handler.processLine(
+        'Run an adaptive project review. Inspect the repository, split the reviews by topic and combine the findings.',
+      );
+      await handler.processLine('What time was the report received?');
+      expect(turns).toEqual([
+        ...Array.from({ length: 3 }, () => [mode === 'plan' ? 'plan' : 'ask', 'reject']),
+        [mode, mode === 'plan' ? 'reject' : 'approve'],
+      ]);
+      expect(cards).toEqual(mode === 'plan' ? [] : [false, false, false]);
+      expect(requests).toHaveLength(4);
+      for (const q of requests.slice(0, 2))
+        expect(JSON.stringify(q.messages.at(-1))).toContain('CONTROLLED_REPORT');
+      expect(requests[2]?.system).toContain('Project workflow instructions for this turn');
+      expect(requests[3]?.system).not.toContain('Project workflow instructions for this turn');
+      expect(chat.getSnapshot().mode).toBe(mode);
+      expect(grants.isAlways('write_file')).toBe(true);
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      await close();
+    }
+  },
+);
+
 describe('reviewed result in a new instruction', () => {
   it.each(['send', 'revision', 'route', 'plan', 'mode', 'workspace', 'late-workspace'] as const)(
     'keeps a reviewed attachment separate from instructions (%s)',
@@ -2722,31 +2851,7 @@ it.each(
     for (let i = 0; i < count; i++)
       writeFileSync(join(folder, 'area' + String(i) + '.txt'), 'area' + String(i));
     const network = vi.fn(() => Promise.reject(new Error('Unexpected refresh')));
-    const modelCatalog: import('./chat.js').ChatModelsPort = {
-      boundModel: 'gpt-6.1-terra',
-      refresh: network,
-      refreshIfStale: network,
-      refreshNative: network,
-      load: () => ({
-        entries: [
-          {
-            provider: 'openai',
-            modelId: 'gpt-6.1-terra',
-            alias: 'local',
-            displayName: 'Parent',
-            priceKnown: false,
-            pricingSource: 'none',
-            deprecated: false,
-            available: true,
-            effortTiers: ['low', 'max'],
-            toolsQualified: true,
-          },
-        ],
-        refreshedAt: undefined,
-      }),
-      captureConnection: () => () => true,
-      changePreference: () => 'invalid',
-    };
+    const modelCatalog = projectModelCatalog(network);
     const { built, chat, handler, persister, close } = await openChat(
       resolver,
       false,

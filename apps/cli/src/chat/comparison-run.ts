@@ -10,6 +10,7 @@ import {
 } from '@relavium/core';
 import { ComparisonCheck, type RootCheckPort, type Selection } from './comparison-check.js';
 import { captureComparison, readComparison, type ComparisonRow } from './comparison.js';
+import { FRAME_MS } from '../render/tui/tui-constants.js';
 import type { DelegationTree } from '../delegation/host.js';
 
 type Funds = NonNullable<ReturnType<BudgetGovernor['reserveReview']>>;
@@ -73,6 +74,9 @@ export class ComparisonRun {
   readonly #funds: Funds;
   readonly #resumeSpend = new Set<() => void>();
   readonly #listeners = new Set<() => void>();
+  readonly #views = new Set<() => void>();
+  readonly #outcomes = new Set<string>();
+  #refresh: ReturnType<typeof setTimeout> | undefined;
   readonly #running = new Map<ReviewLease, { control: AbortController; expires: number }>();
   readonly #history: { lease: ReviewLease; state: string; cost: number; known: boolean }[] = [];
   #last: number;
@@ -208,15 +212,47 @@ export class ComparisonRun {
       this.#listeners.delete(listener);
     };
   }
-  #publish() {
-    for (const listener of [...this.#listeners]) {
+  /** A moving popup can accept a key only on a frame the host has
+   * actually displayed. Leave time for that frame and one navigation
+   * step between ordinary updates. Never retain a snapshot for replay. */
+  subscribeDisplay(listener: () => void) {
+    this.#views.add(listener);
+    return () => {
+      this.#views.delete(listener);
+      if (!this.#views.size) this.#cancelRefresh();
+    };
+  }
+  #cancelRefresh() {
+    clearTimeout(this.#refresh);
+    this.#refresh = undefined;
+  }
+  #notify(listeners: Set<() => void>) {
+    for (const listener of [...listeners]) {
       try {
         listener();
       } catch {
-        this.#listeners.delete(listener);
+        listeners.delete(listener);
       }
     }
-    if (this.#closed && this.#finished && !this.check?.busy) this.#listeners.clear();
+  }
+  #publish(ordinary = false) {
+    this.#notify(this.#listeners);
+    if (ordinary && !this.#closed && !this.#finished && !this.#stopped) {
+      if (this.#views.size && !this.#refresh) {
+        this.#refresh = setTimeout(() => {
+          this.#refresh = undefined;
+          this.#notify(this.#views);
+        }, 3 * FRAME_MS);
+        this.#refresh.unref?.();
+      }
+      return;
+    }
+    this.#cancelRefresh();
+    this.#notify(this.#views);
+    if (this.#closed && this.#finished && !this.check?.busy) {
+      this.#listeners.clear();
+      this.#views.clear();
+    }
   }
   #eligible() {
     if (this.#closed) return false;
@@ -565,7 +601,7 @@ export class ComparisonRun {
       before !== this.#reason ||
       prior !== this.#cursor
     )
-      this.#publish();
+      this.#publish(this.#history.length > 0 && before === this.#reason);
   }
 
   async #read(lease: ReviewLease, control: AbortController, permit: object) {
@@ -691,7 +727,12 @@ export class ComparisonRun {
       host.window.release(permit, outcome);
       host.tree.release();
       if (this.#stopped && !this.#running.size) this.#finish();
-      this.#publish();
+      // The first supported result, difference and gap each need
+      // immediate feedback. So does the final straggler. Controls,
+      // access changes and terminal settlement always publish directly.
+      const repeated = this.#outcomes.has(state);
+      this.#outcomes.add(state);
+      this.#publish(repeated && this.#history.length + 1 < this.#pool.plan.positions.length);
       this.wake();
     }
   }

@@ -360,7 +360,7 @@ export class ComparisonHost {
       return;
     }
     this.#run = run;
-    run.subscribe(() => this.#publish());
+    run.subscribeDisplay(() => this.#publish());
     void run.done
       .then(() => {
         if (this.#closed || this.#run !== run) return;

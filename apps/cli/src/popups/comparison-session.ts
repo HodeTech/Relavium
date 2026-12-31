@@ -525,7 +525,7 @@ export function openComparison(
       else if ((!active.available() && !cleared) || !rootCurrent(active)) update();
     }, 1000);
     visibility.unref?.();
-    unsubscribe = active.subscribe(update);
+    unsubscribe = active.subscribeDisplay(update);
     update();
   };
   const started = (child: PopupContext, active?: ComparisonRun) => {
