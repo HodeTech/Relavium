@@ -2000,3 +2000,24 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
 - Second independent round and D64. At `2ac48f95c` retire the
   readers' stop prompt on settlement too. Passed 21 targeted tests,
   diagnostics and lint. 13 workstream and nine exit checks remain.
+
+### 2026-12-31 · Spending during final verification
+
+- [Plan](implementation-plan.md#spending-during-final-verification--2026-12-31)
+  and [results](qualification-results.md#l--spending-during-final-verification).
+  At `04a299c71` 77 selected checks passed, with the core build,
+  targeted diagnostics and lint.
+- Round one and D64. Reproduced an overrun while paused, two
+  non-invocations shown as uncertain and two imprecise cutoffs.
+  At `69e08b27a` recheck funds and show the hold and the precise
+  cutoff in Activity. Distinguish a known refusal from unknown use.
+  60 selected cases, core build, diagnostics and lint passed.
+- Fresh second round and D64. Reproduced two sends at the final
+  binding and clipping with ten readers. At `6835e21f6` check the
+  current request and hold after binding. 49 LLM and 66 related
+  checks passed. Repeated three adapter checks, built LLM and core
+  and checked scoped diagnostics and lint. Cumulative recheck found
+  no blocker, high or medium. At `8ec31ca98` remove the promise
+  of another review after refusal. Both mounted expiry cases passed.
+  The parent interruption is a shared session control. Keep the
+  combined host requirement open through rollback verification.

@@ -1213,3 +1213,20 @@ and independent parent interrupt against their respective owners.
 Do not add a retry or fallback route. A suppressed call cannot be
 replayed as new work. Run only matching controls and two fresh
 reviews including separate D64 checks.
+
+### Physical peer corrections · 2026-12-31
+
+Continue [J](../phase-2.7-agent-workflow-coordination.md#p27-j)
+under [ADR-0289](../../../decisions/0289-deliver-one-reviewed-fact-to-named-readers.md).
+Use a temporary project, real root and child sessions, independently
+funded text calls and a scripted provider. Combine a full reverse queue,
+a second reader, a blind execution, a rejected dependency cycle,
+a replay, a late revision and a correction during route preparation.
+Test another chat on the same model. Exercise expiry at the exact
+boundary. Inspect each delivered request for its sole eligible original,
+unchanged procedure, no history or tools. Require immediate loss of
+affected support and preserved blind work. Account for sent calls,
+unused tickets, settled cost, elapsed correction time and tokens per
+verified correction. Separate a scripted repair from model effectiveness
+or promotion. Run targeted controls and two independent rounds with
+D64. No new channel, subject, mode, dependency or persistent record.

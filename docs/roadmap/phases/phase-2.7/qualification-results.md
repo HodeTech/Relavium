@@ -3862,3 +3862,48 @@ and human recognition remain unmeasured.
 With four finished and two active, arm the stop for the readers.
 Let both finish normally. The outcome replaced the armed prompt.
 A late Ctrl+Y left all six supported and cost unchanged.
+
+### L · Spending during final verification
+
+Filter the [original session](../../../../apps/cli/src/chat/comparison-host.test.ts)
+on `fences a closing request`. Hold inside route lookup after a
+single scripted reader. Resume allowed exactly one additional send,
+13,000 extra synthetic microcents. Stop, withdrawal, expiry at
+30 seconds and a prior bill using the remaining headroom all left
+one send in total with no pending usage. An admission released with
+a durable non-invocation, no handoff and no charge could request
+fresh review while authorized. Reusing the old packet failed.
+The separate native cancellation after dispatch still counted
+the late charge without confirming the reply.
+
+Exercise [both popup origins](../../../../apps/cli/src/chat/comparison-run.test.ts)
+with a paused check before dispatch, repeated Enter, a second
+hold before the first release completes and an outstanding receipt.
+At 80×24, Home with alternate screen and standalone inline displayed
+the precise UTC approval cutoff. Return to Activity during a hold,
+then resume or reach the original deadline. Neither the user's draft
+nor the reader results changed. A hold after a send retained the
+reported expense. Stop the parent during its stream and keep the
+sole permit until teardown. The independent reader completed once
+after release.
+
+On the [two-section release](../../../../apps/cli/src/chat/release-run.test.ts),
+pause one section and all spending on the first send. Resume that
+section only. Neither a tool continuation nor its sibling sent under
+the wider hold. After release all 40 requests completed. Stopping
+instead left one request. The [two mounted hosts](#o--visible-stop-and-active-readers)
+still showed Stop before cleanup. A failed first read could not
+use the answer allowance for a retry. Separately force a queued
+[chain retry](../../../../packages/llm/src/fallback-chain.test.ts)
+on both text and stream paths. At the hold there was one send.
+Cancel left one. Resume made two. The single-use check has no
+retry. These are local scripted controls, with no new provider
+traffic or human accessibility claim.
+
+At the native adapter use an isolated fetch and change the clock
+or acknowledge a spending hold from the final binding callback.
+Both controls reached the transport once before correction. After
+correction both refused without transport and the unchanged
+binding reached it once. Require zero pending usage in all three.
+In the expiry arm use ten readers with a 20-second attempt limit.
+The 10/10 Activity row retained the UTC suffix in both mounts.
