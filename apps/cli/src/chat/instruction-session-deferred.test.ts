@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveConfig } from '../config/resolve.js';
 import { readNestedInstruction } from '../instructions/discover.js';
-import { InstructionLedger } from '../instructions/ledger.js';
+import { ReviewRecord } from '@relavium/core';
+import { captureReviewContext, type ReviewGuidance } from './review-guidance.js';
+import { savedInstructionConsent, InstructionLedger } from '../instructions/ledger.js';
 import { InstructionLoader, type InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
 import { settleSkillsScan } from '../skills/inventory.js';
@@ -481,3 +483,109 @@ describe('a nested instruction source that needs approval', () => {
     expect(notice).toMatch(/^Not loaded: components\/.*needs your approval\./u);
   });
 });
+
+it.each(['edit', 'withdraw'] as const)(
+  'invalidates exactly one nested review premise after %s in Auto',
+  async (change) => {
+    const touched = nested('account');
+    const ledger = new InstructionLedger(home, () => 0);
+    const { session, actor, confirm } = await open();
+    session.setDeferNested(() => true);
+    const reader = {};
+    const record = new ReviewRecord({
+      reader,
+      objective: 'Check both components',
+      current: () => true,
+      remaining: () => 4,
+      resolve: () => false,
+      supported: () => true,
+    });
+    const guidance: ReviewGuidance = {
+      reader,
+      audience: 'review-worker',
+      record,
+      targets: ['account'],
+      active: actor,
+      enabled: () => true,
+      memory: () => true,
+      instructions: () => true,
+      skills: () => false,
+      authorized: (item, owner) => owner === reader && item.path === 'components/account/AGENTS.md',
+      current: () => session.canCapture(),
+      method: () => undefined,
+      tools: [],
+      windowTokens: 32000,
+      reservedTokens: 2048,
+    };
+    try {
+      const start = actor.projection();
+      const pending = await session.touchFile(touched, true);
+      expect(pending?.deferred).toMatchObject([
+        { path: 'components/account/AGENTS.md', queued: true },
+      ]);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(actor.projection()).toEqual(start);
+      const sibling = {
+        id: 'other',
+        kind: 'observation',
+        text: 'Independent check',
+        sources: [{ member: 'other', version: 'v1' }],
+      };
+      expect(
+        record.apply(reader, { base: 0, put: [sibling], resolved: [], next: 'Check account' }),
+      ).toBe('applied');
+      actor.commitIdle(1);
+      actor.prepareTurn();
+      const offer = await session.offerDeferred();
+      expect(offer.activated).toMatchObject([
+        { kind: 'instructions', path: 'components/account/AGENTS.md' },
+      ]);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(actor.projection()).toEqual(start);
+      actor.commitIdle(2);
+      const [body] = actor.projection();
+      if (!body) throw Error('Missing approved source');
+      const decision = {
+        id: 'account',
+        kind: 'observation',
+        text: 'Account premise',
+        sources: [{ member: 'account', version: body.sha256 }],
+      };
+      expect(
+        record.apply(reader, { base: 1, put: [decision], resolved: [], next: 'Compare results' }),
+      ).toBe('applied');
+      const selection = { body, targets: guidance.targets, mandatory: true, requiredTools: [] };
+      const view = captureReviewContext(guidance, [selection]);
+      if (view.state !== 'ready') throw Error(view.reason);
+      expect(view.project(reader)).toBeDefined();
+      if (change === 'edit') {
+        writeFileSync(
+          join(cwd, body.path),
+          'New rule. See https://example.org/new for an exception.',
+        );
+        // The original capture is immutable until a reload observes new bytes.
+        expect(view.project(reader)).toBeDefined();
+        await session.reload();
+      } else {
+        const ids = savedInstructionConsent(ledger.read(), body)?.withdrawableIds;
+        if (!ids?.length) throw Error('Missing instruction approval');
+        expect(session.withdraw(body, ids)).toBe(true);
+      }
+      expect(actor.projection()).toEqual([]);
+      expect(view.project(reader)).toBeUndefined();
+      expect(captureReviewContext(guidance, [selection]).state).toBe('held');
+      record.changed('account', undefined);
+      expect(record.view(reader)).toMatchObject({
+        revision: 3,
+        facts: [sibling],
+        outstanding: ['account'],
+      });
+      const another = await session.touchFile(touched, true);
+      expect(another?.activated).toEqual([]);
+      if (change === 'edit') expect(another?.deferred).toMatchObject([{ queued: true }]);
+      expect(view.project(reader)).toBeUndefined();
+    } finally {
+      record.close();
+    }
+  },
+);

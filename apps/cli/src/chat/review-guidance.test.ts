@@ -324,7 +324,7 @@ it('holds incomplete active companions and excludes a nested local instruction',
   });
 });
 
-it.each([
+const losses = [
   'before',
   'route',
   'no-offer',
@@ -338,155 +338,267 @@ it.each([
   'scope',
   'recipient',
   'current',
-])('keeps the reviewed recipient and method through a tool round (%s)', async (change) => {
-  const { host, selected, withdraw, debit } = setup('review-worker');
-  const read = BUILTIN_TOOLS.find((tool) => tool.id === 'read_file');
-  if (!read) throw new Error('Missing read definition');
-  const tools = [
-    ToolDefSchema.parse({
-      name: read.id,
-      description: read.description,
-      parameters: read.llmVisibleParams,
-    }),
-  ];
-  let grant = true,
-    scoped = true;
-  const source = captureSuppliedReview(
-    { project: 'p', selector: 'guide', excluded: [], current: () => scoped, canRead: () => grant },
-    host.reader,
-    [
+  'source-moved',
+  'companion-removed',
+  'companion-moved',
+  'method-replaced',
+  'new-model',
+  'small-window',
+  'memory-off',
+  'reader-retired',
+];
+it.each(
+  (['root', 'review-worker'] as const).flatMap((audience) =>
+    losses.map((change) => ({ audience, change })),
+  ),
+)(
+  'keeps the reviewed recipient and method through a tool round ($audience / $change)',
+  async ({ audience, change }) => {
+    const { host, selected, withdraw, debit, active, body, second } = setup(audience);
+    const path = 'guide/AGENTS.md';
+    const companion = {
+      path: 'guide/exception.md',
+      layer: 'nested' as const,
+      rootKey: 'project',
+      ledgerPath: 'guide/exception.md',
+      includedFrom: path,
+    };
+    const nested = {
+      ...activeBody(
+        {
+          ...body,
+          kind: 'nested_instruction',
+          label: path,
+          path,
+          ledgerPath: path,
+          relPath: path,
+          layer: 'nested',
+        },
+        'NESTED_LIMIT',
+        4096,
+      ),
+      included: [
+        {
+          label: companion.path,
+          from: path,
+          subject: companion,
+          text: 'MANDATORY_EXCEPTION',
+          tokens: 8,
+          cut: false,
+          sha256: '3'.repeat(64),
+          realDigest: '4'.repeat(64),
+        },
+      ],
+    };
+    active.push(nested);
+    expect(second.label).toBe(body.label);
+    expect(recommendReviewMethod(host, ['duration'])).toEqual({ state: 'conflict' });
+    let memory = true,
+      recipient = true;
+    const read = BUILTIN_TOOLS.find((tool) => tool.id === 'read_file');
+    if (!read) throw new Error('Missing read definition');
+    const tools = [
+      ToolDefSchema.parse({
+        name: read.id,
+        description: read.description,
+        parameters: read.llmVisibleParams,
+      }),
+    ];
+    let grant = true,
+      scoped = true;
+    const source = captureSuppliedReview(
       {
-        offset: 0,
-        final: true,
-        total: 1,
-        items: [{ id: 'guide', path: 'guide.txt', version: 'v1', text: 'PRIVATE_BOUNDARY' }],
+        project: 'p',
+        selector: 'guide',
+        excluded: [],
+        current: () => scoped,
+        canRead: () => grant,
       },
-    ],
-  );
-  if (!source) throw new Error('Missing source');
-  const receipts = new ReviewReads(source);
-  const receipt = receipts.observe('guide', { reader: host.reader, current: host.current });
-  const prepared = () =>
-    !!receipt && receipts.view(receipt, host.reader)?.text === 'PRIVATE_BOUNDARY';
-  const view = captureReviewContext(
-    {
+      host.reader,
+      [
+        {
+          offset: 0,
+          final: true,
+          total: 1,
+          items: [{ id: 'guide', path: 'guide.txt', version: 'v1', text: 'PRIVATE_BOUNDARY' }],
+        },
+      ],
+    );
+    if (!source) throw new Error('Missing source');
+    const receipts = new ReviewReads(source);
+    const receipt = receipts.observe('guide', { reader: host.reader, current: host.current });
+    const prepared = () =>
+      !!receipt && receipts.view(receipt, host.reader)?.text === 'PRIVATE_BOUNDARY';
+    const guidance = {
       ...host,
       tools,
       current: prepared,
-      method: (body) => {
-        const item = host.method(body);
-        return item && { ...item, requiredTools: ['read_file'] };
+      memory: () => memory,
+      authorized: (item, reader) => recipient && host.authorized(item, reader),
+      method: (item) => {
+        const offered = host.method(item);
+        return offered && { ...offered, requiredTools: ['read_file'] };
       },
-    },
-    [{ ...selected, requiredTools: ['read_file'] }],
-  );
-  if (view.state !== 'ready') throw new Error(view.reason);
-  const sent: LlmRequest[] = [];
-  const provider = scriptedProvider(
-    [
+    } satisfies ReviewGuidance;
+    const choices = [
+      { ...selected, requiredTools: ['read_file'] },
+      { ...selected, body: nested },
+    ];
+    expect(captureReviewContext({ ...guidance, windowTokens: 2000 }, choices).state).toBe('held');
+    expect(captureReviewContext({ ...guidance, memory: () => false }, choices).state).toBe('held');
+    const view = captureReviewContext(guidance, choices);
+    if (view.state !== 'ready') throw new Error(view.reason);
+    const sent: LlmRequest[] = [];
+    const provider = scriptedProvider(
       [
-        { type: 'tool_call_start', name: 'read_file', id: 'read' },
-        {
-          type: 'tool_call_delta',
-          id: 'read',
-          argsJsonDelta: JSON.stringify({ path: 'guide.txt' }),
-        },
-        { type: 'tool_call_end', id: 'read' },
-        stop('tool_use'),
+        [
+          { type: 'tool_call_start', name: 'read_file', id: 'read' },
+          {
+            type: 'tool_call_delta',
+            id: 'read',
+            argsJsonDelta: JSON.stringify({ path: 'guide.txt' }),
+          },
+          { type: 'tool_call_end', id: 'read' },
+          stop('tool_use'),
+        ],
+        textTurn('Done'),
       ],
-      textTurn('Done'),
-    ],
-    'anthropic',
-    (q) => sent.push(q),
-  );
-  const agent = AgentSchema.parse({
-    id: 'reader',
-    provider: provider.id,
-    model: 'claude-opus-4-8',
-    system_prompt: 'Check the rule.',
-    tools: ['read_file'],
-  });
-  const events: SessionStreamEvent[] = [];
-  const binding = reviewContextPort(view, host.reader, {
-    provider: agent.provider,
-    model: change === 'route' ? 'different' : agent.model,
-    current: host.current,
-  });
-  let reads = 0;
-  const session = new AgentSession({
-    sessionId: 'private',
-    agentRef: agent.id,
-    agent,
-    context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
-    deps: {
-      ...binding,
-      tools: [
-        change === 'changed-schema'
-          ? { ...read, llmVisibleParams: { type: 'object', properties: {} } }
-          : read,
-      ],
-      captureToolAdvertisement: () => () =>
-        change !== 'no-offer' && (change !== 'lost-offer' || reads === 0),
-      registry: {
-        has: () => true,
-        list: () => ['read_file'],
-        dispatch: (call) => {
-          expect(call.args).toEqual({ path: 'guide.txt' });
-          reads++;
-          if (change === 'debit') debit(1);
-          if (change === 'exhausted') debit(8);
-          if (change === 'after-read') withdraw();
-          return Promise.resolve({
-            output: '10',
-            mediaAttachments: markUntrusted([]),
-            toolResult: markUntrusted({
-              type: 'tool_result' as const,
-              toolCallId: call.id,
-              result: '10',
-            }),
-            truncated: false,
-            events: {
-              call: { toolId: call.name, toolInput: {} },
-              result: { toolId: call.name, success: true, outputSummary: '10' },
-            },
-          });
-        },
-      },
-      resolveProvider: () => provider,
-      keyFor: () => 'fixture',
-      sleep: () => Promise.resolve(),
-      reserveEffectTurnKey: () => 1,
-      newAbortController: createAbortController,
-      emit: (e) => events.push(e),
-      preEgress: () => {
-        if (change === 'before-send') withdraw();
-        if (change === 'scope') scoped = false;
-        if (change === 'recipient') grant = false;
-        if (change === 'source') source.release();
-      },
-    },
-  });
-  try {
-    session.start();
-    if (change === 'before') withdraw();
-    await session.sendMessage('Read the rule');
-    const ok = change === 'current' || change === 'debit';
-    const heldAfterRead = ['after-read', 'lost-offer', 'exhausted'].includes(change);
-    expect(sent).toHaveLength(ok ? 2 : heldAfterRead ? 1 : 0);
-    expect(reads).toBe(ok || heldAfterRead ? 1 : 0);
-    expect(events.at(-1)).toMatchObject({
-      type: 'session:turn_completed',
-      stopReason: ok ? 'stop' : 'error',
+      'anthropic',
+      (q) => sent.push(q),
+    );
+    const agent = AgentSchema.parse({
+      id: 'reader',
+      provider: provider.id,
+      model: 'claude-opus-4-8',
+      system_prompt: 'Check the rule.',
+      tools: ['read_file'],
     });
-    for (const request of sent) expect(request.tools).toEqual(tools);
-    for (const request of sent)
-      expect(JSON.stringify(request.messages)).toContain('PRIVATE_BOUNDARY');
-  } finally {
-    session.cancel();
-    receipts.close();
-    host.record.close();
-  }
-});
+    const events: SessionStreamEvent[] = [];
+    const target = {
+      provider: agent.provider,
+      model: change === 'route' ? 'different' : agent.model,
+      current: host.current,
+    };
+    const binding = reviewContextPort(view, host.reader, target);
+    let reads = 0;
+    const session = new AgentSession({
+      sessionId: 'private',
+      agentRef: agent.id,
+      agent,
+      context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
+      deps: {
+        ...binding,
+        tools: [
+          change === 'changed-schema'
+            ? { ...read, llmVisibleParams: { type: 'object', properties: {} } }
+            : read,
+        ],
+        captureToolAdvertisement: () => () =>
+          change !== 'no-offer' && (change !== 'lost-offer' || reads === 0),
+        registry: {
+          has: () => true,
+          list: () => ['read_file'],
+          dispatch: (call) => {
+            expect(call.args).toEqual({ path: 'guide.txt' });
+            reads++;
+            if (change === 'debit') debit(1);
+            if (change === 'exhausted') debit(8);
+            if (change === 'after-read') withdraw();
+            if (change === 'source-moved') nested.ledgerPath = 'elsewhere/AGENTS.md';
+            if (change === 'companion-removed') nested.included.length = 0;
+            if (change === 'companion-moved') companion.ledgerPath = 'elsewhere/exception.md';
+            if (change === 'method-replaced') active.splice(0, 1, method('REPLACEMENT'));
+            if (change === 'new-model') target.model = 'different';
+            if (change === 'small-window') guidance.windowTokens = 2000;
+            if (change === 'memory-off') memory = false;
+            if (change === 'reader-retired') recipient = false;
+            return Promise.resolve({
+              output: '10',
+              mediaAttachments: markUntrusted([]),
+              toolResult: markUntrusted({
+                type: 'tool_result' as const,
+                toolCallId: call.id,
+                result: '10',
+              }),
+              truncated: false,
+              events: {
+                call: { toolId: call.name, toolInput: {} },
+                result: { toolId: call.name, success: true, outputSummary: '10' },
+              },
+            });
+          },
+        },
+        resolveProvider: () => provider,
+        keyFor: () => 'fixture',
+        sleep: () => Promise.resolve(),
+        reserveEffectTurnKey: () => 1,
+        newAbortController: createAbortController,
+        emit: (e) => events.push(e),
+        preEgress: () => {
+          if (change === 'before-send') withdraw();
+          if (change === 'scope') scoped = false;
+          if (change === 'recipient') grant = false;
+          if (change === 'source') source.release();
+        },
+      },
+    });
+    try {
+      session.start();
+      if (change === 'before') withdraw();
+      await session.sendMessage('Read the rule');
+      const ok = change === 'current' || change === 'debit';
+      const heldAfterRead = [
+        'after-read',
+        'lost-offer',
+        'exhausted',
+        'source-moved',
+        'companion-removed',
+        'companion-moved',
+        'method-replaced',
+        'new-model',
+        'small-window',
+        'memory-off',
+        'reader-retired',
+      ].includes(change);
+      expect(sent).toHaveLength(ok ? 2 : heldAfterRead ? 1 : 0);
+      expect(reads).toBe(ok || heldAfterRead ? 1 : 0);
+      expect(events.at(-1)).toMatchObject({
+        type: 'session:turn_completed',
+        stopReason: ok ? 'stop' : 'error',
+      });
+      for (const request of sent) {
+        expect(request.tools).toEqual(tools);
+        const messages = JSON.stringify(request.messages);
+        for (const approved of [
+          'PRIVATE_BOUNDARY',
+          'NESTED_LIMIT',
+          'MANDATORY_EXCEPTION',
+          body.text,
+        ])
+          expect(messages).toContain(approved);
+        expect(JSON.stringify(request)).not.toContain('EXCLUDED_SKILL');
+        expect(JSON.stringify(request)).not.toContain('REPLACEMENT');
+        expect(request.system).not.toContain('PRIVATE_BOUNDARY');
+      }
+      if (heldAfterRead) {
+        memory = true;
+        recipient = true;
+        target.model = agent.model;
+        guidance.windowTokens = 32000;
+        nested.ledgerPath = path;
+        companion.ledgerPath = companion.path;
+        active[0] = body;
+        await session.sendMessage('Try again');
+        expect(sent).toHaveLength(1);
+        expect(reads).toBe(1);
+      }
+    } finally {
+      session.cancel();
+      receipts.close();
+      host.record.close();
+    }
+  },
+);
 it('keeps a private derivative away from summary requests and public compaction', async () => {
   const { host, selected } = setup();
   const view = captureReviewContext(host, [selected]);
@@ -618,5 +730,173 @@ it.each([1, 2])(
     if (failure === 1)
       expect(result).toMatchObject({ state: 'ready', omitted: [{ reason: 'missing' }] });
     else expect(result).toEqual({ state: 'held', reason: 'changed' });
+  },
+);
+
+// Held out from the duration example. Select by description only, then
+// independently score every answer, even if the method was unavailable.
+const cases = [
+  {
+    subject: 'payload',
+    unit: 'bytes',
+    threshold: 87,
+    operator: '<',
+    passes: false,
+    selection: 'suggested',
+  },
+  {
+    subject: 'delay',
+    unit: 'ms',
+    threshold: 13,
+    operator: '<=',
+    passes: true,
+    selection: 'no-match',
+  },
+  {
+    subject: 'interval',
+    unit: 'days',
+    threshold: 31,
+    operator: '<',
+    passes: false,
+    selection: 'conflict',
+  },
+  {
+    subject: 'cache',
+    unit: 'entries',
+    threshold: 52,
+    operator: '<=',
+    passes: true,
+    selection: 'no-match',
+  },
+] as const;
+it.each(
+  (['root', 'review-worker'] as const).flatMap((role) =>
+    cases.map((trial) => ({ role, ...trial })),
+  ),
+)(
+  'separates optional selection from the $subject checks for $role',
+  async ({ role, subject, unit, threshold, operator, passes, selection }) => {
+    const premise = { member: 'guide', version: 'v1', profile: 'local', subject, unit };
+    const clause = ['local', subject, operator, String(threshold), unit].join(' ');
+    for (const arm of ['none', 'explicit', 'automatic', 'extra'] as const) {
+      const { host, body, second, active, selected } = setup(role);
+      const instruction = (path: string, text: string) =>
+        activeBody(
+          {
+            ...body,
+            kind: 'nested_instruction',
+            path,
+            ledgerPath: path,
+            relPath: path,
+            label: path,
+            layer: 'nested',
+          },
+          text,
+          4096,
+        );
+      const rule = instruction('guide/AGENTS.md', clause);
+      const redundant = instruction('guide/part/AGENTS.md', 'ADDITIONAL_NOTE ' + clause);
+      active.push(rule, redundant);
+      const catalog: ReviewGuidance = {
+        ...host,
+        method: (item) => ({
+          body: item,
+          audience: role,
+          readOnly: true,
+          description:
+            item === body ? 'Check payload interval cache' : 'Compare interval exceptions',
+          requiredTools: item === body && subject === 'cache' ? ['read_file'] : [],
+        }),
+      };
+      const recommended = recommendReviewMethod(catalog, [subject]);
+      expect(recommended.state).toBe(selection);
+      if (recommended.state === 'suggested') expect(recommended.selection.body).toBe(body);
+      const methodChoice =
+        arm === 'automatic'
+          ? recommended.state === 'suggested'
+            ? [recommended.selection]
+            : []
+          : arm === 'none'
+            ? []
+            : [{ ...selected, mandatory: false }];
+      const projection = captureReviewContext(catalog, [
+        { ...selected, body: rule },
+        ...methodChoice,
+        ...(arm === 'extra' ? [{ ...selected, body: redundant, mandatory: false }] : []),
+      ]);
+      if (projection.state !== 'ready') throw Error(projection.reason);
+      const withMethod =
+        arm !== 'none' && subject !== 'cache' && (arm !== 'automatic' || selection === 'suggested');
+      expect(projection.omitted).toHaveLength(
+        subject === 'cache' && (arm === 'extra' || arm === 'explicit') ? 1 : 0,
+      );
+      const requests: LlmRequest[] = [];
+      const events: SessionStreamEvent[] = [];
+      const responses = [true, passes, false].map((result) =>
+        textTurn(JSON.stringify({ ...premise, threshold, operator, span: clause, passes: result })),
+      );
+      const provider = scriptedProvider(responses, 'anthropic', (request) =>
+        requests.push(request),
+      );
+      const agent = AgentSchema.parse({
+        id: 'reader',
+        provider: provider.id,
+        model: 'claude-haiku-4-5',
+        system_prompt: 'Check the threshold.',
+      });
+      let turn = 0;
+      const session = new AgentSession({
+        agentRef: agent.id,
+        agent,
+        sessionId: 'selection',
+        context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
+        deps: {
+          ...reviewContextPort(projection, host.reader, { ...agent, current: host.current }),
+          resolveProvider: () => provider,
+          keyFor: () => 'fixture',
+          tools: [],
+          registry: {
+            has: () => false,
+            list: () => [],
+            dispatch: () => Promise.reject(Error('Unexpected tool')),
+          },
+          newAbortController: createAbortController,
+          sleep: () => Promise.resolve(),
+          reserveEffectTurnKey: () => ++turn,
+          emit: (e) => events.push(e),
+        },
+      });
+      try {
+        session.start();
+        for (const probe of [threshold - 1, threshold, threshold + 1]) {
+          const offset = events.length;
+          await session.sendMessage('Check ' + String(probe) + ' ' + unit);
+          expect(events.at(-1)).toMatchObject({
+            type: 'session:turn_completed',
+            stopReason: 'stop',
+          });
+          const answer: unknown = JSON.parse(
+            events
+              .slice(offset)
+              .filter((e) => e.type === 'agent:token')
+              .map((e) => e.token)
+              .join(''),
+          );
+          expect(checkReviewLimit({ ...premise, clause }, probe, answer).state).toBe('verified');
+        }
+        expect(requests).toHaveLength(3);
+        for (const request of requests) {
+          const wire = JSON.stringify(request);
+          expect(wire).toContain(clause);
+          expect(wire.includes(body.text)).toBe(withMethod);
+          expect(wire.includes('ADDITIONAL_NOTE')).toBe(arm === 'extra');
+          expect(wire).not.toContain(second.text);
+          expect(request.tools ?? []).toHaveLength(0);
+        }
+      } finally {
+        session.cancel();
+        host.record.close();
+      }
+    }
   },
 );

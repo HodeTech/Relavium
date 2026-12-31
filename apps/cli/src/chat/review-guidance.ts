@@ -12,6 +12,7 @@ import { canonicalJson, sanitizeModelBoundText } from '@relavium/shared';
 import { reviewGrant } from './review-grant.js';
 import { LiveEvidence } from './live-evidence.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
+import type { InstructionSubject } from '../instructions/discover.js';
 import type { ActiveBody } from '../skills/active.js';
 import type { ChatSkills } from '../skills/session.js';
 import { BUILTIN_SKILL_ROOT } from '../skills/builtin.js';
@@ -119,14 +120,24 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
     reason: 'space' | 'missing' | 'tools';
   }[] = [];
   const accepted = new Map<ActiveBody, { frame: string; estimate: number; version: string }>();
+  // Consent follows the specific instruction and each included source.
+  // Equal bytes and filesystem identity do not transfer a path's grant.
+  const subject = (item: InstructionSubject) => [
+    item.rootKey,
+    item.ledgerPath,
+    item.path,
+    item.layer,
+    item.includedFrom,
+  ];
   const version = (body: ActiveBody, requiredTools?: readonly string[]) =>
     JSON.stringify([
-      body.rootKey,
+      subject(body),
+      body.kind,
       body.relPath,
       body.sha256,
       body.realDigest,
       requiredTools,
-      body.included.map((item) => [item.sha256, item.realDigest]),
+      body.included.map((item) => [subject(item.subject), item.sha256, item.realDigest]),
     ]);
   const sources = new Set<ActiveBody>();
   const targets = new Set(host.targets);
