@@ -1,5 +1,6 @@
 /** Exercise each host separately using the inventory-checked package. */
-import { createClient, createSessionStore } from '@relavium/db';
+import { createClient, createSessionStore, createSessionReviewStore } from '@relavium/db';
+import { compareCodeUnits } from '@relavium/shared';
 import type { LlmProvider, LlmRequest } from '@relavium/llm';
 import { expect, it } from 'vitest';
 import { installed, installedDriver, model, provider } from './installed-driver.test-support.js';
@@ -131,44 +132,80 @@ it.skipIf(!installed).each(cases)(
           expect(run.branch('s1', 'paused')).toBe(true);
           rig.paused(() => run.hold('spending', true));
           await expect.poll(() => rig.childSignal()?.aborted).toBe(false);
+          await expect
+            .poll(() => run.inspect().available)
+            .toBe(offer.cap - 350 * (2 + Number(home)) - (offer.residents * offer.perReader) / 2);
           const before = run.inspect();
           expect(before).toMatchObject({ busy: true, spendingHeld: true, verified: 1 });
           expect(rig.readers).toHaveLength(3);
+          expect(store.loadSession(sessionId)?.totalConservativeMicrocents).toBe(0);
+          const readerHold = offer.perReader / 2;
+          expect(before.available).toBe(
+            offer.cap - 350 * (2 + Number(home)) - readerHold * before.running,
+          );
           turn = ctx.processLine('Parent in progress');
           await expect.poll(() => rig.parentSignal()?.aborted).toBe(false);
+          const parentHold = before.available - run.inspect().available;
+          expect(parentHold).toBeGreaterThan(0);
           ctx.onAbort();
           expect(rig.parentSignal()?.aborted).toBe(true);
           expect(rig.childSignal()?.aborted).toBe(false);
           await expect.poll(() => totals().rows[0]?.conservativeMicrocents).toBeGreaterThan(0);
-          const first = totals().rows[0]?.conservativeMicrocents ?? 0;
+          expect(store.loadSession(sessionId)?.totalConservativeMicrocents).toBe(parentHold);
           expect(totals().totalCostMicrocents).toBe(350 * (2 + Number(home)));
           rig.parent.release();
           await turn;
           await expect.poll(() => totals().totalCostMicrocents).toBe(350 * (3 + Number(home)));
-          expect(run.inspect().reason).toBeUndefined();
-          expect(run.inspect().spendingHeld).toBe(true);
+          const afterParent = run.inspect();
+          expect(afterParent.reason).toBeUndefined();
+          expect(afterParent).toMatchObject({
+            spendingHeld: true,
+            busy: true,
+            running: before.running,
+            verified: 1,
+          });
+          expect(afterParent.running).toBeGreaterThan(0);
+          expect(totals().rows[0]?.conservativeMicrocents).toBe(parentHold);
+          expect(rig.childSignal()?.aborted).toBe(false);
           if (mode === 'stop') expect(run.stopRemaining(before.generation)).toBe(true);
           else enabled = false;
           expect(run.inspect().reason).toBe(mode === 'stop' ? 'stopped' : 'withdrawn');
           expect(rig.childSignal()?.aborted).toBe(true);
-          await expect.poll(() => totals().rows[0]?.conservativeMicrocents).toBeGreaterThan(first);
+          await expect
+            .poll(() => totals().rows[0]?.conservativeMicrocents)
+            .toBeGreaterThan(parentHold);
           // The two conservative commitments survive late recovery (ADR-0074).
           // Neither is a second realized charge.
-          retained = totals().rows[0]?.conservativeMicrocents ?? 0;
-          expect(retained).toBeGreaterThan(first);
+          retained = parentHold + readerHold;
+          expect(totals().rows[0]?.conservativeMicrocents).toBe(retained);
           const paid = totals().totalCostMicrocents;
           expect(paid).toBe(350 * (3 + Number(home)));
           rig.child.release();
           await run.done;
           expect(rig.readers).toHaveLength(3);
+          const settled = run.inspect();
+          expect(settled).toMatchObject({
+            busy: false,
+            running: 0,
+            requests: 3,
+            microcents: 1050,
+            storageFailed: false,
+            remainingExposure: 0,
+          });
           expect(totals().totalCostMicrocents).toBe(paid + 350);
           enabled = false;
-          expect(await owner.dismiss(run)).toBe(true);
+          // The expiry watcher may have retired the withdrawn operation.
+          if (owner.current) {
+            expect(owner.current).toBe(run);
+            await owner.dismiss(run);
+          }
+          expect(owner.current).toBeUndefined();
           expect(owner.review()).toBeUndefined();
           await ctx.processLine('Ordinary follow-up');
           expect(rig.ordinary).toHaveLength(2 + Number(home));
           expect(JSON.stringify(rig.ordinary.at(-1)?.messages)).not.toContain('s0-c0-m0');
           expect(totals().rows[0]?.conservativeMicrocents).toBe(retained);
+          expect(store.loadSession(sessionId)?.totalConservativeMicrocents).toBe(retained);
           checkTrialUsage(
             totals(),
             model,
@@ -200,10 +237,45 @@ it.skipIf(!installed).each(cases)(
       const saved = history.inspect(entry.key);
       expect(saved.report).toMatchObject({ complete: false, supported: 1 });
       expect(saved.evidence(1)?.revision).toBe(1);
+      const charges = createSessionReviewStore(db.db, access.now).usage(
+        access.sessionId,
+        entry.key.operation,
+      );
+      // Use the actual third wire request to identify the interrupted sibling.
+      const message = rig.readers[2]?.messages.at(-1);
+      const ids = Array.from(
+        new Set(JSON.stringify(message?.content ?? []).match(/s0-c[1-4]-m[0-4]/gu)),
+      );
+      expect(ids).toHaveLength(5);
+      const target = Number(ids[0]?.[4]) + 1;
+      expect(ids.toSorted(compareCodeUnits)).toEqual(
+        Array.from({ length: 5 }, (_, n) => 's0-c' + (target - 1) + '-m' + n),
+      );
+      expect(new Set(charges.map((c) => c.childRunId)).size).toBe(5);
+      expect(
+        charges
+          .toSorted((a, b) => a.position - b.position)
+          .map((c) => [c.position, c.usage?.calls, c.usage?.costMicrocents]),
+      ).toEqual(
+        Array.from({ length: 5 }, (_, i) => {
+          const calls = i === 0 ? 2 : i + 1 === target ? 1 : 0;
+          return [i + 1, calls, calls * 350];
+        }),
+      );
+      expect(saved.report.results.map((r) => r.state)).toEqual(
+        Array.from({ length: 20 }, (_, i) => {
+          if (i === 0) return 'supported';
+          if (i >= 5) return 'unstarted';
+          if (mode === 'disable') return 'pending';
+          return i + 1 === target ? 'uncertain' : 'stopped';
+        }),
+      );
       expect(saved.cost).toBe(1050);
       expect(saved.uncertain).toBe(0);
+      const store = createSessionStore(db.db);
+      expect(store.loadSession(access.sessionId)?.totalConservativeMicrocents).toBe(retained);
       checkTrialUsage(
-        createSessionStore(db.db).loadSessionCostBreakdown(access.sessionId),
+        store.loadSessionCostBreakdown(access.sessionId),
         model,
         5 + Number(home),
         350 * (5 + Number(home)),

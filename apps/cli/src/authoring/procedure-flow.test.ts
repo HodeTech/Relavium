@@ -215,10 +215,40 @@ it.each(['home', 'chat'] as const)(
       await operation;
       expect(failure).not.toHaveBeenCalled();
       const fresh = () => authoringChoices(port).map((item) => item.label);
-      writeFileSync(
-        config,
-        '[preferences]\nworkflow_examples=true\nworkflow_comparison=false\nworkflow_rehearsal=false\n',
-      );
+      const visibleOptions = async () => (await wait('select')).options.map((item) => item.label);
+      for (const rehearsal of [true, false]) {
+        writeFileSync(
+          config,
+          '[preferences]\nworkflow_examples=true\nworkflow_comparison=false\nworkflow_rehearsal=' +
+            String(rehearsal) +
+            '\n',
+        );
+        const opening = run();
+        try {
+          expect(await visibleOptions()).not.toContain('Compare two finished project runs');
+          await start('Review a workflow with saved examples');
+          const actions = await visibleOptions();
+          expect(actions).toContain('Inspect synthetic examples');
+          if (rehearsal) {
+            await confirm('Rehearse all examples', true);
+            await choose('Back');
+            const result = await visibleOptions();
+            expect(result).toContain('Inspect results');
+            expect(result).not.toContain('Compare two examples');
+            expect(result).not.toContain('Compare another saved workflow');
+          } else {
+            expect(actions).not.toContain('Rehearse one example');
+            expect(actions).not.toContain('Rehearse all examples');
+          }
+          await choose('Close review');
+        } finally {
+          channel.flow.cancel();
+          await opening;
+        }
+        expect(readFileSync(file, 'utf8')).toBe(procedureDraft(publicExamples, id));
+        expect(readFileSync(cases, 'utf8')).toBe(publicExamples);
+        expect(port.current()).toBe(draft);
+      }
       expect(fresh()).toContain('Review a workflow');
       expect(fresh()).not.toContain('Review and rehearse a workflow');
       writeFileSync(config, '[preferences]\n');
