@@ -1,11 +1,27 @@
 # Low effort challenge · Run plan
 
-**Frozen before primary work · 2026-12-31** · [Protocol](README.md) · [Method](../methodology.md) · [Glossary](../../../../../glossary.md)
+**Second cohort · Frozen before launch · 2026-12-31** · [Protocol](README.md) · [Method](../methodology.md) · [Glossary](../../../../../glossary.md)
+
+## First cohort stopped
+
+The first freeze at `ea02821c0` assigned source 86 about order 33
+to the wrong half of C. Two independent reviewers confirmed it.
+The run stopped before any complete checkpoint. All [17 sends](prior.json)
+settled for 2,484,538 microcents. Fourteen non-normal stops used the
+full output allowance. Retain the original 25 planned jobs, five
+interrupted and twenty omitted, with zero whole passes. Never pool
+these with the second cohort. No delivery or usage was unknown.
+
+Restart with new trial identities prefixed by cohort two. Change the
+final notice to an old but still correct claim from revision one and
+assign it to C's first timeline reader. Use larger, matched total
+output allowances and explicit role validation. The same case family
+has already been exposed. Treat the entire study as exploratory.
 
 ## Population
 
 Use the [frozen case, rules, roster and offline key](study.json) at
-SHA-256 `39409cb1b202816618890a09c8338529761a65459b317e8e60dd1fbc6fa64a70`.
+SHA-256 `a2e1d118bfd7cd14dd8f2743e5030960177faea1e76e6ea3cd3dea906bacdf85`.
 The primary endpoint is exact whole jobs by arm at a fixed allowance.
 Report descriptive differences B−A, C−A, D−B and E−A. One synthetic
 incident cannot support a deployment or superiority decision.
@@ -74,42 +90,51 @@ the owner attempt even on a format failure. No paid replay on restart.
   1–64 and 65–128 to two groups, splits the alarm origins at service
   six and has two specialists check the joint plan from the two sets
   of four actions. The host selects affected specialties using the
-  frozen scope schedule. These are assigned scopes with shared data.
+  frozen scope schedule. Supply only the assigned order range to
+  split timeline and impact readers, the payment rows of order 33 to
+  graph readers and the action constraints to schedulers. Require the
+  exact assigned keys for a usable handoff. Check correctness separately.
 - D adds a fresh reader of the whole current packet without any
   proposal or previous verdict. The coordinator sees that reading
   alongside the four specialties' applicable outputs. This tests
   same-model separation with a joint change of roles.
 - E chooses read-only analyzers by numeric IDs on each change notice.
-  The driver executes only those requested, at most four. Invalid
+  The driver executes only increasing, distinct IDs 1–4. Invalid
   selections yield no tool data. Compare the selection and actual
   visits with `texts.changes`. Count excess reads separately. The
   owner sees the same raw source as A. This tests model selection
   with a local dispatcher, outside the native tool-calling interface.
 
+The selector sees tool descriptions and dependency hints. The rules
+name the required source IDs. Measure correct transcription separately
+from decision accuracy. Only explicit tool and worker calls are
+observable. No claim about internal recomputation follows.
+
 ## Admission and limits
 
 | Arm | Requests per job | Requests per group | Maximum group exposure in microcents |
 |---|---:|---:|---:|
-| A | 7 | 35 | 25,401,600 |
-| B | 21 | 105 | 76,204,800 |
-| C | 29 | 145 | 105,235,200 |
-| D | 28 | 140 | 101,606,400 |
-| E | 14 | 70 | 50,803,200 |
+| A | 7 | 35 | 55,125,000 |
+| B | 21 | 105 | 70,875,000 |
+| C | 29 | 145 | 79,875,000 |
+| D | 28 | 140 | 78,750,000 |
+| E | 14 | 70 | 56,200,200 |
 
 Each job has the same upper limits of 29 single-attempt requests,
-1,260 seconds including waits and 180 seconds per call. Require `low`
+1,800 seconds including waits and 420 seconds per call. Require `low`
 at every send. Check official route, live credential binding, pricing,
 adapter effort, cap and complete usage. Provider acknowledgement of
-reasoning intensity is unavailable. A specialist or selector gets
-at most 2,048 or 768 output tokens respectively. A whole report or
-blind review gets 4,096. Reserve 32,000 total input tokens including
-cache per request, using the encoded byte limit plus framing allowance.
+reasoning intensity is unavailable. Each job has 140,000 output tokens
+in total. See `assignments` for each call's share. Reserve up to
+25,000 input tokens per owner, 2,048 per selector and 15,000 per other
+reader including cache, using encoded bytes plus framing allowance.
+Input opportunities and organization differ together.
 
 Freeze local catalog rates of 15,000,000 uncached input, 300,000 cached
 input and 60,000,000 output microcents per million tokens. Reserve
-725,760 microcents per request. The 495 primary calls have a conservative
-bound of 15,840,000 input and 2,027,520 output tokens. Including both
-settled calibration calls, reserve 359,264,490 microcents under a
+each group in full. The 495 primary calls have a conservative
+bound of 8,721,680 input and 3,500,000 output tokens. Including both
+calibrations and the stopped cohort, reserve 343,323,028 microcents under a
 USD 3.60 study ceiling. Preserve all earlier unrelated holds. Record
 a unique intent before each call and a receipt afterward. Halt new
 sends on unknown usage, lost delivery, failed admission or an invalid
