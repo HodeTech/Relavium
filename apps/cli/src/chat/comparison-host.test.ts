@@ -223,6 +223,7 @@ async function fixture(
   root.session.start();
   return {
     root,
+    adapter,
     host,
     policy,
     requests,
@@ -882,8 +883,15 @@ it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
         }
       },
     };
-    const { root } = await fixture(undefined, undefined, provider);
     const shared = await fixture();
+    const { root, adapter } = shared;
+    if (mode !== 'silent')
+      vi.spyOn(adapter, 'stream').mockImplementationOnce(provider.stream.bind(provider));
+    const terminals: string[] = [];
+    const unsubscribe = root.handle.subscribe((event) => {
+      if (event.type === 'session:turn_completed') terminals.push(event.stopReason);
+    });
+    cleanups.push(unsubscribe);
     const separate = await fixture();
     const turn =
       mode === 'silent'
@@ -909,7 +917,7 @@ it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
         });
         expect(child.inspect().deadline).toBeGreaterThan(Date.now() + trialStart);
         expect(child.inspect().deadline).toBeLessThanOrEqual(Date.now() + trialStart + 300000);
-        if (mode === 'cancel') root.session.cancel();
+        if (mode === 'cancel') root.session.abort();
         expect(streaming?.signal?.aborted).toBe(mode === 'cancel');
         body.release();
         await vi.waitFor(() => expect(draining).toBe(true));
@@ -938,6 +946,7 @@ it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
       expect(window.active).toBe(0);
       expect(shared.tree.active).toBe(0);
       expect(released).toBe(Number(mode !== 'silent'));
+      expect(terminals).toEqual(mode === 'silent' ? [] : [mode === 'cancel' ? 'aborted' : 'stop']);
     } finally {
       body.release();
       cleanup.release();

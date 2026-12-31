@@ -986,6 +986,8 @@ it.each(['task', 'chat'] as const)(
       close: estimate,
     };
     const check = () => considerReview(host, plan);
+    const nested = { ...host, residency: { leads: [ids[0]], maxDepth: 2, captures: 2 } };
+    expect(considerReview(nested, plan)).toEqual({ state: 'held', reason: 'scope' });
     expect(considerReview({ ...host, instruction: 'Preview the review' }, plan).state).toBe(
       'inactive',
     );

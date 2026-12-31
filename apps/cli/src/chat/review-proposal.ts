@@ -14,7 +14,7 @@ import type { WorkerChoices } from '../delegation/worker-choices.js';
 import { reviewIntent } from './review-intent.js';
 import type { WorkMandate } from './work-mandate.js';
 
-interface ProposalHost extends Omit<ReviewCapacity, 'quote' | 'reviewed'> {
+interface ProposalHost extends Omit<ReviewCapacity, 'quote' | 'reviewed' | 'residency'> {
   readonly mandate: WorkMandate;
   readonly instruction: string;
   readonly choices: Pick<WorkerChoices, 'reviewPermission'>;
@@ -72,6 +72,7 @@ export function considerReview(host: ProposalHost, value: unknown) {
   const hint = reviewIntent(host.mandate, host.instruction);
   if (!hint || hint.purpose !== 'review' || !hint.current())
     return { state: 'inactive', purpose: hint?.purpose } as const;
+  if ('residency' in host) return { state: 'held', reason: 'scope' } as const;
   const revision = snapshot(host);
   const exact = hint.count?.kind === 'exact' ? hint.count.value : undefined;
   const maximum = hint.count?.kind === 'maximum' ? hint.count.value : host.allowance.attempts;
@@ -141,6 +142,7 @@ export function considerReview(host: ProposalHost, value: unknown) {
     return { state: 'held', reason: 'scope' } as const;
   const summary = Object.freeze(candidate.summary);
   if (
+    'residency' in host ||
     revision !== snapshot(host) ||
     summary.microcents - preparationMicrocents > option.microcents ||
     summary.durationMs > option.durationMs
