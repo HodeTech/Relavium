@@ -46,6 +46,8 @@ import { createDelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { FATAL_TERMINATION_MS } from '../process/invocation-registry.js';
+import { queueDraft, releaseQueuedDrafts } from '../render/tui/queue-host.js';
+import { settleQueueTurn } from '../render/tui/type-ahead-queue.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import {
   FULLSCREEN_TRANSCRIPT_BOUND,
@@ -1398,6 +1400,93 @@ it.each([
       expect(sent).toContain(cause);
       expect(sent).toContain('The worker did not complete');
       if (text) expect(sent).toContain(text);
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.each([false, true])(
+  '2.7.C only deliberate queued instructions can release a pause · standalone %s',
+  async (inline) => {
+    const requests: LlmRequest[] = [];
+    const parent = scriptedResolver(
+      [textTurn('Received.'), textTurn('Proceed.')],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const { built, handler, persister, chat, close } = await openChat(
+      parent,
+      false,
+      true,
+      { inline, children: scriptedResolver([], 'openai') },
+      true,
+    );
+    try {
+      if (!built.toolChoice) throw Error('Missing root policy');
+      const prepare = vi.spyOn(built.toolChoice, 'prepare');
+      persister.start();
+      built.session.start();
+      for (const manual of [false, true]) {
+        expect(queueDraft(chat, 'Read this again.', [], true)).toBe(true);
+        chat.updateQueue((state) => settleQueueTurn(state, true));
+        const done = latch();
+        const onError = vi.fn();
+        expect(
+          releaseQueuedDrafts({
+            store: chat,
+            reader: undefined,
+            manual,
+            canRelease: () => true,
+            canCommit: () => true,
+            recordHistory: vi.fn(),
+            onError,
+            submit: async (...args) => {
+              try {
+                await handler.processLine(...args);
+              } finally {
+                done.resolve();
+              }
+            },
+          }),
+        ).toBe(true);
+        await done.promise;
+        expect(onError).not.toHaveBeenCalled();
+        expect(requests).toHaveLength(manual ? 2 : 1);
+        expect(prepare).toHaveBeenCalledTimes(manual ? 1 : 0);
+      }
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.each([false, true])(
+  '2.7.C excludes both general routes from a reassigned lookup · standalone %s',
+  async (inline) => {
+    const requests: LlmRequest[] = [];
+    const children = scriptedResolver([textTurn('No eligible tool.')], 'openai', (request) =>
+      requests.push(request),
+    );
+    const { built, persister, delegation, close } = await openChat(
+      scriptedResolver([textTurn('Wait.')], 'openai'),
+      false,
+      true,
+      { inline, children },
+      true,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Reader',
+        task: 'Read pull request 42 in example/project.',
+        tools: ['run_command', 'mcp_github_pr_view'],
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      expect(launch.worker.grant?.granted).toEqual([]);
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      expect(requests[0]?.tools ?? []).toEqual([]);
     } finally {
       await close();
     }

@@ -16,6 +16,7 @@ import type { AdaptiveAssignment } from '@relavium/core';
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
 import { ReviewReads } from './review-reads.js';
 import { captureSuppliedReview, observedReview } from './review-source.js';
+import { assessAssignment } from './adaptive-report.js';
 import { AdaptiveEvidence } from './adaptive-evidence.js';
 import { runInlineWorkflow } from './inline-workflow.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
@@ -119,6 +120,69 @@ describe('live read witnesses on the inline engine', () => {
     writeFileSync(join(dir, 'docs', 'item'), 'changed again');
     expect(await baseline.current(undefined)).toBe(false);
   });
+  it.each(['clipped', 'partial', 'empty', 'complete'] as const)(
+    '2.7.C checks the actual discovery receipt before crediting a scout · %s',
+    async (variant) => {
+      const fixture = project();
+      const dir = join(fixture.dir, 'docs');
+      const search = variant === 'clipped' || variant === 'complete';
+      if (search)
+        writeFileSync(join(dir, 'item'), 'present ' + 'a'.repeat(variant === 'clipped' ? 2048 : 8));
+      else {
+        rmSync(join(dir, 'link'));
+        if (variant === 'empty') rmSync(join(dir, 'item'));
+        else for (let i = 0; i < 200; i++) writeFileSync(join(dir, 'entry-' + i), '');
+      }
+      const tool = search ? 'search_files' : 'list_directory';
+      const assignment: AdaptiveAssignment = {
+        ...task,
+        role: 'scout',
+        id: 'scout',
+        dependsOn: [],
+        tools: [tool],
+        inputs: [{ id: 'files', kind: 'directory', path: 'docs' }],
+      };
+      const answer = JSON.stringify({
+        examined: ['files'],
+        areas: variant === 'empty' ? [] : [{ input: 'files', detail: 'Review docs/item' }],
+        uncertainty: [],
+      });
+      const { sent, evidence, result } = await run(
+        assignment,
+        read('docs', tool, search ? { pattern: 'present' } : {}),
+        true,
+        fixture,
+        undefined,
+        textTurn(answer),
+      );
+      const outcome = assessAssignment(
+        { assignment, attempt: 1, revision: 1 },
+        evidence,
+        result,
+        [],
+        true,
+      );
+      if (variant === 'clipped' || variant === 'partial') {
+        expect(evidence.examined).toEqual([]);
+        expect(evidence.empty).toBe(false);
+        expect(outcome.report).toBeUndefined();
+        expect(outcome.result.state).toBe('failed');
+        expect(JSON.stringify(sent)).not.toMatch(/entry-1|present aaaa/u);
+        expect(
+          observedReview('worktree', evidence, {
+            current: () => true,
+            finished: () => true,
+            startedAt: 0,
+            now: () => 1,
+          }),
+        ).toBeUndefined();
+      } else {
+        expect(evidence.examined).toEqual(['files']);
+        expect(outcome.result.state).toBe('usable');
+        expect(outcome.report?.empty).toBe(variant === 'empty');
+      }
+    },
+  );
   it('charges search options and every retained assignment through a clarification', async () => {
     const assignment: AdaptiveAssignment = {
       ...task,
