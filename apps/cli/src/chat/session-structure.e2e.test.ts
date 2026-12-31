@@ -539,7 +539,12 @@ describe('session structure through the real CLI host and SQLite', () => {
       }
       expect((await original.session.compact()).kind).toBe('compacted');
       expect(requests).toHaveLength(share ? 3 : 4);
-      expect(JSON.stringify(requests.at(-1))).toContain('Threshold 42 ms');
+      const projection = JSON.stringify(requests.at(-1)?.messages);
+      expect(projection).toContain('Threshold 42 ms');
+      expect(projection).not.toContain(body);
+      expect(projection.match(/\d+\. other_tool — \w+/gu) ?? []).toEqual(
+        share ? [] : ['1. other_tool — ' + outcome],
+      );
       checkDerivedAudience(live, summary, share);
       writer.close();
       original.session.cancel();

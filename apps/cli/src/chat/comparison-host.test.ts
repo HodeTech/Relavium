@@ -243,6 +243,14 @@ it.each([true, false])(
     expect(host.confirm({ ...view })).toBeUndefined();
     const choice = host.confirm(view);
     if (!choice || choice instanceof ComparisonRun) throw new Error('missing replacement choice');
+    expect(choice.preview).toBe(view);
+    expect(choice.member).toBe('member3');
+    expect(view.replacement).toBe(choice.member);
+    expect(view.rows.filter((row) => row.member === choice.member)).toEqual([
+      { section: 's1', member: 'member3', version: 'v2', unit: 'ms', baseline: 7, value: 7 },
+    ]);
+    expect(view.initial).toBe(6 * view.perAttempt);
+    expect(view.perAttempt).toBeGreaterThan(0);
     expect(host.confirm(view)).toBeUndefined();
     expect(host.decide({ ...choice }, true)).toBeUndefined();
     expect(requests).toHaveLength(0);

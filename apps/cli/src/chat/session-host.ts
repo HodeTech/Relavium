@@ -1130,6 +1130,8 @@ function buildSessionRuntime(
         retryable: false,
       });
   };
+  // observeMcp returns the original capability outside a diagnostic scope.
+  const mcpObservation = mcp && host.mcp !== mcp.capability ? 'observed' : 'plain';
   const innerRegistry = createToolRegistry({ tools, host });
   const mcpIds = new Set(tools.filter((tool) => tool.source === 'mcp').map((tool) => tool.id));
   // References are allocated by this session's bounded store. Record
@@ -1199,7 +1201,7 @@ function buildSessionRuntime(
       .dispatch(call, {
         ...ctx,
         ...mediation?.context,
-        sessionMcp,
+        ...(sessionMcp ? { sessionMcp: mcpObservation } : {}),
         ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
         ...pending?.context,
         ...(undo === undefined || ctx.onToolLiveEvent === undefined
