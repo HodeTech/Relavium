@@ -1386,7 +1386,7 @@ separately. Treat these as illustrative minimums, never production limits.
   references, compaction and reopened memory. A worker choice or a summary
   cannot widen the audience. Verify permitted chat use and a clean
   independent input as controls under the [origin rules](../../reference/contracts/delegation-io.md#status-and-control).
-- [ ] Test an oversize final byte, missing destination, stale receipt,
+- [x] Test an oversize final byte, missing destination, stale receipt,
   interrupted transfer and grant exhaustion. Ownership is continuous
   through each transition. Hold, refuse or identify the affected gap.
 - [ ] Use a virtual clock immediately before and at return expiry, then
@@ -1397,7 +1397,7 @@ separately. Treat these as illustrative minimums, never production limits.
 - [ ] Block the parent until capacity fills. Prove bounded resident bytes,
   progress after release and independent stop. A terminal child status
   alone never marks a required observation delivered.
-- [ ] Reproduce every [expiry count](#return-expiry-control) with the
+- [x] Reproduce every [expiry count](#return-expiry-control) with the
   isolated clock. In admission tests block impossible promises before
   launch. Inject the same delays unexpectedly at runtime and identify the
   first affected recipients. Repeat with an earlier worker deadline, an

@@ -846,3 +846,23 @@ exercise G as one group across the CLI and core.
 
 Keep controlled profiles explicit. Preserve the two review rounds,
 single-worker focused checks and the separate defense review.
+
+### Worker questions and stale decisions · 2026-12-31
+
+For [L](../phase-2.7-agent-workflow-coordination.md#p27-l), retain
+[the question relay](../../../decisions/0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md)
+and [origin restrictions](../../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md).
+No direct worker answer or new approval capability.
+
+- Hold a real parent tool card for two identical questions. Remove
+  one worker before submission. Exercise both orders. Refuse stale
+  delivery, require a newly matched card, and check the actual tool
+  result, exact child and absence of a second answer.
+- Delay the timeout callback behind a busy parent. Check owner
+  matching, answer, skip, pending delivery and independent progress
+  just before and at expiry. A stale card cannot release a replacement.
+  Preserve the existing wait policy and question revision.
+- Inspect focused keyboard and approval routing in the two renderers.
+  Keep scripted key behavior, real assistive technology and measured
+  operator performance separate. Use focused tests and two independent
+  reviews with the same reporting rules.

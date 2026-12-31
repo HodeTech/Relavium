@@ -3090,3 +3090,52 @@ turns remained. No subsequent retry, sibling access or private summary
 text. Summary requests are separate from the primary allowance.
 The CLI capture checks the original record, outstanding check, reader
 and live allowance. This does not enable unattended retry.
+
+### G · Delivery windows and retained reports
+
+Use the [five return traces](#g--separate-receipt-availability-and-use)
+and [admission checks](../../../../packages/core/src/engine/review-admission.test.ts).
+Four workers at a time would finish at 300, 306, 350, 390 and 900
+seconds. The serial reservation cannot prove that overlap. It holds
+all five under the first five-minute return deadline, even the first
+schedule that could fit with proven concurrency. Require a separately
+reviewed interval through the last use, strictly beyond the serial
+bound. The six-call trace needs 1,202 requests including close. The
+others need 402. One request short fails admission.
+
+The [receipt controls](../../../../packages/core/src/engine/review-delivery.test.ts)
+identify the first affected returns in claim order. With 200 completed
+positions and a blocked consumer all 200 uses remain outstanding.
+The original task grant and an earlier one expire at the exact
+boundary. The tested longer grant is synthetic and independent.
+At 15 minutes the first receipt under that grant is still available.
+Withdrawing it removes precisely p0, p99 and p199 from support.
+A withdrawal during repair leaves the original gap visible. Losing
+a byte of addressed capacity keeps the reservation until teardown.
+After stop both other leases remain counted until each is released.
+A newer nested check blocks a stale pass without retiring its siblings.
+
+In the [CLI queue](../../../../apps/cli/src/delegation/delivery-batch.test.ts),
+the ordinary single-batch drain reproduced 0, 32, 44 and 56 lost
+frames respectively for ASCII, Turkish, CJK and quotes. The full
+drain preserved all suffixes. One oversized report lost its tail
+and was labelled as truncated. The separate exhausted ledger refused
+a hold with the inbox still empty. In a controlled simulation, reserve
+three 24 KiB allowances per producer, narrow to the encoded charge
+and drain on refusal. Each encoding first paused before start 33.
+All 100 arrived in order, with no lost frame or tail. This exercises
+the real retention and batching primitives with a test scheduler.
+It does not change ordinary launch policy or measure resident memory.
+
+The [host checks](../../../../apps/cli/src/delegation/host.test.ts)
+keep a previous report available locally when its automatic return
+expires. Count the revision in the pin. Preserve the original
+wall-clock and elapsed limits through transfer. Withdrawal while the
+archived frame is in flight leaves delivery unknown. A late receipt
+cannot change it or affect the current frame.
+When the assignment has one second left, neither an earlier pause
+nor a queued follow-up allows a fresh return period. A shorter
+observed deadline takes effect even with no further queue read.
+The [host transfer](../../../../apps/cli/src/delegation/report-history.ts)
+and the current return use the same time checks. The synthetic
+longer interval does not qualify a long-lived production grant.

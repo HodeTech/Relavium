@@ -1655,3 +1655,26 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   diagnostics passed. The separate D64 reviewer cleared the production
   corrections. Four cases reconciled, leaving 48 workstream and nine
   exit checks open.
+
+### 2026-12-31 · Delivery capacity and time
+
+- [Plan](implementation-plan.md#delivery-capacity-and-time--2026-12-31)
+  and [results](qualification-results.md#g--delivery-windows-and-retained-reports).
+  Six core and seven CLI failures preceded `c60afd90d` and
+  `be9eab086`. Focused coverage passed 81 core, 36 CLI retention and
+  grant cases, and 55 host cases.
+- Two independent reviewers and the separate D64 reviewer found
+  overlapping receipt lookups, clock transfer, inaccurate six-call
+  reservations and an in-flight revision incorrectly treated as dropped.
+  Corrections `4df468ea0` and `55ba6958c` passed 57 core and 103 CLI
+  cases. Retain separate results for simulation and ordinary delivery.
+- Two fresh reviewers found withdrawal during publication, a mismatched
+  repair version, insufficient fixture capacity and missing assignment
+  time at return. Five core and six host cases reproduced the issues.
+  At `179b86f2c` and `221a5875d`, 91 core and 116 CLI cases passed.
+  ESLint and focused TypeScript checks passed. The D64 reviewer
+  confirmed all three prior findings remain resolved. Added the explicit
+  missing-recipient control at `e11ae94da`, 18 admission cases passed.
+- Reconciled two G checks. Keep full producer pacing, physical memory
+  measurement and real longer-lived permission open. There are 46
+  remaining workstream checks and nine exit checks.
