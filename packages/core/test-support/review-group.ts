@@ -9,7 +9,11 @@ export function group(
   lanes?: { seats: number; route: (index: number) => string },
   dependencies: Readonly<Record<string, string[]>> = {},
   purpose: 'synthesize' | 'inspect' = 'synthesize',
-  evidenceBytes = 2048,
+  {
+    evidenceBytes = 2048,
+    requests = 2,
+    repair = true,
+  }: { evidenceBytes?: number; requests?: number; repair?: boolean } = {},
 ) {
   const positions = Array.from({ length: size }, (_, i) => ({
     id: 'p' + i,
@@ -24,7 +28,7 @@ export function group(
   }));
   const members = positions.flatMap((job) => job.members);
   const estimate = {
-    requests: 2,
+    requests,
     questions: 0,
     microcents: 10,
     evidenceBytes,
@@ -38,7 +42,7 @@ export function group(
       recipient: 'root',
       generation: 1,
       purpose,
-      replacement: 'p3',
+      ...(repair ? { replacement: 'p3' } : {}),
       positions,
     },
     {
@@ -50,9 +54,9 @@ export function group(
         current: () => true,
       },
       allowance: {
-        attempts: size + 1,
+        attempts: size + Number(repair),
         residents: lanes?.seats ?? (size === 6 ? 2 : 20),
-        requests: 500,
+        requests: (size + Number(repair)) * requests + 2,
         questions: 0,
         microcents: 5000,
         evidenceBytes: 500000,
@@ -61,7 +65,7 @@ export function group(
       now: 0,
       preparationMicrocents: 0,
       reviewed: () => true,
-      close: estimate,
+      close: { ...estimate, requests: 2 },
       quote: () => ({ scope: 'chat', estimate, permission: {}, validThrough: deadline }),
     },
   );
@@ -107,5 +111,5 @@ export function group(
     if (!lease) throw new Error('Missing claim');
     return lease;
   }
-  return { pool, delivery, reader, revoked, owner, evidence, take, window, positions };
+  return { admitted, pool, delivery, reader, revoked, owner, evidence, take, window, positions };
 }

@@ -89,7 +89,8 @@ export class ReviewPool {
     return this.#admitted.plan;
   }
 
-  reservation(lease: ReviewLease) {
+  reservation(lease: ReviewLease, now = this.#time) {
+    if (!Number.isSafeInteger(now) || now < this.#time || now >= this.expires) return;
     const entry = this.#live.get(lease);
     if (!entry || entry.state !== 'running' || this.#stopped) return;
     return this.#admitted.reservations[lease.repair ? this.#nodes.size : entry.index];

@@ -152,6 +152,7 @@ export class ReviewDelivery {
   readonly #jobs = new Map<string, ReviewPosition>();
   readonly #current = new Map<string, Receipt>();
   readonly #attempts = new Set<number>();
+  readonly #revoked = new WeakSet<ReviewLease>();
   readonly #journal: Receipt[] = [];
   readonly #selected = new Map<object, Receipt>();
   #closed = false;
@@ -208,7 +209,14 @@ export class ReviewDelivery {
    * original attempt can never revoke a separately admitted replacement. */
   withdraw(lease: ReviewLease) {
     const entry = this.#current.get(lease.position);
-    if (!entry || entry.lease !== lease || entry.withdrawn) return false;
+    if (!entry || entry.lease !== lease) {
+      // The grant can end while a prerequisite is being checked,
+      // before the first receipt or its replacement is published.
+      if (this.#closed || this.#revoked.has(lease) || !this.pool.reservation(lease)) return false;
+      this.#revoked.add(lease);
+      return true;
+    }
+    if (entry.withdrawn) return false;
     entry.withdrawn = true;
     this.#selected.delete(entry.handle);
     return true;
@@ -223,8 +231,8 @@ export class ReviewDelivery {
     now: number,
   ) {
     const tick = { now, order: ++this.#order };
-    const reservation = this.pool.reservation(lease);
-    if (!reservation) return;
+    const reservation = this.pool.reservation(lease, now);
+    if (!reservation || this.#revoked.has(lease)) return;
     const cap = reservation.evidenceBytes;
     const plan = this.#plan;
     const job = this.#jobs.get(lease.position);
@@ -269,6 +277,7 @@ export class ReviewDelivery {
     if (
       prior &&
       (origin.reader !== prior.origin.reader ||
+        origin.contentVersion !== prior.origin.contentVersion ||
         JSON.stringify(references) !== JSON.stringify(prior.references) ||
         !available(prior, tick, 'verify'))
     )
@@ -302,6 +311,7 @@ export class ReviewDelivery {
       (prior && !timely(prior, now)) ||
       this.#closed ||
       this.#attempts.has(lease.attempt) ||
+      this.#revoked.has(lease) ||
       this.#current.get(job.id) !== prior
     )
       return;

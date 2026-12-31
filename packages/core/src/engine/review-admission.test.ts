@@ -1,3 +1,5 @@
+import { ReviewPool } from './review-pool.js';
+import { ReviewDelivery } from './review-delivery.js';
 import { expect, it, vi } from 'vitest';
 import type { ReviewPlan, ReviewPosition } from '@relavium/shared';
 import { assessReview, type ReviewCapacity } from './review-admission.js';
@@ -302,7 +304,7 @@ it.each([
     // The host has no proof of overlapping waves. Its serial upper bound
     // also covers the one mathematically feasible four-wide schedule.
     const serialEnd = durationMs * positions.length + delay;
-    const cost = { ...estimate, questions: 0, durationMs, requests: calls };
+    const cost = { ...estimate, questions: 0, durationMs, requests: calls, evidenceBytes: 2048 };
     const physicalRequests = 200 * calls + 2;
     const admit = (validThrough: number, requests = physicalRequests) =>
       assessReview(
@@ -315,7 +317,7 @@ it.each([
             residents: 4,
             requests,
             questions: 0,
-            evidenceBytes: 20100,
+            evidenceBytes: 201 * cost.evidenceBytes,
             microcents: 2015,
             deadline: serialEnd + 2,
           },
@@ -333,10 +335,53 @@ it.each([
       state: 'held',
       reason: 'capacity',
     });
-    expect(admit(serialEnd + 1)).toMatchObject({
+    const admitted = admit(serialEnd + 1);
+    expect(admitted).toMatchObject({
       state: 'eligible',
       expires: serialEnd + 1,
       summary: { durationMs: serialEnd, residents: 4, attempts: 200, physicalRequests },
     });
+    if (admitted.state !== 'eligible') throw Error('Missing longer grant');
+    const pool = new ReviewPool(
+      admitted,
+      positions.map(({ id }) => ({ id, branch: 'read', route: 'route', mayAsk: false })),
+    );
+    const delivery = new ReviewDelivery(pool);
+    const reader = {};
+    const routes = new Set(['route']);
+    let now = 0;
+    for (let i = 0; i < 200; i++) {
+      const lease = pool.claim({ now, authorized: true, routes });
+      if (!lease) throw Error('Missing claim');
+      const observation = { member: lease.position, version: 'v1', unit: 'ms', value: 10 };
+      const origin = {
+        owner: lease,
+        reader,
+        contentVersion: 'v1',
+        assignment: 1,
+        revision: 1,
+        expires: serialEnd + 1,
+        current: () => true,
+      };
+      now += durationMs;
+      expect(
+        delivery.capture(
+          lease,
+          origin,
+          [{ ...observation, baseline: 10 }],
+          { observations: [observation], verdict: 'equal' },
+          now,
+        ),
+      ).toBe('equal');
+    }
+    now += delay;
+    expect(now).toBe(serialEnd);
+    for (const { id } of positions) {
+      const packet = delivery.select(id, reader, now);
+      if (!packet) throw Error('Missing authorized packet');
+      expect(delivery.consumed(packet.handle, reader, packet.report, now)).toBe(true);
+    }
+    expect(delivery.verify(reader, now).complete).toBe(true);
+    delivery.close();
   },
 );

@@ -145,7 +145,17 @@ it.each([
 ] as const)(
   'rechecks 50 waves against actual return grants at %i ms per wave, pause %i, tail %i',
   (duration, pause, tail, expired) => {
-    const { pool, reader, owner, window, delivery, evidence } = group(200, 5, 1200000);
+    const calls = duration === 18000 ? 6 : 2;
+    const { admitted, pool, reader, owner, window, delivery, evidence } = group(
+      200,
+      5,
+      1200000,
+      { seats: 4, route: () => 'public' },
+      {},
+      'synthesize',
+      { requests: calls, repair: false },
+    );
+    expect(admitted.summary.physicalRequests).toBe(200 * calls + 2);
     const ids: string[] = [];
     let now = 0;
     for (let wave = 0; wave < 50; wave++) {
@@ -493,7 +503,7 @@ it('keeps a reservation until the complete addressed packet fits, including its 
       undefined,
       {},
       'synthesize',
-      allowance,
+      { evidenceBytes: allowance },
     );
     const a = take(),
       b = take();
@@ -640,28 +650,83 @@ it.each(['verify', 'reconcile', 'ancestor'] as const)(
   },
 );
 
-it.each(['reader', 'references'])('does not retire a gap on an unrelated repair %s', (mismatch) => {
-  const { pool, delivery, evidence, owner, take, window } = group();
-  for (let n = 0; n < 6; n++) {
-    const lease = take();
-    const { expected, report } = evidence(lease);
-    const missing = lease.position === 'p3';
+it.each(['reader', 'references', 'version'])(
+  'does not retire a gap on an unrelated repair %s',
+  (mismatch) => {
+    const { pool, delivery, evidence, owner, take, window } = group();
+    for (let n = 0; n < 6; n++) {
+      const lease = take();
+      const { expected, report } = evidence(lease);
+      const missing = lease.position === 'p3';
+      expect(
+        delivery.capture(
+          lease,
+          owner(lease),
+          expected,
+          missing ? { observations: [], verdict: 'incomplete' } : report,
+          1,
+        ),
+      ).toBe(missing ? 'missing' : report.verdict);
+    }
+    const repair = pool.repair({ ...window, now: 20 });
+    if (!repair) throw Error('Missing repair lease');
+    const { expected, report } = evidence(repair);
+    const other =
+      mismatch === 'reader'
+        ? { ...owner(repair), reader: {} }
+        : mismatch === 'version'
+          ? { ...owner(repair), contentVersion: 'v2' }
+          : owner(repair);
+    const refs =
+      mismatch === 'references' ? expected.map((row) => ({ ...row, baseline: 30 })) : expected;
     expect(
-      delivery.capture(
+      delivery.capture(repair, other, refs, report, mismatch === 'version' ? 20 : 1000),
+    ).toBeUndefined();
+    expect(delivery.capture(repair, owner(repair), expected, report, 21)).toBe('equal');
+  },
+);
+
+it.each(['first', 'repair', 'negative', 'stale'] as const)(
+  'checks the in-progress lease before publishing a dependent capture · %s',
+  (mode) => {
+    const { pool, delivery, evidence, owner, reader, window } = group(6, 1, 5000, undefined, {
+      p3: ['p0'],
+    });
+    let pending: ReviewLease | undefined;
+    let withdrawn = false;
+    const claim = () => pool.claim({ ...window, now: 5 });
+    const capture = (lease: ReviewLease, missing = false, now = 5) => {
+      const { expected, report } = evidence(lease);
+      const current = () => {
+        if (pending && lease.position === 'p0' && (mode === 'first' || mode === 'repair')) {
+          withdrawn = delivery.withdraw(pending);
+        }
+        return true;
+      };
+      return delivery.capture(
         lease,
-        owner(lease),
+        { ...owner(lease), current },
         expected,
         missing ? { observations: [], verdict: 'incomplete' } : report,
-        1,
-      ),
-    ).toBe(missing ? 'missing' : report.verdict);
-  }
-  const repair = pool.repair({ ...window, now: 20 });
-  if (!repair) throw Error('Missing repair lease');
-  const { expected, report } = evidence(repair);
-  const other = mismatch === 'reader' ? { ...owner(repair), reader: {} } : owner(repair);
-  const refs =
-    mismatch === 'references' ? expected.map((row) => ({ ...row, baseline: 30 })) : expected;
-  expect(delivery.capture(repair, other, refs, report, 0)).toBeUndefined();
-  expect(delivery.capture(repair, owner(repair), expected, report, 21)).toBe('equal');
-});
+        now,
+      );
+    };
+    for (let n = 0; n < 6; n++) {
+      const lease = claim();
+      if (!lease) throw Error('Missing lease');
+      if (lease.position === 'p3' && mode !== 'repair') pending = lease;
+      else expect(capture(lease, lease.position === 'p3')).toBeDefined();
+    }
+    if (mode === 'repair') pending = pool.repair({ ...window, now: 5 });
+    if (!pending) throw Error('Missing dependent attempt');
+    expect(
+      capture(pending, false, mode === 'negative' ? -1 : mode === 'stale' ? 4 : 5),
+    ).toBeUndefined();
+    if (mode === 'first' || mode === 'repair') {
+      expect(withdrawn).toBe(true);
+      expect(capture(pending)).toBeUndefined();
+    }
+    expect(delivery.verify(reader, 5).gaps).toEqual(['p3']);
+    expect(pool.settle(pending, 'cancelled', 5)).toBe(true);
+  },
+);
