@@ -4905,7 +4905,10 @@ class RunExecution {
         await this.#settleFailed(
           vertex,
           {
-            code: 'validation',
+            code:
+              evidence?.send === 'received' && evidence.stopReason === 'content_filter'
+                ? 'content_filter'
+                : 'validation',
             message: reason + ' Inspect this attempt before starting another run.',
             retryable: false,
           },

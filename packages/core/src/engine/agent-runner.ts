@@ -877,6 +877,9 @@ function buildChatTurnOutcome(
   // boolean beside it would be a second truth about the same thing that could drift from the first.
   outputSchema: object | undefined,
 ): ChatOutcome {
+  // An explicit provider block takes precedence over parsing any partial answer.
+  if (node.require_answer && result.stopReason === 'content_filter')
+    return failed('content_filter', 'The provider refused the required answer.', false);
   const tokensUsed = {
     input: result.usage.input,
     output: result.usage.output,

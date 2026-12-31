@@ -12,29 +12,48 @@ type Shape = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'null' | 'ab
 interface Known {
   readonly kind: Shape;
   readonly schema?: object;
+  readonly alternatives?: readonly Shape[];
   readonly aliases?: ReadonlySet<string>;
 }
 
-function fromSchema(schema: unknown): Known {
-  if (!schema || typeof schema !== 'object' || !('type' in schema)) return { kind: 'dynamic' };
-  switch (schema.type) {
+function declaredShape(type: unknown): Shape {
+  switch (type) {
     case 'integer':
-      return { kind: 'number' };
+      return 'number';
     case 'string':
     case 'number':
     case 'boolean':
     case 'array':
     case 'object':
     case 'null':
-      return { kind: schema.type, schema };
+      return type;
     default:
-      return { kind: 'dynamic' };
+      return 'dynamic';
   }
 }
+function fromSchema(schema: unknown): Known {
+  if (schema === false) return { kind: 'absent' };
+  if (!schema || typeof schema !== 'object' || !('type' in schema)) return { kind: 'dynamic' };
+  if (!Array.isArray(schema.type)) return { kind: declaredShape(schema.type), schema };
+  const alternatives = [...new Set(schema.type.map(declaredShape))];
+  return {
+    kind: alternatives.length === 1 ? (alternatives[0] ?? 'dynamic') : 'dynamic',
+    alternatives,
+    schema,
+  };
+}
+
 export function producerShape(origin: PlanConfig | undefined): Known {
   if (!origin || origin.kind === 'condition') return { kind: 'absent' };
   if (origin.kind === 'fan_out') return { kind: 'null' };
   if (origin.kind === 'input') return { kind: 'object' };
+  if (origin.kind === 'fan_in') {
+    if (origin.mergeStrategy === 'concat')
+      return fromSchema({ type: 'array', maxItems: origin.branchNodeIds.length });
+    if (origin.mergeStrategy === 'object_merge') return { kind: 'object' };
+    // The first surviving branch and custom expressions can vary per run.
+    return { kind: 'dynamic' };
+  }
   if (origin.kind === 'subworkflow')
     return { kind: 'object', aliases: new Set(origin.node.output_mapping.map((item) => item.as)) };
   if (origin.kind === 'transform') return fromSchema(origin.node.output_schema);
@@ -46,9 +65,19 @@ export function producerShape(origin: PlanConfig | undefined): Known {
 }
 function descend(source: Known, step: ReturnType<typeof parsePath>[number]): Known {
   const { schema, kind, aliases } = source;
-  if (kind === 'dynamic') return source;
+  if (kind === 'dynamic') {
+    const variants = source.alternatives;
+    if (!variants || variants.includes('dynamic')) return source;
+    // Numeric indices only traverse arrays. Property names only traverse
+    // objects. At most one kind survives each step, even for a union.
+    const required = 'index' in step ? 'array' : 'object';
+    return variants.includes(required)
+      ? descend({ ...source, kind: required }, step)
+      : { kind: 'absent' };
+  }
   if ('index' in step) {
-    if (kind !== 'array' || step.index < 0) return { kind: 'absent' };
+    // An array cannot contain an element at or above its maximum length.
+    if (kind !== 'array' || step.index < 0 || step.index >= 2 ** 32 - 1) return { kind: 'absent' };
     if (
       schema &&
       'maxItems' in schema &&
@@ -104,6 +133,18 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
   );
   const inputRecord = fromSchema({ type: 'object', properties, additionalProperties: false });
 
+  // Determine possible branch omissions once, in plan order. Never
+  // assume a skipped producer is present when a default is meaningful.
+  const conditional = new Set<string>();
+  for (const id of plan.order) {
+    const vertex = plan.vertices.get(id);
+    if (
+      vertex?.dependencies.some(
+        (dep) => conditional.has(dep) || plan.vertices.get(dep)?.config.kind === 'condition',
+      )
+    )
+      conditional.add(id);
+  }
   const context = new Set<string>();
   let inContext = true;
   function head(ref: InterpolationReference): Known {
@@ -147,9 +188,10 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
       }
       // A fallback adds a possible value only before a successful
       // filter. Never erase a known non-null type with a later default.
-      let kinds = new Set<Shape>([shape]);
+      let kinds = new Set<Shape>(source.alternatives ?? [shape]);
       const input = ref.kind === 'inputs' ? inputs.get(ref.identifier) : undefined;
       let mayMiss =
+        !(ref.kind === 'node' && ref.path === '' && !conditional.has(ref.identifier)) &&
         !(ref.kind === 'ctx' && shape === 'string') &&
         !(input && (input.required || input.default !== undefined) && ref.path === '');
       for (const filter of ref.filters) {
@@ -181,9 +223,9 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
         } else if (filter.name === 'json') kinds = new Set(['string']);
         mayMiss = false;
       }
-      if (kinds.has('null'))
+      if (kinds.size === 1 && kinds.has('null'))
         fail(field, 'The referenced output is null. Supply a default or use json.');
-      if ([...kinds].every((kind) => kind === 'object' || kind === 'array'))
+      if ([...kinds].every((kind) => kind === 'object' || kind === 'array' || kind === 'null'))
         fail(field, 'A collection needs json, length or a path to a scalar value.');
     }
   }

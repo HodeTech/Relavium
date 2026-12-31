@@ -394,6 +394,8 @@ set `require_answer: true` on a text agent node to require a confirmed
 normal stop and a nonblank answer before committing the node. Missing
 terminal evidence, a length stop even with valid JSON, filtered content,
 null and whitespace fail without retry. Recorded usage remains chargeable.
+For a required answer, an explicit provider policy block keeps its
+fatal `content_filter` code even if the remaining text is invalid JSON.
 Structured false and zero are values. For collections set minimum sizes in
 the effective schema if needed. Omit the flag for intentionally empty
 answers. Older strict readers reject a file containing the flag. Keep the

@@ -482,6 +482,8 @@ workflow:
     ['cut-prefix', '{"code":', 'length'],
     ['cut-parseable', valid, 'length'],
     ['blocked', '', 'content_filter'],
+    ['blocked-partial', '{"code":', 'content_filter'],
+    ['blocked-parseable', valid, 'content_filter'],
     ['wrong-shape', '{"other":1}', 'stop'],
     ['restored', valid, 'stop'],
   ] as const;
@@ -524,7 +526,10 @@ workflow:
           ).toHaveLength(ok ? 1 : 0);
           if (!ok)
             expect(events.find((e) => e.type === 'node:failed')).toMatchObject({
-              error: { code: 'validation', retryable: false },
+              error: {
+                code: required && stopReason === 'content_filter' ? 'content_filter' : 'validation',
+                retryable: false,
+              },
               evidence: { stopReason },
             });
         },
@@ -599,6 +604,13 @@ workflow:
       });
       const events = await drain(engine.start({ workflow: definition(true, object) }));
       const ok = text === valid && stopReason === 'stop';
+      if (!ok)
+        expect(events.find((e) => e.type === 'node:failed')).toMatchObject({
+          error: {
+            code: stopReason === 'content_filter' ? 'content_filter' : 'validation',
+            retryable: false,
+          },
+        });
       expect(events.at(-1)?.type).toBe(ok ? 'run:completed' : 'run:failed');
       expect(events.some((e) => 'evidence' in e)).toBe(false);
       expect(events.filter((e) => e.type === 'cost:updated')).toHaveLength(1);
@@ -784,6 +796,11 @@ workflow:
     ['{type: object, properties: {id: {type: string}}, additionalProperties: false}', '.typo'],
     ['{type: object, properties: {id: {type: string}}}', '.id.invalid'],
     ['{type: array, items: {type: integer}}', '[0].bad'],
+    ["{type: [string, 'null']}", '.bad'],
+    ['{type: array, items: false}', '[0]'],
+    ['{type: array}', '[4294967295]'],
+    ['{type: object, properties: {blocked: false}}', '.blocked'],
+    ['{type: number}', ' | default("none") | length'],
     ['', ' | length | default("oops") | length'],
   ])('rejects known impossible reader bindings before a charge (%s %s)', (schema, path) => {
     const original = definition(true, schema);
@@ -983,6 +1000,72 @@ workflow:
       expect(sent).toBe(validPath ? 2 : 0);
     },
   );
+  it.each([
+    ['concat', '', false],
+    ['concat', '.typo', false],
+    ['concat', '[2]', false],
+    ['concat', '[0]', true],
+    ['concat', ' | json', true],
+    ['concat', ' | length', true],
+    ['concat', '[2] | default("none")', true],
+    ['object_merge', '', false],
+    ['object_merge', '[0]', false],
+    ['object_merge', '.id', true],
+    ['object_merge', ' | json', true],
+    ['first', '', true],
+  ] as const)(
+    'checks %s merge%s before spending on either reader',
+    async (strategy, path, validPath) => {
+      const objects = strategy === 'object_merge';
+      const initial = definition(true, objects ? '{type: object}' : '');
+      const branch = initial.workflow.nodes[0];
+      const edge = (from: string, to: string) => ({ from, to });
+      const workflow = parseWorkflow(
+        JSON.stringify({
+          ...initial,
+          workflow: {
+            ...initial.workflow,
+            nodes: [
+              { id: 'start', type: 'input' },
+              { id: 'split', type: 'parallel', parallel_of: ['a', 'b'] },
+              { ...branch, id: 'a' },
+              { ...branch, id: 'b' },
+              { id: 'join', type: 'merge', merge_strategy: strategy },
+              {
+                id: 'writer',
+                type: 'agent',
+                agent_ref: 'reader',
+                prompt_template: '{{run.outputs["join"]' + path + '}}',
+              },
+              initial.workflow.nodes[1],
+            ],
+            edges: [
+              edge('start', 'split'),
+              edge('a', 'join'),
+              edge('b', 'join'),
+              edge('join', 'writer'),
+              edge('writer', 'consumer'),
+            ],
+          },
+        }),
+      );
+      let calls = 0;
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost(),
+        executor: agentExecutor(() => {
+          calls++;
+          return provider([
+            { type: 'text_delta', text: objects ? '{"id":"ok"}' : 'ok' },
+            { type: 'stop', stopReason: 'stop', usage },
+          ]);
+        }),
+      });
+      const start = () => engine.start({ workflow });
+      if (validPath) expect((await drain(start())).at(-1)?.type).toBe('run:completed');
+      else expect(start).toThrow(/collection|template/iu);
+      expect(calls).toBe(validPath ? 3 : 0);
+    },
+  );
   it('rejects a pending input substituted for a required agent at checkpoint recovery', async () => {
     const workflow = definition(true);
     const store = new InMemoryRunStore(JSON.stringify(workflow));
@@ -1103,6 +1186,32 @@ workflow:
     expect(received[0]).toContain('start');
     expect(received[1]).toContain('report');
   });
+  it('keeps the fatal refusal cause for a filtered custom completion', async () => {
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      includeAttemptEvidence: false,
+      executor: {
+        execute: () =>
+          Promise.resolve({
+            kind: 'completed',
+            output: 'apparently valid',
+            evidence: {
+              stage: 'generation',
+              send: 'received',
+              stopReason: 'content_filter',
+              delivery: 'refused',
+            },
+          }),
+      },
+    });
+    const events = await drain(engine.start({ workflow: definition(true) }));
+    expect(events.find((e) => e.type === 'node:failed')).toMatchObject({
+      error: { code: 'content_filter', retryable: false },
+    });
+    expect(events.filter((e) => e.type === 'node:started')).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe('run:failed');
+  });
+
   it('withholds an unsupported completion, even from a custom executor', async () => {
     for (const kind of ['completed', 'branch'] as const) {
       const engine = new WorkflowEngine({

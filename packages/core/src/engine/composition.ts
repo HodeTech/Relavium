@@ -328,7 +328,10 @@ export async function admitComposition(
         const target = child.definition.workflow.inputs?.find((input) => input.name === item.input);
         const source = producerShape(graph.vertices.get(from.node)?.config);
         const kind = target?.type === 'code_diff' ? 'string' : target?.type;
-        if (source.kind === 'dynamic' || source.kind === kind) continue;
+        if (
+          (source.alternatives ?? [source.kind]).some((type) => type === 'dynamic' || type === kind)
+        )
+          continue;
         const mismatch = new CompositionRefusal('producer');
         if (intent === 'launch') throw mismatch;
         if (!retainedOnly.has(plan)) retainedOnly.set(plan, mismatch);
