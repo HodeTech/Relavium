@@ -110,6 +110,14 @@ export function privateDelivery(
       const model = event.type === 'node:completed' ? event.tokensUsed.model : undefined;
       if (event.type === 'node:completed' && delivery !== 'visible' && delivery !== 'structured')
         warning ??= 'Check response - ' + (delivery ?? 'delivery unverified');
+      else if (
+        event.type === 'node:completed' &&
+        (evidence?.stopReason !== 'stop' ||
+          evidence.send !== 'received' ||
+          evidence.stage !== 'generation' ||
+          evidence.cause !== undefined)
+      )
+        warning ??= 'Check response - finish unconfirmed';
       add(
         [
           event.nodeId + ' #' + String(event.attemptNumber ?? 1),

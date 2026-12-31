@@ -1029,8 +1029,12 @@ describe('the run after a submitted value', () => {
     'keeps a local draft only after an unsubmitted lease refusal and a fresh matching question (%s)',
     async (mode) => {
       let clock = 0;
-      const current =
-        mode === 'expired' ? { ...input, expiresAt: '2026-10-01T00:00:00.000Z' } : input;
+      const current = {
+        ...input,
+        message: 'First\nTwo\nThree\nFour\nLast',
+        ...(mode === 'expired' ? { expiresAt: '2026-10-01T00:00:00.000Z' } : {}),
+      };
+      const sibling = gate('other');
       const resume = vi.fn<RunCardDeps['resume']>(() =>
         Promise.resolve<HostedLaunch>({
           kind: 'refused',
@@ -1043,7 +1047,7 @@ describe('the run after a submitted value', () => {
       );
       const card = createRunCard({
         runId: RUN,
-        gates: [current],
+        gates: [sibling, current],
         resume,
         painted: () => true,
         guard: OFF,
@@ -1053,10 +1057,13 @@ describe('the run after a submitted value', () => {
             ? undefined
             : mode === 'changed'
               ? [{ ...current, message: 'Changed' }]
-              : [current],
+              : [current, sibling],
       });
+      card.input('', DOWN);
       card.input('', enter);
       card.paste('private typed answer');
+      card.input('', { pageDown: true });
+      expect(words(card)).toContain('Last');
       card.input('', enter);
       expect(state(card).field).toBeUndefined();
       clock = Date.parse('2026-10-02T00:00:00Z');
@@ -1065,6 +1072,7 @@ describe('the run after a submitted value', () => {
         mode === 'same' ? 'private typed answer' : undefined,
       );
       expect(words(card)).toContain('/workflows');
+      if (mode === 'same') expect(words(card)).toContain('Last');
       expect(state(card).notice).not.toContain('private typed answer');
       expect(resume).toHaveBeenCalledOnce();
       card.dispose();

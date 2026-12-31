@@ -49,6 +49,9 @@ function NodeLine(
     <Text {...colorProps(useColor, statusColor(node.status))} wrap="truncate-end">
       {mark} {wordOf(role).padEnd(STATUS_WORD_WIDTH)} {sanitizeInline(node.nodeId)}
       {sanitizeInline(nodeSuffix(node, plain))}
+      {node.nodeType === 'agent' && node.status === 'completed'
+        ? ' - ' + (node.deliveryLabel ?? 'delivery unknown')
+        : ''}
     </Text>
   );
 }

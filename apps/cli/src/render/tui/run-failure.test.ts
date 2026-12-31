@@ -48,6 +48,11 @@ it.each([
     ).toContain('billing');
   },
 );
+it('distinguishes an unconfirmed finish from malformed output', () => {
+  expect(advice({ stage: 'validation', send: 'received', delivery: 'visible' })).toContain(
+    'Finish unconfirmed',
+  );
+});
 it('keeps connection advice for admission failures', () => {
   expect(advice({ stage: 'admission', send: 'not-invoked', deploymentIndex: 2 })).toContain(
     'fallback 2',

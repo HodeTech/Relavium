@@ -785,7 +785,7 @@ the [historical output/error guidance](../shared-core/database-schema.md#histori
 also applies to human and budget recovery.
 
 If another operator answered first, check the remaining gates in
-`relavium logs <runId>` or refresh the run in `/workflows`. The ownership
+`relavium status <runId>` or refresh the run in `/workflows`. The ownership
 notice can show the holder, a time to check again and up to four IDs
 from the last snapshot. A renewed lease can outlast that estimate.
 A duplicate decision can succeed without advancing a different gate.

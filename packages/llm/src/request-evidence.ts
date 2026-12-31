@@ -11,6 +11,8 @@ export function ownRequestEvidenceFields(
   let marker: PropertyDescriptor | undefined;
   try {
     marker = Object.getOwnPropertyDescriptor(terminal, 'unconfirmedStop');
+    if (!marker && 'unconfirmedStop' in terminal)
+      return { ...ownSettings(terminal), unconfirmedStop: true };
   } catch {
     return { unconfirmedStop: true };
   }

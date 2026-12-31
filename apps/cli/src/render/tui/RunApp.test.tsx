@@ -33,6 +33,44 @@ function staticStore(state: RunViewState, color = false): RunStore {
 }
 
 describe('RunApp terminal projection', () => {
+  it.each(['missing', 'truncated', 'visible', 'unknown'] as const)(
+    'shows %s delivery on a completed hosted reader',
+    async (delivery) => {
+      const base = { runId: 'run-1', nodeId: 'reader', timestamp: '2026-10-16T00:00:00.000Z' };
+      const start = reduceRunEvent(initialRunViewState(), {
+        ...base,
+        sequenceNumber: 1,
+        type: 'node:started',
+        nodeType: 'agent',
+      });
+      const state = reduceRunEvent(start, {
+        ...base,
+        sequenceNumber: 2,
+        type: 'node:completed',
+        tokensUsed: { input: 1, output: 1 },
+        durationMs: 42,
+        output: 'private-text',
+        ...(delivery === 'unknown'
+          ? {}
+          : {
+              evidence: {
+                stage: 'generation' as const,
+                send: 'received' as const,
+                delivery,
+                stopReason: delivery === 'truncated' ? ('length' as const) : ('stop' as const),
+              },
+            }),
+      });
+      const { lastFrame } = render(<RunApp store={staticStore(state)} columns={80} />);
+      const expected =
+        delivery === 'unknown'
+          ? 'delivery unknown'
+          : delivery + ' / ' + (delivery === 'truncated' ? 'length' : 'stop');
+      await waitFor(() => (lastFrame() ?? '').includes(expected));
+      expect(lastFrame()).not.toContain('private-text');
+    },
+  );
+
   it('renders reduced reasoning with a bounded tail in a real color-disabled Ink frame', async () => {
     const text = Array.from({ length: 12 }, (_, i) => `reasoning row ${i}`).join('\n');
     const state = reduceRunEvent(initialRunViewState(), {

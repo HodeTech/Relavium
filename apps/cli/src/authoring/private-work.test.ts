@@ -471,30 +471,35 @@ it.each(['chat', 'home'] as const)(
   20000,
 );
 
-it('keeps truncated text visible as partial delivery on reopen with actual accounting', async () => {
-  const { open } = fixture(AUTHORING_EXAMPLE, [
-    [
-      { type: 'text_delta', text: 'Short.' },
-      {
-        type: 'stop',
-        stopReason: 'length',
-        usage: { kind: 'complete', usage: { inputTokens: 5, outputTokens: 2 } },
-      },
-    ],
-  ]);
-  const first = open();
-  first.launch(first.reviewWorkflow([['text', 'Title']], 50000000));
-  await settled(first);
-  const [row] = first.pending();
-  if (!row) throw new Error('missing receipt');
-  await first.close();
-  const next = open();
-  expect(next.inspect(row).detail?.status).toBe('completed');
-  const summary = privateDelivery(createRunHistoryReader(next.db), row.runId);
-  expect(summary.warning).toContain('truncated');
-  expect(summary.lines.join(' ')).toContain('claude-sonnet-4-6');
-  expect(summary.lines.join(' ')).toContain('length');
-});
+it.each(['truncated', 'unconfirmed', 'visible'] as const)(
+  'keeps %s delivery distinct on reopen with actual accounting',
+  async (mode) => {
+    const { open } = fixture(AUTHORING_EXAMPLE, [
+      [
+        { type: 'text_delta', text: 'Short.' },
+        {
+          type: 'stop',
+          stopReason: mode === 'truncated' ? 'length' : 'stop',
+          ...(mode === 'unconfirmed' ? { unconfirmedStop: true as const } : {}),
+          usage: { kind: 'complete', usage: { inputTokens: 5, outputTokens: 2 } },
+        },
+      ],
+    ]);
+    const first = open();
+    first.launch(first.reviewWorkflow([['text', 'Title']], 50000000));
+    await settled(first);
+    const [row] = first.pending();
+    if (!row) throw new Error('missing receipt');
+    await first.close();
+    const next = open();
+    expect(next.inspect(row).detail?.status).toBe('completed');
+    const summary = privateDelivery(createRunHistoryReader(next.db), row.runId);
+    if (mode === 'visible') expect(summary.warning).toBeUndefined();
+    else expect(summary.warning).toContain(mode);
+    expect(summary.lines.join(' ')).toContain('claude-sonnet-4-6');
+    if (mode === 'truncated') expect(summary.lines.join(' ')).toContain('length');
+  },
+);
 
 it('does not allocate or launch when another reviewed workflow has acquired the slot', () => {
   const { open, policy } = fixture();

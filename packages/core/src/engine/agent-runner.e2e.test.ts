@@ -1,5 +1,5 @@
 import type { CapabilityFlags, LlmProvider, ProviderId, StreamChunk } from '@relavium/llm';
-import type { RunEvent } from '@relavium/shared';
+import { RunEventSchema, type RunEvent } from '@relavium/shared';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { parseWorkflow } from '../parser.js';
@@ -620,6 +620,241 @@ workflow:
     });
     expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'consumer')).toBe(false);
   });
+  it.each(['human', 'blank', 'length', 'unknown', 'valid'] as const)(
+    'rechecks the completed required producer before a later approval (%s)',
+    async (mode) => {
+      const original = definition(true);
+      const workflow = parseWorkflow(
+        JSON.stringify({
+          ...original,
+          workflow: {
+            ...original.workflow,
+            nodes: [
+              ...original.workflow.nodes,
+              {
+                id: 'approval',
+                type: 'human_gate',
+                gate_type: 'approval',
+                message_template: 'Release?',
+              },
+            ],
+            edges: [
+              { from: 'read', to: 'approval' },
+              { from: 'approval', to: 'consumer' },
+            ],
+          },
+        }),
+      );
+      const store = new InMemoryRunStore(JSON.stringify(workflow));
+      const host = createInMemoryHost({ store });
+      const runId = '11111111-2222-4333-8444-555555555555';
+      const base = { runId, timestamp: host.clock.now() };
+      const prefix: RunEvent[] = [
+        {
+          ...base,
+          sequenceNumber: 0,
+          type: 'run:started',
+          workflowId: await store.resolveWorkflowId(workflow.workflow.id),
+          inputs: {},
+          executionMode: 'local',
+        },
+        { ...base, sequenceNumber: 1, type: 'node:started', nodeId: 'read', nodeType: 'agent' },
+      ];
+      if (mode === 'human') {
+        prefix.push(
+          {
+            ...base,
+            sequenceNumber: 2,
+            type: 'human_gate:paused',
+            nodeId: 'read',
+            gateId: 'answer',
+            gateType: 'input',
+            message: 'Answer',
+          },
+          {
+            ...base,
+            sequenceNumber: 3,
+            type: 'human_gate:resumed',
+            nodeId: 'read',
+            decision: 'input_provided',
+            decidedBy: 'operator',
+            payload: 'human',
+          },
+        );
+      } else
+        prefix.push({
+          ...base,
+          sequenceNumber: 2,
+          type: 'node:completed',
+          nodeId: 'read',
+          output: mode === 'blank' ? '  ' : 'done',
+          tokensUsed: { input: 3, output: 4 },
+          durationMs: 10,
+          ...(mode === 'unknown'
+            ? {}
+            : {
+                evidence: {
+                  stage: 'generation' as const,
+                  send: 'received' as const,
+                  delivery: mode === 'length' ? ('truncated' as const) : ('visible' as const),
+                  stopReason: mode === 'length' ? ('length' as const) : ('stop' as const),
+                },
+              }),
+        });
+      prefix.push({
+        ...base,
+        sequenceNumber: prefix.length,
+        type: 'node:started',
+        nodeId: 'approval',
+        nodeType: 'human_in_the_loop',
+      });
+      prefix.push({
+        ...base,
+        sequenceNumber: prefix.length,
+        type: 'human_gate:paused',
+        nodeId: 'approval',
+        gateId: 'review',
+        gateType: 'approval',
+        message: 'Release?',
+      });
+      prefix.push({
+        ...base,
+        sequenceNumber: prefix.length,
+        type: 'run:paused',
+        gateIds: ['review'],
+        pendingGateCount: 1,
+      });
+      for (const event of prefix) await store.persistEvent(RunEventSchema.parse(event));
+      const engine = new WorkflowEngine({
+        host,
+        executor: { execute: () => Promise.resolve({ kind: 'completed', output: 'done' }) },
+      });
+      const request = engine.resumeFromCheckpoint({
+        workflow,
+        runId,
+        gateId: 'review',
+        decision: { decision: 'approved', decidedBy: 'operator' },
+      });
+      if (mode === 'valid') {
+        const events = await drain(await request);
+        expect(events.at(-1)?.type).toBe('run:completed');
+      } else {
+        await expect(request).rejects.toThrow('Cannot verify the stored required answer.');
+        expect(store.eventsFor(runId)).toEqual(prefix);
+      }
+    },
+  );
+  it('owns the admitted answer policy even when the caller edits the original node', async () => {
+    const workflow = definition(true);
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: { execute: () => Promise.resolve({ kind: 'completed', output: '' }) },
+    });
+    const run = engine.start({ workflow });
+    Object.assign(workflow.workflow.nodes[0] ?? {}, { require_answer: false });
+    expect((await drain(run)).at(-1)?.type).toBe('run:failed');
+  });
+  it.each(['inherited', 'getter'] as const)(
+    'does not promote a compatible stop with a %s marker',
+    async (mode) => {
+      let reads = 0;
+      const stop = { type: 'stop' as const, stopReason: 'stop' as const, usage };
+      Object.setPrototypeOf(
+        stop,
+        mode === 'inherited'
+          ? { unconfirmedStop: true }
+          : {
+              get unconfirmedStop() {
+                reads++;
+                return true;
+              },
+            },
+      );
+      const events = await execute(definition(true), [
+        { type: 'text_delta', text: 'partial' },
+        stop,
+      ]);
+      expect(reads).toBe(0);
+      expect(events.at(-1)?.type).toBe('run:failed');
+      expect(events.filter((e) => e.type === 'cost:updated')).toHaveLength(1);
+    },
+  );
+  it.each([
+    ['{type: object, properties: {id: {type: string}}, additionalProperties: false}', ''],
+    ['{type: object, properties: {id: {type: string}}, additionalProperties: false}', '.typo'],
+    ['{type: object, properties: {id: {type: string}}}', '.id.invalid'],
+    ['{type: array, items: {type: integer}}', '[0].bad'],
+    ['', ' | length | default("oops") | length'],
+  ])('rejects known impossible reader bindings before a charge (%s %s)', (schema, path) => {
+    const original = definition(true, schema);
+    const workflow = parseWorkflow(
+      JSON.stringify({
+        ...original,
+        workflow: {
+          ...original.workflow,
+          nodes: [
+            ...original.workflow.nodes,
+            {
+              id: 'writer',
+              type: 'agent',
+              agent_ref: 'reader',
+              prompt_template: '{{run.outputs["read"]' + path + '}}',
+            },
+          ],
+          edges: [
+            { from: 'read', to: 'writer' },
+            { from: 'writer', to: 'consumer' },
+          ],
+        },
+      }),
+    );
+    let sent = 0;
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: agentExecutor(() => {
+        sent++;
+        return provider([]);
+      }),
+    });
+    expect(() => engine.start({ workflow })).toThrow(/template|collection/iu);
+    expect(sent).toBe(0);
+  });
+  it.each([true, false])(
+    'preserves the media record when a scalar schema is ignored (inherited %s)',
+    async (inherited) => {
+      const initial = definition(false, '{type: string}', 'Read.', 'Report.', inherited);
+      const workflow = parseWorkflow(
+        JSON.stringify({
+          ...initial,
+          workflow: {
+            ...initial.workflow,
+            nodes: [
+              { ...initial.workflow.nodes[0], output_modalities: ['image'] },
+              {
+                id: 'review',
+                type: 'agent',
+                agent_ref: 'reader',
+                prompt_template: '{{run.outputs["read"].text}}',
+              },
+              initial.workflow.nodes[1],
+            ],
+            edges: [
+              { from: 'read', to: 'review' },
+              { from: 'review', to: 'consumer' },
+            ],
+          },
+        }),
+      );
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost(),
+        executor: {
+          execute: () =>
+            Promise.resolve({ kind: 'completed', output: { text: 'caption', media: [] } }),
+        },
+      });
+      expect((await drain(engine.start({ workflow }))).at(-1)?.type).toBe('run:completed');
+    },
+  );
   it('rejects a pending input substituted for a required agent at checkpoint recovery', async () => {
     const workflow = definition(true);
     const store = new InMemoryRunStore(JSON.stringify(workflow));
@@ -648,7 +883,7 @@ workflow:
       },
       { ...base, sequenceNumber: 3, type: 'run:paused', gateIds: ['answer'], pendingGateCount: 1 },
     ];
-    for (const event of prefix) await store.persistEvent(event);
+    for (const event of prefix) await store.persistEvent(RunEventSchema.parse(event));
     const engine = new WorkflowEngine({
       host,
       executor: { execute: () => Promise.reject(new Error('unexpected dispatch')) },

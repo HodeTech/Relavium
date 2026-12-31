@@ -40,6 +40,7 @@ import { glyph, plainFormInForce, wordOf } from './glyphs.js';
 export type NodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'retrying';
 
 export interface NodeView {
+  readonly deliveryLabel?: string | undefined;
   readonly deliveryLines?: readonly string[] | undefined;
   readonly nodeId: string;
   readonly status: NodeStatus;
@@ -324,6 +325,7 @@ function reduceAgentDelta(
  * walks the `unknown` output cycle-safe + deduped, so a text-only node yields none).
  */
 function reduceNodeCompleted(base: RunViewState, event: NodeCompletedEvent): RunViewState {
+  const receipt = deliveryReceipt(event.evidence);
   const produced = collectDurableMediaHandles(event.output).map(
     (meta): ProducedMediaView => ({
       nodeId: event.nodeId,
@@ -336,7 +338,8 @@ function reduceNodeCompleted(base: RunViewState, event: NodeCompletedEvent): Run
     ...withNode(base, event.nodeId, {
       status: 'completed',
       durationMs: event.durationMs,
-      deliveryLines: deliveryReceipt(event.evidence).deliveryLines,
+      deliveryLines: receipt.deliveryLines,
+      deliveryLabel: receipt.deliveryLabel,
     }),
     ...(produced.length === 0
       ? {}

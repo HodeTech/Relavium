@@ -88,6 +88,7 @@ import {
 import { assertBudgetDecision, resumeCommandBase, selectBudgetGate } from '../gate/budget.js';
 import { assertDecisionFitsGateType } from '../gate/decision.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import { CliError } from '../process/errors.js';
 import type { CliIo } from '../process/io.js';
 import {
@@ -719,7 +720,13 @@ function decideResume(
   if (selection.kind === 'idempotent') {
     // A doubled decision (run finished / gate already resolved) — a clean no-op, NOT a double-advance.
     const others = parked.checkpoint.pendingGates;
-    if (request.kind !== 'media' && others.length && parked.checkpoint.runStatus === 'paused')
+    if (
+      request.kind !== 'media' &&
+      others.length &&
+      parked.checkpoint.runStatus === 'paused' &&
+      (ctx.deps.noticeSurface === 'tui' ||
+        (!ctx.deps.global.json && interactiveReport(ctx.deps.io)))
+    )
       return {
         kind: 'settled',
         message: selection.message + '. ' + gateProgress(ctx, parked.checkpoint, parked.liveLease),
@@ -1100,7 +1107,7 @@ export class GateOwnedBeforeSubmission extends CliError {
 // A snapshot is advisory. Another process may already be advancing it.
 // A lost lease never licenses a replay and no draft or answer is echoed.
 function gateProgress(ctx: ResumeContext, checkpoint?: CheckpointState, lease?: RunLeaseSummary) {
-  const refresh = 'Refresh with ' + relaviumRunCommand('logs', ctx.runId) + '.';
+  const refresh = 'Refresh with ' + relaviumRunCommand('status', ctx.runId) + '.';
   const pending = checkpoint?.pendingGates;
   const shown = pending
     ?.slice(0, 4)

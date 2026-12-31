@@ -1165,7 +1165,7 @@ it.each([
         await expect(command).rejects.toThrow(expectedMessage);
         await expect(command).rejects.toThrow(humanGateId);
         await expect(command).rejects.toThrow(first.gateId);
-        await expect(command).rejects.toThrow('relavium logs ' + runId);
+        await expect(command).rejects.toThrow('relavium status ' + runId);
         await expect(command).rejects.not.toThrow(/private-marker|log-line/u);
       };
       const options = deps(captureIo().io);

@@ -1,44 +1,88 @@
 import type { Workflow } from '@relavium/shared';
-import type { RunPlan } from '../run-plan.js';
+import type { RunPlan, PlanConfig } from '../run-plan.js';
 import { WorkflowValidationError } from '../errors.js';
 import { filterFn } from './filters.js';
-import { getByPath } from './path.js';
+import { parsePath } from './path.js';
 import { templateReferences, type InterpolationReference } from './references.js';
+
+// Only reject a path when every value consistent with its declaration fails.
+// Unknown schemas, open objects, skipped branches and runtime transforms
+// still use the ordinary resolver. Never execute a filter during admission.
+type Shape = 'string' | 'number' | 'boolean' | 'array' | 'object' | 'null' | 'absent' | 'dynamic';
+interface Known {
+  readonly kind: Shape;
+  readonly schema?: object;
+  readonly aliases?: ReadonlySet<string>;
+}
+
+function fromSchema(schema: unknown): Known {
+  if (!schema || typeof schema !== 'object' || !('type' in schema)) return { kind: 'dynamic' };
+  switch (schema.type) {
+    case 'integer':
+      return { kind: 'number' };
+    case 'string':
+    case 'number':
+    case 'boolean':
+    case 'array':
+    case 'object':
+    case 'null':
+      return { kind: schema.type, schema };
+    default:
+      return { kind: 'dynamic' };
+  }
+}
+export function producerShape(origin: PlanConfig | undefined): Known {
+  if (!origin || origin.kind === 'condition') return { kind: 'absent' };
+  if (origin.kind === 'fan_out') return { kind: 'null' };
+  if (origin.kind === 'input') return { kind: 'object' };
+  if (origin.kind === 'subworkflow')
+    return { kind: 'object', aliases: new Set(origin.node.output_mapping.map((item) => item.as)) };
+  if (origin.kind === 'transform') return fromSchema(origin.node.output_schema);
+  if (origin.kind !== 'agent') return { kind: 'dynamic' };
+  if (origin.node.output_modalities?.some((m) => m !== 'text')) return { kind: 'object' };
+  const schema = origin.node.output_schema ?? origin.resolvedAgent?.output_schema;
+  if (schema) return fromSchema(schema);
+  return { kind: origin.resolvedAgent ? 'string' : 'dynamic' };
+}
+function descend(source: Known, step: ReturnType<typeof parsePath>[number]): Known {
+  const { schema, kind, aliases } = source;
+  if (kind === 'dynamic') return source;
+  if ('index' in step) {
+    if (kind !== 'array' || step.index < 0) return { kind: 'absent' };
+    return fromSchema(schema && 'items' in schema ? schema.items : undefined);
+  }
+  if (kind !== 'object' || (aliases && !aliases.has(step.key))) return { kind: 'absent' };
+  if (schema) {
+    const fields = 'properties' in schema ? schema.properties : undefined;
+    if (fields && typeof fields === 'object' && Object.hasOwn(fields, step.key))
+      return fromSchema(Object.getOwnPropertyDescriptor(fields, step.key)?.value);
+    if (
+      'additionalProperties' in schema &&
+      schema.additionalProperties === false &&
+      !('patternProperties' in schema)
+    )
+      return { kind: 'absent' };
+  }
+  return { kind: 'dynamic' };
+}
 
 /** ADR-0301. Validate only fields evaluated as public templates. Context
  * resolves eagerly at launch. System text is literal, JS is sandbox-owned,
  * and save_to has a separate run.id grammar. Never evaluate a filter here. */
 export function validateLaunchBindings(definition: Workflow, plan: RunPlan): void {
   const inputs = new Map(definition.workflow.inputs?.map((item) => [item.name, item.type]));
-  type Shape = 'text' | 'scalar' | 'absent' | 'null' | 'dynamic';
-  function head(ref: InterpolationReference): Shape {
-    if (ref.kind === 'ctx') return context.has(ref.identifier) ? 'text' : 'absent';
+  const context = new Set<string>();
+  let inContext = true;
+  function head(ref: InterpolationReference): Known {
+    if (ref.kind === 'ctx') return { kind: context.has(ref.identifier) ? 'string' : 'absent' };
     if (ref.kind === 'inputs') {
       const type = inputs.get(ref.identifier);
-      if (!type) return 'absent';
-      return type === 'number' || type === 'boolean' ? 'scalar' : 'text';
+      if (!type) return { kind: 'absent' };
+      return { kind: type === 'number' || type === 'boolean' ? type : 'string' };
     }
-    if (ref.kind !== 'node') return 'absent';
-    const origin = plan.vertices.get(ref.identifier)?.config;
-    if (!origin || origin.kind === 'condition') return 'absent';
-    if (origin.kind === 'fan_out') return 'null';
-    if (origin.kind === 'agent') {
-      const schema = origin.node.output_schema ?? origin.resolvedAgent?.output_schema;
-      if (!schema && !origin.node.output_modalities?.some((m) => m !== 'text')) return 'text';
-      if (schema && 'type' in schema) {
-        if (schema['type'] === 'string') return 'text';
-        if (
-          schema['type'] === 'number' ||
-          schema['type'] === 'integer' ||
-          schema['type'] === 'boolean'
-        )
-          return 'scalar';
-        if (schema['type'] === 'null') return 'null';
-      }
-    }
-    return 'dynamic';
+    if (ref.kind !== 'node' || inContext) return { kind: 'absent' };
+    return producerShape(plan.vertices.get(ref.identifier)?.config);
   }
-  const context = new Set(definition.workflow.context?.map((item) => item.key));
   function fail(field: string, message: string): never {
     throw new WorkflowValidationError([{ field, message }]);
   }
@@ -46,25 +90,28 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
     for (const ref of refs) {
       if (ref.kind === 'unknown' || ref.kind === 'secrets')
         fail(field, 'Invalid template source. Use inputs.name, ctx.key or run.outputs["node-id"].');
+      const root = head(ref);
+      let source = root;
       try {
-        getByPath(undefined, ref.path);
+        source = parsePath(ref.path).reduce(descend, source);
       } catch {
         fail(field, 'Invalid template path. Check the property or array index.');
       }
-      let shape = head(ref);
+      let shape = source.kind;
       const fallback = ref.filters[0]?.name === 'default';
       if (!fallback && shape === 'absent') {
+        if (root.kind !== 'absent')
+          fail(
+            field,
+            'Invalid template path. Check the property or array index against its source.',
+          );
         if (ref.kind === 'node')
           fail(field, 'The referenced output is missing. Use a node that produces a value.');
         if (ref.kind === 'inputs') fail(field, 'The referenced workflow input is not declared.');
         if (ref.kind === 'ctx') fail(field, 'The referenced context key is not declared.');
         fail(field, 'The run ID is available only in output file destinations.');
       }
-      if (ref.path && shape !== 'dynamic') {
-        if (!fallback)
-          fail(field, 'Invalid template path. A scalar or empty source has no nested fields.');
-        shape = 'absent';
-      }
+      let filtered = false;
       for (const filter of ref.filters) {
         try {
           filterFn(filter, ref);
@@ -74,23 +121,31 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
         if (filter.args.length !== (filter.name === 'default' ? 1 : 0))
           fail(field, 'Invalid template filter arguments. Only default takes one fallback value.');
         if (filter.name === 'default') {
-          const value = filter.args[0]?.type === 'string' ? 'text' : 'scalar';
+          const value = filter.args[0]?.type ?? 'dynamic';
           if (shape === 'null' || shape === 'absent') shape = value;
-          else if (shape !== value) shape = 'dynamic';
+          else if (!filtered && shape !== value) shape = 'dynamic';
         } else if (filter.name === 'length') {
-          if (shape === 'scalar' || shape === 'null')
+          if (shape === 'boolean' || shape === 'number' || shape === 'null')
             fail(field, 'Invalid template filter. Length needs text or a collection.');
-          shape = 'scalar';
+          shape = 'number';
         } else if (filter.name === 'read_file') {
-          if (shape === 'scalar' || shape === 'null')
+          if (shape !== 'string' && shape !== 'dynamic')
             fail(field, 'Invalid template filter. A file path must be text.');
-          shape = 'text';
-        } else if (filter.name === 'json') shape = 'text';
+          shape = 'string';
+        } else if (filter.name === 'json') shape = 'string';
+        filtered = true;
       }
+      if (shape === 'object' || shape === 'array')
+        fail(field, 'A collection needs json, length or a path to a scalar value.');
       if (shape === 'null')
         fail(field, 'The referenced output is null. Supply a default or use json.');
     }
   }
+  for (const entry of definition.workflow.context ?? []) {
+    check('workflow.context.' + entry.key, templateReferences(entry.value));
+    context.add(entry.key);
+  }
+  inContext = false;
   for (const vertex of plan.vertices.values()) {
     const { config } = vertex;
     if (config.kind === 'agent') {

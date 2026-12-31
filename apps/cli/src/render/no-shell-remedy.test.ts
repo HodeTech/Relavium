@@ -430,7 +430,7 @@ const BUILDER_CALLS: Readonly<
     {
       file: 'run-core/resume-run.ts',
       reason:
-        'Only the shell branch of gate progress links to logs. The Home notice uses /workflows.',
+        'Only the shell branch of gate progress links to status. The Home notice uses /workflows.',
     },
     { file: 'commands/logs.ts', reason: 'Inspect a followed run in the shell.' },
     { file: 'commands/status.ts', reason: 'Replay a settled run in the shell.' },

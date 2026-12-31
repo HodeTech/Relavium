@@ -12,15 +12,25 @@ export function deliveryRemedy(evidence: WorkflowAttemptEvidence | undefined): s
     return 'No usable answer. Inspect the attempt before starting another run.';
   if (evidence?.stage === 'validation' && evidence.delivery === 'refused')
     return 'Answer refused. Review the request before continuing.';
+  if (
+    evidence?.stage === 'validation' &&
+    evidence.send === 'received' &&
+    evidence.stopReason === undefined
+  )
+    return 'Finish unconfirmed. Check the attempt before using this answer.';
   return undefined;
 }
 
 // Keep completed attempts comparable on the live, history and shell surfaces.
-export function deliveryReceipt(evidence: unknown): { deliveryLines?: readonly string[] } {
+export function deliveryReceipt(evidence: unknown): {
+  deliveryLines?: readonly string[];
+  deliveryLabel?: string;
+} {
   const checked = WorkflowAttemptEvidenceSchema.safeParse(evidence);
   if (!checked.success) return {};
   const { requestEvidence: adapter, send, delivery, stopReason } = checked.data;
   return {
+    deliveryLabel: (delivery ?? 'unknown') + ' / ' + (stopReason ?? 'finish unknown'),
     deliveryLines: [
       'Response ' +
         send +

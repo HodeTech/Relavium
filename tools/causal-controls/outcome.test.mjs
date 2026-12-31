@@ -100,7 +100,7 @@ test('the complete reader workload still requires both native and structural rem
   assert.ok(control);
   // Independently pin the real run-command workload. This sample fails
   // only the two required witnesses, even as the passing cohort grows.
-  const total = 98;
+  const total = 101;
   assert.equal(control.expectedTests, total);
   const { data, child } = sample();
   data.testResults[0].name = `/graph/${control.files[0]}`;

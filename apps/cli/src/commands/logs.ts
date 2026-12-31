@@ -761,6 +761,7 @@ function usageDetail(event: RunEvent): string {
 function detailOf(event: RunEvent, showUsage: boolean): string {
   switch (event.type) {
     case 'node:completed': {
+      if (!showUsage) return '';
       const lines = deliveryReceipt(event.evidence).deliveryLines;
       return lines ? ' — ' + lines.join(' · ') : '';
     }
@@ -768,7 +769,10 @@ function detailOf(event: RunEvent, showUsage: boolean): string {
       return ` — gate ${event.gateId} (${event.gateType})`;
     case 'human_gate:resumed':
       return ` — ${event.decision} by ${event.decidedBy}`;
-    case 'node:failed':
+    case 'node:failed': {
+      const lines = showUsage ? deliveryReceipt(event.evidence).deliveryLines : undefined;
+      return ` — ${event.error.code}` + (lines ? ' · ' + lines.join(' · ') : '');
+    }
     case 'run:failed':
       return ` — ${event.error.code}`;
     case 'node:retrying':

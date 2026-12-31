@@ -10,7 +10,7 @@ import { parseWorkflow } from '../parser.js';
 import { parseAgent } from '../agent-parser.js';
 import { buildRunPlan } from '../dag.js';
 import { ADMISSION_CEILINGS } from '../limits.js';
-import { validateLaunchBindings } from '../interpolation/bindings.js';
+import { validateLaunchBindings, producerShape } from '../interpolation/bindings.js';
 import { collectReferences } from '../interpolation/collect.js';
 import { templateReferences, type InterpolationReference } from '../interpolation/references.js';
 
@@ -103,6 +103,7 @@ const refusals = {
   required: 'Map every required child input or give it a default.',
   input: 'A mapped input is missing from the child declaration.',
   output: 'A mapped output is missing. Select a declared child output node.',
+  producer: 'The mapped node and its child input need matching declared types.',
   type: 'A parent input and its child input need matching declared types.',
 } as const;
 export class CompositionRefusal extends RelaviumError {
@@ -321,6 +322,16 @@ export async function admitComposition(
         'catalog' in target ? target.catalog : undefined,
       );
       checkMappings(node, definition, child.definition);
+      for (const item of node.input_mapping) {
+        const from = item.from;
+        if (!('node' in from)) continue;
+        const target = child.definition.workflow.inputs?.find((input) => input.name === item.input);
+        const source = producerShape(graph.vertices.get(from.node)?.config);
+        if (source.kind === 'dynamic' || source.kind === target?.type) continue;
+        const mismatch = new CompositionRefusal('producer');
+        if (intent === 'launch') throw mismatch;
+        if (!retainedOnly.has(plan)) retainedOnly.set(plan, mismatch);
+      }
       const issue = freshCompositionIssue(child);
       if (issue && !retainedOnly.has(plan)) retainedOnly.set(plan, issue);
       calls.push({ nodeId: node.id, child });

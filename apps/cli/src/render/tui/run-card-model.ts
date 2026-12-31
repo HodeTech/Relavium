@@ -394,6 +394,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     message: string,
     previous?: RunCardGate,
     draft?: GateInput,
+    draftPage?: number,
   ): void => {
     const current = readCurrent(reason, fallback);
     // A lagging read cannot reopen the resolved gate. An unavailable
@@ -438,7 +439,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
       acceptsText(next) &&
       sameGate(next, previous) &&
       !deadlinePassed(next.expiresAt, wallClock())
-        ? { field: draft }
+        ? { field: draft, messagePage: draftPage }
         : {}),
       phase: gates.length ? 'open' : empty,
       notice:
@@ -461,7 +462,14 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     const unchanged = snapshot === submittedFrame;
     // Never keep an uncertain submission or reconstruct text from a host message.
     const draft = unsubmitted && unchanged && deps.reread ? before.field : undefined;
-    refresh('refused', unchanged ? before.gates : snapshot.gates, message, gate, draft);
+    refresh(
+      'refused',
+      unchanged ? before.gates : snapshot.gates,
+      message,
+      gate,
+      draft,
+      before.messagePage,
+    );
     if (snapshot.field) lock.sync();
   };
 

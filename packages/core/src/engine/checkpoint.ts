@@ -50,6 +50,8 @@ export interface CheckpointNodeState {
   readonly status: 'completed' | 'failed' | 'skipped' | 'paused';
   /** The node output, for a `completed` vertex (incl. a resumed gate's decision payload). */
   readonly output?: unknown;
+  /** Only a durable agent completion can carry proof of delivery. Gate payloads never supply it. */
+  readonly evidence?: import('@relavium/shared').WorkflowAttemptEvidence;
   /** The failure, for a `failed` vertex. */
   readonly error?: NodeFailure;
   /** A `completed` `condition`'s selected immediate target ids — restores `selectedTargets` on resume. */
@@ -338,6 +340,7 @@ function applyNodeEvent(acc: ReconAccumulator, event: RunEvent): void {
       acc.nodeStates.set(event.nodeId, {
         status: 'completed',
         output: event.output,
+        ...(event.evidence ? { evidence: event.evidence } : {}),
         ...(event.selected === undefined ? {} : { selectedTargets: event.selected }),
       });
       acc.totalInputTokens += event.tokensUsed.input;

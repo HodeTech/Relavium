@@ -5247,3 +5247,48 @@ first failing producer, whether synthesis started, the final consumer
 and clean departure. These controlled cases cannot qualify a general
 business verifier. Keep live outcomes, participant results and installed
 package claims in their own evidence sets.
+
+### U2-10 · Separate shell processes with identical questions
+
+The [24 process trials](uat-2/evidence/gate-recheck-2027-01-01.jsonl)
+used a development build on macOS arm64, Node 22.23.1, with the
+second review changes to shell notices. This is a local build with
+a disposable home and project per run. The [festival graph](uat-2/fixtures/festival.relavium.yaml)
+had the same message on both gates, “Review festival proposal (simulation
+only)”. No provider, tool, key or external effect was needed. A separate
+setup probe was excluded. Each operation below opened a new CLI process.
+
+1. For YY, YN, NY and NN, launch each of three schedules twice. Reverse
+   the order of the two gate IDs in the second launch. Y means approval.
+   Read the first and second IDs from the two pause events. Assert that
+   their messages match, the IDs differ and the run parks with exit 3.
+2. In **serial**, answer the first selected ID. In **withdraw**, first
+   name that gate without giving a decision. Verify exit 2, empty stdout
+   and both outstanding IDs via `status --json`, then answer explicitly.
+   Both schedules must park again. Attempt the opposite decision on
+   the resolved ID and require the original plain no-op line. Observe
+   the other ID with `status` before continuing. This withdrawal control
+   covers a missing decision, not a kill during a write.
+3. In **race**, start the two pinned answers concurrently. The two
+   `sent` codes follow launch order. Seven of eight races returned
+   one busy refusal (exit 6) with a `status` remedy. One pair completed
+   in sequence without a refusal. Inspect the current pending set
+   before submitting only the missing decision in a new process.
+4. In all schedules use `logs --json` to count recorded decisions and
+   compare their node IDs and values with the assignments. Compare the
+   sequence number of the single selected branch with both decision
+   events. `recorded` names the producer and ordinal. `started` identifies
+   the selected node and ordinal. Require one terminal and zero cost.
+
+**Result.** Each run recorded exactly one answer per gate. Only YY
+entered the guarded branch (6 YES, 18 NO). No early action or wrong
+target was observed. Sixteen duplicates left the sibling pending.
+After each process exited, a second read of all 24 SQLite databases
+matched the reported decision nodes, ordinals, selected branch and
+single terminal. All 24 integrity checks passed with no remaining lease.
+The [run card](../../../../apps/cli/src/render/tui/run-card-model.test.ts)
+separately checks a long question, changed order, stale and expired
+questions, unreadable state and uncertain submissions. The
+[host](../../../../apps/cli/src/home/run-host-media-resume.test.ts)
+distinguishes an early busy refusal from an acquisition race. Human
+focus, keyboard and speech results still require participants.

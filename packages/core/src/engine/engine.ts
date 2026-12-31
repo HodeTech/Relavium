@@ -46,6 +46,7 @@ import {
   RETRYABLE_ERROR_CODES,
   RunEventSchema,
   RunSchema,
+  WorkflowSchema,
   collectDurableMediaHandles,
   collectMediaForAdmission,
   MediaAdmissionError,
@@ -475,6 +476,29 @@ function bindMediaRecovery(
     readers.set(job.nodeId, reader);
   }
   return readers;
+}
+
+// New child runs may belong to a pre-existing tree. Only the exact plan
+// under a live lane issued by a restored engine inherits that admission.
+const restoredLanes = new WeakMap<CompositionLane, CompositionBinding['plan']>();
+function retainedDescendant(binding: CompositionBinding | undefined): boolean {
+  if (!binding?.parentLane) return false;
+  return (
+    restoredLanes.get(binding.parentLane)?.calls.some((call) => call.child === binding.plan) ===
+    true
+  );
+}
+
+// Preserve required nodes and inherited JSON schemas before yielding to a
+// caller or a store. Composition already owns and freezes the whole tree.
+function ownRequiredDefinition<T extends StartInput | ResumeFromCheckpointInput>(input: T): T {
+  if (
+    input.composition ||
+    !input.workflow.workflow.nodes.some((node) => node.type === 'agent' && node.require_answer)
+  )
+    return input;
+  const copy: unknown = JSON.parse(JSON.stringify(input.workflow));
+  return { ...input, workflow: WorkflowSchema.parse(copy) };
 }
 
 function assertPinnedAnswers(definition: WorkflowDefinition, plan: RunPlan) {
@@ -1421,6 +1445,8 @@ class RunExecution {
           },
           binding.parentLane,
         );
+        if (params.checkpoint || retainedDescendant(binding))
+          restoredLanes.set(this.#lane, binding.plan);
       }
     }
 
@@ -7607,7 +7633,8 @@ export class WorkflowEngine {
    * walk happen on the returned handle's stream (the handle subscribes before `run:started`, so the
    * consumer can attach lazily without a race).
    */
-  start(input: StartInput): RunHandle {
+  start(request: StartInput): RunHandle {
+    const input = ownRequiredDefinition(request);
     const catalogAdmissionVersion = currentCatalogAdmissionVersion(input.catalogAdmissionVersion);
     assertStartableAdmission(catalogAdmissionVersion);
     const admittedRunId = input.admittedRunId;
@@ -7655,11 +7682,12 @@ export class WorkflowEngine {
         ? { agents: compositionAgents(input.composition.plan), toolGrantsFinal: true }
         : input.planOptions,
     );
+    const retainedChild = retainedDescendant(input.composition);
     if (input.composition) {
       const issue = freshCompositionIssue(input.composition.plan);
-      if (issue) throw issue;
+      if (issue && !retainedChild) throw issue;
     } else assertPinnedAnswers(input.workflow, plan);
-    validateLaunchBindings(input.workflow, plan);
+    if (!retainedChild) validateLaunchBindings(input.workflow, plan);
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
     // row, so a caller retrying with corrected inputs is not reasoning about a half-created run. It sits
@@ -7797,7 +7825,8 @@ export class WorkflowEngine {
   // has to reconstruct rather than the one they can see (ADR-0079 §4, ADR-0083 §5).
   //
   // What CAN move out is a message the ordering does not depend on — see `#ownedElsewhereMessage`.
-  async resumeFromCheckpoint(input: ResumeFromCheckpointInput): Promise<RunHandle> {
+  async resumeFromCheckpoint(request: ResumeFromCheckpointInput): Promise<RunHandle> {
+    const input = ownRequiredDefinition(request);
     // Snapshot before any host await: caller mutation cannot switch the primary delivery policy.
     const eventConsumption = input.eventConsumption ?? 'iterated';
     assertValidResumeInput(input);
@@ -8103,6 +8132,23 @@ export class WorkflowEngine {
     );
     await this.#releaseFenceOnThrow(input.runId, fence, () => {
       if (!input.composition) assertPinnedAnswers(input.workflow, plan);
+      // Shell JSON is a display projection. Durable node events carry
+      // their own receipt and cannot be replaced by a resolved gate.
+      for (const [id, state] of checkpoint.nodeStates) {
+        const config = plan.vertices.get(id)?.config;
+        if (state.status !== 'completed' || config?.kind !== 'agent' || !config.node.require_answer)
+          continue;
+        const schema = config.node.output_schema ?? config.resolvedAgent?.output_schema;
+        if (
+          state.selectedTargets !== undefined ||
+          answerFailure(state.evidence, state.output, schema)
+        )
+          throw new EngineStateError(
+            'admission_record_unreadable',
+            'Cannot verify the stored required answer.',
+            { runId: input.runId },
+          );
+      }
       const required = (id: string) => {
         const config = plan.vertices.get(id)?.config;
         return config?.kind === 'agent' && config.node.require_answer;

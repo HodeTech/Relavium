@@ -12,6 +12,7 @@ import { buildRunPlan } from '../dag.js';
 import { createWorkflowContextProjection } from '../interpolation/provenance.js';
 import {
   admitComposition,
+  freshCompositionIssue,
   COMPOSITION_LIMITS,
   type CompositionReader,
   type CompositionSource,
@@ -72,6 +73,46 @@ function reader(file = leaf): CompositionReader {
     route: () => 'approved',
   };
 }
+
+it('checks known producer types for a child without losing the identity of a retained tree', async () => {
+  const invalid = source('main', {
+    ...rootBody,
+    nodes: [{ ...amount, transform: '"text"', output_schema: { type: 'string' } }, call],
+  });
+  await expect(admitComposition(invalid, reader())).rejects.toThrow('matching declared types');
+  const retained = await admitComposition(invalid, reader(), 'identify');
+  expect(freshCompositionIssue(retained)?.reason).toBe('producer');
+  await expect(
+    admitComposition(
+      source('main', {
+        ...rootBody,
+        nodes: [{ ...amount, output_schema: { type: 'integer' } }, call],
+      }),
+      reader(),
+    ),
+  ).resolves.toBeDefined();
+});
+it.each(['', '[0]', '.typo', '.summary', ' | json'])(
+  'checks the projected child key before a parent reads it (%s)',
+  async (path) => {
+    const main = source('main', {
+      ...rootBody,
+      nodes: [
+        ...rootBody.nodes,
+        {
+          id: 'ask',
+          type: 'human_gate',
+          gate_type: 'approval',
+          message_template: 'Review {{run.outputs["summarize"]' + path + '}}?',
+        },
+      ],
+      edges: [...rootBody.edges, { from: 'summarize', to: 'ask' }],
+    });
+    const tree = admitComposition(main, reader());
+    if (path === '.summary' || path === ' | json') await expect(tree).resolves.toBeDefined();
+    else await expect(tree).rejects.toThrow('workflow templates');
+  },
+);
 
 function context(plan: CompositionPlan): NodeExecContext {
   const vertex = buildRunPlan(plan.definition).vertices.get('summarize');

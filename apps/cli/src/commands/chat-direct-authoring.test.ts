@@ -786,7 +786,7 @@ function prepareOfficialRoute() {
   });
 }
 
-it.each([false, true])(
+it.each([false, true, 'unconfirmed'] as const)(
   'runs the Turkish PR review through the actual chat owner (project %s)',
   async (project) => {
     if (project) mkdirSync(join(cwd, '.relavium'), { mode: 0o700 });
@@ -830,8 +830,13 @@ it.each([false, true])(
         expect(JSON.stringify(ctx.store.getSnapshot().state.transcript)).not.toContain(
           'Testler çalıştırıldı mı?',
         );
-        expect(existsSync(join(cwd, '.relavium'))).toBe(project);
+        expect(existsSync(join(cwd, '.relavium'))).toBe(Boolean(project));
         const preview = reviewWorkflowAnswer(work, row, detail?.outputJson ?? null);
+        if (project === 'unconfirmed') {
+          expect(preview).toHaveProperty('reason');
+          expect(calls).toHaveLength(3);
+          return;
+        }
         if ('reason' in preview) throw new Error(preview.reason);
         expect(preview.excerpt).toContain('Private workflow result');
         expect(preview.excerpt).not.toContain('Kurulum kılavuzu');
@@ -861,10 +866,21 @@ it.each([false, true])(
       },
       true,
       false,
-      [parallelReview],
+      [
+        project === 'unconfirmed'
+          ? parallelReview.replaceAll('"require_answer":true,', '')
+          : parallelReview,
+      ],
       [],
       true,
-      stream,
+      project === 'unconfirmed'
+        ? async function* (request, key) {
+            for await (const chunk of stream(request, key))
+              yield chunk.type === 'stop' && calls.length === 3
+                ? { ...chunk, unconfirmedStop: true as const }
+                : chunk;
+          }
+        : stream,
     );
   },
 );

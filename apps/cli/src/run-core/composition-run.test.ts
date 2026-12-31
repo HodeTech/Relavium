@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 async function fixture(
-  gated: boolean | 'pair' | 'parent' | 'serial',
+  gated: boolean | 'pair' | 'parent' | 'serial' | 'before',
   workers = 1,
   agent?: {
     mode: 'fail' | 'pause_for_approval' | 'warn';
@@ -150,11 +150,12 @@ async function fixture(
       inputs: [{ name: 'number', type: 'number', required: true }],
       max_parallel: gated === 'parent' ? 2 : gated === 'serial' || agent?.serial ? 1 : workers,
       nodes: [
-        ...(gated === 'parent' ? [{ ...first, id: 'parallel' }] : []),
+        ...(gated === 'parent' || gated === 'before' ? [{ ...first, id: 'parallel' }] : []),
         ...calls,
         { id: 'out', type: 'output' },
       ],
       edges: [
+        ...(gated === 'before' ? [{ from: 'parallel', to: 'child-0' }] : []),
         ...(gated === 'parent' ? [{ from: 'parallel', to: 'out' }] : []),
         ...calls.map((c) => ({ from: c.id, to: 'out' })),
       ],
@@ -330,6 +331,43 @@ it.each([1, 2])(
     }
   },
 );
+it('starts a previously unstarted child after reopening the original parent question', async () => {
+  const { ready, dir, client, questions, options } = await fixture('before');
+  const handle = await ready.begin();
+  const snapshot = join(dir, 'before.db');
+  for await (const event of handle.events) {
+    if (event.type === 'run:paused') {
+      expect(questions).toHaveLength(0);
+      expect(client.sqlite.prepare('SELECT count(*) n FROM composition_runs').get()).toEqual({
+        n: 1,
+      });
+      writeFileSync(snapshot, client.sqlite.serialize());
+      handle.cancel();
+    }
+  }
+  const saved = createClient(snapshot);
+  cleanup.unshift(() => saved.sqlite.close());
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.now() + 70000);
+    const resumed = await prepareCompositionRun({ ...options, db: saved.db }, ready.runId);
+    const root = await resumed.begin();
+    const ended = finish(root);
+    const first = resumed.pending[0];
+    if (!first) throw new Error('Missing parent gate');
+    await resumed.engine.resume(root.runId, first.gateId, {
+      decision: 'approved',
+      decidedBy: 'operator',
+    });
+    await vi.waitFor(() => expect(questions).toHaveLength(1), { timeout: 3000 });
+    questions[0]?.answer({ decision: 'approved', decidedBy: 'operator' });
+    expect((await ended).at(-1)?.type).toBe('run:completed');
+    expect(saved.sqlite.prepare('SELECT count(*) n FROM composition_runs').get()).toEqual({ n: 2 });
+    expect(saved.sqlite.prepare('SELECT count(*) n FROM run_leases').get()).toEqual({ n: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
+}, 15000);
 it('refuses a source swap between review and start without opening history', async () => {
   const { ready, client, source } = await fixture(false);
   writeFileSync(source, 'changed');

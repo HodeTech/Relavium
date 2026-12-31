@@ -2963,3 +2963,34 @@ After the corrections, core passed 7,692 tests with one skipped, LLM
 passed 3,334 with 11 skipped and authoring passed 117. The combined
 eleven-file CLI repeat passed 634 tests after correcting the Enter
 fixture in the new card test.
+
+### Step 2 second review
+
+Three fresh reviewers examined `2094894d9..e29a518e0`. An independent
+engine probe showed that a completed reader could be replaced by a
+resolved input, blank text or a truncated reply before a later approval.
+Another probe spent one call on an impossible property, a bare object
+and a filter chain. The valid key completed both calls.
+
+- Keep the admitted required definition independent of later caller
+  edits. Preserve the durable completion evidence in the checkpoint
+  fold. Recheck the output, effective schema and receipt before applying
+  another decision. Shell JSON is a display projection and cannot be a
+  replacement checkpoint. Gate resolutions cannot supply a receipt.
+  Detect inherited markers without running a getter. Withhold transfer
+  of unconfirmed private answers even for a legacy workflow.
+- Validate ordered context, typed transform and agent outputs, closed
+  object fields, array navigation, filter results, child aliases and
+  known producer types before dispatch. Media outputs retain their
+  record shape even with a text schema. Only an engine-issued lane for
+  an exact retained parent can carry its admission into a new child.
+  Check fresh refusal and historical identity separately. Exercise
+  reopening a SQLite root before any child has started.
+- Preserve the question page with the verified draft. Use status for
+  pending IDs and show completed reader delivery in Home. Leave plain
+  stdout and JSON stable. Distinguish unconfirmed finish from a format
+  fault. See the [separate-process check](qualification-results.md#u2-10--separate-shell-processes-with-identical-questions).
+- The first repeat of the acceptance tools passed 1,319 of 1,320
+  checks. One independent reader control still pinned 98 tests. The
+  command suite now contains 101. Update that assertion and the
+  workload documentation, keeping both required failure witnesses.
