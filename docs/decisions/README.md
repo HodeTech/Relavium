@@ -347,6 +347,7 @@ four days after ADR-0220 was recorded.
 | 0292 | [Rehearse portable workflow cases without launch authority](0292-rehearse-portable-workflow-cases-without-launch-authority.md) | Accepted | 2026-12-30 |
 | 0293 | [Bind integration evidence to one reviewed candidate](0293-bind-integration-evidence-to-one-reviewed-candidate.md) | Accepted | 2026-12-30 |
 | 0294 | [Reorder ready sections within a release rotation](0294-reorder-ready-sections-within-a-release-rotation.md) | Accepted | 2026-12-31 |
+| 0295 | [Retire a worker question without replaying its delivery](0295-retire-a-worker-question-without-replaying-its-delivery.md) | Accepted | 2026-12-31 |
 
 ## Creating a new ADR
 

@@ -130,3 +130,7 @@ the integrated candidate. Never pass uncertain work to another agent.
 [ADR-0294](../../../decisions/0294-reorder-ready-sections-within-a-release-rotation.md)
 separates the order of service from the release inventory. Require an
 explicit move within one rotation and a separate resume action.
+
+[ADR-0295](../../../decisions/0295-retire-a-worker-question-without-replaying-its-delivery.md)
+keeps a retired card out of answer history. Scope its interruption to
+the automatic delivery, preserve independent work and forbid replay.
