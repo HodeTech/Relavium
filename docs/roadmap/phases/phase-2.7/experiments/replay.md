@@ -123,10 +123,19 @@ workers from the Activity strip or `/activity`. Inspect calls with
 | free | incident | p1 only |
 | team | incident | p2, wait for the final answer, append the single `append` line to funds.csv, then p3 |
 | solo | engineer | p4. Inspect the proposed diff before allowing the one edit |
-| blind | engineer | p5. Inspect the reports and diff before allowing the one edit |
+| blind | engineer | p5. Open Activity as soon as work starts. Review the exact diff before allowing the one edit |
 | context | reader | p6. Inspect the three witnesses and extra claims |
 | migration | reader | p7. Open each worker's Activity row while live. Use p8 only after cutoff and p9 if evidence is missing |
 | preview | preview | Open `/activity`, choose Compare supplied values, paste `localPreview` and inspect locally. No chat prompt |
+
+For `blind`, inspect the reports as soon as available. With a blank
+composer press Down during the turn. From the base approval card,
+press [Ctrl+Down](../../../../reference/cli/chat-session.md#compare-supplied-values)
+to open Activity without answering. Return from a full diff or
+denial form to the base card first. If the terminal intercepts
+this shortcut, mark any missed inspection. Never treat approval of
+a diff as evidence of report review. If the diff alone is insufficient,
+deny it. Keep any retry as a separate attempt.
 
 Paste decoded strings without the surrounding JSON quotes. For example,
 from the repository root, run
@@ -164,8 +173,8 @@ assert.equal(count,343)
 ## Controlled paths
 
 Use a single test worker. The first selection covers eight focused
-files. The next two select named cases only. The final command checks
-source labels and evidence permissions. No external account or
+files. The next two select named cases only. The fourth checks
+source labels and evidence permissions. The last two check Activity gates. No external account or
 live pilot activation is needed.
 
 ```sh
@@ -194,6 +203,14 @@ pnpm exec vitest run --maxWorkers=1 --no-file-parallelism \
 pnpm exec vitest run --maxWorkers=1 --no-file-parallelism \
   packages/core/src/engine/review-verification.test.ts \
   apps/cli/src/chat/evidence-tools.test.ts
+
+pnpm exec vitest run --maxWorkers=1 --no-file-parallelism \
+  apps/cli/src/popups/popup-host.test.ts \
+  -t 'allows only the activity inspection through a running turn'
+
+pnpm exec vitest run --maxWorkers=1 --no-file-parallelism \
+  apps/cli/src/render/tui/home-flow-popups-hosts.test.tsx \
+  -t 'Activity with a pinned card at 80'
 ```
 
 ## Check the recorded pass offline

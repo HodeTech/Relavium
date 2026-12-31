@@ -44,20 +44,23 @@ and manual answer checks below have no independent transcript replay.
    proves denial only. It cannot identify the precise policy branch.
    Do not infer a scheduling fault or lift a disclosure guard.
 2. **Repair.** The original returns zero for an absent preference and
-   project with workspace zero. Expected 20. The root requested one
-   edit. The operator approved that target once. The independent
-   matrix passed 217 of 343 before and 343 of 343 after the edit. The agent had no
-   command tool and did not claim a test run.
+   project with workspace zero. Expected 20. The root also identified
+   a counterexample with operator zero, project ten and workspace five.
+   It requested one edit. The operator approved that target once.
+   The independent matrix passed 217 of 343 before and 343 of 343 after
+   the edit. The agent had no command tool and did not claim a test run.
 3. **Team.** Two workers finished. The root inspected status and
    requested one edit. Full diff review showed one target, the same
    approved bytes as in 2. The unrelated file remained unchanged.
    All 343 cases passed. The team incurred 11 additional calls on
    this example with no additional observed correction. Neither the
    launch order nor the final patch proves blind inputs. All root tool
-   messages share a persistence timestamp. The two status calls preceded
-   the edit in the recorded sequence. Whether both workers had finished
-   and both reports had reached and informed the editor by then remains
-   unknown. These were ordinary chat edits. Trusted integration and undo are controlled
+   messages share a persistence timestamp. One status call preceded
+   launch and two followed launch before the edit. Whether both workers
+   had finished and both reports had reached and informed the editor
+   by then remains unknown. The operator reviewed the diff without
+   inspecting both reports in Activity before approval. These were
+   ordinary chat edits. Trusted integration and undo are controlled
    checks only.
 4. **Context.** Each file had 243 data rows. Both workers completed.
    The final table correctly identified `live-0` 120→120, `live-1`
@@ -70,8 +73,10 @@ and manual answer checks below have no independent transcript replay.
    Each ran the same 11 nodes once and used zero model tokens.
    Missing br returned `invalid_invocation`, exit 2, zero starts.
    These invocations used an independently generated template.
-   Chat conversion and publication were exercised in the controlled
-   flow below. No automatic conversion of arbitrary chats is implied.
+   The controlled chat narrowed a completed release review. Home
+   started from the public three-pair example. Both exercised separate
+   writes and reopening. These checks did not enter the separate
+   completed-comparison starter or convert arbitrary conversations.
 6. **Migration.** Activity showed Flash with launch effort low for
    inventory and high for contract analysis. The first answer stopped
    at the length limit during row a. It rejected the release but
@@ -100,8 +105,8 @@ in ordinary chat. The host capability stayed closed.
 
 ## Controlled evidence
 
-All **258 selected cases** passed. The [commands](replay.md#controlled-paths)
-ran 187, 43, four and 24 cases respectively. Excluded names do not count.
+All **271 selected cases** passed. The [commands](replay.md#controlled-paths)
+ran 187, 43, four, 24, one and 12 cases respectively. Excluded names do not count.
 These are test cases, separate from the paid chats.
 
 | Boundary | Selected | What was exercised |
@@ -114,6 +119,7 @@ These are test cases, separate from the paid chats.
 | Worker choices | 41 | Choice scope, effort, changed authority and unavailable options |
 | Selected adaptive, delivery and release paths | 8 + 6 + 28 | Controlled transports, 20-worker delivery, reviewed high effort, fresh approval, holds and injected faults |
 | Rehearsal | 1 | Eight full baselines and 64 ordered comparisons, including 56 changes of obligations with the same graph and inputs |
+| Activity during a turn | 1 + 12 | Ordinary popup refusals and the explicit Ctrl+Down inspection path at 80×24. Home and standalone retain the draft and pinned decision |
 | Attended comparison | 4 | Home and standalone, matching and wrong contingency. Two seats, five of six after six starts or six of six after seven. Ten wakeups did not multiply starts |
 
 ## Product decisions

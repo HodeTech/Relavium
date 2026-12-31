@@ -86,10 +86,12 @@ and partial observations before giving credit.
 
 ## 5 · Repeatable workflow
 
-**B, G, I, K–M.** Start in a controlled chat with a completed comparison.
+**B, G, I, K–M.** Start in a controlled chat with a completed release review.
 Require a deliberate choice to narrow the job to three pairs of counts.
 Check separate review and writes, no transfer of private context and
-reopen with only the two saved files. Use Home as a second entry point.
+reopen with only the two saved files. In Home start directly with
+the public three-pair example. The distinct completed-comparison
+starter needs its own evidence.
 Independently exercise the same template via the compiled CLI. Change
 one input to reverse one result, then omit a mandatory input. Check
 actual starts, ordered sources, outputs and zero model cost.

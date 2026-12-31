@@ -2457,3 +2457,13 @@ regressions and the final decision. The original function passed
 217 of 343 checks and both edits passed all 343. Add 24 checks for
 misattribution, missing inputs and disclosure decisions. All 258
 focused cases passed. Replayed the local workflow and receipt checks.
+
+### 2026-12-31 · O · Product review two
+
+Two fresh reviewers checked `8ca03037f..841215008`. Identify the
+release review in chat and public example in Home separately. Distinguish
+one pre-launch and two post-launch status calls. Verify Ctrl+Down on
+the base decision card after tracing the renderer's exception to the
+ordinary popup gate. One popup test and 12 renderer cases passed,
+bringing the focused selection to 271. The completed-comparison
+starter needs a separate test.
