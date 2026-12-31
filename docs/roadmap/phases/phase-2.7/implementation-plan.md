@@ -1005,3 +1005,24 @@ attempts when the person declines further work. At six rows verify
 the exact seventh dispatch against the real request and require a
 separate decision. Retain the existing local-only outcome. Use two
 independent reviews and D64. No remote requests.
+
+### Recovery boundaries and root isolation · 2026-12-31
+
+For [K](../phase-2.7-agent-workflow-coordination.md#p27-k) apply
+[ADR-0290](../../../decisions/0290-reopen-a-local-review-without-resuming-work.md)
+to the existing level 2 reader and ledger. Reproduce permission
+changes while reading and during selective confirmation. Check
+authority at handoff, including expiry and a concurrent connection.
+Keep whole-operation removal available without disclosing withheld
+content. Prove that private records stay out of ordinary history,
+summaries, workflow export and resumed input before and after purge.
+
+Terminate the exclusive fixture writer inside and between durable
+transactions through whole-operation deletion. Reopen twice with
+the original and an unrelated recipient. Match each call to its
+charge or explicit uncertainty. Check migration rollback and a
+second cleanup. Exercise two independent roots sharing a store.
+Stop one while a question or stream is open, settle late usage
+and inspect the survivor and cleanup. Keep these tests serial and
+local. Two independent reviews and D64. No new data, permission,
+replay or checkpoint design.
