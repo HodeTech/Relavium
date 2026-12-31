@@ -5082,3 +5082,13 @@ keyboard handling. It cannot resolve a running child, verify speech,
 establish human comprehension or exercise a live Home chat.
 The later label change at `96fdedc7f` was checked in the mounted
 views only.
+
+### O · Release decisions on changing data
+
+The [separate Flash study](flash-release-trials.md) used fresh
+synthetic work on `ccaae4242`. Four specialists with low reasoning
+effort and a local decision returned 30 correct verdicts but only
+27 exact evidence sets. A second tool-assisted turn never satisfied
+all update obligations. Keep the [routing diagnostic](flash-release-trials.md#separate-routing-diagnostic)
+and [costs](flash-release-trials.md#interruptions-and-accounting)
+separate from installed qualification. No change to admission.

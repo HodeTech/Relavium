@@ -45,6 +45,11 @@ found no gain from optional text. The [peer trials](qualification-results.md#j--
 show why to retain blind review after a common error. These decisions
 cover only the measured workloads.
 
+See [Flash on a changing release decision](flash-release-trials.md)
+for the separate [workloads](flash-cases.jsonl), [graded observations](flash-results.jsonl)
+and [routing trials](flash-scope.jsonl). An accurate final decision
+can still conceal a missed service issue.
+
 ### What remains before acceptance
 
 See the [independent installed replay](qualification-results.md#o--independent-installed-replay)
