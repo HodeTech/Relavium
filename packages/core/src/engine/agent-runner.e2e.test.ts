@@ -855,6 +855,134 @@ workflow:
       expect((await drain(engine.start({ workflow }))).at(-1)?.type).toBe('run:completed');
     },
   );
+  it.each([false, true])(
+    'retains required evidence across a parked run independently of projection (%s)',
+    async (includeAttemptEvidence) => {
+      const original = definition(true);
+      const workflow = parseWorkflow(
+        JSON.stringify({
+          ...original,
+          workflow: {
+            ...original.workflow,
+            nodes: [
+              ...original.workflow.nodes,
+              {
+                id: 'approval',
+                type: 'human_gate',
+                gate_type: 'approval',
+                message_template: 'Release?',
+              },
+            ],
+            edges: [
+              { from: 'read', to: 'approval' },
+              { from: 'approval', to: 'consumer' },
+            ],
+          },
+        }),
+      );
+      const store = new InMemoryRunStore(JSON.stringify(workflow));
+      const host = createInMemoryHost({ store });
+      let calls = 0;
+      const build = () =>
+        new WorkflowEngine({
+          host,
+          includeAttemptEvidence,
+          executor: agentExecutor(() => {
+            calls++;
+            return provider([
+              { type: 'text_delta', text: 'done' },
+              { type: 'stop', stopReason: 'stop', usage },
+            ]);
+          }),
+        });
+      const handle = build().start({ workflow });
+      const iterator = handle.events[Symbol.asyncIterator]();
+      const projected: RunEvent[] = [];
+      let gateId = '';
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) throw new Error('missing pause');
+        const event = next.value;
+        projected.push(event);
+        if (event.type === 'human_gate:paused') gateId = event.gateId;
+        if (event.type === 'run:paused') break;
+      }
+      await handle.depart();
+      expect(projected.some((e) => 'evidence' in e)).toBe(includeAttemptEvidence);
+      expect(store.eventsFor(handle.runId).find((e) => e.type === 'node:completed')).toMatchObject({
+        evidence: { send: 'received', stopReason: 'stop', delivery: 'visible' },
+      });
+      const resumed = await build().resumeFromCheckpoint({
+        runId: handle.runId,
+        workflow,
+        gateId,
+        decision: { decision: 'approved', decidedBy: 'operator' },
+      });
+      const events = await drain(resumed);
+      expect(events.at(-1)?.type).toBe('run:completed');
+      expect(calls).toBe(1);
+    },
+  );
+  it.each([
+    ['start', '.typo', false],
+    ['start', '.value.typo', false],
+    ['start', '.value', true],
+    ['start', '.value | default(false) | length', false],
+    ['array', '[1]', false],
+    ['array', '[0]', true],
+    ['array', '[1] | default("none")', true],
+    ['map', '.item.err', false],
+    ['map', '.item', true],
+  ] as const)(
+    'uses known bounds and input types for %s%s before the first request',
+    async (kind, path, validPath) => {
+      const array = kind === 'array';
+      const schema = array
+        ? '{type: array, maxItems: 1, items: {type: string}}'
+        : '{type: object, additionalProperties: {type: string}}';
+      const original = definition(true, schema);
+      const name = kind === 'start' ? 'start' : 'read';
+      const workflow = parseWorkflow(
+        JSON.stringify({
+          ...original,
+          workflow: {
+            ...original.workflow,
+            inputs: [{ name: 'value', type: 'number', required: true }],
+            nodes: [
+              { id: 'start', type: 'input' },
+              ...original.workflow.nodes,
+              {
+                id: 'writer',
+                type: 'agent',
+                agent_ref: 'reader',
+                prompt_template: '{{run.outputs["' + name + '"]' + path + '}}',
+              },
+            ],
+            edges: [
+              { from: 'start', to: 'read' },
+              { from: 'read', to: 'writer' },
+              { from: 'writer', to: 'consumer' },
+            ],
+          },
+        }),
+      );
+      let sent = 0;
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost(),
+        executor: agentExecutor(() => {
+          sent++;
+          return provider([
+            { type: 'text_delta', text: array ? '["ok"]' : '{"item":"ok"}' },
+            { type: 'stop', stopReason: 'stop', usage },
+          ]);
+        }),
+      });
+      const start = () => engine.start({ workflow, inputs: { value: 1 } });
+      if (validPath) expect((await drain(start())).at(-1)?.type).toBe('run:completed');
+      else expect(start).toThrow(/template/iu);
+      expect(sent).toBe(validPath ? 2 : 0);
+    },
+  );
   it('rejects a pending input substituted for a required agent at checkpoint recovery', async () => {
     const workflow = definition(true);
     const store = new InMemoryRunStore(JSON.stringify(workflow));

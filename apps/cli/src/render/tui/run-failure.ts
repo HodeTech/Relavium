@@ -40,7 +40,9 @@ function nextAction(code: string, evidence?: WorkflowAttemptEvidence): string {
     evidence?.send === 'invoked' ||
     (evidence?.usageCoverage && !isUsageCoverageComplete(evidence.usageCoverage))
   )
-    return 'Check provider activity and billing before repeating work.';
+    return evidence.stage === 'tools' || evidence.stage === 'correction'
+      ? 'Check provider activity and billing first. Check the tool inputs and results.'
+      : 'Check provider activity and billing before repeating work.';
   const delivery = deliveryRemedy(evidence);
   if (delivery) return delivery;
   if (evidence?.deploymentIndex !== undefined && evidence.stage !== 'validation')

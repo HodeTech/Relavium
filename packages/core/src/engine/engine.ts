@@ -756,7 +756,7 @@ export interface WorkflowEngineDeps {
   readonly executor: NodeExecutor;
   /** Validate every emitted event against `RunEventSchema` (default `true`; off only for a hot path). */
   readonly validateEvents?: boolean;
-  /** Keep legacy event streams byte-compatible without filtering the delivered events. */
+  /** Omit optional diagnostics from legacy streams while retaining required completion receipts. */
   readonly includeAttemptEvidence?: boolean;
   /** Per-consumer event-buffer high-water mark before the producer is asked to await a drain. */
   readonly eventBufferCapacity?: number;
@@ -7015,9 +7015,14 @@ class RunExecution {
       throw new RunLoopInvariantError('event_too_large', describeBreach(sizeBreach));
     }
 
+    const producer =
+      durable.type === 'node:completed'
+        ? this.#plan.vertices.get(durable.nodeId)?.config
+        : undefined;
+    const required = producer?.kind === 'agent' && producer.node.require_answer === true;
     let event: RunEvent;
     try {
-      event = this.#bus.next(durable);
+      event = this.#bus.next(durable, required);
     } catch (error) {
       if (!TERMINAL_TYPES.has(durable.type)) throw error;
       // next() advances only after successful stamping/validation. Retry this still-unstamped

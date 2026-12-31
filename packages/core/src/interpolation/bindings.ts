@@ -49,6 +49,14 @@ function descend(source: Known, step: ReturnType<typeof parsePath>[number]): Kno
   if (kind === 'dynamic') return source;
   if ('index' in step) {
     if (kind !== 'array' || step.index < 0) return { kind: 'absent' };
+    if (
+      schema &&
+      'maxItems' in schema &&
+      typeof schema.maxItems === 'number' &&
+      step.index >= schema.maxItems
+    )
+      return { kind: 'absent' };
+
     return fromSchema(schema && 'items' in schema ? schema.items : undefined);
   }
   if (kind !== 'object' || (aliases && !aliases.has(step.key))) return { kind: 'absent' };
@@ -56,6 +64,12 @@ function descend(source: Known, step: ReturnType<typeof parsePath>[number]): Kno
     const fields = 'properties' in schema ? schema.properties : undefined;
     if (fields && typeof fields === 'object' && Object.hasOwn(fields, step.key))
       return fromSchema(Object.getOwnPropertyDescriptor(fields, step.key)?.value);
+    if (
+      'additionalProperties' in schema &&
+      !('patternProperties' in schema) &&
+      typeof schema.additionalProperties === 'object'
+    )
+      return fromSchema(schema.additionalProperties);
     if (
       'additionalProperties' in schema &&
       schema.additionalProperties === false &&
@@ -70,18 +84,38 @@ function descend(source: Known, step: ReturnType<typeof parsePath>[number]): Kno
  * resolves eagerly at launch. System text is literal, JS is sandbox-owned,
  * and save_to has a separate run.id grammar. Never evaluate a filter here. */
 export function validateLaunchBindings(definition: Workflow, plan: RunPlan): void {
-  const inputs = new Map(definition.workflow.inputs?.map((item) => [item.name, item.type]));
+  const inputs = new Map(definition.workflow.inputs?.map((item) => [item.name, item]));
+  const properties = Object.fromEntries(
+    [...inputs].map(([key, input]) => {
+      if (input.type === 'secret')
+        return [
+          key,
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: { secret: { type: 'boolean' }, ref: { type: 'string' } },
+          },
+        ];
+      return [
+        key,
+        { type: input.type === 'number' || input.type === 'boolean' ? input.type : 'string' },
+      ];
+    }),
+  );
+  const inputRecord = fromSchema({ type: 'object', properties, additionalProperties: false });
+
   const context = new Set<string>();
   let inContext = true;
   function head(ref: InterpolationReference): Known {
     if (ref.kind === 'ctx') return { kind: context.has(ref.identifier) ? 'string' : 'absent' };
     if (ref.kind === 'inputs') {
-      const type = inputs.get(ref.identifier);
+      const type = inputs.get(ref.identifier)?.type;
       if (!type) return { kind: 'absent' };
       return { kind: type === 'number' || type === 'boolean' ? type : 'string' };
     }
     if (ref.kind !== 'node' || inContext) return { kind: 'absent' };
-    return producerShape(plan.vertices.get(ref.identifier)?.config);
+    const config = plan.vertices.get(ref.identifier)?.config;
+    return config?.kind === 'input' ? inputRecord : producerShape(config);
   }
   function fail(field: string, message: string): never {
     throw new WorkflowValidationError([{ field, message }]);
@@ -97,7 +131,7 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
       } catch {
         fail(field, 'Invalid template path. Check the property or array index.');
       }
-      let shape = source.kind;
+      const shape = source.kind;
       const fallback = ref.filters[0]?.name === 'default';
       if (!fallback && shape === 'absent') {
         if (root.kind !== 'absent')
@@ -111,7 +145,13 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
         if (ref.kind === 'ctx') fail(field, 'The referenced context key is not declared.');
         fail(field, 'The run ID is available only in output file destinations.');
       }
-      let filtered = false;
+      // A fallback adds a possible value only before a successful
+      // filter. Never erase a known non-null type with a later default.
+      let kinds = new Set<Shape>([shape]);
+      const input = ref.kind === 'inputs' ? inputs.get(ref.identifier) : undefined;
+      let mayMiss =
+        !(ref.kind === 'ctx' && shape === 'string') &&
+        !(input && (input.required || input.default !== undefined) && ref.path === '');
       for (const filter of ref.filters) {
         try {
           filterFn(filter, ref);
@@ -121,24 +161,30 @@ export function validateLaunchBindings(definition: Workflow, plan: RunPlan): voi
         if (filter.args.length !== (filter.name === 'default' ? 1 : 0))
           fail(field, 'Invalid template filter arguments. Only default takes one fallback value.');
         if (filter.name === 'default') {
-          const value = filter.args[0]?.type ?? 'dynamic';
-          if (shape === 'null' || shape === 'absent') shape = value;
-          else if (!filtered && shape !== value) shape = 'dynamic';
+          if (mayMiss || kinds.has('null') || kinds.has('absent'))
+            kinds.add(filter.args[0]?.type ?? 'dynamic');
+          kinds.delete('null');
+          kinds.delete('absent');
         } else if (filter.name === 'length') {
-          if (shape === 'boolean' || shape === 'number' || shape === 'null')
+          if (
+            !kinds.has('dynamic') &&
+            !kinds.has('string') &&
+            !kinds.has('array') &&
+            !kinds.has('object')
+          )
             fail(field, 'Invalid template filter. Length needs text or a collection.');
-          shape = 'number';
+          kinds = new Set(['number']);
         } else if (filter.name === 'read_file') {
-          if (shape !== 'string' && shape !== 'dynamic')
+          if (!kinds.has('dynamic') && !kinds.has('string'))
             fail(field, 'Invalid template filter. A file path must be text.');
-          shape = 'string';
-        } else if (filter.name === 'json') shape = 'string';
-        filtered = true;
+          kinds = new Set(['string']);
+        } else if (filter.name === 'json') kinds = new Set(['string']);
+        mayMiss = false;
       }
-      if (shape === 'object' || shape === 'array')
-        fail(field, 'A collection needs json, length or a path to a scalar value.');
-      if (shape === 'null')
+      if (kinds.has('null'))
         fail(field, 'The referenced output is null. Supply a default or use json.');
+      if ([...kinds].every((kind) => kind === 'object' || kind === 'array'))
+        fail(field, 'A collection needs json, length or a path to a scalar value.');
     }
   }
   for (const entry of definition.workflow.context ?? []) {

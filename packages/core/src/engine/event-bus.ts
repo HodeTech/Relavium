@@ -144,10 +144,10 @@ export class RunEventBus {
    * event (persistence-before-delivery, ADR-0036) while the `sequenceNumber` is still assigned here, at
    * the one authoritative point. The counter increments only on a successful stamp.
    */
-  next(draft: RunEventDraft): RunEvent;
+  next(draft: RunEventDraft, requiredAnswer?: boolean): RunEvent;
   next(draft: SessionEventDraft): SessionEvent;
   next(draft: BusEventDraft): RunOrSessionEvent;
-  next(draft: BusEventDraft): RunOrSessionEvent {
+  next(draft: BusEventDraft, requiredAnswer = false): RunOrSessionEvent {
     const key = correlationKey(draft); // throws on the both/neither invariant breach (exactly one key)
     const sequenceNumber = this.#sequence.get(key) ?? 0;
     // Re-adding the two envelope fields the draft omitted reconstitutes a full event — TS infers the
@@ -163,6 +163,7 @@ export class RunEventBus {
     };
     if (
       !this.#includeAttemptEvidence &&
+      !(requiredAnswer && candidate.type === 'node:completed') &&
       (candidate.type === 'node:completed' ||
         candidate.type === 'node:failed' ||
         candidate.type === 'node:retrying')
@@ -186,7 +187,14 @@ export class RunEventBus {
   }
 
   /** Fan a fully-stamped event out to every subscriber, isolating a throwing subscriber. */
-  deliver(event: RunOrSessionEvent): void {
+  deliver(stored: RunOrSessionEvent): void {
+    // JSON consumers keep the old shape. The durable copy still proves
+    // a required completion to the next owner of a paused workflow.
+    let event = stored;
+    if (!this.#includeAttemptEvidence && stored.type === 'node:completed' && stored.evidence) {
+      event = { ...stored };
+      delete event.evidence;
+    }
     for (const listener of this.#listeners) {
       try {
         listener(event);

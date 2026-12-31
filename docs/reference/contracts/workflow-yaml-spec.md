@@ -368,12 +368,15 @@ one key, `summary`.
     type: object
     required: [score]
     properties: { score: { type: number } }
-  output_modalities: [text, image]   # optional (1.AF): non-text output to request; OUTPUT_MODALITIES vocab
-  count: 1                            # optional (1.AG Section C): images per call — generative model only
-  duration_seconds: 8                # optional (1.AG Section C): audio/video length — generative model only
   timeout_ms: 60000
   retry: { max: 3, backoff: linear } # linear | exponential
 ```
+
+For a media node, omit `require_answer` and the text schema.
+Request non-text output with `output_modalities` on a compatible
+route. Generative models can accept `count` for images or
+`duration_seconds` for audio or video. Keep these settings off
+a required text node.
 
 > **Node overrides narrow, they never escalate.** A node may override `model` / `temperature` /
 > `max_tokens` / `system_prompt_append`, and its `tools:` list may only **narrow** the agent's granted

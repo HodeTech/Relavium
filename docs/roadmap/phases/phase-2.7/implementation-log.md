@@ -2994,3 +2994,35 @@ and a filter chain. The valid key completed both calls.
   checks. One independent reader control still pinned 98 tests. The
   command suite now contains 101. Update that assertion and the
   workload documentation, keeping both required failure witnesses.
+
+### Step 2 cumulative corrections
+
+The fresh D64 review and independent security sitting on
+`2094894d9..b14d90f28` both reproduced a new restart failure. JSON
+delivery suppressed the same evidence that recovery required. Both
+live JSON and the ordinary interactive control now pause, release
+ownership and resume on a fresh engine with one reader invocation.
+Only the required completion needs the durable exception. The
+[event contract](../../../reference/contracts/sse-event-schema.md#workflow-attempt-evidence)
+distinguishes the live projection from history. Keep missing legacy
+evidence unknown. Preserve failed and successful attempts separately.
+
+Additional corrections and verification cover the following cases.
+
+- Reject undeclared fields on an input node, impossible array indices,
+  nested paths under a declared scalar and impossible fallback types.
+  Preserve the masked secret record shape. Keep type-compatible string
+  producers for a child `code_diff` input. The restored controls start
+  the intended reader and writer once each.
+- Check native stop markers on both stream and generate for Anthropic,
+  Gemini and the OpenAI-compatible route. Reject nonboolean declarations.
+  Parse the corrected [text node](../../../reference/contracts/workflow-yaml-spec.md#agent-node)
+  with a matching context and tool grant, build its plan and run
+  `validateLaunchBindings` with zero provider requests.
+- The complete acceptance-tools rerun passed 1,320 checks. The first
+  integrated CI attempt found the initial picker frame missing inside
+  the default wait, and both 80-column failure frames lost tool advice
+  when usage was unknown. Wait for the actual picker title within the
+  same five-second bound as its unlock. Keep billing first and include
+  the tool remedy in the same bounded line. The three-file rerun passed
+  64 tests, including the two colour settings.

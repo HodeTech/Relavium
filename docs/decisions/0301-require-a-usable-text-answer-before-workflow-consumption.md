@@ -67,3 +67,14 @@ registry alone cannot preserve it under the
 A reviewed tree already binds its files. Keep exact retained tree
 identification independent of fresh template checks. Apply the latter
 before a new tree starts, even when an older run could be reopened.
+
+### Clarification · 2027-01-01 · Evidence across a JSON pause
+
+An independent restart check found that suppressing diagnostics in
+both storage and display prevented a valid new required answer from
+surviving an approval pause. Preserve the ordinary projection. For a
+completed required node, retain its bounded evidence before projecting
+the live event. A replay of durable events includes the receipt under
+the [event contract](../reference/contracts/sse-event-schema.md#workflow-attempt-evidence).
+A missing receipt cannot be recreated from a value or an operator's
+approval.

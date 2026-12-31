@@ -1331,10 +1331,25 @@ describe('AnthropicAdapter — stream edge cases', () => {
         }) +
         ev('message_stop', { type: 'message_stop' }) +
         '\n';
+      const result = await createAnthropicAdapter({
+        fetch: () =>
+          Promise.resolve(
+            Response.json({
+              id: 'msg',
+              model: REQ.model,
+              role: 'assistant',
+              type: 'message',
+              stop_reason: reason,
+              content: [{ type: 'text', text: 'partial' }],
+              usage: { input_tokens: 10, output_tokens: 3 },
+            }),
+          ),
+      }).generate(REQ, 'fixture');
       const adapter = createAnthropicAdapter({ fetch: () => Promise.resolve(sse(body)) });
       const end = (await collect(adapter.stream(REQ, 'fixture'))).at(-1);
       if (end?.type !== 'stop') throw Error('Missing stop');
       expect(end.stopReason).toBe('stop');
+      expect(result.unconfirmedStop).toBe(end.unconfirmedStop);
       expect(end.unconfirmedStop).toBe(
         ['end_turn', 'stop_sequence'].includes(reason) ? undefined : true,
       );

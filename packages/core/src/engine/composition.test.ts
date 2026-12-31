@@ -114,6 +114,33 @@ it.each(['', '[0]', '.typo', '.summary', ' | json'])(
   },
 );
 
+it.each(['string', 'dynamic', 'integer'])(
+  'checks %s node output against a code_diff input',
+  async (type) => {
+    const node = {
+      ...amount,
+      transform: type === 'integer' ? '1' : '"++ abc"',
+      ...(type === 'dynamic' ? {} : { output_schema: { type } }),
+    };
+    const patch = source(
+      'leaf',
+      {
+        ...leafBody,
+        inputs: [
+          { name: 'count', type: 'code_diff', required: true },
+          { name: 'flag', type: 'boolean' },
+        ],
+      },
+      '1.0',
+    );
+    const tree = admitComposition(
+      source('main', { ...rootBody, nodes: [node, call] }),
+      reader(patch),
+    );
+    if (type === 'integer') await expect(tree).rejects.toThrow('matching declared types');
+    else await expect(tree).resolves.toBeDefined();
+  },
+);
 function context(plan: CompositionPlan): NodeExecContext {
   const vertex = buildRunPlan(plan.definition).vertices.get('summarize');
   if (!vertex) throw new Error('missing vertex');

@@ -283,10 +283,12 @@ event shape under `--json` ([ADR-0139](../../decisions/0139-a-workflow-run-is-ho
 The [event bus](../../../packages/core/src/engine/event-bus.ts) defaults
 `includeAttemptEvidence` to true. Home and interactive runs can persist
 this evidence. The CLI sets the option to false when preparing a workflow
-run or resumption under `--json`. Only then does the bus omit the field
-before persistence and delivery. The NDJSON renderer serializes the event
-it receives. Consequently `logs --json` can replay evidence already recorded
-by another surface.
+run or resumption under `--json`. The bus omits the field from live
+delivery and normally from persistence. A completed [required answer](workflow-yaml-spec.md#agent-node)
+retains its validated receipt in history even then. A later owner needs
+the receipt before applying a decision. The NDJSON renderer serializes
+the projected event. `logs --json` replays stored events and can show
+this receipt or evidence already recorded by another surface.
 [The closed schema](../../../packages/shared/src/run-event.ts) carries
 the processing stage and what was observed at the model boundary.
 
