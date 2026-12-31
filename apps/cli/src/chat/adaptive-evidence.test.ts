@@ -57,7 +57,7 @@ async function run(
   script: StreamChunk[],
   allowed = true,
   fixture = project(),
-  trace?: (path: string) => void,
+  trace?: (path: string, signal?: { readonly aborted: boolean }) => void,
   ...further: StreamChunk[][]
 ) {
   const { home, dir } = fixture;
@@ -86,8 +86,9 @@ async function run(
           ? evidence.restrict({
               ...fs,
               readFile: (path, opts, signal) => {
-                trace(path);
-                return fs.readFile(path, opts, signal);
+                const pending = fs.readFile(path, opts, signal);
+                trace(path, signal);
+                return pending;
               },
             })
           : evidence.restrict(fs),
@@ -304,7 +305,7 @@ it.each(['permission', 'completion', 'clock', 'close', 'origin', 'abort'] as con
     final = false;
     owner.startedAt = 0;
     expect(await view.recheck(new AbortController().signal)).toBeUndefined();
-    expect(observedReview('worktree', evidence, owner)).toBeDefined();
+    expect(observedReview('worktree', evidence, owner)).toBeUndefined();
   },
 );
 
@@ -437,3 +438,46 @@ it('distinguishes a supplied collection from observations across a moving worktr
   for (const handle of handles) expect(reads.view(handle, worker.reader)).toBeUndefined();
   reads.close();
 });
+
+it.each(['close', 'withdraw'] as const)(
+  'stops further reads on %s while the first read is pending',
+  async (action) => {
+    const fixture = project();
+    writeFileSync(join(fixture.dir, 'docs', 'last'), 'final content');
+    const reads: string[] = [];
+    let inside = false;
+    let first: { readonly aborted: boolean } | undefined;
+    const { evidence } = await run(
+      { ...task, inputs: [...task.inputs, { id: 'last', kind: 'file', path: 'docs/last' }] },
+      read('docs/item'),
+      true,
+      fixture,
+      (path, signal) => {
+        if (inside) {
+          reads.push(path);
+          first ??= signal;
+        }
+      },
+      read('docs/last'),
+    );
+    let allowed = true;
+    const owner = { startedAt: 0, now: () => 1, finished: () => true, current: () => allowed };
+    const view = observedReview('worktree', evidence, owner);
+    if (!view) throw Error('Missing live view');
+    inside = true;
+    const { signal } = new AbortController();
+    const pending = view.recheck(signal);
+    expect(reads).toEqual(['docs/item']);
+    if (action === 'close') view.close();
+    else allowed = false;
+    expect(await pending).toBeUndefined();
+    expect(reads).toEqual(['docs/item']);
+    if (action === 'close') expect(first?.aborted).toBe(true);
+    expect(signal.aborted).toBe(false);
+    allowed = true;
+    expect(await view.recheck(signal)).toBeUndefined();
+    expect(observedReview('worktree', evidence, owner)).toBeUndefined();
+    const fresh = await run(task, read('docs/item'), true, fixture);
+    expect(await observedReview('worktree', fresh.evidence, owner)?.recheck(signal)).toBeDefined();
+  },
+);

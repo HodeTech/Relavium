@@ -218,7 +218,7 @@ export function observedReview(
     return;
   const examined = new Set(witness.examined);
   if (!inputs.every((item) => examined.has(item.id))) return;
-  const assignment = JSON.stringify(witness.assignment);
+  const assignment = witness.assignment;
   let startedAt: number, last: number;
   try {
     startedAt = owner.startedAt;
@@ -233,25 +233,27 @@ export function observedReview(
     last < startedAt
   )
     return;
-  let closed = false;
+  const lifetime = new AbortController();
   // A callback can revoke or close the observation synchronously.
   // Check the local guards after the last call into its owner.
-  const active = (signal?: AbortSignal) => !closed && !signal?.aborted;
+  const active = (signal?: AbortSignal) => !lifetime.signal.aborted && !signal?.aborted;
   const current = (signal?: AbortSignal) =>
     active(signal) &&
     authorized(
-      () =>
-        live() &&
-        owner.startedAt === startedAt &&
-        witness.literalOnly &&
-        JSON.stringify(witness.assignment) === assignment,
+      () => live() && owner.startedAt === startedAt && witness.assignment === assignment,
     ) &&
     active(signal);
-  if (!current()) return;
+  if (!current() || !witness.claimObservation()) return;
+  const close = () => lifetime.abort();
   return Object.freeze({
-    async recheck(signal: AbortSignal) {
+    async recheck(caller: AbortSignal) {
       try {
-        if (current(signal) && (await witness.current(signal)) && current(signal)) {
+        const signal = AbortSignal.any([lifetime.signal, caller]);
+        if (
+          current(signal) &&
+          (await witness.current(signal, undefined, () => current(signal))) &&
+          current(signal)
+        ) {
           const end = owner.now();
           if (Number.isSafeInteger(end) && end >= last && current(signal)) {
             last = end;
@@ -261,11 +263,9 @@ export function observedReview(
       } catch {
         // Without the witness or its clock we cannot establish the observation interval.
       }
-      closed = true;
+      close();
       return;
     },
-    close() {
-      closed = true;
-    },
+    close,
   });
 }

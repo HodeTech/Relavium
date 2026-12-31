@@ -59,6 +59,16 @@ export class AdaptiveEvidence {
   readonly #inspections: Inspection[] = [];
   readonly #raw = new WeakMap<object, Inspection>();
   #reads = 0;
+  #observed = false;
+
+  // A completed attempt belongs to a single live view. Do not allow
+  // another wrapper to renew it after revocation or add later reads.
+  claimObservation() {
+    if (this.#observed || this.#reads !== this.#inspections.length || !this.literalOnly)
+      return false;
+    this.#observed = true;
+    return true;
+  }
   #retained = 0;
   get retainedBytes(): number {
     return this.#retained + (this.prior?.retainedBytes ?? 0);
@@ -107,6 +117,7 @@ export class AdaptiveEvidence {
         (input) => input.path === path && input.kind === kind,
       );
       if (
+        this.#observed ||
         ++this.#reads > 64 ||
         !this.assignment.tools.includes(tool) ||
         !this.projectRead(path) ||
@@ -225,11 +236,12 @@ export class AdaptiveEvidence {
     next.#retained = this.#retained;
     return changed ? next : this;
   }
-  async current(signal: Signal, listed?: ListedKind): Promise<boolean> {
+  async current(signal: Signal, listed?: ListedKind, beforeRead?: () => boolean): Promise<boolean> {
     try {
-      if (this.prior && !(await this.prior.current(signal, listed))) return false;
+      if (this.prior && !(await this.prior.current(signal, listed, beforeRead))) return false;
       for (const receipt of this.#inspections) {
         if (
+          (beforeRead && !beforeRead()) ||
           signal?.aborted ||
           !receipt.seen ||
           (await receipt.read(signal, receipt.digest, listed)) !== receipt.digest
