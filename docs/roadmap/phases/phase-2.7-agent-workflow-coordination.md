@@ -970,7 +970,7 @@ decisions. Start at the [child factory](../../../apps/cli/src/delegation/session
 - [x] Compact after a failed hypothesis. Avoid repeating the same check
   while its inputs stand. Change one premise and allow the justified retry
   within the remaining budget. A sibling cannot read the rejected claim.
-- [ ] Complete the [first comparison](#first-comparison-across-both-entry-points)
+- [x] Complete the [first comparison](#first-comparison-across-both-entry-points)
   with one investigator. Move a decisive exception to the beginning,
   middle and end of otherwise equivalent input. Check its presence in
   the actual request separately from its correct use in the answer.
@@ -1389,7 +1389,7 @@ separately. Treat these as illustrative minimums, never production limits.
 - [x] Test an oversize final byte, missing destination, stale receipt,
   interrupted transfer and grant exhaustion. Ownership is continuous
   through each transition. Hold, refuse or identify the affected gap.
-- [ ] Use a virtual clock immediately before and at return expiry, then
+- [x] Use a virtual clock immediately before and at return expiry, then
   after 15 minutes with a blocked parent and more than 80 retired workers.
   Under existing task permission, expiry blocks model use. In a separately
   approved long-lived profile verify the first report survives detail

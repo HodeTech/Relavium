@@ -2089,3 +2089,19 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   blocker, high or medium issue. Matched the reference and both
   manuals to the current menu at `92ea67850`. The generated manual
   check passed. Eight workstream and nine exit checks remain.
+
+### 2026-12-31 · Investigator and delayed local inspection
+
+- [Plan](implementation-plan.md#evidence-across-context-and-retention-changes--2026-12-31)
+  at `1da725e9d`. [Results](qualification-results.md#d-and-g--investigator-context-and-delayed-local-inspection)
+  cover 180 scripted investigator sessions and a blocked parent
+  with 100 retired readers. No change to ADR-0279, ADR-0282 or ADR-0290.
+- At `591437e2d` 40 focused checks passed across five files. The first
+  independent round and D64 check found a shared origin helper and
+  an ordinary follow-up outside the retention interval. At `e3e4a5374`
+  separate the reference inventory, assert the direction and inspect
+  both ordinary requests during retention. Use the corrected byte
+  counts only. The same 40 checks, scoped TypeScript and lint passed.
+- A fresh second round and D64 review found no outstanding issue.
+  Six workstream checks and nine exit checks remain. Held-out skill
+  selection and live return authority are separate from these controls.

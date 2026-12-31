@@ -4099,3 +4099,52 @@ the last comparison missing in the second, only the tests still
 have actionable work. Repairing the comparison then selects the
 second difference. Both targets verify after 23 total starts.
 This also protects the replacement from a stop on a finished section.
+
+### D and G · Investigator context and delayed local inspection
+
+Reproduce at `e3e4a5374` with the [investigator](../../../../apps/cli/src/chat/review-investigator.test.ts),
+[authored comparison](../../../../packages/core/src/engine/coordination-comparison.test.ts),
+[guidance](../../../../apps/cli/src/chat/review-guidance.test.ts),
+[delivery](../../../../packages/core/src/engine/review-delivery.test.ts)
+and [retention](../../../../apps/cli/src/chat/release-retention.test.ts)
+controls. Set `RELAVIUM_COORDINATION_TIMINGS=1` for message sizes.
+Use a single worker. No model account is involved.
+
+The investigator receives six original values with member, version,
+producer and unit. The required instruction fixes direction. Rotate
+B through first, middle and last. At each position run ten separate
+sessions per context and memory choice. The baseline and each of six
+single changes give 126 verified comparisons in all. The 54 planted
+errors identify the first wrong producer and value. The scorer has
+its own reference table. The owner can inspect the observation,
+unanswered question and next check. A different reader receives none.
+
+| Context | Window memory, bytes | Memory off, bytes |
+|---|---:|---:|
+| Required task | 16,170 | 7,420 |
+| Add the method | 21,940 | 7,420 |
+| Add the redundant reminder too | 27,700 | 7,420 |
+
+Each cell sums serialized request messages for ten sessions at one
+position. All three positions gave the same sizes. Window memory
+includes the separate private record. Disabling memory withholds that
+record and both optional layers. These are payload sizes. A scripted
+reader cannot establish the benefit of selecting a method.
+
+Hold an unrelated parent request while 100 distinct readers retire.
+Five hundred observations verify in 200 scripted sends. The live
+first result remains available at 299,999 ms and expires at 300,000.
+Dismiss the live view. At 15 minutes the separately approved local
+history still shows the first originals. Withdrawing position 1
+invalidates the cached inspection and removes access to the source,
+positions 2–9 and the recheck of 2 in both views. The other 90
+results retain 450 observations and the full 700,000 synthetic
+microcents remain accounted for. Inspection makes no request.
+
+The parent and its follow-up carry no original or recheck identifiers
+while the local records still exist. Together with the readers they
+account for 202 sends and 707,000 synthetic microcents. Position 10
+remains available at 86,399,999 ms. At 24 hours even the earlier
+view refuses access. This interval permits local inspection only.
+See [delivery windows](#g--delivery-windows-and-retained-reports)
+for the separate model-use boundary.
