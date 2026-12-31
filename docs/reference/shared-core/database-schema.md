@@ -165,6 +165,7 @@ erDiagram
         uuid run_id FK
         text step_execution_id "denormalized, no FK"
         int seq
+        int checked_previous_seq
         text event_type
     }
     run_costs {
@@ -918,7 +919,8 @@ result; see the [event contract](../contracts/sse-event-schema.md#durable-budget
 | `run_id` | TEXT | NOT NULL REFERENCES `runs(id)` ON DELETE CASCADE |
 | `step_execution_id` | TEXT | NULL |
 | `seq` | INTEGER | NOT NULL — monotonic per run |
-| `event_type` | TEXT | NOT NULL — e.g. `node:started`, `agent:token`, `human_gate:paused` |
+| `checked_previous_seq` | INTEGER | NULL unless a guarded nonterminal append crossed a stream gap. The previous durable sequence verified in that transaction. |
+| `event_type` | TEXT | NOT NULL — e.g. `node:started`, `human_gate:paused` |
 | `level` | TEXT | NOT NULL DEFAULT `'info'` |
 | `node_id` | TEXT | NULL |
 | `payload_json` | TEXT (JSON) | NOT NULL DEFAULT `'{}'` |
@@ -930,7 +932,12 @@ CREATE INDEX idx_run_events_step        ON run_events (step_execution_id, ts ASC
 CREATE INDEX idx_run_events_run_type    ON run_events (run_id, event_type, ts ASC);
 ```
 
-> `token`-level events are high volume. The CLI retains them for replay with the rest of the recorded events.
+Live events such as `agent:token` consume stream numbers without becoming
+durable history. [Migration 0075](../../../packages/db/drizzle/0075_checked_event_predecessor.sql)
+adds the optional predecessor for [historical comparison](../contracts/workflow-cases.md#historical-comparison).
+[ADR-0296](../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md)
+excludes terminal and unchecked writes. Leave existing rows untouched.
+The predecessor belongs only to this local projection.
 
 > **Timestamp unit at the persistence boundary.** The wire `RunEvent.timestamp` is an **ISO-8601 string** ([sse-event-schema.md](../contracts/sse-event-schema.md) envelope), but it is persisted here as `run_events.ts` = **epoch-milliseconds `INTEGER`** (the table convention, for reliable ordering). The conversion ISO ↔ epoch-ms happens at the `@relavium/db` write/read boundary; the logical `RunSchema` timestamps (`createdAt`/`startedAt`/…) are already epoch-ms and pass through unchanged.
 

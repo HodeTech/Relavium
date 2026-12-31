@@ -1178,6 +1178,8 @@ export const runEvents = sqliteTable(
     stepExecutionId: text('step_execution_id'),
     // monotonic per run — used for gap detection on reconnect/resync.
     seq: integer('seq').notNull(),
+    // ADR-0296. Only a guarded nonterminal jump records the prior durable head.
+    checkedPreviousSeq: integer('checked_previous_seq'),
     eventType: text('event_type').notNull(),
     level: text('level').notNull().default('info'),
     nodeId: text('node_id'),

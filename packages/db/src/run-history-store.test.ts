@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createClient, runMigrations, type DbClient } from './client.js';
 import {
+  comparisonContinuity,
   CorruptRunEventError,
   isCorruptRunEventError,
   isUnreadableRunEventLogError,
@@ -186,6 +187,26 @@ describe('createRunHistoryStore', () => {
         },
       ),
     ).resolves.toBeUndefined();
+    const projection = () =>
+      store.loadRunEvents('run-1').map((e) => ({ seq: e.sequenceNumber, type: e.type }));
+    const inspect = () =>
+      client.sqlite.transaction(() => comparisonContinuity(client.db, 'run-1', projection()))();
+    expect(inspect()).toEqual({ jumps: 2 });
+    const row = client.sqlite
+      .prepare('SELECT checked_previous_seq FROM run_events WHERE seq=?')
+      .pluck();
+    expect([0, 5, 9].map((n) => row.get(n))).toEqual([null, 0, 5]);
+    await store.persistEvent(
+      ev('run:completed', 12, {
+        outputs: {},
+        totalTokensUsed: { input: 1, output: 2 },
+        totalCostMicrocents: 0,
+        durationMs: 1,
+      }),
+      { expectedLastSequenceNumber: 9 },
+    );
+    expect(row.get(12)).toBeNull();
+    expect(inspect()).toBeUndefined();
   });
 
   it('REFUSES an append whose expected last sequence does not match the log', async () => {

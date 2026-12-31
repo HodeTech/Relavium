@@ -1,0 +1,1 @@
+ALTER TABLE `run_events` ADD `checked_previous_seq` integer;

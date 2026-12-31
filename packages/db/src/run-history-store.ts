@@ -1329,7 +1329,8 @@ function verifyRunAppendGuards(
   event: RunEvent,
   runId: string,
   ctx: DurableWriteContext | undefined,
-): void {
+): number | null {
+  let predecessor: number | null = null;
   // **The compare-and-append (ADR-0078 §2), INSIDE this transaction and through `tx`.** Outside it the
   // read and the insert would be two statements a concurrent writer could interleave, which is the exact
   // race the guard exists to close; through the outer `db` it would, on a pooled Postgres driver, be a
@@ -1339,15 +1340,16 @@ function verifyRunAppendGuards(
   // `max(seq)` rather than a denormalized `runs.last_event_seq`: the unique index on (run_id, seq) already
   // serves it, so there is no migration, no drizzle snapshot regeneration, and no second source of truth
   // that can drift from the rows it describes.
-  if (ctx?.expectedLastSequenceNumber !== undefined) {
+  const expected = ctx?.expectedLastSequenceNumber;
+  if (expected !== undefined) {
     const actual =
       tx
         .select({ max: sql<number | null>`max(${runEvents.seq})` })
         .from(runEvents)
         .where(eq(runEvents.runId, runId))
         .get()?.max ?? -1;
-    if (actual !== ctx.expectedLastSequenceNumber) {
-      throw new AppendConflictError(runId, ctx.expectedLastSequenceNumber, actual);
+    if (actual !== expected) {
+      throw new AppendConflictError(runId, expected, actual);
     }
     // **…and the event must be AHEAD of the log, which the equality above does not say.** Sequence gaps
     // are legitimate — a transient event consumes a number without becoming a row — so the `(run_id, seq)`
@@ -1356,13 +1358,12 @@ function verifyRunAppendGuards(
     // at 5, `applyDerived` marked the run finished, and `listInterruptedRuns()` stopped reporting it. The
     // terminal-outbox drain is the reachable path, and it deletes its recovery entry on that false success.
     if (event.sequenceNumber <= actual) {
-      throw new AppendConflictError(
-        runId,
-        ctx.expectedLastSequenceNumber,
-        actual,
-        event.sequenceNumber,
-      );
+      throw new AppendConflictError(runId, expected, actual, event.sequenceNumber);
     }
+    // Only the guarded durable head observed here can explain a jump.
+    // Even a reclaimed terminal may have followed an unsuccessful write.
+    if (actual >= 0 && event.sequenceNumber > actual + 1 && !TERMINAL_EVENT_TYPES.has(event.type))
+      predecessor = actual;
   }
   // **The fence (ADR-0079 §2), beside the append guard and inside the SAME transaction.** Checked here
   // rather than before it because both are refusals of the same write and both must be atomic with it;
@@ -1385,6 +1386,7 @@ function verifyRunAppendGuards(
       throw new LeaseFencedError(runId, ctx.fence.ownerId, ctx.fence.generation, lease?.generation);
     }
   }
+  return predecessor;
 }
 
 /** Wire a {@link RunHistoryStore} over a `@relavium/db` connection. */
@@ -1956,7 +1958,7 @@ export function createRunHistoryStore(
     admission?: ArmedAdmission,
     abandon = false,
   ): void => {
-    verifyRunAppendGuards(tx, event, runId, ctx);
+    const checkedPreviousSeq = verifyRunAppendGuards(tx, event, runId, ctx);
     // **Exactly one terminal (ADR-0036), held HERE for every writer.** Neither check above stops a second
     // one: the engine exempts its terminal from the append guard (ADR-0078 §2), and a writer that never
     // acquired a lease carries no fence. The reachable case is a `reconcile()` in another process settling a
@@ -1997,6 +1999,7 @@ export function createRunHistoryStore(
         id: deps.uuid(),
         runId,
         seq: event.sequenceNumber,
+        checkedPreviousSeq,
         eventType: event.type,
         nodeId: 'nodeId' in event ? event.nodeId : null,
         // The full canonical RunEvent (lossless); the seq/eventType/nodeId/ts columns are denormalized projections.
@@ -2898,4 +2901,64 @@ export function loadComparisonDefinition(db: Db, runId: string, projectRoot: str
     )
     .get();
   return row?.snapshot ?? undefined;
+}
+
+/** ADR-0296. Compare the entire ordered projection with the already validated
+ * pages in their original transaction. Include rows below the display cursor.
+ * The read-only CLI can open a pre-0075 database without migrating it. */
+export function comparisonContinuity(
+  db: Db,
+  runId: string,
+  events: readonly { readonly seq: number; readonly type: string }[],
+) {
+  if (!db.$client.inTransaction || !events.length || events.length > 20 * MAX_RUN_TAIL_EVENTS)
+    return;
+  const columns = db.$client
+    .prepare("SELECT name FROM pragma_table_info('run_events') ORDER BY cid")
+    .pluck()
+    .all();
+  const linked = columns.includes('checked_previous_seq');
+  if (
+    !linked &&
+    columns.join(',') !== 'id,run_id,step_execution_id,seq,event_type,level,node_id,payload_json,ts'
+  )
+    return;
+  const previous = linked
+    ? sql<
+        number | null
+      >`case when typeof(${runEvents.checkedPreviousSeq}) in ('integer','null') then ${runEvents.checkedPreviousSeq} else -1 end`
+    : sql<null>`null`;
+  const rows = db
+    .select({
+      seq: sql<number>`case when typeof(${runEvents.seq})='integer' then ${runEvents.seq} else -1 end`,
+      type: sql<string>`case when typeof(${runEvents.eventType})='text' and length(cast(${runEvents.eventType} as blob))<=128 then ${runEvents.eventType} else '' end`,
+      previous,
+    })
+    .from(runEvents)
+    .where(eq(runEvents.runId, runId))
+    .orderBy(asc(runEvents.seq))
+    .limit(events.length + 1)
+    .all();
+  if (rows.length !== events.length) return;
+  let prior = -1;
+  let jumps = 0;
+  for (const [index, row] of rows.entries()) {
+    const event = events[index];
+    if (
+      !event ||
+      row.type !== event.type ||
+      row.seq !== event.seq ||
+      !Number.isSafeInteger(row.seq) ||
+      row.seq <= prior
+    )
+      return;
+    if (row.seq === prior + 1) {
+      if (row.previous !== null) return;
+    } else {
+      if (prior < 0 || row.previous !== prior || TERMINAL_EVENT_TYPES.has(row.type)) return;
+      jumps++;
+    }
+    prior = row.seq;
+  }
+  return { jumps };
 }
