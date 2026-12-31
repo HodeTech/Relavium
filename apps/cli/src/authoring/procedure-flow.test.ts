@@ -147,7 +147,13 @@ it.each(['home', 'chat'] as const)(
         if (!card.options.some((option) => option.label === 'Next page')) break;
         await choose('Next page');
       }
-      const rendered = graph.join(' ');
+      const rendered = graph.join('\n').replace(/\n\+ /gu, '');
+      expect(rendered).toContain(
+        'Join after all branches, concat, al to ar to bl to br to cl to cr',
+      );
+      expect(rendered).toMatch(
+        /, check, transform\nL\d+ Wait for combine\nL\d+ Read outputs combine/u,
+      );
       expect(rendered).toContain('offline plan');
       expect(rendered).toContain('11 steps');
       expect(rendered).toContain('No model requests in this graph.');
