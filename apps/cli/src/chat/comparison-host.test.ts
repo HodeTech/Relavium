@@ -1,3 +1,4 @@
+import { peerTrial, peerCases, peerVariants } from './review-peer-trial.test-support.js';
 import { createAnthropicAdapter } from '@relavium/llm/adapters';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
@@ -1413,6 +1414,66 @@ it.each(['before', 'at', 'disable'] as const)(
       funds.release();
       foreign.release();
       exchange.close();
+    }
+  },
+);
+
+it.each(['common', 'correction'] as const)(
+  'compares all five peer choices after commitment · %s',
+  async (workload) => {
+    const row = peerCases[0];
+    const trials = [];
+    for (const variant of peerVariants) {
+      const first = workload === 'common' ? row.actual : row.error;
+      const revised =
+        variant === 'fresh'
+          ? row.actual
+          : variant === 'private'
+            ? first
+            : workload === 'common'
+              ? row.error
+              : row.actual;
+      const script = [first, revised].map((value) =>
+        textTurn('member0 v2 ms ' + value + ' ' + (value === row.baseline ? 'equal' : 'different')),
+      );
+      const arm = await fixture(undefined, undefined, scriptedProvider(script));
+      const trial = peerTrial(
+        arm.peerHost,
+        arm.tree,
+        'claude-haiku-4-5',
+        variant,
+        row,
+        workload,
+        10_000_000,
+      );
+      trials.push({ trial, arm, variant });
+    }
+    try {
+      for (const { trial } of trials)
+        expect(await trial.seal()).toEqual({ correct: workload === 'common', cost: 3500 });
+      for (const { trial, arm, variant } of trials) {
+        const result = await trial.revise();
+        const addressed = variant === 'owner' || variant === 'challenge';
+        expect(result.correct).toBe(
+          variant === 'fresh' || (addressed ? workload === 'correction' : workload === 'common'),
+        );
+        expect(result.unchanged).toBe(
+          variant === 'disabled' ||
+            variant === 'private' ||
+            (variant === 'fresh' && workload === 'common'),
+        );
+        expect(result.staleMs === undefined).toBe(!addressed);
+        expect(result.exposures).toBe(Number(addressed));
+        const ledger = arm.store.loadSessionCostBreakdown(arm.root.sessionId);
+        expect(ledger.totalCostMicrocents).toBe(variant === 'disabled' ? 3500 : 7000);
+        expect(ledger.coverage).toEqual({
+          pendingInvocations: 0,
+          unknownCalls: 0,
+          unverified: false,
+        });
+      }
+    } finally {
+      for (const { trial } of trials) trial.close();
     }
   },
 );
