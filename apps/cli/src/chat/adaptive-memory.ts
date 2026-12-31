@@ -25,6 +25,7 @@ export interface ProjectRecord {
   readonly brief: string;
   readonly contexts: readonly ProjectContext[];
   readonly fixed?: { readonly yaml: string; readonly current: () => boolean };
+  readonly fixedIssue?: 'linked' | 'session' | 'scope' | 'validation';
 }
 export type ProjectSelection =
   | {
@@ -48,6 +49,7 @@ export interface ProjectActions {
     release?: () => boolean;
   }[];
   readonly fixed: boolean;
+  readonly fixedIssue?: ProjectRecord['fixedIssue'] | 'stale';
   readonly select: (id: string, mode: 'follow' | 'independent' | 'save') => boolean;
 }
 export class ProjectMemory {
@@ -199,6 +201,7 @@ export class ProjectMemory {
       checks.set(check, live);
       return live;
     };
+    const fixed = !!row.fixed && available(row.fixed.current);
     return {
       brief: row.brief,
       results: [...this.#results].flatMap(([key, { run, result }]) =>
@@ -206,7 +209,8 @@ export class ProjectMemory {
           ? [{ job: result.job, id: key, revision: result.revision, attempt: result.attempt }]
           : [],
       ),
-      fixed: !!row.fixed && available(row.fixed.current),
+      fixed,
+      fixedIssue: row.fixed && !fixed ? 'stale' : row.fixedIssue,
       reviewers: row.contexts.map((c) => ({
         id: c.assignment.id,
         recipient: c.route.recipient,

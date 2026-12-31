@@ -1,3 +1,6 @@
+import { copyFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { rehearseProcedure } from './procedure-rehearsal.js';
 import { expect } from 'vitest';
 import {
   detectAndParse,
@@ -98,4 +101,86 @@ export async function publishPortableComparison(
     changed,
     validate,
   };
+}
+
+export async function reopenPortableComparison(
+  root: string,
+  slug: string,
+  file: string,
+  sibling: string,
+) {
+  const signal = new AbortController().signal;
+  const cases = suppliedExamples('compare', slug);
+  const source = procedureDraft(cases, slug);
+  const fresh = { cwd: join(root, 'clean'), home: join(root, 'empty') };
+  const dir = join(fresh.cwd, '.relavium', 'workflows');
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(fresh.home);
+  const first = join(dir, slug + '.relavium.yaml');
+  const second = join(dir, slug + '.relavium.cases.json');
+  copyFileSync(file, first);
+  copyFileSync(sibling, second);
+  const pair = openProcedure(fresh, slug, true);
+  expect(pair.current()).toBe(true);
+  if (!pair.cases) throw Error('Missing comparison');
+  const original = await rehearseProcedure(pair.source, pair.cases, signal);
+  expect(original.complete).toBe(true);
+  expect(original.results).toHaveLength(14);
+  expect(
+    original.results.filter((r) => r.id.startsWith('omit-') && r.steps.length === 0),
+  ).toHaveLength(6);
+  const { definition } = reviewProcedure(pair.source, pair.cases);
+  const graph = definition.workflow;
+  const reordered = {
+    ...graph,
+    inputs: [...(graph.inputs ?? [])].reverse(),
+    nodes: [...graph.nodes].reverse(),
+    edges: [...graph.edges].reverse(),
+  };
+  const emit = (workflow: unknown) => JSON.stringify({ ...definition, workflow });
+  const reverse = await rehearseProcedure(emit(reordered), pair.cases, signal);
+  expect(reverse.complete).toBe(true);
+  expect(reverse.candidate).not.toBe(original.candidate);
+  for (const [index, result] of reverse.results.entries()) {
+    expect(result.id).toBe(original.results[index]?.id);
+    if (!result.id.startsWith('omit-')) expect(result.outputs?.has('answer')).toBe(true);
+    expect(result.outputs?.get('answer')).toEqual(original.results[index]?.outputs?.get('answer'));
+  }
+  const missing = emit({
+    ...graph,
+    agents: [
+      {
+        id: 'external',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        system_prompt: 'Live reviewer',
+      },
+    ],
+    nodes: graph.nodes.map((node) =>
+      node.id === 'bl'
+        ? {
+            id: 'bl',
+            type: 'agent',
+            agent_ref: 'external',
+            prompt_template: 'Review {{inputs.bl}}',
+          }
+        : node,
+    ),
+  });
+  await expect(rehearseProcedure(missing, pair.cases, signal)).rejects.toThrow(
+    /Remove external context/u,
+  );
+  const lost = pair.source.replace('merge_strategy: concat', 'merge_strategy: first');
+  expect(lost).not.toBe(pair.source);
+  await expect(rehearseProcedure(lost, pair.cases, signal)).rejects.toThrow(/join/u);
+  const changed = pair.cases.replace('"expected":[0,1,0]', '"expected":[0,0,0]');
+  expect(changed).not.toBe(pair.cases);
+  await expect(
+    rehearseProcedure(pair.source, changed, signal, undefined, original),
+  ).rejects.toThrow();
+  expect(pair.current()).toBe(true);
+  expect(readFileSync(first, 'utf8')).toBe(source);
+  expect(readFileSync(second, 'utf8')).toBe(cases);
+  expect(readdirSync(fresh.home)).toEqual([]);
+  expect(readdirSync(dir)).toHaveLength(2);
 }

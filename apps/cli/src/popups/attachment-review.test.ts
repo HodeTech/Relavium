@@ -288,3 +288,63 @@ describe('Use a workflow result in the next message', () => {
     },
   );
 });
+
+it.each([
+  ['scope', 'narrower access'],
+  ['linked', 'previous conversation'],
+  ['session', 'live choice'],
+  ['validation', 'models and limits'],
+  ['stale', 'permission is no longer available'],
+] as const)(
+  'explains an unavailable fixed copy in Activity without selecting a worker · %s',
+  async (fixedIssue, detail) => {
+    const { stop } = attachmentFixture();
+    const operator = new WorkerProjection().operator;
+    const inline = createInlineWorkflowActivity({ now: () => 2 });
+    inline.start({ id: 'project', workflowId: 'review', startedAt: 1, stop });
+    inline.finish('project', {
+      status: 'completed',
+      workflowId: 'review',
+      durationMs: 1,
+      summary: [],
+      outputs: {},
+      tokens: { input: 1, output: 1 },
+      costMicrocents: 1,
+      note: '',
+    });
+    let selected = false;
+    const activity = createDelegationsActivityPort(
+      { operator, list: () => [], result: operator.result, stop },
+      {
+        ...inline,
+        actions: () => ({
+          results: [],
+          reviewers: [],
+          brief: 'Review again',
+          fixed: false,
+          fixedIssue,
+          select: () => {
+            selected = true;
+            return false;
+          },
+        }),
+      },
+    );
+    const r = reportRig();
+    const paint = async () => {
+      r.show();
+      await settleWork();
+      r.clock.advance(2500);
+    };
+    r.open({ activity }, { kind: 'activity' });
+    await paint();
+    r.press('', enter);
+    await paint();
+    expect(r.words()).toContain('Fixed workflow unavailable');
+    expect(r.words()).toContain(detail);
+    r.press('', { escape: true });
+    await paint();
+    expect(r.words()).not.toContain('Save a fixed workflow');
+    expect(selected).toBe(false);
+  },
+);

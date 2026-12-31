@@ -175,6 +175,7 @@ export async function rig(
   different?: (s: number, n: number) => boolean,
   late = false,
   sectionNames?: readonly string[],
+  parentProviders?: import('../engine/providers.js').ProviderResolver,
 ): Promise<ReleaseRig> {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'release-readers-')));
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
@@ -204,6 +205,7 @@ export async function rig(
   };
   const root = await buildChatSession({
     ...common,
+    ...(parentProviders ? { providers: parentProviders } : {}),
     agentRef: undefined,
     operatorHomeDir: cwd,
     requestContext: 'none',

@@ -1,3 +1,5 @@
+import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { reopenPortableComparison } from './portable-procedure.test-support.js';
 import { ReleaseHost } from '../chat/release-host.js';
 import { rig as releaseRig, cleanups, trialInventory } from '../chat/release-run.test-support.js';
 import { repeatQuestions } from './repeat-question.js';
@@ -47,11 +49,23 @@ it.each(['home', 'chat'] as const)(
   'uses deliberate keyboard choices for rehearsal and independent writes from %s',
   async (origin) => {
     let now = 0;
-    const live = origin === 'chat' ? await releaseRig(1) : undefined;
+    const parentRequests: import('@relavium/llm').LlmRequest[] = [];
+    const parent = scriptedResolver([textTurn('PRIVATE_ROOT_NOTES')], 'anthropic', (request) =>
+      parentRequests.push(request),
+    );
+    const live =
+      origin === 'chat'
+        ? await releaseRig(1, false, undefined, false, undefined, parent)
+        : undefined;
     const release = live ? new ReleaseHost(live.context, () => live.input) : undefined;
     if (release && live) {
       cleanups.push(() => release.close());
       writeFileSync(join(live.context.host.cwd, 'AGENTS.md'), 'PRIVATE_WORKSPACE_INSTRUCTION');
+      writeFileSync(join(live.context.host.cwd, 'unshared.json'), 'PRIVATE_EXCLUDED_SOURCE');
+      await live.root.session.sendMessage('PRIVATE_ROOT_MESSAGE');
+      expect(parentRequests).toHaveLength(1);
+      expect(JSON.stringify(parentRequests[0])).toContain('PRIVATE_ROOT_MESSAGE');
+      expect(JSON.stringify(parentRequests[0])).not.toMatch(/PRIVATE_EXCLUDED|PRIVATE_WORKSPACE/u);
       const offer = release.review();
       if (!offer) throw Error('Missing release review');
       const group = release.confirm(offer);
@@ -71,7 +85,7 @@ it.each(['home', 'chat'] as const)(
       );
       const actual: string[] = [];
       for (const request of live.requests) {
-        expect(JSON.stringify(request)).not.toContain('PRIVATE_WORKSPACE_INSTRUCTION');
+        expect(JSON.stringify(request)).not.toMatch(/PRIVATE_|unshared\.json|AGENTS\.md/u);
         const user = request.messages.filter((message) => message.role === 'user');
         expect(user).toHaveLength(1);
         const text = user[0]?.content[0];
@@ -171,8 +185,9 @@ it.each(['home', 'chat'] as const)(
     const file = join(cwd, '.relavium', 'workflows', id + '.relavium.yaml');
     const cases = join(cwd, '.relavium', 'workflows', id + '.relavium.cases.json');
     const run = () => runAuthoringFlow(port, origin, false, 'procedure');
-    const operation = run();
+    const operation = runAuthoringFlow(port, origin);
     try {
+      await choose('Review and rehearse a workflow');
       await wait('select');
       expect(readOperator).toHaveBeenCalledTimes(1);
       const config = join(home, '.relavium', 'config.toml');
@@ -246,6 +261,7 @@ it.each(['home', 'chat'] as const)(
       }
       await choose('Close review');
       await operation;
+      await reopenPortableComparison(root, id, file, cases);
       const second = 'next-comparison';
       const companion = suppliedExamples('compare', second);
       writeFileSync(
@@ -328,6 +344,7 @@ it.each(['home', 'chat'] as const)(
           expect(live.requests).toHaveLength(20);
         }
       }
+      expect(parentRequests).toHaveLength(live ? 1 : 0);
       expect(options.onSaved).toHaveBeenCalledOnce();
       expect(options.launch).not.toHaveBeenCalled();
       expect(port.current()).toBe(draft);

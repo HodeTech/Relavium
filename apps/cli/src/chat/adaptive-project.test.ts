@@ -866,7 +866,11 @@ it('checks retained evidence once per Activity projection and again on later use
   expect(current).toHaveBeenCalledOnce();
   current.mockReturnValue(false);
   expect(group?.select('', 'save')).toBe(false);
-  expect(memory.actions('project')?.results).toEqual([]);
+  expect(memory.actions('project')).toMatchObject({
+    results: [],
+    fixed: false,
+    fixedIssue: 'stale',
+  });
   expect(current).toHaveBeenCalledTimes(3);
   memory.close();
 });
@@ -1545,6 +1549,7 @@ it('keeps the exact reviewer available in lookup and Activity when its continuat
   } finally {
     await close();
   }
+  expect(retain.mock.calls[0]?.[0].fixedIssue).toBe('session');
   expect(retain.mock.calls[0]?.[0].contexts[0]?.history[0]?.response).toContain(
     'Checked the listing',
   );

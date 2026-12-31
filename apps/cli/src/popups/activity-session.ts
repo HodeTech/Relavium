@@ -201,6 +201,13 @@ function activityReport(lines: readonly string[]): PopupContent {
   return { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) };
 }
 
+const fixedIssues = {
+  linked: 'This follow-up depends on a previous conversation.',
+  session: 'A live choice, retry, answer or missing assignment requires fresh review.',
+  scope: 'A fixed run cannot preserve narrower access, optional work or a continuation.',
+  validation: 'Review the assignments, models and limits before creating a new workflow.',
+  stale: 'The earlier model or permission is no longer available.',
+};
 function openInline(
   request: ReportOpenRequest,
   context: PopupContext,
@@ -283,9 +290,19 @@ function openInline(
       ]),
     ];
   };
-  const linesOf = (snapshot: InlineWorkflowSnapshot) => {
+  const linesOf = (snapshot: InlineWorkflowSnapshot, group: ReturnType<typeof later>) => {
     if (!historical && snapshot.project) return projectLines(snapshot.project);
-    const report = inlineWorkflowReportLines(snapshot);
+    const report = [
+      ...(!group?.fixed && group?.fixedIssue
+        ? [
+            'Fixed workflow unavailable',
+            fixedIssues[group.fixedIssue],
+            'Continue in chat or create a new workflow.',
+            '',
+          ]
+        : []),
+      ...inlineWorkflowReportLines(snapshot),
+    ];
     if (historical) return [INLINE_HISTORY_NOTE, '', ...report];
     const attempts = port.inline?.projectUsage?.(snapshot.id);
     if (!attempts?.length) return report;
@@ -314,7 +331,8 @@ function openInline(
     ];
   };
   const resultStep = current.project ? 4 : 2;
-  let detailLines = linesOf(current);
+  const openingGroup = later();
+  let detailLines = linesOf(current, openingGroup);
   let selected: import('../chat/adaptive-project.js').ProjectGuidance | undefined;
   let pending: string | undefined;
   const projectActions = (
@@ -385,7 +403,6 @@ function openInline(
       { id: 'close', label: 'Close' },
     ],
   });
-  const openingGroup = later();
   // Results and idle reviewers can arrive after the popup opens. Keep
   // the step indices stable even if neither exists in the first frame.
   const releaseStep = resultStep + 1;
@@ -471,8 +488,9 @@ function openInline(
   const refreshDetail = (child: PopupContext) => {
     const snapshot = read(child);
     if (!snapshot) return false;
-    detailLines = linesOf(snapshot);
-    child.setContent(0, menu(snapshot, later()));
+    const group = later();
+    detailLines = linesOf(snapshot, group);
+    child.setContent(0, menu(snapshot, group));
     child.setContent(1, activityReport(detailLines));
     return true;
   };

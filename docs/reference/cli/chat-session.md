@@ -2205,7 +2205,9 @@ each assignment, then confirm the run. Each task supplies a text
 Keep working in chat when a one-use model choice, narrower source
 access, optional work or an earlier conversation is essential.
 The fixed file cannot carry these restrictions or change the
-requested effort to make a task eligible.
+requested effort to make a task eligible. For a completed project review
+still held in this chat, open **Read detail** in Activity to check why
+the fixed workflow is unavailable.
 
 Use **Release context** to forget the selected idle reviewer’s
 conversation. Check the run, reviewer and recipient. **Cancel** keeps
