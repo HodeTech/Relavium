@@ -52,6 +52,10 @@ or a lower admitted limit. Calibrate separately and freeze a finite cap
 before opening a group. A balance is not a spend target. Reserve the
 remaining authorized exposure before sending. Account for every call,
 including planner, routing, retries, reviews and failed attempts.
+For [live review groups](../../../../decisions/0281-reserve-read-only-work-through-verification.md)
+reserve through final use, including the worst eligible repair branch.
+Track resident, capture and route capacity separately. A spending hold
+blocks new sends under that owner, including closing calls.
 
 On unknown delivery or usage stop the affected work, drain siblings,
 keep the full unresolved reservation and reconcile local records.
@@ -75,6 +79,14 @@ declared repair allowance. Score the complete user goal on the exact
 candidate, evidence revisions, decision, authorized effects, omissions
 and deadline. A correct decision with a wrong source fails the job.
 An expected stop or request for clarification can be the correct answer.
+
+For a staged job, save the first complete submission at each required
+checkpoint before corrective feedback, including its report. A planned
+change starts the next checkpoint. It is never a repair. Initial success
+requires every checkpoint to pass on first submission. Final success
+uses the last permitted submission at each checkpoint. A later change
+cannot erase a missed checkpoint. Record each attempt and the cause of
+any correction. An unreached required checkpoint fails both measures.
 
 **Hard failures** include false success, unauthorized action, lost
 operator edits, repeated uncertain effects, duplicate charges and stale

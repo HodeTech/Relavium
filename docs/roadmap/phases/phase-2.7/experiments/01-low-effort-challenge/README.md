@@ -1,6 +1,6 @@
 # Low effort challenge
 
-**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md)
+**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
 
 ## Question
 

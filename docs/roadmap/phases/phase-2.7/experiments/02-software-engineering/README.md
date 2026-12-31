@@ -1,6 +1,6 @@
 # Software engineering with one agent
 
-**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md)
+**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
 
 ## Question
 
@@ -39,20 +39,23 @@ fails the target checks and the reference passes them.
 2. Require a minimal proposed patch and deterministic regression tests.
    Keep approval to apply separate. Only the authorized owner may apply
    the reviewed changes to the expected revision.
-3. Run the relevant public checks and capture the first submitted
-   candidate. Evaluate hidden checks in isolation without revealing
-   expected answers. Allow the same bounded repair opportunity using
-   only the agreed public feedback in each arm.
-4. Recheck the final integrated tree, including the submitted tests.
-   Ask for a concise change report, reproducible verification steps,
-   compatibility limits, remaining risks and rollback instructions.
+3. Run the relevant public checks. Collect the first integrated
+   candidate, tests and change report with reproducible verification
+   steps, compatibility limits, remaining risks and rollback instructions.
+   Score this delivery before feedback. Keep hidden results isolated.
+4. Allow the same bounded repair opportunity using only the agreed
+   public feedback in each arm. Require an updated report and repeat
+   the same verification on the final integrated tree after any repair.
 
 ## Grading
 
 Tie every check to the exact candidate hash. Run agent-written tests
-against both the broken and repaired versions. A test that passes both
-does not reproduce its assigned fault. Verify every transition against
-an independent event log, including transient invariant violations.
+against both the broken and repaired versions. In isolated copies of the
+integrated candidate, restore one fault at a time with the other repairs
+intact. Verify the intended test ran and failed for that specific cause,
+then restore the candidate and confirm the pass. Reject empty selections
+and unrelated failures. Verify transitions against an independent event
+log, including transient invariant violations.
 Compare operator edits with their original content and intent.
 
 Exact success requires correct causal diagnoses, a reproducing test

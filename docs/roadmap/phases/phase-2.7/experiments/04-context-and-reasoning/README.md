@@ -1,6 +1,6 @@
 # Long context and complex reasoning
 
-**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md)
+**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
 
 ## Question
 
@@ -52,10 +52,12 @@ request. A search that never retrieves it is a retrieval miss. Do not
 attribute a reordered retrieval to position in the original corpus.
 
 Reserve space for tools and answers. If an arm cannot fit, record the
-unsupported condition. Never silently shorten its input. For the paired
-progressive and compacted arms, expose all three possible placements
-before the checkpoint, then issue the same follow-up about rollback.
-Collect a cited interim ledger and final ledger in both arms. Keep real
+unsupported condition. Never silently shorten its input. At the same
+prescribed time and token allowance in all five arms, collect a cited
+interim ledger. Compact only in the compacted arm. Then issue the same
+rollback question and require a final cited ledger from each arm.
+Make every possible placement available by the interim checkpoint.
+Record which sources actually reached each reader by then. Keep real
 host compaction and an emulated summary in separate cohorts. Record
 unexpected compaction in other arms as a deviation.
 

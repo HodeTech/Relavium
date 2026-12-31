@@ -1,6 +1,6 @@
 # Trial record
 
-**Template · 2026-12-31** · [Methodology](methodology.md) · [Schedule](README.md)
+**Template · 2026-12-31** · [Methodology](methodology.md) · [Schedule](README.md) · [Glossary](../../../../glossary.md)
 
 Copy the sections below into a dated study record. Keep the original
 plan, revisions and observed outcomes separate. Add an index link in
@@ -33,8 +33,9 @@ Retain state transitions. Unknown usage can coexist with completed work.
 
 ### Linked observations
 
-- **Work** — Job, stage, owner, parent, attempt, assignment, required
-  evidence, version, receipt, disposition, old and new decisions and
+- **Work** — Job, checkpoint, owner, parent, attempt, assignment,
+  obligation ID, predecessor and scope change, initial or corrected
+  submission, evidence, version, receipt, disposition, decisions and
   the independently expected result. Distinguish proposed and applied
   effects. Record the exact candidate tested.
 - **Effort** — Requested, allowed and sent effort, evidence of receipt,

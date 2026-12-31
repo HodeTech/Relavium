@@ -1,6 +1,6 @@
 # Adaptive effort in a large engineering project
 
-**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md)
+**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
 
 ## Question
 
@@ -63,7 +63,7 @@ delegate selection. Mark any experimental scheduling driver separately.
 | B | Fixed `high` for all model work |
 | C | Fixed `max` for all model work |
 | D | Fixed per role. Root, architect, owner and final verifier use `max`. Source and documentation readers use `low`. All remaining roles use `high` |
-| E | Classify each assignment once by the initial task map. Keep its tier across attempts |
+| E | Classify each obligation once by the initial task map. Keep its tier across attempts and reassignment |
 | F | Begin with E and reassess remaining work at each handoff, verified failure or scope change |
 | G | Use F with additional deterministic tools for dependency closure, version comparisons, schedule checks and accounting |
 
@@ -79,6 +79,11 @@ Use only information available before dispatch. Freeze the assignment
 labels, thresholds and tie rules before seeing any hidden outcome.
 Apply the highest applicable row to mixed tasks. The root's planning,
 synthesis, repair and review each consume a recorded assignment.
+Bind each assignment to an obligation ID. A retry, repair, worker
+change or revised input for the same required outcome keeps that ID
+and E's initial tier. Only a new or replaced acceptance requirement
+creates a fresh ID. Record the prior ID and approved change before
+classification. Apply the same identity rules across all arms.
 
 | Effort | Observable work |
 |---|---|

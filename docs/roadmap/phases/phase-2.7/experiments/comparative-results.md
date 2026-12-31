@@ -1,6 +1,6 @@
 # Comparative results
 
-**Unmeasured · 2026-12-31** · [Schedule](README.md) · [Methodology](methodology.md) · [Trial record](trial-record.md)
+**Unmeasured · 2026-12-31** · [Schedule](README.md) · [Methodology](methodology.md) · [Trial record](trial-record.md) · [Glossary](../../../../glossary.md)
 
 Use this register to link each dated, independently reviewed study.
 Keep its per-group denominators and recorded failures accessible.
