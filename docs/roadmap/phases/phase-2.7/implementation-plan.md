@@ -1346,3 +1346,27 @@ already specify the audiences and lifetimes. No change to those terms.
   a grant or enable an additional recipient.
 - Use only the related serial controls and scoped diagnostics. Require
   two independent rounds and separate D64 review of the evidence.
+
+### Independent installed replay · 2026-12-31
+
+At `1df672201` the [installed checks](#packaged-driver-control)
+reconcile totals, successful member multiplicities and targets. Bind
+the result of each attempt to its section, subject, occurrence and
+disposition as well. Before repair require exactly the failed
+comparison and missing fifth member, with no recheck of that
+comparison. Check the replacement, its dependent revision and the
+complete final set after reopening. Plant wrong identities and
+dispositions with the same totals. No new API or new permission.
+
+Use the [six-reader decisions](#installed-six-reader-control) and
+the twelve installed release cases. Have an independent reviewer
+reproduce the controlled cells from the recorded instructions with
+a clean matching installation. Keep one worker and one cell at
+a time. Check every required set and disposition exactly. Compare
+elapsed time per release cell with [the earlier matched package](qualification-results.md#o--installed-package-after-both-reviews).
+Require the 60,000 ms absolute limit and flag a slowdown over 25%
+for investigation. The latter is a diagnostic threshold for single
+samples on a shared host, allowing scheduling and packaging variation.
+Keep both measurements even on a miss. No speed or reliability
+claim. Include the same two rounds and separate D64 check. No live
+account, CI, platform sweep or full test suite.
