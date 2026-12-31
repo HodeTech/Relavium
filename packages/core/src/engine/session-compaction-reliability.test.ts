@@ -198,12 +198,16 @@ function fixture(
 
 it('2.7.D keeps a refutation outside the compaction request and reopens only on changed evidence', async () => {
   const reader = {};
+  let version = 'v1';
+  let remaining = 4;
   const record = new ReviewRecord({
     reader,
     objective: 'Test 10',
-    remaining: () => 3,
+    remaining: () => remaining,
     current: () => true,
-    supported: () => true,
+    supported: (entry) => entry.sources.every((source) => source.version === version),
+    rechecked: (before, after) =>
+      before.kind === 'refuted' && after.kind === 'observation' && version === 'v2',
     resolve: () => false,
   });
   const premise = {
@@ -218,6 +222,9 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
   const h = fixture({
     window: 12000,
     threshold: 0.7,
+    onRequest(request) {
+      if (request.maxTokens === 64) remaining--;
+    },
     deps: {
       requestContext: () => {
         const current = record.view(reader);
@@ -247,10 +254,35 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
     expect(record.apply(reader, { base: 1, put: [premise], resolved: [], next: 'Try again' })).toBe(
       'unresolved',
     );
-    record.changed('rule', 'v2');
+    expect(remaining).toBe(3);
+    version = 'v2';
+    record.changed('rule', version);
     await h.session.sendMessage('Review the new version');
-    expect(JSON.stringify(h.requests.at(-1))).not.toContain('PRIVATE_REFUTATION');
-    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 3 });
+    const checks = h.requests.filter((request) => request.maxTokens === 64);
+    expect(checks).toHaveLength(2);
+    expect(JSON.stringify(checks[1])).not.toContain('PRIVATE_REFUTATION');
+    expect(JSON.stringify(checks[1])).toContain('inclusive');
+    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 2 });
+    const observation = {
+      ...premise,
+      kind: 'observation',
+      text: '10 is included in the revised rule',
+      sources: [{ member: 'rule', version }],
+    };
+    expect(
+      record.apply(reader, {
+        base: 2,
+        put: [observation],
+        resolved: [],
+        next: 'Compare the two versions',
+      }),
+    ).toBe('applied');
+    expect(record.view(reader)).toMatchObject({
+      facts: [observation],
+      outstanding: [],
+      remaining: 2,
+    });
+    expect(record.view({})).toBeUndefined();
   } finally {
     h.session.cancel();
     record.close();
