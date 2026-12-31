@@ -749,8 +749,8 @@ Use at most 40 additional DeepSeek readings under the same data,
 provider, rate and stop rules as the first arm. Allow up to 768 input
 tokens for the structural descriptor and 384 output tokens per reading,
 estimated at most $0.027648 at the higher rates. Refuse unresolved
-usage. Keep the SubQ refusal until the original catalog owner supplies
-the missing limit. Store only aggregate statistics in this record.
+usage. Keep the SubQ refusal until the intended workflow
+and account pass admission together. Store only aggregate statistics in this record.
 
 ### Controlled acceptance follow-up · 2026-12-31
 
@@ -890,3 +890,17 @@ Do not infer permission from a catalog listing or using a development
 loader. Check the original diagnostic on a synthetic workflow only
 under the original account and output limits. Preserve the halt on
 DeepSeek and all existing price and provenance requirements.
+
+### Partial observations and refused actions · 2026-12-31
+
+For [C](../phase-2.7-agent-workflow-coordination.md#p27-c) exercise the
+actual sandboxed discovery tools at the clipping and listing bounds.
+Distinguish a complete empty listing, a partial result and a verified
+second page. Keep the current file, zero matching tests and missing
+return as independent controls. Check the automatic follow-up path
+under [ADR-0247](../../../decisions/0247-keep-refused-or-uncertain-actions-from-switching-tools.md).
+Prove a permitted dedicated read while general tools remain paused,
+a fresh deliberate release and independent worker policy. Verify
+the actual instruction boundary for queued text, answers and worker
+reports. Use synthetic fixtures and focused checks only. Two independent
+review rounds and separate authority review.

@@ -2887,8 +2887,14 @@ microcents ($0.00187860). The service invoice is unknown.
 The local catalog listed subq-savant-1.4 as a reviewed route with unknown
 maximum output and observational preview prices. One-shot and workflow
 admission returned exit 2 before any event. The model probe required
-a reviewed context and output limit. There is no scored result or
-inferred tariff for this route. Preserve the refusal.
+a reviewed context and output limit. That probe does not govern all
+[bounded workflow attempts](../../../decisions/0239-allow-bounded-catalog-attempts-in-workflows.md).
+The [Savant preference](../../../decisions/0246-reserve-answer-space-on-the-reviewed-savant-connection.md)
+also depends on the exact deployment. A separate packaged 0.2.0
+workflow check returned invalid invocation, no available connection
+for the model and zero events despite an enabled and approved route.
+The refusal gives no more specific cause. No scored result, confirmed
+tariff or change to the operator's settings.
 
 ### I–L · Priority and interruption
 
@@ -3166,3 +3172,31 @@ fresh result the lead fails. A separate bounded queue test withdrew
 eight outstanding frames with one loss notice. Only the original
 delivery started. These checks cover the display store and session
 behavior. Operator and assistive technology qualification stay open.
+
+### M · Saved counts and named launch
+
+The [authoring flow](../../../../apps/cli/src/authoring/procedure-flow.test.ts)
+shows an offline graph, eleven steps, six required numbers still
+missing and no model calls from either entry. The separate
+[save and reopen control](../../../../apps/cli/src/authoring/portable-procedure.test-support.ts)
+compares the parsed candidate and the published workflow with supplied
+input names. It never evaluates an expression in the preview.
+The [CLI](../../../../apps/cli/src/commands/run.test.ts) ignores a
+malformed companion. [Home](../../../../apps/cli/src/home/run-host.test.ts)
+has no run after publication or a missing first number. Both domains
+reject the incomplete inputs and store exactly two runs in this
+comparison. At 13/13, 18/12 and 4/7 the recorded directions are
+0, 1 and −1. At 11/13 the first becomes −1. Both histories match the
+predicted step identities, labelled sources and count unit.
+
+[Chat](../../../../apps/cli/src/commands/chat-workflow-launch.test.ts)
+checks actual requests at a scripted provider before and after name
+selection. A queued receipt precedes an independent launch decision.
+[Home confirmation](../../../../apps/cli/src/home/run-launch.test.ts)
+uses the real local selector, queue, prompt, run host and history.
+A refusal leaves no history. A new request takes fresh inputs and
+starts one completed run. The two controls meet at the rechecked
+queue entry. No model-backed or private launch is inferred.
+The [original grant](../../../../apps/cli/src/chat/workflow-sharing.test.ts)
+must still cover the entry. Reselecting identical bytes, rebinding a
+recipient or receiving a new grant cannot revive a withdrawn grant.

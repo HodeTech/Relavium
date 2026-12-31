@@ -54,8 +54,8 @@ for revisions and corrections. Integrated verification remains open.
   both packaged hosts and independent scoring. The local result rules
   out promoting the tested wording. The maintainer authorized the
   configured DeepSeek and SubQ accounts. In [live trials](qualification-results.md#o--live-limit-readings-on-2026-12-31)
-  only five of 20 DeepSeek pairs met every requirement. SubQ lacked
-  a reviewed output ceiling. An [unreported cancellation](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
+  only five of 20 DeepSeek pairs met every requirement. The packaged
+  workflow found no available SubQ connection. An [unreported cancellation](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
   stopped the revised DeepSeek trial. Keep the unknown charge visible.
 - Verify the [operator study](operator-study.md) on actual terminals
   with new and experienced users, including assistive technology.

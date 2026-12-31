@@ -2390,11 +2390,11 @@ node, imports a past grant or turns a new execution into a resume.
   the overwritten key with `object_merge` and both labelled records with
   `concat`. Only a comparison using both required values may establish
   agreement. Test a missing branch and a shifted position.
-- [ ] Complete [release journey step 6](#a-release-review-that-must-work-end-to-end).
+- [x] Complete [release journey step 6](#a-release-review-that-must-work-end-to-end).
   Save, reopen and run a no-effect procedure with matching, changed and
   missing input. Compare the preview with the parsed candidate and actual
   behavior in Home and the CLI. Confirm that save alone starts no run.
-- [ ] Open the local catalog with no names selected. Inspect model offers
+- [x] Open the local catalog with no names selected. Inspect model offers
   and requests after sharing one name, withdrawal and a recipient change.
   Keep the [name selection](../../reference/cli/chat-session.md#model-authored-workflows-in-chat)
   root-only. Preserve user-supplied and newly saved names, neutral refusal

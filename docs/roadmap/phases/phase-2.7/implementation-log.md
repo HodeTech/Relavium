@@ -1701,3 +1701,21 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   passed. D64 confirmed both fixes. Focused TypeScript and ESLint
   passed. No full run or live request for this group.
 - Reconciled one L criterion. 45 workstream and nine exit checks remain.
+
+### 2026-12-31 · Saved counts and named launch
+
+- [Plan](implementation-plan.md#portable-procedure-and-named-launch--2026-12-31)
+  and [evidence](qualification-results.md#m--saved-counts-and-named-launch).
+  Five controls failed under a new grant for the same name. At
+  `9b76ae0ce` the catalog slice passed 31 cases and the focused host
+  and authoring slice passed 11.
+- Two reviewers and D64 asked for stronger UI and history evidence.
+  At `e1dc2ca3b` 19 cases passed and one confirmation test expected
+  the file slug. Confirmed the actual workflow title, then passed that
+  case with the six displayed inputs. Two fresh reviewers and D64
+  confirmed the grant lifetime. At `e2e0b6877` both keyboard entries
+  passed with displayed join order and comparison dependencies.
+  Focused TypeScript and ESLint passed.
+- Reconciled two M checks. 43 workstream and nine exit checks remain.
+  Separately clarified the [SubQ refusal](qualification-results.md#o--live-limit-readings-on-2026-12-31).
+  No model event or new charge observed on that admission check.
