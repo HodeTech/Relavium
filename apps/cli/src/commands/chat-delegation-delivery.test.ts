@@ -6,7 +6,10 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  closeSync,
   existsSync,
+  fstatSync,
+  openSync,
   readFileSync,
   mkdirSync,
   mkdtempSync,
@@ -107,6 +110,7 @@ async function openChat(
   withdrawn = false,
   launches?: {
     readonly namespace?: string;
+    readonly childBuilder?: typeof buildChatSession;
     readonly questions?: boolean;
     readonly maxActive?: number;
     readonly adaptive?: boolean;
@@ -212,7 +216,7 @@ async function openChat(
         ...(launches?.maxActive === undefined ? {} : { maxActive: launches.maxActive }),
         buildSession: createDelegationSessionFactory({
           parentUsage: built.delegatedUsage,
-          buildSession: buildChatSession,
+          buildSession: launches?.childBuilder ?? buildChatSession,
           cwd,
           projectConfigDir: undefined,
           homeDir: home,
@@ -3673,7 +3677,7 @@ it.each([
   },
 );
 
-it.each(['question', 'stream'] as const)(
+it.each(['question', 'stream', 'delayed stream'] as const)(
   'stops one chat during a %s and settles its late charge without closing the other root',
   async (stage) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
@@ -3703,6 +3707,8 @@ it.each(['question', 'stream'] as const)(
           ],
         },
       ]);
+    const descriptors = new Map<string, number>();
+    const closed: string[] = [];
     const open = (name: 'first' | 'second') =>
       openChat(
         scriptedResolver(
@@ -3717,6 +3723,22 @@ it.each(['question', 'stream'] as const)(
         {
           inline: name === 'first',
           namespace: name,
+          childBuilder: async (options) => {
+            const built = await buildChatSession(options);
+            const path = join(cwd, name);
+            const fd = openSync(path, 'wx');
+            descriptors.set(name, fd);
+            return {
+              ...built,
+              closeOutputStore: async () => {
+                await built.closeOutputStore?.();
+                closed.push(name);
+                closeSync(fd);
+                descriptors.delete(name);
+                rmSync(path);
+              },
+            };
+          },
           questions: true,
           children: {
             ...base,
@@ -3789,8 +3811,20 @@ it.each(['question', 'stream'] as const)(
         else expect(inFlight[0]?.signal?.aborted).toBe(true);
       });
       expect(inFlight[1]?.signal?.aborted).toBe(false);
+      let outstanding: number | undefined;
+      if (stage === 'delayed stream') {
+        await vi.advanceTimersByTimeAsync(3100);
+        await stopping;
+        const coverage = store.loadSessionCostBreakdown(first.built.sessionId).coverage;
+        outstanding = coverage.pendingInvocations + coverage.unknownCalls;
+      }
       held.resolve();
       await stopping;
+      await vi.waitFor(() => expect(closed).toEqual(['first']));
+      const fd = descriptors.get('second');
+      if (fd === undefined) throw Error('Missing second descriptor');
+      expect(fstatSync(fd).isFile()).toBe(true);
+      expect(readdirSync(cwd)).toEqual(['second']);
       const total = () => store.loadSessionCostBreakdown(first.built.sessionId).totalCostMicrocents;
       const before = total();
       await usage.record(receipt);
@@ -3825,13 +3859,20 @@ it.each(['question', 'stream'] as const)(
       );
       expect(before).toBe((stage === 'question' ? 2 : 1) * paid);
       expect(total()).toBe(before + 12345);
+      if (stage === 'delayed stream') expect(outstanding).toBe(2);
     } finally {
       held.resolve();
       unrelated.resolve();
       detach();
-      await first.close();
-      await second.close();
+      try {
+        await first.close();
+        await second.close();
+      } finally {
+        for (const fd of descriptors.values()) closeSync(fd);
+      }
     }
+    expect(closed).toEqual(['first', 'second']);
+    expect(descriptors.size).toBe(0);
     expect(completed).toEqual(['first', 'second']);
     expect(vi.getTimerCount()).toBe(0);
     expect(readdirSync(cwd)).toEqual([]);
