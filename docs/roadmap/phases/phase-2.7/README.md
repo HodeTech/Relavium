@@ -50,9 +50,10 @@ for the separate [workloads](flash-cases.jsonl), [graded observations](flash-res
 and [routing trials](flash-scope.jsonl). An accurate final decision
 can still conceal a missed service issue.
 
-The [six planned Flash experiments](experiments/README.md) extend that
+The [six Flash experiments](experiments/README.md) extend that
 question to incident response, engineering, context, reusable workflows
-and effort selection. The schedule and trial templates carry no results.
+and effort selection. The [opening checkpoint](experiments/01-low-effort-challenge/launch.md)
+has no whole-job results.
 
 ### What remains before acceptance
 

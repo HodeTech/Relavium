@@ -1,6 +1,6 @@
 # Comparative results
 
-**Unmeasured · 2026-12-31** · [Schedule](README.md) · [Methodology](methodology.md) · [Trial record](trial-record.md) · [Glossary](../../../../glossary.md)
+**In progress · 2026-12-31** · [Schedule](README.md) · [Methodology](methodology.md) · [Trial record](trial-record.md) · [Glossary](../../../../glossary.md)
 
 Use this register to link each dated, independently reviewed study.
 Keep its per-group denominators and recorded failures accessible.
@@ -9,7 +9,7 @@ values with a zero.
 
 | Study | Question for review | Observations | Conclusion |
 |---|---|---|---|
-| [1 · Low effort](01-low-effort-challenge/README.md) | Which organization preserves correct evidence through all six updates? | Pending | Pending |
+| [1 · Low effort](01-low-effort-challenge/README.md) | Which organization preserves correct evidence through all six updates? | [Opening slice](01-low-effort-challenge/launch.md) | Pending |
 | [2 · Software engineering](02-software-engineering/README.md) | Does effort change verified repairs and compatibility? | Pending | Pending |
 | [3 · Multi-agent engineering](03-multi-agent-engineering/README.md) | Does additional review catch errors after integration costs? | Pending | Pending |
 | [4 · Context](04-context-and-reasoning/README.md) | Where is evidence lost between retrieval, interpretation and recall? | Pending | Pending |

@@ -1,6 +1,6 @@
 # Phase 2.7 experiments with DeepSeek Flash
 
-**Planned · 2026-12-31** · [Phase workspace](../README.md) · [Qualification](../../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Glossary](../../../../glossary.md)
+**In progress · 2026-12-31** · [Phase workspace](../README.md) · [Qualification](../../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Glossary](../../../../glossary.md)
 
 Which work can a model complete at low effort, when does deeper
 reasoning help, and when should the host compute or verify the answer?
@@ -11,7 +11,7 @@ within each paired comparison except for the factors named in the plan.
 
 | Order and protocol | Main comparison | Effort | Groups | Jobs | State |
 |---|---|---|---:|---:|---|
-| [1 · Low effort challenge](01-low-effort-challenge/README.md) | Incident response with five organizations | Low only | 5 | 25 | Ready |
+| [1 · Low effort challenge](01-low-effort-challenge/README.md) | Incident response with five organizations | Low only | 5 | 25 | Running |
 | [2 · Software engineering](02-software-engineering/README.md) | One engineer diagnosing and repairing a service | Low, high, max | 3 | 15 | Planned |
 | [3 · Multi-agent engineering](03-multi-agent-engineering/README.md) | Four team structures building the same feature | Low, high, max | 12 | 60 | Planned |
 | [4 · Context and reasoning](04-context-and-reasoning/README.md) | Five context strategies and three evidence locations | Low, high, max | 45 | 225 | Planned |
@@ -22,7 +22,8 @@ The minimum design has **74 groups and 370 whole jobs**, assuming
 one scenario per protocol and five fresh trials per group. A job can
 require many calls. This is a planning count. Additional scenarios,
 calibration, controls and matched effort probes need separate estimates.
-No trial, expenditure or qualification is recorded by this plan.
+See the [opening observations](01-low-effort-challenge/launch.md) for
+the first matched slice. The schedule is separate from measured work.
 
 ## How to use this collection
 

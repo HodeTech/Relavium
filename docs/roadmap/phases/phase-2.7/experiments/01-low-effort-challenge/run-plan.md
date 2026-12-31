@@ -11,12 +11,10 @@ settled for 2,484,538 microcents. Fourteen non-normal stops used the
 full output allowance. Retain the original 25 planned jobs, five
 interrupted and twenty omitted, with zero whole passes. A1 was queued
 and interrupted before dispatch. The four other jobs have receipts.
-Never pool
-these with the second cohort. No delivery or usage was unknown.
+Never pool these with the second cohort. No delivery or usage was unknown.
 
 Use the cohort and local ID together as the unique trial identity.
-Change the
-final notice to an old but still correct claim from revision one and
+Change the final notice to an old but still correct claim from revision one and
 assign it to C's first timeline reader. Use larger, matched total
 output allowances and explicit role validation. The same case family
 has already been exposed. Treat the entire study as exploratory.

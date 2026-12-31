@@ -2424,3 +2424,15 @@ the assigned policy separately from grading the quality of the choice.
 All seven Markdown checks passed. The six designs total 74 primary
 groups and 370 planned jobs before controls. No new provider requests,
 qualification results, policy changes or closure of existing holds.
+
+### 2026-12-31 · O · First experiment launched
+
+Two reviewers checked `ea02821c0`. Stop the first cohort after 17
+settled requests. The [corrected plan](experiments/01-low-effort-challenge/run-plan.md)
+at `80d126e0a` routes the late report to the right order range,
+equalizes output allowances and tightens specialist and tool checks.
+Two new reviewers confirmed the assignment, reference arrays, schedule
+and ceiling. Clarify shared notices and the job interrupted before
+dispatch at `29665e0a3`. The [opening replay](experiments/01-low-effort-challenge/launch.md)
+checks 40 new receipts in the first matched slice. Keep the three
+earlier Flash holds and installed Home investigation separate.

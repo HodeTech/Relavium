@@ -1,10 +1,12 @@
 # Low effort challenge
 
-**Ready · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
+**Running · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
 
 The [frozen run plan](run-plan.md) defines the roster, case, limits
 and scoring. The [offline fixture](study.json) includes the answer key.
 Keep the key outside model requests and tool inputs.
+The [launch checkpoint](launch.md) verifies the first two snapshots
+of five jobs. The [initial cohort](prior.json) remains separate.
 
 ## Question
 
