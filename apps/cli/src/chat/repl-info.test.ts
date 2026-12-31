@@ -411,10 +411,14 @@ describe('costNotice — the per-model breakdown', () => {
   });
 
   it('distinguishes an unpriced call with measured usage from a missing receipt', () => {
-    const out = costNotice(0, [row({ costMicrocents: 0, callCount: 1, unpricedCalls: 1 })], {
-      receipts: [],
-      coverage: { unknownCalls: 0, unverified: false, pendingInvocations: 0 },
-    });
+    const out = costNotice(
+      0,
+      [row({ model: 'unpriced', costMicrocents: 0, callCount: 1, unpricedCalls: 1 })],
+      {
+        receipts: [],
+        coverage: { unknownCalls: 0, unverified: false, pendingInvocations: 0 },
+      },
+    );
     expect(out).toContain('price unknown');
     expect(out).not.toContain('Usage unresolved');
   });
