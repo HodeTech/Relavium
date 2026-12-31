@@ -2925,3 +2925,45 @@ At the capture boundary a denied read yielded withheld, then a damaged
 slot yielded lost with the same total cost. These are level 2 controls
 on this host. They do not resume groups, qualify a platform or exercise
 a live provider during abrupt termination.
+
+### M · Checked source fields and recorded gate intervals
+
+The [checked protocol](implementation-plan.md#remaining-group-3--gate-evidence-and-checked-limits)
+used the [definition builder](../../../../packages/core/test-support/checked-limits.ts).
+Supply `en` or `tr` to both builders for a report-only graph and
+the matching one-shot agent. Use the same CLI, host and synthetic
+clauses as the first trial, prefixing each with `guide ` or
+`observed ` in both arms. The expected comparison is a literal
+operator or `missing`. Check the entire six-field object, both
+producer labels, validated units, probes and the final disposition.
+Alternate session-first and graph-first by pair. Start with English.
+
+| English pair | Entry | Observed | Input / output tokens | Known microcents |
+|---|---|---|---:|---:|
+| Inclusive then strict | Two one-shot reads | 2 exact extractions, 1,951 and 1,821 ms | 180 / 65 | 6,600 |
+| Inclusive then strict | Authored | 2 exact extractions, both probe triples and ordered review result, 1,360 ms | 224 / 65 | 7,260 |
+| Strict then inclusive | Authored | First branch failed node validation. The sibling was cancelled with usage unreported | 112 / 24 reported | 3,120 plus unknown |
+
+Stop at the first unresolved settlement. Five priced readings,
+one cancelled with incomplete usage and 34 unattempted. The paused
+study does not establish accuracy in either language. No retry or
+replacement of the missing charge. Combined with the first arm, the
+CLI reports 204,840 microcents ($0.00204840) in known estimates.
+An invoice total is unavailable. Synthetic workflow runs remain in
+local history. No participant or real approval was involved.
+
+The [offline graph](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+also exercises the gated form with an injected approval. Its fourteen
+cases include unsupported readings, authentic spans with a false
+operator, missing fields, an absent operator, both strictness changes,
+unit conversion and different profiles. The two report-only controls
+exercise both prompts. A review result carries no decision.
+
+The [historical comparison](../../../../apps/cli/src/authoring/run-comparison.test.ts)
+uses two independently ordered approvals. The second run closed the
+right gate after 370 ms and the left after 1,000 ms. A reversal of the
+clock left the duration unknown. A cancelled or expired gate retained
+its missing decision. Count the authority and its companion events
+once. A companion with an inconsistent deadline, a missing approval,
+a missing restart or a continuation after rejection prevented comparison.
+These histories use the real writer and synthetic events.
