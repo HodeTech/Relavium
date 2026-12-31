@@ -251,6 +251,7 @@ it.each([
     }
     if (slow) expect(entered.toSorted()).toEqual(['actual', 'documented']);
     const charges = ledger(events, expected, fault !== 'unpriced', fault === 'retry');
+    expect(new Set(charges.map((c) => c.invocation?.dispatchId)).size).toBe(2);
     for (const reader of ['actual', 'documented']) {
       const sent = entries.filter((row) => row.reader === reader);
       const settled = charges.filter((c) => c.nodeId === reader);
@@ -296,11 +297,15 @@ it.each([
     expect(starts.filter((n) => n === 'same' || n === 'gap' || n === 'review')).toEqual([
       fault.startsWith('wrong') ? 'gap' : 'review',
     ]);
+    const started = (id: string) =>
+      events.findIndex((e) => e.type === 'node:started' && e.nodeId === id);
     const completed = (id: string) =>
       events.findIndex((e) => e.type === 'node:completed' && e.nodeId === id);
     for (const reader of ['documented', 'actual']) {
       expect(completed(reader)).toBeGreaterThan(-1);
-      expect(completed('check-' + reader)).toBeGreaterThan(completed(reader));
+      expect(started('check-' + reader)).toBeGreaterThan(completed(reader));
+      expect(completed('check-' + reader)).toBeGreaterThan(started('check-' + reader));
+      expect(started('rules')).toBeGreaterThan(completed('check-' + reader));
       expect(completed('rules')).toBeGreaterThan(completed('check-' + reader));
     }
     if (slow) expect(completed(fastCheck)).toBeLessThan(completed(slow));
@@ -367,6 +372,18 @@ workflow:
   expect(denied).toEqual(['read_file']);
   const events = store.eventsFor(handle.runId);
   expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'answer')).toBe(false);
-  expect(trace.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'tool_denied' } });
+  expect(trace.some((e) => e.type === 'agent:tool_result')).toBe(false);
+  expect(events.filter((e) => e.type === 'node:failed')).toMatchObject([
+    {
+      nodeId: 'inspect',
+      error: { code: 'tool_denied', retryable: false },
+      toolActivity: [{ toolId: 'read_file', ok: false, resultRecorded: false }],
+    },
+  ]);
+  expect(trace.at(-1)).toMatchObject({
+    type: 'run:failed',
+    error: { code: 'tool_denied', retryable: false },
+  });
+  expect(events.at(-1)).toEqual(trace.at(-1));
   ledger(events, 1, true);
 });
