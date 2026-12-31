@@ -711,10 +711,14 @@ export function openRelease(
           ? 'Storage failed. ' + storageAdvice
           : 'The live evidence is no longer available.',
       );
-    if (action && 'tests' in action && !run.testsCurrent(action))
-      return child.close(
-        'Test scope changed or expired. No readers added. Review again in Activity.',
-      );
+    if (action && 'tests' in action && !run.testsCurrent(action)) {
+      action = undefined;
+      child.setContent(decision, report([]));
+      child.setContent(live, dashboard(status));
+      child.goToStep(live);
+      child.notify('Test scope changed. No readers added. Review the current options.');
+      return;
+    }
     if (action && 'before' in action && !run.priorityCurrent(action))
       return child.close('Priority changed or expired. No move applied. Check Activity.');
     if (action && 'pending' in action && (!status.canRepair || !run.repairCurrent(action)))

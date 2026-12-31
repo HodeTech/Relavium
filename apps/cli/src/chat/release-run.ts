@@ -483,7 +483,7 @@ export class ReleaseRun {
     if (!state.testOffer) return;
     const view = Object.freeze({
       tests: state.testOffer,
-      operation: this.#id,
+      operation: state.operation,
       revision: state.revision,
       generation: state.generation,
       recipient: this.#port.recipient,
@@ -500,6 +500,23 @@ export class ReleaseRun {
   cancelTests(view: TestAddition) {
     if (this.#addition?.view === view) this.#addition = undefined;
   }
+  // Look through the local pause without acquiring a permit. A
+  // verified cooldown can still fit. Unknown pressure requires review.
+  #testWindow(now: number, cutoff: number) {
+    if (!(now < cutoff)) return false;
+    const lane = this.#port.window.inspect({
+      now,
+      deadline: this.#port.deadline,
+      current: true,
+      priced: true,
+      held: false,
+    });
+    return (
+      lane.state === 'ready' ||
+      lane.state === 'busy' ||
+      (lane.state === 'cooldown' && lane.at < cutoff)
+    );
+  }
   #testTime(view: TestAddition) {
     const offer = this.#addition;
     if (
@@ -514,11 +531,13 @@ export class ReleaseRun {
     )
       return;
     const now = this.#now();
-    if (offer === this.#addition && now < view.resumeBefore) return now;
+    if (offer === this.#addition && this.#testWindow(now, view.resumeBefore)) return now;
     return;
   }
   testsCurrent(view: TestAddition) {
-    return this.#testTime(view) !== undefined;
+    if (this.#testTime(view) !== undefined) return true;
+    this.cancelTests(view);
+    return false;
   }
   addTests(view: TestAddition) {
     const now = this.#testTime(view);
@@ -526,6 +545,16 @@ export class ReleaseRun {
     if (now === undefined || view.active || !this.#book.addTests(view.revision, now)) return false;
     this.#changed();
     return true;
+  }
+  #releaseUnused(now: number) {
+    const state = this.#book.inspect(now);
+    // Replacements can have another ticket offset. Retire only the
+    // unused tail. Issued readers own their tickets through settlement.
+    const keep = this.#index + state.ceiling - state.attempts + (state.testOffer ? 2 : 0);
+    for (const ticket of this.#funds.assignments.slice(keep)) {
+      ticket.read.release();
+      ticket.answer.release();
+    }
   }
   #retireTests() {
     if (!this.#book.retireTests()) return;
@@ -615,9 +644,11 @@ export class ReleaseRun {
       return false;
     if (state === 'paused') this.#paused.add(section);
     else this.#paused.delete(section);
-    if (state === 'stopped')
+    if (state === 'stopped') {
+      this.#releaseUnused(this.#now());
       for (const [lease, controller] of this.#active)
         if (lease.section === section) controller.abort();
+    }
     this.#changed();
     return true;
   }
@@ -731,9 +762,9 @@ export class ReleaseRun {
         }
         if (
           state.testOffer &&
-          !(
-            this.#now() <
-            this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2)
+          !this.#testWindow(
+            this.#now(),
+            this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2),
           )
         ) {
           this.#retireTests();
@@ -961,17 +992,7 @@ export class ReleaseRun {
         };
       }
       this.#book.settle(lease, receipt, now);
-      if (lease.role === 'comparison') {
-        const state = this.#book.inspect(now);
-        // The current grant can start at any attempt after a repair.
-        // Retire only its unused tail. Issued tickets belong to their
-        // readers through settlement, including simultaneous rechecks.
-        const keep = this.#index + state.ceiling - state.attempts + (state.testOffer ? 2 : 0);
-        for (const ticket of this.#funds.assignments.slice(keep)) {
-          ticket.read.release();
-          ticket.answer.release();
-        }
-      }
+      this.#releaseUnused(now);
       if (!this.#fenced && registered && this.#port.storage) {
         const verdict = this.#book.disposition(lease);
         let committed = false;

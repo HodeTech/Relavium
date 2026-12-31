@@ -1,14 +1,16 @@
+import { prepareOutputCapPlan } from '@relavium/llm';
 import { expect, it, vi } from 'vitest';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { reportRig } from '../popups/report.test-support.js';
 import { openRelease } from '../popups/release-session.js';
-import { highlightedRow } from '../popups/popup-reducer.js';
+import { currentStep, highlightedRow } from '../popups/popup-reducer.js';
 import { releaseProgress } from '../popups/release-progress.js';
 import { formatUsdExact } from '../render/notation.js';
+import { sharedWindow } from './comparison-host.js';
 import { ReleaseHost } from './release-host.js';
 import { releaseInput } from './release-input.js';
-import { reviewRelease, type TestAddition } from './release-run.js';
+import { reviewRelease } from './release-run.js';
 import { rig, cleanups, checkTrialUsage } from './release-run.test-support.js';
 
 const tests = Array.from({ length: 5 }, (_, index) => ({
@@ -18,7 +20,7 @@ const tests = Array.from({ length: 5 }, (_, index) => ({
   value: index + 5,
 }));
 
-async function fixture(fail = false) {
+async function fixture(fail = false, wait?: Promise<void>) {
   const shared = await rig(3, fail ? 'tests-5.json' : false, undefined, false, [
     'docs',
     'runtime',
@@ -39,7 +41,31 @@ async function fixture(fail = false) {
   const source = releaseInput(plan, owner, {}, all, tests);
   if (!source) throw Error('No test input');
   cleanups.push(() => source.release());
-  const release = new ReleaseHost(context, () => source);
+  const release = new ReleaseHost(context, () =>
+    wait
+      ? {
+          ...source,
+          scope(lease, live) {
+            const scope = source.scope(lease, live);
+            const fs = scope.host.fs;
+            if (!fs) throw Error('No readers');
+            return {
+              ...scope,
+              host: {
+                ...scope.host,
+                fs: {
+                  ...fs,
+                  readFile: async (path, options, signal) => {
+                    if (lease.role === 'source') await wait;
+                    return fs.readFile(path, options, signal);
+                  },
+                },
+              },
+            };
+          },
+        }
+      : source,
+  );
   cleanups.push(() => release.close());
   const start = () => {
     const offer = release.review();
@@ -56,8 +82,12 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     const { mountHostedChat, mountStandaloneChat } =
       await import('../render/tui/surface-matrix/chat-host.js');
     const { KEYS } = await import('../render/tui/surface-matrix/home-host.js');
+    let deliver = () => {};
+    const wait = new Promise<void>((resolve) => {
+      deliver = resolve;
+    });
     const { release, start, requests, tree, store, root, policy, sessions, receipts } =
-      await fixture();
+      await fixture(false, wait);
     const operator = { ...new WorkerProjection().operator, release };
     const activity = createDelegationsActivityPort({
       operator,
@@ -122,17 +152,33 @@ it.each(['home-chat', 'standalone-chat'] as const)(
       await visible('Resume starts');
       await select('pause/docs');
       expect(run.inspect().sections[0]?.state).toBe('paused');
-      let provisional: TestAddition | undefined;
+      const proposals = vi.spyOn(run, 'proposeTests');
       policy.onSend = () => {
         if (requests.length !== 1) return;
         run.hold('starts', true);
-        provisional = run.proposeTests();
       };
       run.hold('starts', false);
       await vi.waitFor(() =>
+        expect(run.inspect()).toMatchObject({ requests: 2, running: 2, startsHeld: true }),
+      );
+      await press('\u001b[H');
+      await visible('Resume starts');
+      await select('add-tests');
+      const previewPage = await read();
+      expect(previewPage).toContain('Preview only');
+      const frame = m.popupFrame();
+      if (!frame) throw Error('Missing provisional view');
+      expect(currentStep(frame).state.chordArmed).not.toBe(true);
+      const previewResult = proposals.mock.results.at(-1);
+      const provisional = previewResult?.type === 'return' ? previewResult.value : undefined;
+      if (!provisional) throw Error('No provisional preview');
+      expect(run.testsCurrent(provisional)).toBe(true);
+      deliver();
+      await vi.waitFor(() =>
         expect(run.inspect()).toMatchObject({ running: 0, verified: 2, startsHeld: true }),
       );
-      if (!provisional) throw Error('No provisional preview');
+      await vi.waitFor(() => expect(m.popupFrame()?.stepIndex).toBe(1));
+      expect(run.testsCurrent(provisional)).toBe(false);
       expect(provisional.active).toBeGreaterThan(0);
       expect(run.addTests(provisional)).toBe(false);
       const prior = run.evidence(1);
@@ -154,6 +200,7 @@ it.each(['home-chat', 'standalone-chat'] as const)(
         await press('\u001b[H');
         await select('add-tests');
         const words = (await read()).replaceAll(/\s+/gu, ' ');
+        expect(words).toContain(offer.operation + ' Review revision');
         expect(words).toContain('generation 1 to 2');
         expect(words).toContain('revision ' + before.revision);
         expect(words).toContain('Keep the order');
@@ -245,6 +292,7 @@ it.each(['home-chat', 'standalone-chat'] as const)(
         status.microcents,
       );
     } finally {
+      deliver();
       m.unmount();
     }
   },
@@ -365,4 +413,86 @@ it('discloses the optional test hold and measurements before granting any reader
   } finally {
     r.host.dispose();
   }
+});
+
+it.each(['review', 'late', 'short'] as const)(
+  'rechecks a shared window before accepting test readers · %s',
+  async (pressure) => {
+    const { start, context, requests } = await fixture();
+    const { run, offer } = start();
+    run.hold('starts', true);
+    const view = run.proposeTests();
+    if (!view) throw Error('Missing offer');
+    const now = context.host.now();
+    const { window } = sharedWindow(offer.provider, now, view.until);
+    window.throttle(
+      now,
+      pressure === 'review' ? undefined : pressure === 'late' ? view.resumeBefore : now + 200,
+    );
+    expect(run.addTests(view)).toBe(pressure === 'short');
+    expect(run.inspect().generation).toBe(pressure === 'short' ? 2 : 1);
+    run.stop();
+    await run.done;
+    expect(requests).toHaveLength(0);
+  },
+);
+it('releases the optional reservation after the last active section stops under a hold', async () => {
+  const { start, context, requests } = await fixture();
+  const governor = context.host.parentUsage?.governor;
+  function offersRelease(
+    owner: typeof governor,
+  ): owner is NonNullable<typeof governor> &
+    Required<Pick<NonNullable<typeof governor>, 'reserveRelease'>> {
+    return !!owner?.reserveRelease;
+  }
+  if (!offersRelease(governor)) throw Error('No review funds');
+  const reserve = vi.spyOn(governor, 'reserveRelease');
+  const { run, offer } = start();
+  const allocation = reserve.mock.results[0];
+  const funds = allocation?.type === 'return' ? allocation.value : undefined;
+  if (!funds) throw Error('Missing test reservation');
+  expect(funds.remaining()).toBe(offer.perReader * 32);
+  run.hold('starts', true);
+  for (const id of ['docs', 'runtime']) run.branch(id, 'stopped');
+  run.branch('package', 'paused');
+  expect(run.proposeTests()).toBeDefined();
+  run.branch('package', 'stopped');
+  expect(run.proposeTests()).toBeUndefined();
+  expect(funds.remaining()).toBe(offer.perReader * 30);
+  run.stop();
+  await run.done;
+  expect(requests).toHaveLength(0);
+});
+
+it('retires the displayed scope when a sibling reservation changes and then releases', async () => {
+  const { start, root, requests } = await fixture();
+  const { run, offer } = start();
+  run.hold('starts', true);
+  const view = run.proposeTests();
+  const governor = root.governor;
+  if (!view || !governor) throw Error('Missing test proposal');
+  const before = governor.exposureMicrocents;
+  const identity = {
+    model: offer.model,
+    provider: 'anthropic' as const,
+    endpoint: 'official' as const,
+    maxTokens: 1000,
+    providerOptions: undefined,
+  };
+  const sibling = await governor.preEgress({
+    ...identity,
+    route: 'text',
+    inputTokensEstimate: 10,
+    maxTokensEstimate: undefined,
+    outputCapPlan: prepareOutputCapPlan(identity),
+  });
+  if (!sibling) throw Error('Missing reservation');
+  expect(run.testsCurrent(view)).toBe(false);
+  sibling.release();
+  expect(governor.exposureMicrocents).toBe(before);
+  expect(run.addTests(view)).toBe(false);
+  expect(run.proposeTests()).toBeDefined();
+  run.stop();
+  await run.done;
+  expect(requests).toHaveLength(0);
 });
