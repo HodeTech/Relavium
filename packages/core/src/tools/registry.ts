@@ -1308,6 +1308,9 @@ async function dispatch(
       return {
         output: outputMapped,
         ...(replayHit ? { replayed: true as const } : {}),
+        ...(localSessionMcp && failedResponse && ctx.sessionMcp === 'observed'
+          ? { mcpErrorObserved: true as const }
+          : {}),
         toolResult: markUntrusted(toolResult),
         mediaAttachments: markUntrusted(mediaAttachments),
         truncated: bounded.truncated,

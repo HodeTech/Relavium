@@ -166,6 +166,7 @@ describe('private turn observations', () => {
       },
     };
     observeDispatchResult(observe, { ...outcome, replayed: true });
+    observeDispatchResult(observe, { ...outcome, mcpErrorObserved: true });
     observeDispatchResult(observe, {
       ...outcome,
       events: { ...outcome.events, result: { ...outcome.events.result, success: true } },

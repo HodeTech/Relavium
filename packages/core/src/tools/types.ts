@@ -1061,8 +1061,9 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   ) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
-  /** The chat host records returned MCP tool errors separately from transport success. */
-  readonly sessionMcp?: boolean;
+  /** Classify local MCP tool errors in chat. An observed capability
+   * already reports the specific incident before returning the envelope. */
+  readonly sessionMcp?: 'observed' | 'plain';
   /** Revalidate the model plan before reporting a local Web limit. */
   readonly networkRecipientsCurrent?: () => boolean;
   /** Content-free host receipt. Only explicit sent=false rules out a send. Display only, never journal authority. */
@@ -1289,6 +1290,8 @@ export interface ToolResultEventData {
 }
 
 export interface ToolDispatchOutcome {
+  /** Host observed a returned local MCP error. Never inferred from the tool name or prose. */
+  readonly mcpErrorObserved?: true;
   /** An existing effect was delivered without a new dispatch. */
   readonly replayed?: true;
   /**

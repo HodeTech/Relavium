@@ -213,7 +213,7 @@ export function observeDispatchResult(
   network = false,
 ) {
   observe(observer, () =>
-    !outcome.replayed && outcome.events.result.success === false
+    !outcome.replayed && !outcome.mcpErrorObserved && outcome.events.result.success === false
       ? {
           kind: 'tool',
           reason: network ? 'network_response' : 'returned_failure',

@@ -1799,7 +1799,7 @@ describe('ToolRegistry — os and orchestration tools', () => {
       const invoke = vi.fn(() => Promise.resolve(result));
       const host = stubHost({ mcp: { call: invoke } });
       const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
-      const context = ctx({ sessionMcp: chat });
+      const context = ctx(chat ? { sessionMcp: 'plain' } : {});
       const settle = vi.fn(context.effects.settle);
       const out = await registry.dispatch(call('mcp_call', { server: 's', tool: 't' }), {
         ...context,
@@ -1809,6 +1809,7 @@ describe('ToolRegistry — os and orchestration tools', () => {
       expect(settle.mock.calls[0]?.[2]).toBe('committed');
       expect(invoke).toHaveBeenCalledOnce();
       expect(out.events.result.success).toBe(!failed);
+      expect(out.mcpErrorObserved).toBeUndefined();
       if (failed) expect(out.events.result.outputSummary).toBe('MCP tool returned an error.');
       expect(unwrapUntrusted(out.toolResult).isError).toBe(failed ? true : undefined);
       expect(out.output).toEqual(result);
