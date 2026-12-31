@@ -133,6 +133,16 @@ it('ranks all of C2 across the tied cutoff while preserving distinct reasons and
     issues: ['t04 rank', 't08 rank'],
   });
 });
+it('bounds the inspection reference list before reading its entries', () => {
+  const lines = Array.from({ length: 401 }, () => 2);
+  Object.defineProperty(lines, 400, {
+    get() {
+      throw Error('Past the bound');
+    },
+  });
+  const checked = verifyRankedQueue({ ...queue, review: [{ ...review[0], lines }] });
+  expect(checked).toEqual({ state: 'invalid', reason: '@review line 2 · Check inspection lines.' });
+});
 it('holds recommendations on missing coverage, shifted lines, incorrect eligibility or an unsupported cutoff', () => {
   const changes = [
     { review: review.slice(0, 19) },

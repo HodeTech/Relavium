@@ -40,3 +40,4 @@ development. Track actual outcomes below and in the log.
 - 2 · Review two · Confirmed transfer boundaries and corrected selected report state and catalog deduplication.
 - 3 · Verification and authoring · Added [declared table checks](../../../reference/cli/chat-session.md#check-totals-or-a-queue-locally) and preserved the required page sequence.
 - 3 · Review one · Three reviewers checked computation, operator controls and local-only boundaries.
+- 3 · Review two · Three fresh reviewers checked private input, live steps, bounded evidence and the campaign record.

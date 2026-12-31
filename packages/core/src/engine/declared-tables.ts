@@ -23,25 +23,54 @@ const countRow = z
 const claimedTotals = z.object({ expected: decimal, observed: decimal, net: decimal }).strict();
 const invalid = (reason: string) => ({ state: 'invalid', reason }) as const;
 
+// Display only schema-owned labels and physical row numbers. A Zod issue
+// can contain the private value, including keys on an unrecognized object.
+const labels = new Map([
+  ['section', 'section'],
+  ['member', 'member'],
+  ['version', 'version'],
+  ['unit', 'unit'],
+  ['baseline', 'expected integer'],
+  ['value', 'observed integer'],
+  ['claimedChange', 'signed change'],
+  ['expected', 'expected total'],
+  ['observed', 'observed total'],
+  ['net', 'net total'],
+  ['id', 'ID'],
+  ['score', 'score'],
+  ['age', 'age'],
+  ['parts', 'parts'],
+  ['state', 'state'],
+  ['rank', 'rank'],
+  ['lines', 'inspection lines'],
+]);
+function fieldError(table: string, error: z.ZodError) {
+  const [row, field] = error.issues[0]?.path ?? [];
+  const line = typeof row === 'number' ? row + 2 : 1;
+  const name = typeof row === 'number' ? field : row;
+  const label = typeof name === 'string' ? labels.get(name) : undefined;
+  return invalid(table + ' line ' + String(line) + ' · Check ' + (label ?? 'fields') + '.');
+}
+
 /** Exact decimal output even when a sum or a single subtraction exceeds safe integer range. */
 export function verifyDeclaredTotals(count: number, input: readonly unknown[], claim?: unknown) {
   if (!size.safeParse(count).success || input.length < 1 || input.length > 200)
     return invalid('Supply 1 to 200 rows.');
   const parsed = z.array(countRow).safeParse(input);
   const expected = claimedTotals.optional().safeParse(claim);
-  if (!parsed.success || !expected.success)
-    return invalid('Invalid row or claimed integer totals.');
+  if (!parsed.success) return fieldError('@totals', parsed.error);
+  if (!expected.success) return fieldError('@totals', expected.error);
   const first = parsed.data[0];
-  if (
-    !first ||
-    parsed.data.some(
-      (row) =>
-        row.section !== first.section || row.version !== first.version || row.unit !== first.unit,
-    )
-  )
-    return invalid('Use a single section, version and additive unit.');
-  if (new Set(parsed.data.map((row) => row.member)).size !== parsed.data.length)
-    return invalid('Duplicate member. Keep one source row per member.');
+  if (!first) return invalid('Supply at least one row.');
+  const members = new Set<string>();
+  for (const [i, row] of parsed.data.entries()) {
+    for (const field of ['section', 'version', 'unit'] as const)
+      if (row[field] !== first[field])
+        return invalid('@totals line ' + String(i + 2) + ' · Use the same ' + field + '.');
+    if (members.has(row.member))
+      return invalid('@totals line ' + String(i + 2) + ' · Duplicate member.');
+    members.add(row.member);
+  }
   let left = 0n,
     right = 0n;
   const issues: string[] = [];
@@ -77,7 +106,11 @@ const result = z
     id: key,
     state: z.enum(['eligible', 'excluded', 'unknown']),
     rank: size.nullable(),
-    lines: z.array(natural.min(2).max(401)).max(400),
+    // A schema length check alone would still parse the entire array.
+    lines: z.preprocess(
+      (raw) => (Array.isArray(raw) && raw.length <= 400 ? raw : undefined),
+      z.array(natural.min(2).max(401)).max(400),
+    ),
   })
   .strict();
 type Check = z.infer<typeof check> & { line: number };
@@ -107,23 +140,37 @@ export interface QueueSources {
  * The ordered ticket table defines membership. A claimed ranking must cover
  * every member and cite every inspection for that ID, including conflicts. */
 export function verifyRankedQueue(input: QueueSources) {
-  if (
-    !size.safeParse(input.count).success ||
-    !size.safeParse(input.places).success ||
-    input.places > input.count ||
-    input.tickets.length > 200 ||
-    input.stock.length > 200 ||
-    input.inspections.length > 400 ||
-    (input.review?.length ?? 0) > 200
-  )
-    return invalid('Check ticket count, available places and table limits.');
+  if (!size.safeParse(input.count).success) return invalid('Use a ticket count from 1 to 200.');
+  if (!size.safeParse(input.places).success || input.places > input.count)
+    return invalid('Places must be between one and the ticket count.');
+  if (input.tickets.length > 200) return invalid('Use at most 200 @tickets rows.');
+  if (input.stock.length > 200) return invalid('Use at most 200 @stock rows.');
+  if (input.inspections.length > 400) return invalid('Use at most 400 @checks rows.');
+  if ((input.review?.length ?? 0) > 200) return invalid('Use at most 200 @review rows.');
   const tickets = z.array(ticket).safeParse(input.tickets);
   const parts = z.array(stock).safeParse(input.stock);
   const inspections = z.array(check).safeParse(input.inspections);
   const review = z.array(result).optional().safeParse(input.review);
-  if (!tickets.success || !parts.success || !inspections.success || !review.success)
-    return invalid('Check IDs, whole numbers, status words and source line references.');
-  const ids = new Set(tickets.data.map((t) => t.id));
+  if (!tickets.success) return fieldError('@tickets', tickets.error);
+  if (!parts.success) return fieldError('@stock', parts.error);
+  if (!inspections.success) return fieldError('@checks', inspections.error);
+  if (!review.success) return fieldError('@review', review.error);
+  const ids = new Set<string>();
+  for (const [table, entries] of [
+    ['@tickets', tickets.data],
+    ['@stock', parts.data],
+    ['@checks', inspections.data],
+    ['@review', review.data ?? []],
+  ] as const) {
+    const seen = table === '@tickets' ? ids : new Set<string>();
+    for (const [i, row] of entries.entries()) {
+      if (table !== '@tickets' && !ids.has(row.id))
+        return invalid(table + ' line ' + String(i + 2) + ' · ID outside @tickets.');
+      if (table !== '@checks' && seen.has(row.id))
+        return invalid(table + ' line ' + String(i + 2) + ' · Duplicate ID.');
+      seen.add(row.id);
+    }
+  }
   const inventory = new Map(
     parts.data.map((row, i) => [row.id, { parts: row.parts, line: i + 2 }]),
   );
@@ -134,14 +181,6 @@ export function verifyRankedQueue(input: QueueSources) {
     list.push({ ...row, line: i + 2 });
     byId.set(row.id, list);
   }
-  if (
-    ids.size !== tickets.data.length ||
-    inventory.size !== parts.data.length ||
-    claims.size !== (review.data?.length ?? 0)
-  )
-    return invalid('Duplicate ticket, stock or review ID.');
-  if ([...inventory.keys(), ...byId.keys(), ...claims.keys()].some((id) => !ids.has(id)))
-    return invalid('A source or review ID is outside the supplied tickets.');
   const issues: string[] = [];
   if (ids.size !== input.count) issues.push('Ticket count');
   const rows = tickets.data.map((row, index) => {

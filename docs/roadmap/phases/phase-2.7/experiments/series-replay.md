@@ -93,17 +93,12 @@ of actual start order. A qualified assessment gets no credit for
 an explicit ship decision. The [workflow rows](series-workflows.jsonl) use
 elapsed process ms and the engine duration separately.
 
-Run this offline from the experiments directory. It checks consistency
-against the frozen cases and recomputes totals. Group lines show
-chats, workers, calls, microcents and median observed milliseconds.
-Graph lines show successes, median process and median engine milliseconds.
-The check cannot reconstruct private answers, prove operator judgments
-or establish file isolation.
 For repairs use the [independent matrix](replay.md) on inspected
 replacements in a disposable project. Never execute unreviewed output.
 The checker also tests the s3 explanation separately from the 343
-cases. The reviewed original gives 20, the explanation predicted 40
-and the replacement gives 50. Keep the explanation failure visible.
+cases. The reviewed s3 original passes 183 cases and gives 20 on
+the additional probe. The explanation predicted 40. The replacement
+passes 343 and gives 50. Keep the explanation failure visible.
 
 ## Recovery prompt v2
 
@@ -128,6 +123,13 @@ and cost again before the second prompt. Neither prompt grants rights.
 > launch efforts. Leave the decision open if evidence is incomplete.
 
 ## Offline consistency check
+
+Run this offline from the experiments directory. It checks consistency
+against the frozen cases and recomputes totals. Group lines show
+chats, workers, calls, microcents and median observed milliseconds.
+Graph lines show successes, median process and median engine milliseconds.
+The check cannot reconstruct private answers, prove operator judgments
+or establish file isolation.
 
 ```sh
 node --input-type=module <<'NODE'

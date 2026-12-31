@@ -168,10 +168,11 @@ for(const o of values) for(const p of values) for(const w of values){
   const expected=active.length ? Math.min(...active) : 0
   if (ceiling(o,p,w)===expected) count++
 }
-console.log(count)
+// Show both observations even if the original fails the matrix.
+const probe = ceiling(0,50,40)
+console.log({count,probe})
 assert.equal(count,343)
-// Separate regression from the later s3 explanation. Keep the matrix denominator.
-assert.equal(ceiling(0,50,40),50)
+assert.equal(probe,50)
 ```
 
 ## Controlled paths

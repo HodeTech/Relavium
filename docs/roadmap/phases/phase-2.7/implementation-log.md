@@ -2675,3 +2675,15 @@ current path for the popup steps. The local result ends there. The
 170 selected tests passed, including the 1,005-line queue and S2 on
 both renderers at 80 and 120 columns. No reader was started from
 these reports. Seven documentation link checks passed.
+
+### 2026-12-31 · O · Campaign corrections · 3 · Review two
+
+Review through `88e05da4f` found that an invalid field was hard to
+locate in a hidden table. Name the source, line and field with fixed
+labels. Refuse oversized reference lists before reading their entries.
+Drop preview contents when returning to entry. Start live readings on
+their own path whether or not the operator approved a replacement.
+The corrected s3 checker prints both observations before assertions.
+Confirmed 183 and 20 before, 343 and 50 after. The six focused
+files passed 271 tests, including the reopened and replacement paths,
+private snapshot cleanup and malformed table diagnostics.

@@ -54,6 +54,23 @@ it('counts source-relative positions and checks the complete review before showi
     expect(held).not.toContain('Suggested');
   }
 });
+it('names the exact invalid source and field without repeating user data', () => {
+  const queue = tickets.join('\n');
+  const checks = [
+    [example.replace('items 3', 'items 03'), '@totals line 2 · Check expected integer.'],
+    [example.replace('1 3 2', '1 3 02'), '@totals line 1 · Check observed total.'],
+    [queue.replace('a clear', 'a hidden'), '@checks line 2 · Check state.'],
+    [queue.replace('b 2 3', 'b 2 -1'), '@tickets line 3 · Check age.'],
+    [queue.replace('c 2\n@checks', 'd 2\n@checks'), '@stock line 4 · ID outside @tickets.'],
+    [queue.replace('c 2\n@checks', 'b 2\n@checks'), '@stock line 4 · Duplicate ID.'],
+    [
+      [...tickets, ...review].join('\n').replace('3,4', '3,0'),
+      '@review line 3 · Check inspection lines.',
+    ],
+  ] as const;
+  for (const [input, reason] of checks)
+    expect(checkDeclaredTable(input)).toEqual({ ok: false, reason });
+});
 it('refuses malformed or sensitive private input without echoing any row', () => {
   for (const input of [
     example + '\r',

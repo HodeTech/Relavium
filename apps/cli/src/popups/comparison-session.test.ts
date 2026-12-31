@@ -5,7 +5,7 @@ import type { ComparisonPreview, ComparisonReplacement } from '../chat/compariso
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { reportLinesFit } from './frame-model.js';
-import { highlightedRow } from './popup-reducer.js';
+import { highlightedRow, railOf, backOf } from './popup-reducer.js';
 import { reportRig, type ReportRig } from './report.test-support.js';
 
 const table = Array.from(
@@ -162,6 +162,38 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     expect(decide).not.toHaveBeenCalled();
   },
 );
+it('discards the previous group preview before accepting a new local table', () => {
+  const { r, confirm, decide } = request('home-chat');
+  expect(JSON.stringify(r.host.getSnapshot())).toContain('member0');
+  for (let i = 0; i < 3; i++) {
+    r.press('', { escape: true });
+    paint(r);
+  }
+  expect(r.step()).toBe(0);
+  expect(JSON.stringify(r.host.getSnapshot())).not.toContain('member0');
+  r.host.paste('@help');
+  enter(r);
+  expect(JSON.stringify(r.host.getSnapshot())).not.toContain('member0');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(decide).not.toHaveBeenCalled();
+});
+it('starts a fresh live rail for initial, replacement and reopened readings', () => {
+  const { r } = arrange('standalone-chat');
+  const frame = r.host.getSnapshot().frame;
+  if (!frame) throw Error('Missing comparison');
+  const active = frame.spec.steps.findIndex(
+    (step) => step.enter === 'select' && step.name === 'Readings',
+  );
+  expect(active).toBe(5);
+  for (const visited of [[0, 1, 2, 3, active], [0, 1, 2, 3, 4, active], [active]]) {
+    expect(railOf({ ...frame, stepIndex: active, visited }).names).toEqual(['Readings']);
+    expect(railOf({ ...frame, stepIndex: active + 1, visited }).names).toEqual([
+      'Readings',
+      'Evidence',
+    ]);
+  }
+  expect(backOf(frame.spec, active)).toBe(-1);
+});
 function visible(r: ReportRig, phrase: string) {
   const frame = r.host.getSnapshot().frame;
   if (!frame) throw Error('Missing comparison frame');

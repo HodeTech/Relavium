@@ -482,6 +482,7 @@ export function openComparison(
       {
         name: 'Readings',
         content: report([]),
+        back: 'close',
         exitVerb: 'close',
         enter: 'select',
       },
@@ -592,13 +593,16 @@ export function openComparison(
     unsubscribe = active.subscribeDisplay(update);
     update();
   };
+  const clearInputs = (child: PopupContext) => {
+    text = '';
+    local = undefined;
+    for (const index of [localView, plans, initial, extra]) child.setContent(index, report([]));
+  };
   const started = (child: PopupContext, active?: ComparisonRun) => {
     clean();
     if (!active) return child.close('The review expired or changed. Nothing started.');
     run = active;
-    text = '';
-    local = undefined;
-    for (const index of [localView, plans, initial, extra]) child.setContent(index, report([]));
+    clearInputs(child);
     child.goToStep(live);
     observe(child, active);
   };
@@ -801,18 +805,13 @@ export function openComparison(
       if (step === extra && ticket) started(child, owner.decide(ticket, true));
     },
     stepChanged: (_child, from, to) => {
-      if (from === live) return _child.close();
       if (from === inspect) {
         selected = undefined;
         _child.setContent(inspect, report([]));
       }
       if (to === live && run) _child.setContent(live, progress(run.inspect()));
       if (from === initial || from === extra || from === check) clean();
-      if (to === entry) {
-        local = undefined;
-        text = '';
-        _child.setContent(localView, report([]));
-      }
+      if (to === entry) clearInputs(_child);
     },
     chordDenied: (child) => child.notify('Cancelled. No action taken.'),
     closed: () => {

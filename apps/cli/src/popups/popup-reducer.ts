@@ -119,7 +119,9 @@ export interface PopupStep {
    * The step `Esc` returns to, and the rail's node before this one. Absent ⇒ the step before it. A popup whose later steps are alternatives
    * reached from its first step, not a sequence (`/doctor`: a row's detail, the deep tier's confirmation line), names it on each of them.
    */
-  readonly back?: number | undefined;
+  // A branch can also start an independent view that closes on Esc
+  // while Enter still selects a row. It has no earlier rail nodes.
+  readonly back?: number | 'close' | undefined;
   /**
    * The step is the END of a flow: a persistent result the person reads and closes. `Esc` and `Enter` close the popup from it, whatever it
    * shows (there is nothing to go back to: a step back would re-arm what the flow just did), and its legend says `Enter / Esc close`. The rail
@@ -464,6 +466,7 @@ export function lineFitsPage(content: PopupContent, pageRows: number, innerWidth
 function chainBackOf(spec: PopupSpec, index: number): number {
   if (index <= 0) return -1;
   const back = spec.steps[index]?.back;
+  if (back === 'close') return -1;
   return back !== undefined && Number.isSafeInteger(back) && back >= 0 && back < index
     ? back
     : index - 1;
