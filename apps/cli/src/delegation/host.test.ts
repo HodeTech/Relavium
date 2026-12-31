@@ -5676,3 +5676,170 @@ it.each(['active', 'queued', 'pause', 'rollback'] as const)(
     }
   },
 );
+
+const repeatedQuestion: AskUserRequest = {
+  questions: [
+    {
+      header: 'Path',
+      question: 'Which way?',
+      multiSelect: false,
+      options: [
+        { label: 'Left', description: 'Try left.' },
+        { label: 'Right', description: 'Try right.' },
+      ],
+    },
+  ],
+};
+
+it.each(['first', 'second', 'after-match'] as const)(
+  'requires a new parent card after an identical worker question disappears · %s',
+  async (order) => {
+    const { host, port, built, children } = rig({ hang: true, maxActive: 3, onQuestion: () => {} });
+    const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+    const delegates = port.delegates;
+    const sessionId = 'owner-session';
+    const guard = new EvidenceTools(new Set(), delegates, sessionId);
+    const evidence = new LiveEvidence(
+      PARENT,
+      () => true,
+      () => {},
+    );
+    evidence.protect();
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let cards = 0;
+    const ctx: ToolDispatchContext = {
+      ...delegates,
+      askUser: async () => {
+        cards++;
+        await pending;
+        return { kind: 'answered', answers: [{ selected: ['Left'] }] };
+      },
+      askUserTurn: { skipped: false },
+      nodeId: 'parent',
+      grantedToolIds: new Set(['ask_user', 'delegation_control']),
+      config: {},
+      toolPolicy: {},
+      fsScope: 'sandboxed',
+      gateApproved: false,
+      effects: unwiredEffectJournal(),
+      effectSlot: 0,
+    };
+    const ask = { type: 'tool_call', name: 'ask_user', id: 'ask', args: repeatedQuestion } as const;
+    const show = (context: ToolDispatchContext) =>
+      registry.dispatch(ask, guard.context(ask, context, evidence));
+    try {
+      const ids: string[] = [];
+      for (const name of ['first', 'second', 'independent']) {
+        const launch = await host.delegateTask({ name, task: 'review' });
+        if (launch.status !== 'accepted') throw Error('Missing launch');
+        ids.push(launch.worker.id);
+      }
+      const [first, second, third] = ids;
+      const one = built[0]?.options.askUser,
+        two = built[1]?.options.askUser;
+      if (!one || !two || !first || !second || !third) throw Error('Missing relay');
+      const a = one(repeatedQuestion);
+      const early = order === 'after-match' ? show(ctx) : undefined;
+      if (early) await vi.waitFor(() => expect(cards).toBe(1));
+      const b = two(structuredClone(repeatedQuestion));
+      expect(delegates.questionOwner?.(repeatedQuestion, sessionId)).toBeUndefined();
+      const showing = early ?? show(ctx);
+      await vi.waitFor(() => expect(cards).toBe(1));
+      const stopped = order === 'first' ? first : second;
+      const survivor = order === 'first' ? second : first;
+      expect(host.stop(stopped)).toBe(true);
+      await expect(order === 'first' ? a : b).resolves.toEqual({ kind: 'skipped' });
+      expect(delegates.questionOwner?.(repeatedQuestion, sessionId)?.id).toBe(survivor);
+      children[2]?.release();
+      await host.status([third], 1000);
+      expect(host.operator.worker(third)?.status).toBe('completed');
+      release();
+      expect((await showing).events.result.success).toBe(true);
+      const control = {
+        type: 'tool_call',
+        name: 'delegation_control',
+        id: 'reply',
+        args: { id: survivor, action: 'answer', questionRevision: 1, message: 'Left' },
+      } as const;
+      expect(() => guard.context(control, ctx, evidence)).toThrow(ToolDeniedByUserError);
+      expect(host.operator.worker(survivor)?.question).toContain('Which way?');
+      const fresh = { ...ctx, askUserTurn: { skipped: false } };
+      expect((await show(fresh)).events.result.success).toBe(true);
+      expect(cards).toBe(2);
+      const reviewed = guard.context(control, fresh, evidence);
+      const dispatch = delegationDispatch(control, reviewed, delegates, sessionId);
+      const result = await registry.dispatch(control, { ...reviewed, ...dispatch?.context });
+      expect(unwrapUntrusted(result.toolResult).result).toMatchObject({ status: 'ok' });
+      await expect(order === 'first' ? b : a).resolves.toMatchObject({
+        kind: 'answered',
+        answers: [{ selected: ['Left'] }],
+      });
+      expect(() => guard.context(control, fresh, evidence)).toThrow(ToolDeniedByUserError);
+      expect(host.transcript(stopped).filter((row) => row.role === 'answer')).toEqual([]);
+      expect(host.transcript(survivor).filter((row) => row.role === 'answer')).toHaveLength(1);
+    } finally {
+      release();
+      await host.close();
+    }
+  },
+);
+
+it.each(['answer', 'skip', 'delivery', 'match', 'before'] as const)(
+  'observes question expiry while the parent is busy before the timer callback · %s',
+  async (action) => {
+    const relays: import('./host.js').DelegatedQuestion[] = [];
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(10);
+    const { host, built, port, children } = rig({
+      hang: true,
+      onQuestion: (q) => relays.push(q),
+      questionTimeoutMs: 10000,
+      maxActive: 2,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'review' });
+      const sibling = await host.delegateTask({ name: 'reader', task: 'inspect' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || sibling.status !== 'accepted' || !ask)
+        throw Error('Missing workers');
+      const id = launch.worker.id;
+      const first = ask(repeatedQuestion);
+      const frame = relays[0];
+      const match = () => port.delegates.questionOwner?.(repeatedQuestion, 'owner-session');
+      const card = match();
+      if (!card || !frame) throw Error('Missing relay');
+      children[1]?.release();
+      await host.status([sibling.worker.id], 1000);
+      expect(host.operator.worker(sibling.worker.id)?.status).toBe('completed');
+      monotonic.mockReturnValue(10009);
+      expect(card.current()).toBe(true);
+      expect(host.isDeliveryPending(frame)).toBe(true);
+      const answer = () =>
+        host.control({ id, action: 'answer', questionRevision: 1, message: 'Left' });
+      if (action === 'before') {
+        expect((await answer()).status).toBe('ok');
+        await expect(first).resolves.toMatchObject({ kind: 'answered' });
+        return;
+      }
+      monotonic.mockReturnValue(10010);
+      if (action === 'answer') expect((await answer()).status).toBe('refused');
+      if (action === 'delivery') expect(host.isDeliveryPending(frame)).toBe(false);
+      if (action === 'match') expect(match()).toBeUndefined();
+      if (action === 'skip') card.skip?.();
+      expect(card.current()).toBe(false);
+      expect(host.transcript(id).at(-1)?.text).toBe('The question timed out.');
+      await expect(first).resolves.toEqual({ kind: 'skipped' });
+      const next = ask(repeatedQuestion);
+      card.skip?.();
+      expect((await answer()).status).toBe('refused');
+      expect(match()?.revision).toBe(2);
+      host.stop(id);
+      await expect(next).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      monotonic.mockRestore();
+      await host.close();
+    }
+  },
+);

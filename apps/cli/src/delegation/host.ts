@@ -307,6 +307,9 @@ type TurnDisposition =
   | { readonly status: 'stopped' };
 
 interface PendingQuestion {
+  /** A second indistinguishable question retires existing display matches. */
+  binding: object;
+  readonly expires: number | undefined;
   readonly request: AskUserRequest;
   readonly resolve: (answer: AskUserAnswer) => void;
   readonly reject: (cause: Error) => void;
@@ -726,17 +729,20 @@ export class DelegationHost {
         if (this.#closed || recipient !== this.#recipientSessionId) return;
         // A repeated question is ambiguous. Never let the model pick the
         // recipient after the person supplied the answer.
-        const matches = [...this.#workers.values()].filter(
-          (worker) => worker.question && isDeepStrictEqual(worker.question.request, request),
-        );
+        const matches = [...this.#workers.values()].filter((worker) => {
+          const pending = this.#pendingQuestion(worker);
+          return pending && isDeepStrictEqual(pending.request, request);
+        });
         const [worker] = matches;
         if (!worker || matches.length !== 1) return;
         const { question, id, questionRevision: revision } = worker;
-        if (!this.#visible(worker)) return;
+        if (!question || !this.#visible(worker)) return;
+        const { binding } = question;
         const current = () =>
           !this.#closed &&
           this.#visible(worker) &&
-          worker.question === question &&
+          this.#pendingQuestion(worker) === question &&
+          question.binding === binding &&
           worker.questionRevision === revision &&
           recipient === this.#recipientSessionId;
         return {
@@ -921,6 +927,7 @@ export class DelegationHost {
         if (relayCurrent()) return true;
         if (entry.source === 'worker-question')
           return (
+            !!this.#pendingQuestion(worker) &&
             !!worker.question &&
             !!worker.currentDelivery &&
             'request' in worker.currentDelivery &&
@@ -993,6 +1000,7 @@ export class DelegationHost {
     }
     if (worker.currentDelivery !== delivery)
       return !('request' in delivery) && this.#tree.reports.pending(delivery, this.#options.now());
+    if ('request' in delivery && !this.#pendingQuestion(worker)) return false;
     if (worker.returnDeadline && !worker.returnDeadline.current(this.#options.now())) {
       this.#expireReturn(worker);
       return false;
@@ -1742,8 +1750,20 @@ export class DelegationHost {
     }
     return item;
   }
+  // A busy turn may delay timer delivery. Resolve the exact wait at
+  // its elapsed deadline before matching or accepting a card.
+  #pendingQuestion(worker: Worker) {
+    const pending = worker.question;
+    if (pending?.expires !== undefined && performance.now() >= pending.expires) {
+      this.#clearQuestion(worker, 'timeout');
+      return;
+    }
+    return pending;
+  }
+
   #answer(worker: Worker, control: DelegationControl, read?: PendingToolRead): DelegationResult {
-    if (worker.question === undefined) return refusal('This worker is not waiting on a question.');
+    const pending = this.#pendingQuestion(worker);
+    if (pending === undefined) return refusal('This worker is not waiting on a question.');
     if (control.questionRevision !== worker.questionRevision)
       return refusal('The question changed. Check the current question before answering.');
     if (control.message === undefined) return refusal('An answer needs the person’s words.');
@@ -1751,16 +1771,16 @@ export class DelegationHost {
     if (
       !card &&
       (read !== undefined ||
-        (control.message === RETURN_ALL_ANSWERS && returnsAllAnswers(worker.question.request)))
+        (control.message === RETURN_ALL_ANSWERS && returnsAllAnswers(pending.request)))
     )
       return refusal('Ask the person about this exact card before returning its answers.');
     if (
       card &&
-      (control.message !== relayMessage(worker.question.request, card.answers) ||
+      (control.message !== relayMessage(pending.request, card.answers) ||
         card.owner.id !== worker.id ||
         card.owner.revision !== worker.questionRevision ||
         !card.owner.current() ||
-        card.answers.length !== worker.question.request.questions.length)
+        card.answers.length !== pending.request.questions.length)
     )
       return refusal('The recorded answers are no longer current.');
     const values = card
@@ -1782,6 +1802,8 @@ export class DelegationHost {
       )
     )
       return refusal('The answer contains recognized credential-shaped text. Remove it and retry.');
+    if (this.#pendingQuestion(worker) !== pending)
+      return refusal('The recorded answers are no longer current.');
     this.#clearQuestion(worker, 'answered', values.join(', '), card?.answers);
     this.#options.onProgress(`Answer accepted for ${worker.name}.`);
     return this.#read(worker, true, read);
@@ -2876,8 +2898,10 @@ export class DelegationHost {
       }
       const revision = ++worker.questionRevision;
       const timeoutMs = this.#options.questionTimeoutMs ?? 10 * 60_000;
+      const expires =
+        Number.isFinite(timeoutMs) && timeoutMs > 0 ? performance.now() + timeoutMs : undefined;
       const timer =
-        Number.isFinite(timeoutMs) && timeoutMs > 0
+        expires !== undefined
           ? setTimeout(() => {
               if (worker.questionRevision === revision) this.#clearQuestion(worker, 'timeout');
             }, timeoutMs)
@@ -2890,7 +2914,13 @@ export class DelegationHost {
         if (timer !== undefined) clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
       };
+      for (const other of this.#workers.values()) {
+        const waiting = other.question;
+        if (waiting && isDeepStrictEqual(waiting.request, request)) waiting.binding = {};
+      }
       worker.question = {
+        binding: {},
+        expires,
         request,
         resolve,
         reject,
