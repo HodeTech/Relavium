@@ -1314,3 +1314,35 @@ operator decision. No effect, route or deployment change.
    status, exact usage and cleanup in both hosts. Verify new requests
    cannot infer the other opinion or a selection reason. Run focused
    serial checks, two fresh review rounds and separate D64 review.
+
+### Evidence across context and retention changes · 2026-12-31
+
+Close the controlled parts of [D](../phase-2.7-agent-workflow-coordination.md#p27-d)
+and [G](../phase-2.7-agent-workflow-coordination.md#p27-g) together.
+[ADR-0279](../../../decisions/0279-scope-live-assignment-guidance-and-facts.md),
+[ADR-0282](../../../decisions/0282-review-child-work-and-retain-eligible-results.md)
+and [ADR-0290](../../../decisions/0290-reopen-a-local-review-without-resuming-work.md)
+already specify the audiences and lifetimes. No change to those terms.
+
+- Freeze A 5/5, B 21/12 and C 0/0 in seconds. Rotate B to first,
+  middle and last without changing the members. Repeat with the six
+  individual changes and the planted wrong readings. Use one real
+  investigator session per case and a controlled reader that derives
+  its answer from the supplied request. Score attribution and direction
+  independently. Replay the paired authored control. Exercise the
+  required prompt alone, a reviewed optional procedure and that same
+  procedure with permitted redundant material. Repeat with no memory.
+  Honor the omission of all private context in that mode. Inspect the
+  owner's facts, question and next action. Verify isolation separately.
+  Do not count a scripted check as a held-out model comparison.
+- Exercise the separately consented level 2 profile with a temporary
+  operator database. Hold the actual parent turn and retire 100 distinct
+  child sessions. Separate a five-minute live permission from local
+  inspection. Advance a virtual clock through both boundaries. At
+  15 minutes inspect the first result after live detail disposal,
+  withdraw that source and check every affected position, cached
+  view and independent result. Verify costs survive with no new send.
+  Require expiry at 24 hours. Do not extend a model return, restore
+  a grant or enable an additional recipient.
+- Use only the related serial controls and scoped diagnostics. Require
+  two independent rounds and separate D64 review of the evidence.
