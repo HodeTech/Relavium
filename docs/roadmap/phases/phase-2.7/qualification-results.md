@@ -2861,7 +2861,7 @@ Run `agent run` with the clause on stdin and the authored
 [reader pair](../../../../packages/core/src/engine/coordination-comparison.test.ts)
 with the two clauses as guide and observed. Remove the headings from
 both prompt templates. Use only the fixed reader, no tools, memory
-none, one attempt and the recorded system prompts. Grade the JSON
+none, authored retry maximum one and the recorded system prompts. Grade the JSON
 from token events and both named node results, then check the ordered
 merge against the final output. Use one cost update per pending call.
 Pair time includes CLI startup, summed for separate invocations.
@@ -2879,7 +2879,7 @@ All 20 session turns and ten ordered joins completed. Only five of
 20 pairs met all requirements. All four missing-operator pairs failed
 at least one field. Keep independent checks on operator presence and
 arithmetic. Do not promote this profile or proceed to hundreds of
-assignments on the strength of successful transport. The 40 calls used
+assignments on the strength of successful transport. The 40 priced readings used
 5,916 input and 1,652 output tokens. The CLI estimated 187,860
 microcents ($0.00187860). The service invoice is unknown.
 
@@ -2953,10 +2953,10 @@ An invoice total is unavailable. Synthetic workflow runs remain in
 local history. No participant or real approval was involved.
 
 The [offline graph](../../../../packages/core/src/engine/coordination-comparison.test.ts)
-also exercises the gated form with an injected approval. Its fourteen
+also exercises the gated form with an injected approval. Its sixteen
 cases include unsupported readings, authentic spans with a false
 operator, missing fields, an absent operator, both strictness changes,
-unit conversion and different profiles. The two report-only controls
+unit conversion and different profiles. The four report-only controls
 exercise both prompts. A review result carries no decision.
 
 The [historical comparison](../../../../apps/cli/src/authoring/run-comparison.test.ts)
@@ -2967,3 +2967,14 @@ its missing decision. Count the authority and its companion events
 once. A companion with an inconsistent deadline, a missing approval,
 a missing restart or a continuation after rejection prevented comparison.
 These histories use the real writer and synthetic events.
+
+**Attempt accounting correction for both paid arms.** Each completed
+reading showed one pending call and one priced update. These counts
+do not establish a hard limit of one physical attempt on the session
+path. [ADR-0040](../../../decisions/0040-node-retry-budget-above-the-chain.md)
+permits a second primary attempt on a retryable error before content
+in `agent run`. The authored retry limit applies to workflow readers.
+No retry was observed. Keep paid work stopped. A future trial must
+either enforce the single-send premise at dispatch or account for both
+attempts in the protocol and check each one. This changes no runtime
+retry policy.
