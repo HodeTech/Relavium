@@ -766,8 +766,20 @@ it.each(
     state: position === 'p1' ? 'different' : 'equal',
   }));
   expect(scan()).toEqual(journal);
+  const issued = new Map(committed.map((lease) => [lease.position, lease]));
   const selected = (ids: string[]) =>
-    ids.map((id) => delivery.select(id, reader, 2)?.report.position);
+    ids.map((id) => {
+      const selection = delivery.select(id, reader, 2);
+      if (!selection) return;
+      const lease = issued.get(id);
+      if (!lease) throw Error('Unexpected projection');
+      expect(selection.report).toMatchObject({
+        ...evidence(lease).report,
+        position: id,
+        attempt: lease.attempt,
+      });
+      return selection.report.position;
+    });
   const ids = positions.map(({ id }) => id);
   expect(selected(ids)).toEqual(ids);
   expect(selected([...ids].reverse()).reverse()).toEqual(ids);
