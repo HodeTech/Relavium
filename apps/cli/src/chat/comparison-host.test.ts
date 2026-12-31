@@ -1527,3 +1527,35 @@ it('blocks the first peer send on a dissenting second instrument', async () => {
     trial.close();
   }
 });
+
+it('requires a new owner decision before acquiring the correction', async () => {
+  const asks: number[] = [];
+  const arm = await fixture(
+    undefined,
+    undefined,
+    scriptedProvider([textTurn('member0 v2 ms 72 different')]),
+  );
+  const trial = peerTrial(
+    arm.peerHost,
+    arm.tree,
+    'claude-haiku-4-5',
+    'owner',
+    peerCases[0],
+    'correction',
+    10_000_000,
+    false,
+    (notice) => {
+      expect(notice).toEqual({ chat: arm.root.sessionId, report: asks.length + 1 });
+      asks.push(notice.report);
+      return Promise.resolve(notice.report === 1);
+    },
+  );
+  try {
+    await trial.seal();
+    await expect(trial.revise()).rejects.toThrow('Owner withheld');
+    expect(asks).toEqual([1, 2]);
+    expect(arm.store.loadSessionCostBreakdown(arm.root.sessionId).totalCostMicrocents).toBe(3500);
+  } finally {
+    trial.close();
+  }
+});
