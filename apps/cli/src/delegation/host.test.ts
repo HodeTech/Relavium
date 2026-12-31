@@ -470,6 +470,33 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
+  it.each([0, 12])(
+    'reports the current live slots without reserving them · cap %i',
+    async (maxActive) => {
+      const tree = new DelegationTree(maxActive);
+      expect(tree.admit()).toBe(true);
+      const { host } = rig({ hang: true, tree, maxActive });
+      try {
+        for (let index = 0; index < 11; index++) {
+          const launch = DelegationLaunchSchema.parse(
+            await host.delegateTask({ name: 'Reader', task: 'Review' }),
+          );
+          if (launch.status !== 'accepted') throw new Error(launch.reason);
+          expect(launch.note).toContain(
+            maxActive === 0
+              ? 'No live worker cap.'
+              : 'Free live slots now ' + String(maxActive - index - 2) + ' (not reserved).',
+          );
+        }
+        const next = await host.delegateTask({ name: 'New', task: 'Review' });
+        expect(next.status).toBe(maxActive === 0 ? 'accepted' : 'refused');
+      } finally {
+        tree.release();
+        await host.close();
+      }
+    },
+  );
+
   it('preserves an incomplete worker total when a later call has a price', async () => {
     const { host, children } = rig({ hang: true });
     try {

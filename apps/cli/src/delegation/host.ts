@@ -295,6 +295,11 @@ export class DelegationTree {
     return this.#active;
   }
 
+  /** Shared live limit only. No slot is reserved by observing it. */
+  get freeSlots() {
+    return this.#maxActive > 0 ? Math.max(0, this.#maxActive - this.#active) : 'uncapped';
+  }
+
   get spendMicrocents(): number {
     return this.#spendMicrocents;
   }
@@ -579,18 +584,27 @@ function launchNote(
   source: DelegationSource,
   omitted: readonly string[],
   grant: DelegationGrant,
-  selected = false,
-  singleRead = false,
+  selected: boolean,
+  singleRead: boolean,
+  slots: DelegationTree['freeSlots'] | undefined,
 ): string {
   const inherited =
     source === 'ephemeral'
       ? 'The specialist inherits your primary provider and model.'
       : 'The worker uses the catalog agent’s model.';
   const prefix = selected ? 'This assignment uses the selected model and connection.' : inherited;
-  const summary = singleRead
-    ? prefix +
-      ' Single read required. If more starts are requested and allowed, issue the next tool round NOW before reading reports or ending this turn. Automatic returns cannot launch workers.'
-    : prefix + ' Results arrive automatically.';
+  const capacity =
+    slots === undefined
+      ? ''
+      : slots === 'uncapped'
+        ? ' No live worker cap.'
+        : ' Free live slots now ' + String(slots) + ' (not reserved).';
+  const summary =
+    prefix +
+    capacity +
+    (singleRead
+      ? ' Single read required. If allowed, issue remaining starts before reading reports or ending this turn. Automatic returns cannot launch.'
+      : ' Results arrive automatically.');
   if (omitted.length === 0) return summary;
   const detail = summary + ' Omitted ' + omitted.join(', ') + '.';
   return grant.unknown === 0 && detail.length <= DELEGATION_NOTE_MAX_CHARS
@@ -2462,7 +2476,14 @@ export class DelegationHost {
     return {
       status: 'accepted',
       worker: { ...receipt, status: 'starting' },
-      note: launchNote(input.source, input.omitted, grant, !!input.selection, !!worker.singleRead),
+      note: launchNote(
+        input.source,
+        input.omitted,
+        grant,
+        !!input.selection,
+        !!worker.singleRead,
+        this.#depth === 0 ? this.#tree.freeSlots : undefined,
+      ),
     };
   }
 
@@ -3426,13 +3447,16 @@ export class DelegationHost {
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
         // turn a recorded failure or stop into a success.
         if (isTerminated(worker)) return;
-        const error =
+        const replyError =
           event.error?.message ??
           incompleteReply[event.stopReason] ??
           (event.stopReason === 'stop' && !displayText(worker.assistantText).trim()
             ? 'The worker ended without a final reply. Review any effects in Activity.'
             : undefined);
-        if (error !== undefined) {
+        if (replyError !== undefined) {
+          const error = worker.singleRead?.failure
+            ? worker.singleRead.failure + ' ' + replyError
+            : replyError;
           worker.lastTurn = { status: 'failed', error };
           this.#appendTranscript(worker, { role: 'error', text: error });
           return;

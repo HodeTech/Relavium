@@ -141,7 +141,7 @@ export function workerData(item: WorkerDelivery, nested = false): WorkerData {
     body: lines.join('\n'),
     clipped: item.truncated,
     footer: item.singleRead
-      ? '[Single-read return. Count each worker ID once across status and delivery. Report gaps. No new work, retries or substitute reads.]'
+      ? '[One-off single-read assignment. Cannot be saved for reuse. Count each worker ID once across status and delivery. Report gaps. No new work, retries or substitute reads.]'
       : [
           ...(worker.source === 'ephemeral'
             ? ['[This was a one-off specialist. A reusable definition requires operator review.]']

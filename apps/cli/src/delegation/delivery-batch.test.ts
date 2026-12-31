@@ -1,6 +1,7 @@
 import { ReportHistory } from './report-history.js';
 import { AgentRetention, CONTEXT_OVERHEAD, HELD_BYTES, HELD_CONTEXTS } from './agent-retention.js';
 import { expect, it, vi } from 'vitest';
+import { WorkMandate } from '../chat/work-mandate.js';
 import { workerBatch, workerData, WorkerInbox, returnOrigin } from './delivery-batch.js';
 
 function frame(body: string) {
@@ -114,6 +115,7 @@ it('uses only host-marked returns for the status-only mandate', () => {
     expect(returnOrigin(batch)).toBe('automatic');
   for (const source of [single, failed]) {
     expect(workerData(source).footer).toContain('Count each worker ID once');
+    expect(workerData(source).footer).toContain('Cannot be saved for reuse');
     expect(workerData(source, true).footer).not.toContain('ask_user');
   }
   expect(workerData(result).footer).toContain('ask_user');
@@ -126,7 +128,9 @@ it('gives questions priority, retains the ninth result, and skips withdrawn revi
       throw new Error('unexpected overflow');
     },
   );
-  const result = sample(0);
+  const outcome = sample(0);
+  if ('request' in outcome) throw Error('Expected a report');
+  const result = { ...outcome, singleRead: true as const };
   inbox.enqueue(result);
   const questions = Array.from({ length: 8 }, (_, i) => sample(i + 1, true));
   for (const item of questions) inbox.enqueue(item);
@@ -138,6 +142,22 @@ it('gives questions priority, retains the ninth result, and skips withdrawn revi
   const mixed = inbox.take();
   expect(mixed.frames.map((row) => row.source)).toEqual([...questions.slice(1), result]);
   expect(mixed.text).toContain('questionRevision 1');
+  const work = new WorkMandate();
+  const finish = work.begin(returnOrigin(mixed.frames.map((frame) => frame.source)));
+  expect(work.workflowOffer('ask_user')).toBe(true);
+  expect(work.workflowOffer('delegation_control')).toBe(true);
+  expect(work.workflowOffer('delegate_task')).toBe(false);
+  expect(
+    work.check([
+      {
+        type: 'tool_call',
+        id: 'relay',
+        name: 'delegation_control',
+        args: { action: 'answer', id: '2', questionRevision: 1, message: 'Left' },
+      },
+    ]),
+  ).toBeUndefined();
+  finish();
   expect(inbox.size).toBe(0);
 });
 it('bounds a paused queue, keeps pending questions and identifies dropped revisions', () => {

@@ -783,6 +783,8 @@ it.each([
   'missing',
   'unterminated',
   'length',
+  'partial list length',
+  'partial list blank',
   'partial list',
   'partial search',
   'duplicate',
@@ -793,13 +795,13 @@ it.each([
   'extra final',
   'filtered',
 ])('checks a real isolated single read · %s', async (mode) => {
-  const tool =
-    mode === 'partial list'
-      ? 'list_directory'
-      : mode === 'partial search'
-        ? 'search_files'
-        : 'read_file';
-  if (mode === 'partial list') {
+  const partialList = mode.startsWith('partial list');
+  const tool = partialList
+    ? 'list_directory'
+    : mode === 'partial search'
+      ? 'search_files'
+      : 'read_file';
+  if (partialList) {
     for (let n = 0; n < 201; n++) writeFileSync(join(cwd, 't' + n), 'file');
   }
   const read = (id: string): [string, string, unknown] => [
@@ -807,7 +809,7 @@ it.each([
     tool,
     mode === 'partial search'
       ? { path: '.', pattern: 'original', glob: 'one.txt' }
-      : { path: mode === 'partial list' ? '.' : mode === 'missing' ? 'missing.txt' : 'one.txt' },
+      : { path: partialList ? '.' : mode === 'missing' ? 'missing.txt' : 'one.txt' },
   ];
   writeFileSync(
     join(cwd, 'one.txt'),
@@ -841,6 +843,7 @@ it.each([
       text: mode === 'filtered' ? 'work-00000000-0000-0000-0000-000000000000' : 'received original',
     },
   ];
+  if (mode === 'partial list blank') reply.length = 0;
   if (mode === 'duplicate')
     rounds[0]?.splice(1, 0, { type: 'tool_call_start', id: 'a', name: tool });
   if (mode === 'missing end') rounds[0]?.splice(2, 1);
@@ -853,7 +856,7 @@ it.each([
   if (mode !== 'unterminated')
     reply.push({
       type: 'stop',
-      stopReason: mode === 'length' ? 'length' : 'stop',
+      stopReason: mode === 'length' || mode === 'partial list length' ? 'length' : 'stop',
       usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
       requestEvidence: { effort: 'omitted', outputTokens: 333 },
     });
@@ -895,9 +898,13 @@ it.each([
           })
           .safeParse(toolOutput(calls[1], 'a')).success,
       ).toBe(true);
-    if (mode === 'partial list') expect(worker.error).toContain('Directory listing cut short');
-    if (mode === 'partial list')
+    if (partialList) {
+      expect(worker.error).toContain('Directory listing cut short');
+      expect(status.worker.error).toBe(worker.error);
       expect(toolOutput(calls[1], 'a')).toMatchObject({ result: { truncated: true } });
+      if (mode === 'partial list length') expect(worker.error).toContain('output limit');
+      if (mode === 'partial list blank') expect(worker.error).toContain('without a final reply');
+    }
     if (mode === 'exact') {
       const attempts = host.operator.attempts?.(worker.id);
       expect(attempts).toHaveLength(2);
@@ -1238,6 +1245,22 @@ it.each([false, true])(
       const observation = toolOutput(requests[5], 'observe');
       expect(observation).toMatchObject({ type: 'tool_result' });
       expect(observation).not.toMatchObject({ isError: true });
+      const rows = z
+        .object({
+          result: z.array(
+            z.object({
+              status: z.literal('ok'),
+              worker: z.object({ id: z.string() }),
+            }),
+          ),
+        })
+        .parse(observation).result;
+      expect(rows.map((row) => row.worker.id).sort()).toEqual(
+        host
+          .list()
+          .map((w) => w.id)
+          .sort(),
+      );
       const before = requests.length;
       rounds.splice(
         before,
@@ -1258,9 +1281,13 @@ it.each([false, true])(
   20000,
 );
 
-it.each([false, true])(
-  'returns twenty distinct single reads in two model replies · inline %s',
-  async (inline) => {
+it.each([
+  { inline: false, wait: false },
+  { inline: true, wait: false },
+  { inline: true, wait: true },
+])(
+  'returns twenty distinct single reads in two model replies · inline $inline wait $wait',
+  async ({ inline, wait }) => {
     const reports = Array.from(
       { length: 20 },
       (_, i) => 'read-marker-' + String(i).padStart(2, '0') + '-end',
@@ -1285,6 +1312,7 @@ it.each([false, true])(
       [
         workerToolRound(...requests.slice(0, 10)),
         workerToolRound(...requests.slice(10)),
+        ...(wait ? [workerToolRound(['collect', 'delegation_status', { wait_ms: 5000 }])] : []),
         textTurn('Awaiting receipts.'),
         ...reports.map(() => textTurn('Recorded.')),
       ],
@@ -1332,7 +1360,8 @@ it.each([false, true])(
           const consumed = JSON.stringify(roots.at(-1)?.messages ?? []);
           expect(reports.filter((report) => consumed.includes(report))).toEqual(reports);
           for (const worker of list) {
-            expect(host.operator.delivery?.(worker.id, 1)).toContain('frame saved');
+            if (wait) expect(host.delivery(worker.id, 1)?.state).toBe('returned');
+            else expect(host.operator.delivery?.(worker.id, 1)).toContain('frame saved');
           }
         },
         { timeout: 8000 },
@@ -1353,14 +1382,34 @@ it.each([false, true])(
       expect(roots[0]?.tools?.find((t) => t.name === 'delegate_task')?.description).toContain(
         '16 tool calls',
       );
+      const initial = roots[0];
+      expect(initial?.system).toContain('NEXT tool round of the SAME user turn');
+      expect(initial?.system).toContain('one call per reply on single-call routes');
+      expect(initial?.system).toContain('delegation_status with bounded wait_ms');
+      const description = (id: string) => initial?.tools?.find((t) => t.name === id)?.description;
+      expect(description('delegate_task')).toContain('same user turn, before reading reports');
+      expect(description('delegate_task')).toContain('Automatic returns cannot start new work');
+      expect(description('invoke_agent')).toContain(
+        'consecutive tool rounds in the same user turn',
+      );
       expect(roots[1]?.tools?.some((t) => t.name === 'delegate_task')).toBe(true);
       const receipt = toolOutput(roots[1], 'direct-0');
       expect(receipt).toMatchObject({ result: { status: 'accepted' } });
       expect(JSON.stringify(receipt)).toContain('before reading reports or ending this turn');
-      expect(JSON.stringify(roots[3]?.messages)).toContain('Count each worker ID once');
-      expect(roots.length).toBeGreaterThanOrEqual(6);
-      for (const request of roots.slice(3))
-        expect(request.tools?.map((tool) => tool.name)).toEqual(['delegation_status']);
+      if (wait) {
+        expect(roots).toHaveLength(4);
+        const collected = z
+          .object({
+            result: z.array(z.object({ status: z.literal('ok'), result: z.string() })),
+          })
+          .parse(toolOutput(roots[3], 'collect'));
+        expect(collected.result.map((item) => item.result).sort()).toEqual(reports);
+      } else {
+        expect(JSON.stringify(roots[3]?.messages)).toContain('Count each worker ID once');
+        expect(roots.length).toBeGreaterThanOrEqual(6);
+        for (const request of roots.slice(3))
+          expect(request.tools?.map((tool) => tool.name)).toEqual(['delegation_status']);
+      }
     } finally {
       await close();
     }
@@ -1625,6 +1674,88 @@ it.each([true, false])(
       await close();
     }
   },
+);
+
+it.each([true, false])(
+  'restricts a nested single-read return to the lead grant · status %s',
+  async (status) => {
+    writeFileSync(join(cwd, 'one.txt'), 'nested source');
+    const roots: LlmRequest[] = [];
+    const leads: LlmRequest[] = [];
+    const readers: LlmRequest[] = [];
+    const parent = scriptedResolver([textTurn('Reviewed.')], 'openai', (r) => roots.push(r));
+    const lead = scriptedResolver(
+      [
+        workerToolRound([
+          'child',
+          'delegate_task',
+          {
+            name: 'Reader',
+            task: 'Read one.txt',
+            tools: ['read_file'],
+            single_read: true,
+          },
+        ]),
+        textTurn('Waiting for the result.'),
+        workerToolRound(['substitute', 'read_file', { path: 'one.txt' }]),
+        ...(status ? [workerToolRound(['observe', 'delegation_status', {}])] : []),
+        textTurn('Lead reviewed.'),
+      ],
+      'openai',
+      (r) => leads.push(r),
+    );
+    const reader = scriptedResolver(
+      [workerToolRound(['actual', 'read_file', { path: 'one.txt' }]), textTurn('Child reviewed.')],
+      'openai',
+      (r) => readers.push(r),
+    );
+    let builds = 0;
+    const { delegation, built, persister, handler, close } = await openChat(parent, false, true, {
+      inline: true,
+      children: lead,
+      childBuilder: async (options) =>
+        buildChatSession({
+          ...options,
+          providers: builds++ === 0 ? lead : reader,
+        }),
+    });
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['read_file', 'delegate_task', ...(status ? ['delegation_status'] : [])],
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      await vi.waitFor(() => expect(roots).toHaveLength(1), { timeout: 5000 });
+      expect(builds).toBe(2);
+      expect(readers).toHaveLength(2);
+      expect(JSON.stringify(toolOutput(readers[1], 'actual'))).toContain('nested source');
+      expect(leads[0]?.tools?.map((t) => t.name)).toContain('read_file');
+      expect(JSON.stringify(leads[2]?.messages)).toContain('Child reviewed.');
+      for (const request of leads.slice(2))
+        expect(request.tools?.map((t) => t.name) ?? []).toEqual(
+          status ? ['delegation_status'] : [],
+        );
+      expect(toolOutput(leads[3], 'substitute')).toMatchObject({ isError: true });
+      if (status)
+        expect(toolOutput(leads[4], 'observe')).toMatchObject({
+          result: [{ status: 'ok', worker: { status: 'completed' } }],
+        });
+      expect(roots[0]?.tools?.map((t) => t.name)).toContain('read_file');
+      expect(JSON.stringify(roots[0]?.messages)).toContain('Lead reviewed.');
+      expect(JSON.stringify(roots[0]?.messages)).not.toContain('Child reviewed.');
+      const tree = handler.reports?.activity?.delegations?.operator?.snapshot();
+      expect(tree?.workers).toMatchObject([
+        { id: launch.worker.id, depth: 1, status: 'completed' },
+        { parentId: launch.worker.id, depth: 2, status: 'completed', calls: 1, successes: 1 },
+      ]);
+    } finally {
+      await close();
+    }
+  },
+  10000,
 );
 
 it.each([true, false])(

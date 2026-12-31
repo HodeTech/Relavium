@@ -69,8 +69,11 @@ accepted IDs, including a cut-short directory. It attempts ten more
 starts and a parent lookup on automatic delivery. The host rejects
 both, allows status and restores normal reads on a new user turn.
 The other control sends two launch rounds in the original turn and
-gets twenty distinct returns. These checks cover execution with a
-scripted planner. Whether Flash follows the new guidance in a fresh
+gets twenty distinct returns. A third run collects the twenty reports
+in one bounded status request. The nested checks give a lead the
+status grant, then omit it in a second run. Both reject a substitute
+read and preserve the immediate parent's role. These checks cover
+execution with a scripted planner. Whether Flash follows the new guidance in a fresh
 live chat remains unmeasured.
 
 ## Incident and impact

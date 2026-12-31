@@ -45,12 +45,21 @@ a separate answer. A clipped requested range, omitted search excerpt,
 partial traversal, Git error or filtered return cannot satisfy the check.
 A deliberately scoped range may exclude bytes outside that range.
 
-A model reply admits at most 16 calls across all tools. For twenty
-additional workers with enough capacity, issue ten starts, check the
-accepted IDs and immediately issue ten more in the next tool round
-**of the same user turn**. Do this before reading reports or ending
-the turn. A report can restrict further transfers. A width rejection
-dispatches nothing in that reply. Earlier starts still count.
+A model reply admits at most 16 calls across all tools. Use one per
+reply on single-call routes. On a multi-call route with room for
+twenty additional workers, issue ten starts, check the accepted IDs
+and immediately issue ten more in the next tool round **of the same
+user turn**. Root launch notes report free live slots at acceptance
+or an uncapped live count. Other tasks can claim a slot before the
+next start. The notes reserve nothing and do not relax spending,
+depth or other checks. Reduce the next group when needed. Report any
+remaining gap when there is no room.
+
+Finish the starts before reading reports or ending the turn. A report
+can restrict further transfers. A width rejection dispatches nothing in
+that reply. Earlier starts still count. After launching, use
+`delegation_status` with a bounded `wait_ms` if available. Check each
+result even when the wait completed.
 
 [ADR-0303](../../decisions/0303-finish-direct-launches-before-automatic-delivery.md)
 keeps automatic delivery from authorizing new starts. An automatic turn
@@ -468,8 +477,10 @@ from the delivered records independently of the text.
   This includes a result queued behind a user turn. A follow-up replaces
   the earlier result only after a usable replacement arrives. Reading the running status cannot consume the next
   answer. The same rules apply to nested workers.
-- A one-off specialist's frame directs reuse requests to a separately reviewed
-  operator-owned authoring flow. Model-driven saves are refused without a separate gate.
+- An ordinary one-off specialist's frame directs reuse requests to a
+  separately reviewed operator-owned authoring flow. Model-driven saves
+  are refused without a separate gate. A single-read frame explains
+  that this assignment cannot be saved for reuse.
 - The delivery turn is decided as **`ask`** when the chat is in `auto` or `accept-edits`, even though the chat's
   footer does not change: a worker result is host-authored text derived from a child's output, and it must not
   ride an acting mode into an unasked write or command. The card is the evidence.
