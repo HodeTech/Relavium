@@ -385,3 +385,14 @@ it.each([
     delivery.close();
   },
 );
+
+it('rejects a missing delivery destination before reserving a producer', () => {
+  const quote = vi.fn(host.quote);
+  for (const recipient of [undefined, '', '   ']) {
+    expect(assessReview({ ...plan, recipient }, { ...host, quote })).toEqual({
+      state: 'held',
+      reason: 'proposal',
+    });
+  }
+  expect(quote).not.toHaveBeenCalled();
+});
