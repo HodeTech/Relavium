@@ -1189,7 +1189,11 @@ it.each(
       await wait(() => expect(selected()).toBe('row/m' + at));
       await wait(() => expect(m.text()).toContain('> m' + at + '  Checked difference'));
       await press(KEYS.enter);
-      await wait(() => expect(m.text()).toContain('Observed 2'));
+      const independent = 'm' + at + ' · v1 · 2 ms · different';
+      await wait(() => {
+        expect(m.text()).toContain('Observed 2');
+        expect(m.text()).toContain(independent);
+      });
       const opened = elapsed();
       const atOpen = run.inspect().supported;
       if (at < 199) {
@@ -1205,6 +1209,7 @@ it.each(
       sample();
       expect(run.inspect()).toMatchObject({ supported: 199, active: 1, complete: false });
       expect(m.text()).toContain('Observed 2');
+      expect(m.text()).toContain(independent);
       const timedOut = blocked?.signal.aborted;
       if (timed) {
         expect(first).toBeDefined();
@@ -1217,6 +1222,7 @@ it.each(
       await wait(() => expect(m.text()).toContain('no longer available'));
       const withdrawn = elapsed();
       expect(m.text()).not.toContain('Observed 2');
+      expect(m.text()).not.toContain(independent);
       expect(m.text()).not.toContain('Checked difference');
       expect(m.notifications.getSnapshot().current?.text).not.toBe('Checked difference available.');
       expect(JSON.stringify(m.popups.getSnapshot())).not.toContain('row/m');
