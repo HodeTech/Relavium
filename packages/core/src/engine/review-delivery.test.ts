@@ -730,3 +730,76 @@ it.each(['first', 'repair', 'negative', 'stale'] as const)(
     expect(pool.settle(pending, 'cancelled', 5)).toBe(true);
   },
 );
+
+it.each(
+  [79, 80, 81, 82, 100, 199, 200].flatMap((size) =>
+    (size === 81 ? [1, 2, 4, 8] : [8]).map((width) => ({ size, width })),
+  ),
+)('keeps $size individual receipts without notifications at width $width', ({ size, width }) => {
+  const { delivery, pool, reader, owner, evidence, take, positions } = group(size, 5, 5000, {
+    seats: width,
+    route: () => 'public',
+  });
+  const committed: ReviewLease[] = [];
+  while (committed.length < size) {
+    const leases = Array.from({ length: Math.min(width, size - committed.length) }, take);
+    for (const lease of leases.reverse()) {
+      const { report, expected } = evidence(lease);
+      expect(delivery.capture(lease, owner(lease), expected, report, 1)).toBe(report.verdict);
+      committed.push(lease);
+    }
+  }
+  expect(pool.inspect(1)).toMatchObject({ residents: 0, attempts: size });
+  const scan = () => {
+    const result = [];
+    for (let cursor = 0; cursor < size; ) {
+      const page = delivery.reconcile(cursor, reader, 2);
+      if (!page || page.next <= cursor) throw Error('Stalled consumer');
+      result.push(...page.items);
+      cursor = page.next;
+    }
+    return result;
+  };
+  const journal = committed.map(({ position, attempt }) => ({
+    position,
+    attempt,
+    state: position === 'p1' ? 'different' : 'equal',
+  }));
+  expect(scan()).toEqual(journal);
+  const selected = (ids: string[]) =>
+    ids.map((id) => delivery.select(id, reader, 2)?.report.position);
+  const ids = positions.map(({ id }) => id);
+  expect(selected(ids)).toEqual(ids);
+  expect(selected([...ids].reverse()).reverse()).toEqual(ids);
+  expect(delivery.verify(reader, 2)).toMatchObject({ unused: ids, complete: false });
+  const missing = new Set<string>();
+  for (const offset of [0, Math.floor(size / 2), size - 1]) {
+    const lease = committed[offset];
+    if (!lease) throw Error('Missing receipt');
+    const held = delivery.select(lease.position, reader, 2);
+    if (!held) throw Error('Missing selection');
+    expect(delivery.withdraw(lease)).toBe(true);
+    expect(delivery.withdraw(lease)).toBe(false);
+    expect(delivery.consumed(held.handle, reader, held.report, 2)).toBe(false);
+    missing.add(lease.position);
+    expect(scan()).toEqual(
+      journal.map((item) => (missing.has(item.position) ? { ...item, state: 'withdrawn' } : item)),
+    );
+    const current = ids.map((id) => (missing.has(id) ? undefined : id));
+    expect(selected(ids)).toEqual(current);
+    expect(selected([...ids].reverse()).reverse()).toEqual(current);
+  }
+  for (const id of ids) {
+    if (missing.has(id)) continue;
+    const part = delivery.select(id, reader, 2);
+    if (!part) throw Error('Missing live selection');
+    expect(delivery.consumed(part.handle, reader, part.report, 2)).toBe(true);
+  }
+  expect(delivery.verify(reader, 2)).toMatchObject({
+    gaps: ids.filter((id) => missing.has(id)),
+    unused: [],
+    complete: false,
+    observations: { verified: (size - missing.size) * 5 },
+  });
+  delivery.close();
+});
