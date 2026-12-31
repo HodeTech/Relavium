@@ -1,6 +1,7 @@
 /** ADR-0278. Pure preflight for a closed, read-only plan. All claims
  * are upper bounds. Preflight never grants a tool or starts work. */
 import {
+  DELEGATION_MAX_DEPTH,
   ReviewPlanSchema,
   REVIEW_LIMITS as cap,
   type ReviewPlan,
@@ -35,7 +36,17 @@ export interface ReviewEstimate {
   readonly durationMs: number;
 }
 
+/** Isolated resident profile. The ordered prefix of quoted positions
+ * stays live from the root down to the immediate parent of every leaf.
+ * Captures are simultaneous return slots after unrelated commitments. */
+interface Residency {
+  readonly leads: readonly string[];
+  readonly captures: number;
+  readonly maxDepth: number;
+}
+
 export interface ReviewCapacity {
+  readonly residency?: Residency;
   readonly inventory: ReviewInventory;
   readonly now: number;
   readonly preparationMicrocents: number;
@@ -43,7 +54,7 @@ export interface ReviewCapacity {
   readonly close: ReviewEstimate;
   /** The host checks operator constraints, assignments, exact consumers,
    * independent join, revision and any explicit contingency together. */
-  readonly reviewed: (plan: ReviewPlan) => boolean;
+  readonly reviewed: (plan: ReviewPlan, residency?: Residency) => boolean;
   /** The same permission must have a stable identity across aliases. */
   readonly quote: (
     position: ReviewPosition,
@@ -161,16 +172,46 @@ type Obstacle =
   | 'deadline';
 const hold = (reason: Obstacle) => ({ state: 'held', reason }) as const;
 
+function residentPath(plan: ReviewPlan, input: Residency, residents: number) {
+  const { leads, captures, maxDepth } = input;
+  const depth = leads.length + 1;
+  if (
+    !bounded(maxDepth, DELEGATION_MAX_DEPTH) ||
+    depth < 2 ||
+    depth > maxDepth ||
+    depth > residents ||
+    depth > plan.positions.length ||
+    !bounded(captures, cap.positions) ||
+    depth > captures ||
+    plan.replacement !== undefined
+  )
+    return;
+  // Every lead waits for every descendant. No other wait edge,
+  // contingent assignment or blind lead is valid in this profile.
+  for (const [index, job] of plan.positions.entries()) {
+    if (job.after.length || job.when) return;
+    if (index < leads.length) {
+      if (leads[index] !== job.id || job.method !== 'inspect') return;
+    } else if (job.method !== 'independent') return;
+  }
+  return Object.freeze({ leads: Object.freeze([...leads]), captures, maxDepth });
+}
+
 export function assessReview(value: unknown, host: ReviewCapacity) {
   const size = serialisedByteLength(value);
   if (size === undefined || size > cap.proposalBytes) return hold('proposal');
   const result = ReviewPlanSchema.safeParse(value);
   if (!result.success) return hold('proposal');
   const plan = freezePlan(result.data);
-  const { inventory, allowance, now, close, preparationMicrocents } = host;
+  const { inventory, now, close, preparationMicrocents } = host;
+  const allowance = { ...host.allowance };
   if (!inventory.current()) return hold('inventory');
   const graph = order(plan, inventory);
-  if (!graph || !host.reviewed(plan)) return hold('scope');
+  const required = host.residency;
+  const residency = required && residentPath(plan, required, allowance.residents);
+  if (required && !residency) return hold('capacity');
+  if (!graph || !(residency ? host.reviewed(plan, residency) : host.reviewed(plan)))
+    return hold('scope');
   const jobs = plan.positions.slice();
   if (graph.replacement) jobs.push(graph.replacement);
   if (!bounded(now) || !bounded(allowance.deadline) || now >= allowance.deadline)
@@ -205,6 +246,7 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
     const e = quote.estimate;
     if (!validEstimate(e) || !e.requests || !e.evidenceBytes || !e.durationMs)
       return hold('capacity');
+    if (residency && e.questions) return hold('capacity');
     // Reserve each required read independently. Sharing may reduce
     // actual usage, but losing a shared receipt cannot erase the promise.
     const required = job.members.reduce((sum, id) => sum + (graph.sizes.get(id) ?? 0), 0);
@@ -239,13 +281,18 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   return {
     state: 'eligible',
     plan,
+    residency,
     start: now,
     expires,
     reservations: Object.freeze(reservations),
     summary: Object.freeze({
       positions: plan.positions.length,
       attempts: jobs.length,
-      residents: Math.min(plan.positions.length, allowance.residents),
+      residents: Math.min(
+        plan.positions.length,
+        allowance.residents,
+        residency?.captures ?? cap.positions,
+      ),
       physicalRequests: requests,
       questions,
       preparationMicrocents,

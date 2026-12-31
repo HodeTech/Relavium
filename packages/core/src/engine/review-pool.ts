@@ -17,6 +17,8 @@ interface Window {
   readonly authorized: boolean;
 }
 export interface ReviewLease {
+  /** The only immediate return owner for a nested assignment. */
+  readonly parent?: string;
   readonly position: string;
   readonly attempt: number;
   readonly repair: boolean;
@@ -25,7 +27,15 @@ export interface ReviewLease {
   readonly mayAsk: boolean;
 }
 type Resolution = 'equal' | 'different' | 'missing' | 'disputed' | 'cancelled';
-type State = 'pending' | 'ready' | 'running' | 'waiting' | 'stopping' | 'skipped' | Resolution;
+type State =
+  | 'pending'
+  | 'ready'
+  | 'joining'
+  | 'running'
+  | 'waiting'
+  | 'stopping'
+  | 'skipped'
+  | Resolution;
 interface Node {
   readonly job: ReviewPosition;
   readonly lane: Lane;
@@ -41,6 +51,8 @@ export class ReviewPool {
   readonly #admitted: Admitted;
   readonly #nodes = new Map<string, Node>();
   readonly #ready = new Map<string, Set<Node>>();
+  readonly #parents: ReviewLease[] = [];
+  readonly #leads: number;
   readonly #live = new Map<ReviewLease, Node>();
   readonly #waiting = new Map<ReviewLease, number>();
   #attempts = 0;
@@ -53,6 +65,7 @@ export class ReviewPool {
   constructor(admitted: Admitted, lanes: readonly Lane[]) {
     this.#admitted = admitted;
     this.#time = admitted.start;
+    this.#leads = admitted.residency?.leads.length ?? 0;
     if (lanes.length !== admitted.plan.positions.length) throw new Error('Missing review routes.');
     for (const [index, job] of admitted.plan.positions.entries()) {
       const lane = lanes[index];
@@ -79,7 +92,7 @@ export class ReviewPool {
         source.dependants.push(node);
       }
       this.#nodes.set(job.id, node);
-      if (!node.unmet) this.#enqueue(node);
+      if (!node.unmet && (!this.#leads || !index)) this.#enqueue(node);
     }
   }
   get expires() {
@@ -89,10 +102,17 @@ export class ReviewPool {
     return this.#admitted.plan;
   }
 
+  #joined(node: Node) {
+    if (node.state !== 'joining') return false;
+    for (const child of this.#nodes.values())
+      if (child.index > node.index && !verified(child.state)) return false;
+    return true;
+  }
+
   reservation(lease: ReviewLease, now = this.#time) {
     if (!Number.isSafeInteger(now) || now < this.#time || now >= this.expires) return;
     const entry = this.#live.get(lease);
-    if (!entry || entry.state !== 'running' || this.#stopped) return;
+    if (!entry || this.#stopped || (entry.state !== 'running' && !this.#joined(entry))) return;
     return this.#admitted.reservations[lease.repair ? this.#nodes.size : entry.index];
   }
 
@@ -123,7 +143,9 @@ export class ReviewPool {
   }
   #issue(node: Node, repair = false) {
     node.state = 'running';
+    const parent = this.#parents.at(-1);
     const lease = Object.freeze({
+      ...(parent ? { parent: parent.position } : {}),
       position: node.job.id,
       attempt: ++this.#attempts,
       repair,
@@ -136,7 +158,29 @@ export class ReviewPool {
       this.#admitted.reservations[repair ? this.#nodes.size : node.index]?.questions ?? 0,
     );
     this.#live.set(lease, node);
+    if (node.index < this.#leads) this.#parents.push(lease);
     return lease;
+  }
+
+  /** After request and tool teardown. Retain the lead and its return
+   * slot. Only its direct children become eligible in this transition. */
+  join(lease: ReviewLease, now: number) {
+    const node = this.#live.get(lease);
+    if (
+      !node ||
+      node.state !== 'running' ||
+      lease !== this.#parents.at(-1) ||
+      !this.#advance(now) ||
+      now >= this.expires
+    )
+      return false;
+    node.state = 'joining';
+    const next = node.index + 1;
+    for (const child of this.#nodes.values()) {
+      if (child.state !== 'pending' || child.index < next) continue;
+      if (next === this.#leads || child.index === next) this.#enqueue(child);
+    }
+    return true;
   }
 
   /** Rotate only the granted section. A busy route retains its place.
@@ -175,6 +219,21 @@ export class ReviewPool {
   settle(lease: ReviewLease, result: Resolution, now: number) {
     const node = this.#live.get(lease);
     if (!node || !this.#advance(now)) return false;
+    if (node.index < this.#leads && !this.#stopped) {
+      // A return cannot abandon an occupied descendant. Stop the tree
+      // explicitly to cancel live work. A failed join can never certify
+      // a successful parent.
+      if (this.#parents.at(-1) !== lease || this.#live.size !== this.#parents.length) return false;
+      if (verified(result)) {
+        if (!this.#joined(node)) return false;
+      } else {
+        this.#ready.clear();
+        for (const child of this.#nodes.values())
+          if (child.state === 'pending' || child.state === 'ready') child.state = 'cancelled';
+      }
+      this.#parents.pop();
+      node.state = 'running';
+    }
     this.#waiting.delete(lease);
     this.#live.delete(lease);
     this.#questions.delete(lease);
@@ -253,6 +312,7 @@ export class ReviewPool {
   stop() {
     if (this.#stopped) return [];
     this.#stopped = true;
+    this.#parents.length = 0;
     this.#ready.clear();
     this.#waiting.clear();
     const stop: ReviewLease[] = [];
@@ -262,7 +322,7 @@ export class ReviewPool {
     }
     for (const node of this.#nodes.values())
       if (node.state === 'ready' || node.state === 'pending') node.state = 'cancelled';
-    return stop;
+    return this.#leads ? stop.reverse() : stop;
   }
   /** A snapshot never advances the clock, rotates a section, or releases
    * an expired question. The host supplies the same routes as for claim. */

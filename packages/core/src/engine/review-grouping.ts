@@ -112,6 +112,7 @@ export class ReviewGrouping {
     initial: readonly Batch[] = admitted.plan.positions.map((p) => [p.id]),
   ) {
     if (
+      admitted.residency ||
       !natural(bound) ||
       bound > limits.generations - admitted.plan.generation ||
       admitted.plan.replacement
