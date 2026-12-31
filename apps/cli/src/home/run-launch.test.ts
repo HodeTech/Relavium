@@ -21,7 +21,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
-import { createClient, runMigrations, type DbClient } from '@relavium/db';
+import { publishPortableComparison } from '../authoring/portable-procedure.test-support.js';
+import { createWorkflowRunQueue } from '../authoring/workflow-tool.js';
+import { WorkflowSharing } from '../chat/workflow-sharing.js';
+import { readWorkflowNames } from '../workflows/catalog.js';
+import { createClient, createRunHistoryReader, runMigrations, type DbClient } from '@relavium/db';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
 import type { Key } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -593,6 +597,69 @@ describe('the picker offers only what can run', () => {
     expect(await opened).toBe('');
     expect(r.startCalls).toHaveLength(0);
   });
+});
+
+it('requires fresh inputs and confirmation after a shared name is queued', async () => {
+  root = realpathSync(root);
+  const r = rig();
+  const k = keys(r);
+  const workflow = 'review-counts';
+  const reviewed = await publishPortableComparison({ cwd: root, home: r.home }, workflow);
+  const sharing = new WorkflowSharing();
+  sharing.bind({
+    destination: 'reviewer',
+    list: true,
+    launch: true,
+    current: () => true,
+    changed: vi.fn(),
+    read: () =>
+      readWorkflowNames({ cwd: root, projectConfigDir: join(root, '.relavium'), homeDir: r.home }),
+  });
+  const page = await sharing.review();
+  if (!page) throw Error('Expected a local catalog');
+  expect(page.selected).toEqual([]);
+  expect(await sharing.apply(page, [workflow], new AbortController().signal)).toBe(true);
+  const queue = createWorkflowRunQueue((name) => sharing.select(name));
+  const starts: string[] = [];
+  for (const confirm of [false, true]) {
+    expect(await queue.request({ workflow })).toMatchObject({ status: 'queued' });
+    const [request] = queue.drain();
+    if (!request) throw Error('Missing queued request');
+    expect(await sharing.recheck(request)).toBe('current');
+    const opened = r.launch.open(request.workflow, undefined, {
+      ...request.review,
+      leaveOnBack: true,
+      onStarted: (id) => starts.push(id),
+    });
+    const values = confirm ? reviewed.changed : reviewed.baseline;
+    for (const [index, name] of (['al', 'ar', 'bl', 'br', 'cl', 'cr'] as const).entries()) {
+      await shows(r, 'text', 'Input ' + (index + 1) + ' of 6: ' + name);
+      k.type(values[name]);
+      k.enter();
+    }
+    await shows(
+      r,
+      'chord',
+      'Run Compare supplied pairs with al=' + values.al + ', ar=13, bl=18, br=12, cl=4, cr=7?',
+    );
+    expect(runCount()).toBe(0);
+    expect(r.startCalls).toHaveLength(0);
+    if (!confirm) {
+      k.ctrlN();
+      expect(await opened).toBe(LAUNCH_CANCELLED);
+      expect(starts).toHaveLength(0);
+      expect(runCount()).toBe(0);
+      continue;
+    }
+    k.ctrlY();
+    expect(await opened).toContain('Started Compare supplied pairs · run ');
+  }
+  await idle(r);
+  expect(starts).toHaveLength(1);
+  expect(runStatuses()).toEqual(['completed']);
+  const [id] = starts;
+  if (!id) throw Error('Missing hosted run');
+  reviewed.validate(createRunHistoryReader(client.db).loadRunEvents(id), true);
 });
 
 describe('a double submit starts one run', () => {

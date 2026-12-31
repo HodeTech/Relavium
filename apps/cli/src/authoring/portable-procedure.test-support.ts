@@ -57,7 +57,7 @@ export async function publishPortableComparison(
     });
     return parsed;
   };
-  const missing = { ar: '13', bl: '18', br: '18', cl: '4', cr: '4' };
+  const missing = { ar: '13', bl: '18', br: '12', cl: '4', cr: '7' };
   const baseline = { ...missing, al: '13' };
   const changed = { ...missing, al: '11' };
   expect(
@@ -72,7 +72,20 @@ export async function publishPortableComparison(
     expect(steps.toSorted()).toEqual(plan.graph.steps.map((step) => step.id).toSorted());
     expect(events.at(-1)).toMatchObject({
       type: 'run:completed',
-      outputs: { answer: { direction: [variant ? -1 : 0, 0, 0] } },
+      outputs: {
+        answer: {
+          unit: 'count',
+          direction: [variant ? -1 : 0, 1, -1],
+          sources: [
+            { label: 'al', value: variant ? 11 : 13 },
+            { label: 'ar', value: 13 },
+            { label: 'bl', value: 18 },
+            { label: 'br', value: 12 },
+            { label: 'cl', value: 4 },
+            { label: 'cr', value: 7 },
+          ],
+        },
+      },
     });
   };
   return {

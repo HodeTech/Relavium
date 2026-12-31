@@ -207,9 +207,11 @@ workflow:
         built.session.start();
         // The model's tool call only enqueues; the queue lives on the built session.
         expect(built.workflows?.queue).toBeDefined();
+        const refusal = await built.workflows?.queue.request({ workflow: 'review-pr' });
+        expect(refusal).toMatchObject({ status: 'refused' });
         await expect(
-          built.workflows?.queue.request({ workflow: 'review-pr' }),
-        ).resolves.toMatchObject({ status: 'refused' });
+          built.workflows?.queue.request({ workflow: 'missing-workflow' }),
+        ).resolves.toEqual(refusal);
         expect(launchWorkflow).not.toHaveBeenCalled();
         expect(built.wiredTools).not.toContain('list_workflows');
         const names = handler.reports?.workflows?.sharing;
@@ -248,6 +250,12 @@ workflow:
         if (scenario === 'recipient' || scenario === 'withdrawn' || scenario === 'guess')
           expect(JSON.stringify(requests[0])).not.toContain('review-pr');
         expect(requests[0]?.tools?.some(({ name }) => name === 'list_workflows')).toBe(visible);
+        if (scenario === 'recipient' || scenario === 'withdrawn') {
+          // The second request follows list_workflows and precedes the model's own guess.
+          expect(JSON.stringify(requests.slice(0, 2))).not.toMatch(
+            /review-pr|Private title|document\.yaml/u,
+          );
+        }
         if (visible) {
           expect(JSON.stringify(requests[0])).not.toContain('review-pr');
           expect(JSON.stringify(requests[1])).toContain('review-pr');

@@ -140,6 +140,19 @@ it.each(['home', 'chat'] as const)(
         '[preferences]\nworkflow_examples=true\nworkflow_rehearsal=true\nworkflow_comparison=true\n',
       );
       await choose('Inspect effective graph');
+      const graph: string[] = [];
+      for (let page = 0; page < 40; page++) {
+        const card = await wait('select');
+        graph.push(...card.details);
+        if (!card.options.some((option) => option.label === 'Next page')) break;
+        await choose('Next page');
+      }
+      const rendered = graph.join(' ');
+      expect(rendered).toContain('offline plan');
+      expect(rendered).toContain('11 steps');
+      expect(rendered).toContain('No model requests in this graph.');
+      for (const input of ['al', 'ar', 'bl', 'br', 'cl', 'cr'])
+        expect(rendered).toContain(input + ', number, missing');
       await choose('Back');
       await confirm('Rehearse all examples', false);
       expect((await wait('select')).details.join(' ')).toContain('untested');
