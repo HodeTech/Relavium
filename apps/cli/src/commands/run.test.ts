@@ -1,4 +1,4 @@
-import { procedureDraft, suppliedExamples } from '@relavium/authoring';
+import { publishPortableComparison } from '../authoring/portable-procedure.test-support.js';
 import { compareHistory } from '../authoring/run-comparison.js';
 import { createRunHistoryReader } from '@relavium/db';
 import { gateCommand } from './gate.js';
@@ -2631,16 +2631,19 @@ it('compares real CLI split and join histories without importing the saved examp
   const { openHistoryStore } = await import('../history/open.js');
   const cwd = realpathSync(root);
   const slug = 'repeat-pairs';
-  const examples = suppliedExamples('compare', slug);
   const dir = join(cwd, '.relavium', 'workflows');
   mkdirSync(dir, { recursive: true });
-  const workflow = join(dir, slug + '.relavium.yaml');
-  writeFileSync(workflow, procedureDraft(examples, slug));
+  const reviewed = await publishPortableComparison({ cwd, home }, slug);
+  const { workflow } = reviewed;
   writeFileSync(join(dir, slug + '.relavium.cases.json'), 'invalid companion');
-  const launch = async (extra: string[]) => {
+  const launch = async (values: Readonly<Record<string, string>>) => {
     const { io } = captureIo();
     return runCommand(
-      { workflow, input: ['ar=5', 'bl=21', 'br=12', 'cl=0', 'cr=0', ...extra], allowMcpStdio: [] },
+      {
+        workflow,
+        input: Object.entries(values).map(([name, value]) => name + '=' + value),
+        allowMcpStdio: [],
+      },
       {
         io,
         global: globalOptions({ cwd, json: true }),
@@ -2649,8 +2652,9 @@ it('compares real CLI split and join histories without importing the saved examp
       },
     );
   };
-  await expect(launch([])).rejects.toMatchObject({ code: 'invalid_invocation' });
-  for (const value of ['al=5', 'al=7']) expect(await launch([value])).toBe(EXIT_CODES.success);
+  await expect(launch(reviewed.missing)).rejects.toMatchObject({ code: 'invalid_invocation' });
+  for (const value of [reviewed.baseline, reviewed.changed])
+    expect(await launch(value)).toBe(EXIT_CODES.success);
   const client = createClient(join(home, '.relavium', 'history.db'));
   try {
     const reader = createRunHistoryReader(client.db);
@@ -2662,11 +2666,8 @@ it('compares real CLI split and join histories without importing the saved examp
       );
     const [first, second] = ids;
     if (!first || !second || ids.length !== 2) throw Error('Expected two completed histories');
-    for (const id of ids)
-      expect(reader.loadRunEvents(id).at(-1)).toMatchObject({
-        type: 'run:completed',
-        outputs: { answer: { direction: [id === first ? 0 : 1, 1, 0] } },
-      });
+    reviewed.validate(reader.loadRunEvents(first), false);
+    reviewed.validate(reader.loadRunEvents(second), true);
     expect(compareHistory({ cwd, home }, first, second)).toContain('Same recorded workflow');
   } finally {
     client.sqlite.close();

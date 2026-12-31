@@ -12,6 +12,7 @@ import {
 } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { publishPortableComparison } from '../authoring/portable-procedure.test-support.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { buildChatSession } from '../chat/session-host.js';
@@ -65,6 +66,9 @@ describe('a model-requested workflow run', () => {
     'changed',
     'unreadable',
     'withdrawn',
+    'recipient',
+    'saved',
+    'declined',
   ] as const)(
     'limits launch to a reviewed or supplied name, after a completed turn (%s)',
     async (scenario) => {
@@ -72,9 +76,14 @@ describe('a model-requested workflow run', () => {
       const projectConfigDir = join(cwd, '.relavium');
       const dir = join(projectConfigDir, 'workflows');
       mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, 'document.yaml'),
-        `schema_version: '1.0'
+      const savedDraft =
+        scenario === 'saved'
+          ? await publishPortableComparison({ cwd, home }, 'review-pr')
+          : undefined;
+      if (!savedDraft)
+        writeFileSync(
+          join(dir, 'document.yaml'),
+          `schema_version: '1.0'
 workflow:
   id: review-pr
   name: Private title
@@ -84,7 +93,7 @@ workflow:
   edges:
     - { from: one, to: two }
 `,
-      );
+        );
       const { startingMode } = createStartingModeRuntime(
         loadChatConfig({ cwd, home }),
         true,
@@ -92,6 +101,8 @@ workflow:
       const requests: LlmRequest[] = [];
       const listing =
         scenario === 'shared' ||
+        scenario === 'recipient' ||
+        scenario === 'declined' ||
         scenario === 'withdrawn' ||
         scenario === 'changed' ||
         scenario === 'unreadable';
@@ -162,7 +173,9 @@ workflow:
         uuid: () => `row-workflow-${String((row += 1))}`,
       });
       const launchWorkflow = vi.fn<(request: WorkflowRunRequest) => Promise<string>>(() =>
-        Promise.resolve('Workflow started.'),
+        Promise.resolve(
+          scenario === 'declined' ? 'Workflow launch declined.' : 'Workflow started.',
+        ),
       );
       const { io } = captureIo();
       const handler = createChatLineHandler(
@@ -201,6 +214,12 @@ workflow:
         expect(built.wiredTools).not.toContain('list_workflows');
         const names = handler.reports?.workflows?.sharing;
         if (!names) throw new Error('Missing workflow sharing port.');
+        if (savedDraft) built.workflows?.sharing.saved(savedDraft.saved);
+        if (scenario === 'guess') {
+          const catalog = await names.review();
+          expect(catalog?.names).toEqual(['review-pr']);
+          expect(catalog?.selected).toEqual([]);
+        }
         if (listing) {
           const page = await names.review();
           if (!page) throw new Error('Missing selection.');
@@ -208,6 +227,12 @@ workflow:
           expect(page.names).toEqual(['review-pr']);
           expect(await names.apply(page, ['review-pr'], new AbortController().signal)).toBe(true);
           expect(built.wiredTools).toContain('list_workflows');
+          if (scenario === 'recipient') {
+            const current = vi.spyOn(built.session, 'canContinueRecipient').mockReturnValue(false);
+            expect(await names.review()).toBeUndefined();
+            current.mockRestore();
+            expect(built.wiredTools).not.toContain('list_workflows');
+          }
           if (scenario === 'withdrawn') {
             const withdrawal = await names.review();
             if (!withdrawal) throw new Error('Missing withdrawal.');
@@ -219,7 +244,9 @@ workflow:
             ? 'please run review-pr'
             : 'choose a workflow',
         );
-        const visible = listing && scenario !== 'withdrawn';
+        const visible = listing && scenario !== 'withdrawn' && scenario !== 'recipient';
+        if (scenario === 'recipient' || scenario === 'withdrawn' || scenario === 'guess')
+          expect(JSON.stringify(requests[0])).not.toContain('review-pr');
         expect(requests[0]?.tools?.some(({ name }) => name === 'list_workflows')).toBe(visible);
         if (visible) {
           expect(JSON.stringify(requests[0])).not.toContain('review-pr');
@@ -242,7 +269,19 @@ workflow:
               : 'The queued workflow could not be verified. Review it in /workflows and try again.',
           ]);
         }
-        if (scenario !== 'shared' && scenario !== 'literal') {
+        expect(client.sqlite.prepare('SELECT count(*) AS n FROM runs').get()).toEqual({ n: 0 });
+        if (scenario === 'declined') {
+          expect(launchWorkflow).toHaveBeenCalledOnce();
+          expect(JSON.stringify(requests[2]?.messages)).toContain('queued');
+          expect(JSON.stringify(chat.getSnapshot().state.transcript)).toContain(
+            'Workflow launch declined.',
+          );
+          expect(JSON.stringify(chat.getSnapshot().state.transcript)).not.toContain(
+            'Workflow started.',
+          );
+          return;
+        }
+        if (scenario !== 'shared' && scenario !== 'literal' && scenario !== 'saved') {
           expect(launchWorkflow).not.toHaveBeenCalled();
           return;
         }
@@ -251,7 +290,7 @@ workflow:
         expect(launched?.workflow).toBe('review-pr');
         expect(launched?.review.expectedSourceDigest).toMatch(/^[a-f0-9]{64}$/u);
         expect(launched?.review.expectedArtifactIdentity.artifact.path).toBe(
-          join(dir, 'document.yaml'),
+          savedDraft?.workflow ?? join(dir, 'document.yaml'),
         );
         expect(launched?.review.reviewedReferences).toBeNull();
         expect(

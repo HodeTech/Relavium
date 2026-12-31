@@ -214,3 +214,49 @@ describe('chat-local workflow names', () => {
     expect(read).not.toHaveBeenCalled();
   });
 });
+
+it.each(['recipient', 'withdrawal', 'explicit', 'saved', 'other name', 'redisplay'] as const)(
+  'rechecks the exact source of a queued launch after %s',
+  async (scenario) => {
+    const { share, queue, select, host, files } = owner();
+    expect(await select('alpha')).toBe(true);
+    const enqueue = async () => {
+      expect(await queue.request({ workflow: 'alpha' })).toMatchObject({ status: 'queued' });
+      const [request] = queue.drain();
+      if (!request) throw Error('Expected a launch for review');
+      return request;
+    };
+    const original = await enqueue();
+    if (scenario === 'recipient') {
+      share.bind({ ...host, destination: 'Chat 2 / different provider' });
+      expect(share.offered()).toBe(false);
+      expect(await select('alpha')).toBe(true);
+    } else if (scenario === 'other name') {
+      files.set('beta', choice('a'));
+      expect(await select('alpha', 'beta')).toBe(true);
+      expect(await share.recheck({ ...original, workflow: 'beta' })).toBe('unavailable');
+    } else if (scenario === 'redisplay') {
+      await share.review();
+    } else {
+      expect(await select()).toBe(true);
+      expect(share.offered()).toBe(false);
+      if (scenario === 'withdrawal') expect(await select('alpha')).toBe(true);
+      if (scenario === 'explicit') share.supplied('run alpha');
+      if (scenario === 'saved') {
+        const item = choice('a');
+        share.saved({
+          identity: item.expectedArtifactIdentity,
+          digest: item.expectedSourceDigest,
+          slug: 'alpha',
+          kind: 'workflow',
+          generated: false,
+          path: 'alpha',
+          display: 'alpha',
+        });
+      }
+    }
+    const held = scenario === 'other name' || scenario === 'redisplay';
+    expect(await share.recheck(original)).toBe(held ? 'current' : 'unavailable');
+    expect(await share.recheck(await enqueue())).toBe('current');
+  },
+);

@@ -44,7 +44,13 @@ function matches(draft: SavedDraft, item: WorkflowSelection) {
 export class WorkflowSharing implements WorkflowNamesPort {
   #owner: Owner | undefined;
   #pending: Review | undefined;
-  #selected = new Map<string, string>();
+  #selected = new Map<string, Pin>();
+  // The same bytes can be selected again by another recipient or via
+  // a different permission. Only the original live grant covers a queue entry.
+  readonly #issued = new WeakMap<
+    WorkflowRunRequest['review'],
+    { name: string; source: Origin | Pin }
+  >();
   readonly #known = new Map<string, Origin>();
   readonly #saved = new Map<string, Origin>();
   // Lexical history can roll over. The isolation requirement of this
@@ -142,7 +148,7 @@ export class WorkflowSharing implements WorkflowNamesPort {
     owner.changed(name);
   }
   #recheck(owner: Owner, catalog: Catalog) {
-    for (const [name, digest] of this.#selected)
+    for (const [name, { digest }] of this.#selected)
       if (catalog.get(name)?.digest !== digest) this.#retire(owner, name);
   }
   async review() {
@@ -170,7 +176,7 @@ export class WorkflowSharing implements WorkflowNamesPort {
     this.#pending = undefined;
     const names = [...selected];
     if (names.length > limits.selected || new Set(names).size !== names.length) return false;
-    const next = new Map<string, string>();
+    const next = new Map<string, Pin>();
     const replaced: string[] = [];
     if (names.length) {
       if (!pending.catalog) return false;
@@ -188,7 +194,8 @@ export class WorkflowSharing implements WorkflowNamesPort {
             (origin?.source === 'saved' && !matches(origin.draft, item))
           )
             replaced.push(name);
-          next.set(name, digest);
+          const previous = this.#selected.get(name);
+          next.set(name, previous?.digest === digest ? previous : { digest });
         }
         return true;
       };
@@ -222,14 +229,15 @@ export class WorkflowSharing implements WorkflowNamesPort {
     if (!owner?.launch) return;
     const origin = this.#origin(name);
     const shared = this.#selected.get(name);
-    if (!origin && !shared) return;
+    const source = origin ?? shared;
+    if (!source) return;
     const catalog = await this.#read(owner);
     if (!catalog) return;
     const item = catalog.get(name);
     if (owner !== this.#current() || epoch !== this.#epoch || origin !== this.#origin(name)) return;
     const pin = this.#pins.get(name);
     if (
-      (shared && item?.digest !== shared) ||
+      (shared && item?.digest !== shared.digest) ||
       (pin && item?.digest !== pin.digest) ||
       (origin?.source === 'saved' && (!item || !matches(origin.draft, item)))
     ) {
@@ -239,12 +247,21 @@ export class WorkflowSharing implements WorkflowNamesPort {
     if (!item) return;
     const generated = this.#isolateAll || this.#generated.has(name);
     if (origin) this.#pins.set(name, { digest: item.digest });
-    return { ...item, requireSandboxed: generated };
+    const review = { ...item, requireSandboxed: generated };
+    this.#issued.set(review, { name, source });
+    return review;
   }
   async recheck(request: WorkflowRunRequest): Promise<'current' | 'notified' | 'unavailable'> {
+    const issued = this.#issued.get(request.review);
+    const live = () =>
+      issued?.name === request.workflow &&
+      (issued.source === this.#origin(request.workflow) ||
+        issued.source === this.#selected.get(request.workflow));
+    if (!live()) return 'unavailable';
     const now = await this.#select(request.workflow);
     if (now === 'changed') return 'notified';
-    return now?.digest === request.review.digest &&
+    return live() &&
+      now?.digest === request.review.digest &&
       now.requireSandboxed === request.review.requireSandboxed
       ? 'current'
       : 'unavailable';

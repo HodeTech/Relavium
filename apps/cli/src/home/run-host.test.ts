@@ -1,3 +1,4 @@
+import { publishPortableComparison } from '../authoring/portable-procedure.test-support.js';
 import { procedureDraft, suppliedExamples } from '@relavium/authoring';
 import { previewRows } from '../authoring/private-preview.js';
 import { compareHistory } from '../authoring/run-comparison.js';
@@ -1929,6 +1930,43 @@ it.each(['approved', 'rejected', 'concurrent'] as const)(
     } finally {
       await reopened.host.close();
       other.sqlite.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it(
+  'launches the reviewed portable comparison from Home with fresh values only',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'host-portable-'));
+    scratch.push(home);
+    fallbackHome = home;
+    mkdirSync(join(home, '.relavium'));
+    client.sqlite.close();
+    client = createClient(join(home, '.relavium', 'history.db'));
+    runMigrations(client.db);
+    const cwd = realpathSync(root);
+    const { host } = rig({ homeDir: home }, cwd);
+    try {
+      mkdirSync(join(cwd, '.relavium', 'workflows'), { recursive: true });
+      const reviewed = await publishPortableComparison({ cwd, home }, 'released-counts');
+      const { workflow, expectedSourceDigest, expectedArtifactIdentity } = reviewed;
+      const launch = (rawInputs: Record<string, string>) =>
+        host.start({ workflow, rawInputs, expectedSourceDigest, expectedArtifactIdentity });
+      expect(runCount()).toBe(0);
+      expect(await launch(reviewed.missing)).toMatchObject({ kind: 'refused', reason: 'rejected' });
+      expect(runCount()).toBe(0);
+      const reader = createRunHistoryReader(client.db);
+      const first = await started(launch(reviewed.baseline));
+      const second = await started(launch(reviewed.changed));
+      reviewed.validate(reader.loadRunEvents(first.runId), false);
+      reviewed.validate(reader.loadRunEvents(second.runId), true);
+      expect(compareHistory({ cwd, home }, first.runId, second.runId)).toContain(
+        'Same recorded workflow',
+      );
+      expect(runCount()).toBe(2);
+    } finally {
+      await host.close();
     }
   },
   WAIT_MS,
