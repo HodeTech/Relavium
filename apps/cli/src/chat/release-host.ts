@@ -112,6 +112,11 @@ export class ReleaseHost {
     this.#pending = undefined;
     pending?.source.release();
   }
+  get usageNotice() {
+    return this.context.host.parentUsage?.usageStop?.stopped()
+      ? 'New requests stopped. Check /cost and provider usage before continuing.'
+      : undefined;
+  }
   review(save = false) {
     this.discard();
     const session = this.context.host.parentUsage?.sessionId;

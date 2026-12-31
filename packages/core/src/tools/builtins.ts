@@ -1130,8 +1130,17 @@ const gitStatusTool = defineBuiltin({
         : op === 'log'
           ? { op, oneline: flag === '--oneline' }
           : { op, stat: flag === '--stat', namesOnly: flag === '--name-only' };
-    const { exitCode, stdout, stderr, durationMs } = await git.inspect(request, ctx.signal);
-    return { exitCode, stdout, stderr, durationMs };
+    const { exitCode, stdout, stderr, durationMs, omittedPaths } = await git.inspect(
+      request,
+      ctx.signal,
+    );
+    return {
+      exitCode,
+      stdout,
+      stderr,
+      durationMs,
+      ...(omittedPaths !== undefined && { omittedPaths }),
+    };
   },
 });
 
@@ -1495,8 +1504,7 @@ const readMediaTool = defineBuiltin({
 
 const invokeAgentTool = defineBuiltin({
   id: 'invoke_agent',
-  description:
-    'Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles.',
+  description: `Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles. In chat, request at most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. Use separate replies for larger groups and check each launch receipt.`,
   args: z.object({ nodeId: z.string().min(1).max(64), input: z.unknown().optional() }).strict(),
   llmVisibleParams: {
     type: 'object',

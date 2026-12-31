@@ -205,6 +205,11 @@ export function builtInWiredPrompt(tools: readonly string[]): string {
     parts.push(
       'Use text_perspectives only for harmless evaluation of literal user text. It cannot inspect files, run tests or create workers.',
     );
+  if (tools.includes('invoke_agent') && !tools.includes('delegate_task')) {
+    parts.push(
+      `Plan at most ${ADMISSION_CEILINGS.toolCallsPerResponse} calls total per reply. Check launch receipts between replies. Catalog agents do not guarantee one tool call each.`,
+    );
+  }
   if (tools.includes('delegate_task')) {
     parts.push(
       `Honor explicit worker counts even for simple checks. Count additional workers separately from yourself. Use single_read with exactly one read tool for a request for one tool call per worker. Skip unrelated discovery. Plan at most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls TOTAL per reply, including status. For 20 workers use two successive replies of 10 launches or smaller groups within available capacity. Reconcile accepted IDs between replies. Count only confirmed starts. Collect each return and identify gaps. Never repeat uncertain work.`,

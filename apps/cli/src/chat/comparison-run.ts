@@ -533,16 +533,21 @@ export class ComparisonRun {
         if (!status.residents) this.#finish();
         break;
       }
+      if (host.usageStopped?.()) {
+        // Do not abort another request whose receipt can still arrive.
+        if (!this.#running.size) {
+          this.stop('usage unknown');
+          return;
+        }
+        this.#reason = 'usage unknown';
+        break;
+      }
       if (this.#held || this.#paused) {
         this.#reason = this.#held ? 'spending paused' : 'new agents paused';
         break;
       }
       if (!this.#fits()) {
         this.stop('time remaining');
-        return;
-      }
-      if (host.usageStopped?.()) {
-        this.stop('usage unknown');
         return;
       }
       if (!this.#funds.current()) {

@@ -397,7 +397,7 @@ export function interruptionPhrase(interruption: SessionInterruption): string {
       return 'a tool call was refused and the turn ended';
     case 'turn_limit':
       return interruption.responseLimit
-        ? `one reply requested ${interruption.responseLimit.requested} tool calls (limit ${interruption.responseLimit.allowed}). No calls from that reply ran`
+        ? `reply blocked (${interruption.responseLimit.requested} calls, limit ${interruption.responseLimit.allowed}). None ran`
         : 'it reached a limit on tool use';
   }
 }

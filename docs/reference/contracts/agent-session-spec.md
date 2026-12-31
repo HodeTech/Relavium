@@ -433,7 +433,7 @@ subject to the receipt caps; never an "applied" claim):
 | `aborted` | `the user stopped it` |
 | `failed` | `it failed (<code>)` |
 | `denied` | `a tool call was refused and the turn ended` |
-| `turn_limit` | `it reached a limit on tool use` — any within-turn limit that raises `turn_limit` (tool rounds, tool calls in one response, media attachments), never the session's hard turn cap |
+| `turn_limit` | `reply blocked (<requested> calls, limit <allowed>). None ran` when the verified pair is present. Otherwise `it reached a limit on tool use` for a within-turn limit, never the session's hard turn cap |
 
 | The turn's receipts | `<calls sentence>` |
 |---|---|

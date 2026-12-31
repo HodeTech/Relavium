@@ -1241,7 +1241,7 @@ function buildSessionRuntime(
         throw error;
       })
       .finally(() => pending?.close());
-    opts.singleRead?.result(outcome.events.result.success, outcome.truncated);
+    opts.singleRead?.result(outcome.events.result.success, outcome.truncated, outcome.output);
     const publishCompletion = () => {
       const coverage = toolUndoOutcome(outcome.output);
       const summary =

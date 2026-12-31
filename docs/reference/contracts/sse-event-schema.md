@@ -707,7 +707,7 @@ export type SessionEvent =
   | SessionStartedEvent       // 'session:started'   — { agentRef, model, context }
   | SessionContextLoadedEvent // 'session:context_loaded' — context counts
   | SessionTurnStartedEvent   // 'session:turn_started'   — a user message began an assistant turn
-  | SessionTurnCompletedEvent // 'session:turn_completed' — { stopReason, tokensUsed, toolHistory?, interruption?, error? }; `interruption?: { reason, code? }` (ADR-0119, implemented as MVP-3c) is set exactly when the engine retained an aborted/failed/denied/`turn_limit` turn — the persister writes the interruption row iff it is present; stopReason is the SESSION superset (the 5 LLM StopReasons + 'aborted' — the EA7 mid-turn abort, ADR-0057)
+  | SessionTurnCompletedEvent // 'session:turn_completed' — { stopReason, tokensUsed, toolHistory?, interruption?, error? }; `interruption?: { reason, code?, responseLimit?: { requested, allowed } }` (ADR-0119, implemented as MVP-3c) is set exactly when the engine retained an aborted/failed/denied/`turn_limit` turn — the persister writes the interruption row iff it is present; stopReason is the SESSION superset (the 5 LLM StopReasons + 'aborted' — the EA7 mid-turn abort, ADR-0057)
   | SessionUndoAppliedEvent   // session:undo_applied, counts from a user revert
   | SessionCancelledEvent     // 'session:cancelled' — cancel() was called; the session ends (terminal). NOT a mid-turn abort (EA7), which keeps the session alive — see session:turn_completed{stopReason:'aborted'}.
   | SessionExportedEvent      // 'session:exported'  — { workflowPath } (chat-to-workflow export)

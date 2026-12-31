@@ -1301,6 +1301,7 @@ pattern). Cascades from `agent_sessions`.
 | `compaction_dropped_through_sequence` | INTEGER | NULL — ADR-0062: set ONLY on a `role='system'` compaction/trim boundary marker; the durable `sequence_number` through which older messages are superseded (resume drops rows at/below it). Additive nullable column (migration 0006); NULL on every normal transcript row |
 | `interruption_reason` | TEXT | NULL — ADR-0119 (migration 0021): set ONLY on the empty-content `role='system'` terminal row of a retained interrupted turn; `CHECK` in (`aborted`, `failed`, `denied`, `turn_limit`) |
 | `interruption_code` | TEXT | NULL — ADR-0119 (migration 0021): the closed `ErrorCode` taxonomy; present **iff** `interruption_reason = 'failed'` |
+| `response_requested` / `response_allowed` | INTEGER | Nullable pair for a verified reply limit under ADR-0300 (migration 0076). See [the interruption contract](../contracts/agent-session-spec.md#interrupted-turns--adr-0119) |
 | `record_kind` | TEXT | NULL — ADR-0148 §6 (migration 0023): set ONLY on a content-free `role='system'` **record row**; `CHECK` in (`mode_change`, `cost_release`). See [Record rows](#record-rows--adr-0148-6) |
 | `record_from` | TEXT | NULL — migration 0023: the previous chat mode of a `mode_change` record; `CHECK` in (`ask`, `plan`, `accept-edits`, `auto`) |
 | `record_to` | TEXT | NULL — migration 0023: the new chat mode of a `mode_change` record; the same `CHECK`; never equal to `record_from` |

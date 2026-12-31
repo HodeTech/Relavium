@@ -339,6 +339,7 @@ export class ReleaseRun {
   // At most one short trace per admitted attempt, including a replacement.
   // Use one clock origin so different attempts can be compared without wall time.
   readonly #origin = performance.now();
+  #queued = 0;
   readonly #timings = new Map<number, { phase: ReaderPhase; at: number }[]>();
   readonly #active = new Map<ReleaseLease, AbortController>();
   readonly #acknowledged = new Map<ReleaseLease, { requests: number; microcents: number }>();
@@ -362,6 +363,7 @@ export class ReleaseRun {
     this.#done = this.#start();
   }
   #start() {
+    this.#queued = Math.floor(performance.now() - this.#origin);
     const work = () => Promise.resolve().then(() => this.#drain());
     try {
       return this.#port.host.workOwner?.work.retainWork(work) ?? work();
@@ -797,10 +799,9 @@ export class ReleaseRun {
           this.stop('withdrawn');
           break;
         }
-        if (this.#usageStopped()) {
-          this.stop('uncertain');
-          break;
-        }
+        // A sibling's missing receipt is a fence on new spending, not
+        // a cancellation or a missing receipt for this review.
+        if (this.#usageStopped()) break;
         if (state.reason || this.#stopped || !this.#funds.current()) {
           this.stop(state.reason ?? 'withdrawn');
           break;
@@ -864,6 +865,8 @@ export class ReleaseRun {
       this.stop('uncertain');
     } finally {
       await Promise.allSettled(pending);
+      if (this.#usageStopped() && !this.#stopped && !this.#book.inspect(this.#now()).complete)
+        this.stop('stopped');
       this.#retireTests();
       const status = this.#book.progress(this.#now());
       // The original conditional reservation remains in the same
@@ -876,7 +879,15 @@ export class ReleaseRun {
       )
         this.#funds.release();
       this.#busy = false;
+      const queued = this.#queued;
       this.#changed();
+      // The host has been notified. This is not a measurement of paint
+      // or of assistive speech on the operator's device.
+      const at = Math.floor(performance.now() - this.#origin);
+      for (const trace of this.#timings.values()) {
+        if (trace[0]?.at === queued && trace.at(-1)?.phase === 'released')
+          trace.push({ phase: 'group published', at });
+      }
     }
   }
   #record(lease: ReleaseLease, phase: ReaderPhase) {
@@ -898,7 +909,7 @@ export class ReleaseRun {
       if (value !== 'last token' && this.#phases.get(lease)?.phase !== value)
         this.#phases.set(lease, { phase: value, start, since: performance.now() });
     };
-    this.#timings.set(lease.assignment, []);
+    this.#timings.set(lease.assignment, [{ phase: 'group queued', at: this.#queued }]);
     this.#record(lease, 'claimed');
     const cancel = () => this.#record(lease, 'cancel requested');
     controller.signal.addEventListener('abort', cancel, { once: true });
@@ -911,13 +922,15 @@ export class ReleaseRun {
     let permit: object | undefined;
     let calls = 0;
     let registered = false;
-    const current = () =>
+    const authorized = () =>
       !this.#stopped &&
-      !this.#usageStopped() &&
       !controller.signal.aborted &&
       this.#port.current() &&
       this.#book.current(lease, this.#now()) &&
       (!permit || window.current(permit));
+    // A spending hold must not invalidate authorized observations that
+    // have already been sent. Check both at every new admission.
+    const current = () => !this.#usageStopped() && authorized();
     const held = () => this.#spending || this.#paused.has(lease.section);
     // Suspend only while this reader is actually waiting for an
     // operator hold before dispatch. In-flight work, route pressure
@@ -964,10 +977,10 @@ export class ReleaseRun {
         lease,
         worker: 'release-' + this.#id + '-' + String(lease.assignment),
         signal: controller.signal,
-        current,
+        current: authorized,
         wait,
         dispatchable: () => {
-          if (!this.#visible(lease)) return false;
+          if (!current() || !this.#visible(lease)) return false;
           const state = this.#book.inspect(this.#now());
           if (
             !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))

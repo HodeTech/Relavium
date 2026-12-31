@@ -5161,9 +5161,9 @@ microcents per attempt for an internal total of 45,010,000. No external
 billing is involved.
 
 The [direct assignment test](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
-uses a different protocol. Each surface presentation launches twenty
+uses a different protocol. Each host configuration launches twenty
 additional child sessions in two replies. Every child performs one
 read followed by a final reply, for forty child model requests. The
 test checks the distinct set of returned file markers in the parent
-and each saved delivery. The scripted parent's acknowledgement supplies
+and live results, plus a saved-frame status for each worker. The scripted parent's acknowledgement supplies
 no grade for model planning or a final twenty-row synthesis.

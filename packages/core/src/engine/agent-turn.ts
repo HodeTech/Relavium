@@ -694,6 +694,7 @@ function codeForToolError(err: ToolDispatchError): { code: ErrorCode; retryable:
 
 /** Accumulator for one assistant turn's streamed parts (text + tool calls + reasoning), by delta id. */
 interface TurnAccumulator {
+  ambiguousCalls?: true;
   text: string;
   readonly toolArgs: Map<string, { name: string; json: string; signature?: string }>;
   readonly toolOrder: string[];
@@ -705,12 +706,13 @@ function newAccumulator(): TurnAccumulator {
   return { text: '', toolArgs: new Map(), toolOrder: [], reasoning: new Map(), reasoningOrder: [] };
 }
 
-/** Parse accumulated tool-call argument JSON; a malformed/empty delta yields `{}` (the dispatcher validates). */
-function parseToolArgs(json: string): unknown {
+/** Empty arguments are valid. Never substitute a default action for malformed JSON. */
+function parseToolArgs(json: string, acc: TurnAccumulator): unknown {
   if (json.length === 0) return {};
   try {
     return JSON.parse(json) as unknown;
   } catch {
+    acc.ambiguousCalls = true;
     return {};
   }
 }
@@ -736,7 +738,7 @@ function accumulatorToContent(acc: TurnAccumulator): ContentPart[] {
       type: 'tool_call',
       id,
       name: call.name,
-      args: parseToolArgs(call.json),
+      args: parseToolArgs(call.json, acc),
       // The ephemeral continuation token the stream delivered on `tool_call_end` (ADR-0090). Carried onto
       // the assembled part exactly as the reasoning loop above carries its own — without this step the
       // streaming half of `CR-52` loses the token and the next turn's continuation can 400.
@@ -942,7 +944,14 @@ async function streamOneTurn(
     }
     if (chunk.type === 'stop') stopReason = chunk.stopReason;
   }
-  return { content: chain.orderedAssistantParts(accumulatorToContent(acc)), stopReason };
+  // Observe the entire response, including its receipt, before refusing an
+  // ambiguous proposal. Folding by id must never silently narrow a batch.
+  const content = chain.orderedAssistantParts(accumulatorToContent(acc));
+  if (acc.ambiguousCalls || (acc.toolOrder.length && stopReason === 'stop')) {
+    usage.response.delivery = 'malformed';
+    throw new AgentTurnError('validation', 'The model returned inconsistent tool calls.', false);
+  }
+  return { content, stopReason };
 }
 
 /** Only an observed terminal owns a stop reason and effective controls. Never infer
@@ -1427,20 +1436,22 @@ function foldToolCallChunk(chunk: StreamChunk, acc: TurnAccumulator): void {
     if (!acc.toolArgs.has(chunk.id)) {
       acc.toolArgs.set(chunk.id, { name: chunk.name, json: '' });
       acc.toolOrder.push(chunk.id);
-    }
+    } else acc.ambiguousCalls = true;
     return;
   }
   if (chunk.type === 'tool_call_delta') {
     const call = acc.toolArgs.get(chunk.id);
     if (call !== undefined) call.json += chunk.argsJsonDelta;
+    else acc.ambiguousCalls = true;
     return;
   }
-  if (chunk.type === 'tool_call_end' && chunk.signature !== undefined) {
+  if (chunk.type === 'tool_call_end') {
     // The terminating chunk carries the ephemeral continuation token (ADR-0090), exactly as `reasoning_end`
     // carries its own. Recorded on the accumulator, never emitted as an event — the same rule the reasoning
     // signature follows (ADR-0030): it is fed back only to the adapter that issued it.
     const call = acc.toolArgs.get(chunk.id);
-    if (call !== undefined) call.signature = chunk.signature;
+    if (call === undefined) acc.ambiguousCalls = true;
+    else if (chunk.signature !== undefined) call.signature = chunk.signature;
   }
 }
 

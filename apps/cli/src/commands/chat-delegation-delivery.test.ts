@@ -774,84 +774,127 @@ it.each([true, false])(
   },
 );
 
-it.each(['exact', 'none', 'twice', 'later', 'missing', 'unterminated', 'length'])(
-  'checks a real isolated single read · %s',
-  async (mode) => {
-    const tool = 'read_file';
-    const read = (id: string): [string, string, unknown] => [
-      id,
-      tool,
-      { path: mode === 'missing' ? 'missing.txt' : 'one.txt' },
-    ];
-    writeFileSync(join(cwd, 'one.txt'), 'original');
-    const calls: LlmRequest[] = [];
-    const provider = scriptedResolver(
-      [
-        workerToolRound([
-          'launch',
-          'delegate_task',
-          {
-            name: 'Inspector',
-            task: 'Read one.txt exactly once',
-            tools: [tool],
-            single_read: true,
-          },
-        ]),
-        textTurn('requested'),
-        textTurn('received'),
-      ],
-      'openai',
-    );
-    const rounds: StreamChunk[][] = [];
-    if (mode === 'twice') rounds.push(workerToolRound(read('a'), read('b')));
-    else if (mode !== 'none') rounds.push(workerToolRound(read('a')));
-    if (mode === 'later') rounds.push(workerToolRound(read('b')));
-    const reply: StreamChunk[] = [{ type: 'text_delta', text: 'received original' }];
-    if (mode !== 'unterminated')
-      reply.push({
-        type: 'stop',
-        stopReason: mode === 'length' ? 'length' : 'stop',
-        usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
-        requestEvidence: { effort: 'omitted', outputTokens: 333 },
-      });
-    rounds.push(reply);
-    const { built, handler, persister, close } = await openChat(provider, false, true, {
-      inline: true,
-      children: scriptedResolver(rounds, 'openai', (request) => calls.push(request)),
+it.each([
+  'exact',
+  'none',
+  'twice',
+  'later',
+  'missing',
+  'unterminated',
+  'length',
+  'partial list',
+  'partial search',
+  'duplicate',
+  'extra final',
+  'filtered',
+])('checks a real isolated single read · %s', async (mode) => {
+  const tool =
+    mode === 'partial list'
+      ? 'list_directory'
+      : mode === 'partial search'
+        ? 'search_files'
+        : 'read_file';
+  if (mode === 'partial list') {
+    for (let n = 0; n < 201; n++) writeFileSync(join(cwd, 't' + n), 'file');
+  }
+  const read = (id: string): [string, string, unknown] => [
+    id,
+    tool,
+    mode === 'partial search'
+      ? { path: '.', pattern: 'original', glob: 'one.txt' }
+      : { path: mode === 'partial list' ? '.' : mode === 'missing' ? 'missing.txt' : 'one.txt' },
+  ];
+  writeFileSync(
+    join(cwd, 'one.txt'),
+    mode === 'partial search' ? 'original' + 'x'.repeat(8192) : 'original',
+  );
+  const calls: LlmRequest[] = [];
+  const provider = scriptedResolver(
+    [
+      workerToolRound([
+        'launch',
+        'delegate_task',
+        {
+          name: 'Inspector',
+          task: 'Read one.txt exactly once',
+          tools: [tool],
+          single_read: true,
+        },
+      ]),
+      textTurn('requested'),
+      textTurn('received'),
+    ],
+    'openai',
+  );
+  const rounds: StreamChunk[][] = [];
+  if (mode === 'twice') rounds.push(workerToolRound(read('a'), read('b')));
+  else if (mode !== 'none') rounds.push(workerToolRound(read('a')));
+  if (mode === 'later') rounds.push(workerToolRound(read('b')));
+  const reply: StreamChunk[] = [
+    {
+      type: 'text_delta',
+      text: mode === 'filtered' ? 'work-00000000-0000-0000-0000-000000000000' : 'received original',
+    },
+  ];
+  if (mode === 'duplicate')
+    rounds[0]?.splice(1, 0, { type: 'tool_call_start', id: 'a', name: tool });
+  if (mode === 'extra final') reply.push(...workerToolRound(read('b')).slice(0, -1));
+  if (mode !== 'unterminated')
+    reply.push({
+      type: 'stop',
+      stopReason: mode === 'length' ? 'length' : 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+      requestEvidence: { effort: 'omitted', outputTokens: 333 },
     });
-    try {
-      persister.start();
-      built.session.start();
-      await handler.processLine('Create one worker to read one.txt exactly once.');
-      const host = handler.delegationHost;
-      await vi.waitFor(
-        () => expect(host?.list()[0]?.status).toBe(mode === 'exact' ? 'completed' : 'failed'),
-        { timeout: 3000 },
-      );
-      const worker = host?.list()[0];
-      if (!worker || !host) throw Error('Missing worker');
-      expect(worker.grant).toMatchObject({ granted: [tool], relay: false, remainingDepth: 0 });
-      expect(calls[0]?.tools?.map((t) => t.name)).toEqual([tool]);
-      const [status] = await host.status([worker.id], 0);
-      if (status?.status !== 'ok') throw Error('Missing worker status');
-      if (mode === 'exact') {
-        const attempts = host.operator.attempts?.(worker.id);
-        expect(attempts).toHaveLength(2);
-        expect(attempts?.[0]?.stopReason).toBe('tool_use');
-        expect(attempts?.[1]).toMatchObject({
-          stopReason: 'stop',
-          controls: { effort: 'omitted', outputTokens: 333 },
-        });
-        expect(attempts?.[1]?.maxTokens).toBe(calls[1]?.maxTokens);
-      }
-      if (mode === 'exact') expect(status?.result).toContain('received original');
-      else expect(status?.result).toBeUndefined();
-      expect((await host.save(worker.id, 'project')).status).toBe('refused');
-    } finally {
-      await close();
+  rounds.push(reply);
+  const { built, handler, persister, close } = await openChat(provider, false, true, {
+    inline: true,
+    children: scriptedResolver(rounds, 'openai', (request) => calls.push(request)),
+  });
+  try {
+    persister.start();
+    built.session.start();
+    await handler.processLine('Create one worker to read one.txt exactly once.');
+    const host = handler.delegationHost;
+    await vi.waitFor(
+      () => expect(host?.list()[0]?.status).toBe(mode === 'exact' ? 'completed' : 'failed'),
+      { timeout: 3000 },
+    );
+    const worker = host?.list()[0];
+    if (!worker || !host) throw Error('Missing worker');
+    expect(worker.grant).toMatchObject({ granted: [tool], relay: false, remainingDepth: 0 });
+    expect(calls[0]?.tools?.map((t) => t.name)).toEqual([tool]);
+    const [status] = await host.status([worker.id], 0);
+    if (status?.status !== 'ok') throw Error('Missing worker status');
+    if (mode === 'duplicate') expect(calls).toHaveLength(1);
+    if (mode === 'extra final') expect(calls).toHaveLength(2);
+    if (mode === 'partial search')
+      expect(toolOutput(calls[1], 'a')).toMatchObject({
+        result: {
+          matches: [
+            { content: expect.stringContaining('original'), omittedBytes: expect.any(Number) },
+          ],
+        },
+      });
+    if (mode === 'partial list')
+      expect(toolOutput(calls[1], 'a')).toMatchObject({ result: { truncated: true } });
+    if (mode === 'exact') {
+      const attempts = host.operator.attempts?.(worker.id);
+      expect(attempts).toHaveLength(2);
+      expect(attempts?.[0]?.stopReason).toBe('tool_use');
+      expect(attempts?.[1]).toMatchObject({
+        stopReason: 'stop',
+        controls: { effort: 'omitted', outputTokens: 333 },
+      });
+      expect(attempts?.[1]?.maxTokens).toBe(calls[1]?.maxTokens);
     }
-  },
-);
+    if (mode === 'exact') expect(status?.result).toContain('received original');
+    else expect(status?.result).toBeUndefined();
+    expect((await host.save(worker.id, 'project')).status).toBe('refused');
+  } finally {
+    await close();
+  }
+});
 
 it.each([true, false])(
   'an empty status read allows the first worker in the same turn (inline %s)',
@@ -1242,7 +1285,7 @@ it.each([false, true])(
       });
       expect(JSON.stringify(restored)).toContain(
         inline
-          ? 'one reply requested 20 tool calls (limit 16). No calls from that reply ran.'
+          ? 'reply blocked (20 calls, limit 16). None ran.'
           : '20 tool calls (limit 16) · none from that reply ran',
       );
     } finally {
@@ -1356,6 +1399,9 @@ it.each([true, false])(
         const request = requests.at(-1);
         expect(request?.system).not.toContain('Project workflow instructions for this turn');
         expect(request?.tools?.some((tool) => tool.name === name)).toBe(true);
+        expect(request?.tools?.find((tool) => tool.name === name)?.description).toContain(
+          '16 tool calls',
+        );
       }
       await handler.processLine('Delegate two independent workers to review these reports.');
       expect(requests).toHaveLength(3);

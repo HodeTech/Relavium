@@ -357,9 +357,10 @@ export function openRelease(
     offer = owner.review(save);
     if (!offer)
       return parent.notify(
-        save
-          ? 'Cannot save this review. Optional tests are live only. Choose Release review or check the fixed inputs and budget.'
-          : 'Check the release inputs, read permissions and remaining budget.',
+        owner.usageNotice ??
+          (save
+            ? 'Cannot save this review. Optional tests are live only. Choose Release review or check the fixed inputs and budget.'
+            : 'Check the release inputs, read permissions and remaining budget.'),
       );
   }
   let consent: ReleaseView['storage'];
@@ -666,7 +667,8 @@ export function openRelease(
         run = owner.confirm(offer, consent);
         offer = undefined;
         child.setContent(summary, report([]));
-        if (!run) return child.close('The review changed. No readers started.');
+        if (!run)
+          return child.close(owner.usageNotice ?? 'The review changed. No readers started.');
         child.setContent(live, dashboard(run.inspect()));
         child.goToStep(live);
         return;
@@ -733,7 +735,8 @@ export function openRelease(
   let expired = false;
   const update = (draw: boolean) => {
     if (child.signal.aborted) return;
-    if (offer && !owner.currentView(offer)) return child.close('Release review expired.');
+    if (offer && !owner.currentView(offer))
+      return child.close(owner.usageNotice ?? 'Release review expired.');
     if (!run) return;
     const status = run.inspect();
     if (run !== owner.current || !status.remainingMs)

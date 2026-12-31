@@ -4,13 +4,33 @@ import { SingleRead } from './single-read.js';
 
 describe('single-read assignment', () => {
   const name = 'read_file';
+  it.each([
+    ['read_file', { content: '', range: { omittedBytes: 5 } }, true],
+    ['read_file', { content: '', range: { requestedEnd: 7 } }, false],
+    ['list_directory', { entries: [], omittedEntries: null }, false],
+    ['list_directory', { entries: [] }, true],
+    ['find_files', { files: [], stats: { incomplete: true } }, false],
+    ['find_files', { files: [], stats: { incomplete: false } }, true],
+    ['search_files', { matches: [], stats: { incomplete: true } }, false],
+    ['search_files', { matches: [{ omittedBytes: 1 }], stats: { incomplete: false } }, false],
+    ['search_files', { matches: [{ omittedBytes: 0 }], stats: { incomplete: false } }, true],
+    ['git_status', { exitCode: 0, stdout: '', omittedPaths: 1 }, false],
+    ['git_inspect', { exitCode: 128, stdout: '' }, false],
+    ['git_inspect', { exitCode: 0, stdout: '' }, true],
+  ] as const)('checks %s completeness · %j', (tool, output, expected) => {
+    const read = new SingleRead(tool);
+    read.check([{ name: tool }]);
+    read.dispatch(tool);
+    read.result(true, false, output);
+    expect(read.complete).toBe(expected);
+  });
   it('consumes the authorized call once even before a delayed result', () => {
     const read = new SingleRead(name);
     expect(read.check([{ name }])).toBeUndefined();
     read.dispatch(name);
     expect(read.complete).toBe(false);
     expect(() => read.dispatch(name)).toThrow();
-    read.result(true, false);
+    read.result(true, false, { content: 'ok' });
     expect(read.complete).toBe(false);
   });
   it('rejects a substituted dispatch and refuses a subsequent valid proposal', () => {
@@ -26,7 +46,7 @@ describe('single-read assignment', () => {
     const read = new SingleRead(name);
     read.check([{ name }]);
     read.dispatch(name);
-    read.result(ok, clipped);
+    read.result(ok, clipped, { content: 'ok' });
     expect(read.complete).toBe(false);
     expect(read.check([{ name }])).toBeDefined();
   });

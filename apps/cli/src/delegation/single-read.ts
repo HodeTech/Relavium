@@ -1,4 +1,50 @@
 import { ToolExecutionError } from '@relavium/core';
+import { z } from 'zod';
+
+// The generic delivery bound does not know about filesystem traversal
+// limits, clipped excerpts, filtered paths or a nonzero process status.
+const scan = z.object({ incomplete: z.literal(false) });
+const file = z.object({
+  content: z.string(),
+  media: z.undefined(),
+  // A deliberate range may exclude bytes outside the request. A clipped
+  // range reports the end the caller asked for separately.
+  range: z.object({ requestedEnd: z.undefined() }).optional(),
+});
+const listing = z.object({
+  entries: z.array(z.unknown()),
+  incomplete: z.literal(false).optional(),
+  truncated: z.literal(false).optional(),
+  omittedEntries: z.literal(0).optional(),
+});
+const files = z.object({ files: z.array(z.unknown()), stats: scan });
+const search = z.object({
+  matches: z.array(z.object({ omittedBytes: z.literal(0) })),
+  stats: scan,
+});
+const git = z.object({
+  exitCode: z.literal(0),
+  stdout: z.string(),
+  omittedPaths: z.literal(0).optional(),
+});
+
+function complete(tool: string, output: unknown): boolean {
+  switch (tool) {
+    case 'read_file':
+      return file.safeParse(output).success;
+    case 'list_directory':
+      return listing.safeParse(output).success;
+    case 'find_files':
+      return files.safeParse(output).success;
+    case 'search_files':
+      return search.safeParse(output).success;
+    case 'git_inspect':
+    case 'git_status':
+      return git.safeParse(output).success;
+    default:
+      return false;
+  }
+}
 
 /** ADR-0300. One instance per assignment. An advertised or refused call
  * cannot pay for a result. Nothing can return an attempted read to ready. */
@@ -27,8 +73,11 @@ export class SingleRead {
     this.#stage = 'dispatched';
   }
 
-  result(success: boolean, truncated: boolean): void {
-    this.#stage = this.#stage === 'dispatched' && success && !truncated ? 'complete' : 'failed';
+  result(success: boolean, truncated: boolean, output: unknown): void {
+    this.#stage =
+      this.#stage === 'dispatched' && success && !truncated && complete(this.tool, output)
+        ? 'complete'
+        : 'failed';
   }
 
   get complete(): boolean {

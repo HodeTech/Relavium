@@ -17,9 +17,13 @@ export const releaseProcedure = [
 
 export type ReaderPhase =
   | 'claimed'
+  | 'group queued'
+  | 'group published'
   | 'invoked'
   | 'last token'
   | 'cancel requested'
+  | 'cancel observed'
+  | 'return captured'
   | 'joined'
   | 'committed'
   | 'released'
@@ -94,7 +98,10 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       failed = true;
     },
   });
-  const stop = () => child.session.cancel();
+  const stop = () => {
+    child.session.cancel();
+    if (signal.aborted) reader.phase?.('cancel observed');
+  };
   const markUnknown = () => {
     if (!uncertain) reader.uncertain();
     uncertain = true;
@@ -146,7 +153,10 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       () => scope.current() && reader.dispatchable(),
       agent.reasoning_effort,
       reader.wait,
-      () => reader.phase?.('invoked'),
+      () => {
+        receiving = false;
+        reader.phase?.('invoked');
+      },
     );
     signal.addEventListener('abort', stop, { once: true });
     signal.throwIfAborted();
@@ -198,6 +208,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
   if (!failed && completed && !uncertain && !signal.aborted && requests === 2 && scope.complete()) {
     try {
       answer = JSON.parse(body);
+      reader.phase?.('return captured');
     } catch {
       /* An ill-formed return cannot support a comparison. */
     }

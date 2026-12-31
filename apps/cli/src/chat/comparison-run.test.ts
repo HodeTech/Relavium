@@ -588,6 +588,29 @@ function consumer(execute: RootCheckPort['execute']): RootCheckPort {
     retain: (work) => work(),
   };
 }
+it('allows sent comparisons to settle after a sibling usage stop', async () => {
+  const { host, requests, dispatch, tree } = setup({ delay: 100 });
+  let held = false;
+  const run = ComparisonRun.start({ ...host, usageStopped: () => held }, table);
+  if (!run) throw Error('Missing review');
+  await vi.advanceTimersByTimeAsync(5);
+  expect(requests).toHaveLength(2);
+  held = true;
+  run.wake();
+  await vi.advanceTimersByTimeAsync(15);
+  expect(dispatch.mock.calls.map(([call]) => call.signal.aborted)).toEqual([false, false]);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(requests).toHaveLength(2);
+  expect(run.inspect()).toMatchObject({
+    spent: 202,
+    uncertain: false,
+    finished: true,
+    reason: 'usage unknown',
+  });
+  expect(tree.active).toBe(0);
+  run.close();
+});
+
 it('keeps the verified readings but withdraws a paid closing check on a usage stop', async () => {
   const execute = vi.fn<RootCheckPort['execute']>();
   const { host, requests } = setup({ check: consumer(execute) });

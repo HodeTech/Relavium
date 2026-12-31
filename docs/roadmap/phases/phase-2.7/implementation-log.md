@@ -2726,9 +2726,10 @@ stores both counts on the retained interruption, keeps earlier work
 and dispatches none of that reply. The paired 15 and 16 controls stay
 admissible. The [single-read assignment](../../../reference/contracts/delegation-io.md#one-read-per-assignment)
 control runs real child sessions with scripted provider responses. In
-each renderer, two replies launch ten plus ten distinct children. Each
-of twenty local files reaches its own child. Both the parent request
-and the saved delivery state must account for all twenty markers.
+each host configuration, two replies launch ten plus ten distinct children. Each
+of twenty local files reaches its own child. The parent receives all twenty
+markers and each child reports a saved frame. This checks the host stores
+without mounting either renderer or reading back frame contents.
 A separate control covers absent, extra and failed reads. A missing
 terminal and a length stop after seemingly complete text both withhold
 the answer. The worker inspector distinguishes invocation, observed
@@ -2757,8 +2758,9 @@ The same controls still check old data, rejected writes and recovery.
 The [controlled reader record](qualification-results.md#2027-01-01--direct-and-reviewed-readers)
 covers the separate release procedure. The original Turkish request
 also runs with one prior directory lookup followed by a single
-over-wide launch reply. Both restored displays keep one earlier tool
-row and report twenty requested, sixteen allowed and zero new workers.
+over-wide launch reply. The store keeps one earlier tool row. Both restored projections show
+twenty requested, sixteen allowed and no calls from that reply. The live
+ledger independently shows zero workers.
 The rejected task bodies are absent. Those numbers belong to this
 reproduction. The original rejected reply's count remains unknown.
 
@@ -2782,3 +2784,37 @@ a concurrent build. Direct repetition returned the expected 2. No
 causal claim is made. Both package smoke and source map controls
 stopped at `INCOMPLETE`. All five local native inventories inspected
 were Darwin arm64 development inputs. The installed matrix stays open.
+
+### Step 1 review and corrections
+
+Three independent readings of `7474c48c0..3895ba0a2` covered child
+dispatch and delivery, interruption and storage, and review lifetime.
+The first new run reproduced four false completions. A partial
+directory, duplicate ID, tool request attached to a normal stop and
+answer entirely replaced by filtering each reached completed status.
+After correction all twelve child cases pass, including a clipped
+search excerpt. Check native result flags as well as envelope clipping.
+Retain the terminal receipt before refusing inconsistent proposals.
+A malformed argument cannot become a default Git operation.
+
+A marker with prior calls and maximum counts took 445 bytes. The new
+wording meets the 420-byte limit for all three receipt states. The
+mixed 16 then 1, 4 then 17 and immediate 17 controls keep precisely
+17, 4 and 0 calls. A duplicate seventeenth ID dispatches none.
+Offer the limit on both direct launch tools. The 64 interruption tests
+include these controls. The core suite before the four additional
+controls passed 7,542 tests with one skipped.
+
+An unrelated usage stop during a paid request previously cancelled
+other readers. Fence each new admission, retain the already sent
+receipts and allow an authorized answer to settle. The first timing
+assertion showed a second issue. A shared validity predicate also
+withdrew permission to capture the return. With that check separated,
+both receipts and the completed answer survive. The comparison
+control retains two known charges. The release checks include a
+simultaneous expiry, dismissal and host close with one source release.
+Show the operator the usage stop at preview. Record first and last
+output per invocation and mark return capture. The queue and publish
+marks measure the group at the host. Observing the local cancellation
+signal cannot prove remote termination. Publication cannot measure
+a terminal paint or spoken announcement.

@@ -3431,6 +3431,7 @@ export class DelegationHost {
         if (
           worker.singleRead &&
           (!worker.singleRead.complete ||
+            this.#inert(displayText(worker.assistantText)) !== worker.assistantText ||
             worker.built?.liveEvidence?.attempts.at(-1)?.stopReason !== 'stop' ||
             worker.calls !== 1 ||
             worker.successes !== 1 ||

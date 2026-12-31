@@ -1029,13 +1029,52 @@ it('stops a fresh release from spending when uncertainty arises after preview', 
   const blocked = new ReleaseHost(guarded, capture);
   cleanups.push(() => blocked.close());
   expect(blocked.review()).toBeUndefined();
+  expect(blocked.usageNotice).toContain('/cost');
   expect(capture).not.toHaveBeenCalled();
   expect(requests).toHaveLength(0);
+});
+
+it('preserves receipts already in flight when an unrelated worker stops spending', async () => {
+  const { context, input, requests, policy, tree } = await rig(1);
+  const parent = context.host.parentUsage;
+  if (!parent) throw Error('Missing parent');
+  const usageStop = new UsageStop(() => ({
+    unverified: false,
+    unknownCalls: 0,
+    pendingInvocations: 0,
+  }));
+  policy.onSend = () => {
+    if (requests.length === 2) usageStop.hold();
+  };
+  const offer = reviewRelease(
+    { ...context, host: { ...context.host, parentUsage: { ...parent, usageStop } } },
+    input,
+  );
+  const run = offer?.confirm(offer.view);
+  if (!run) throw Error('Missing review');
+  cleanups.push(() => run.close());
+  await run.done;
+  expect(requests).toHaveLength(2);
+  expect(run.inspect()).toMatchObject({ requests: 2, unknownExposure: false, running: 0 });
+  expect(tree.active).toBe(0);
+  expect(run.timing(1).filter((item) => item.phase === 'receiving')).toHaveLength(2);
+  expect(run.timing(1).map((item) => item.phase)).not.toContain('cancel requested');
+  expect(run.timing(1).map((item) => item.phase)).toEqual(
+    expect.arrayContaining([
+      'group queued',
+      'claimed',
+      'return captured',
+      'released',
+      'group published',
+    ]),
+  );
 });
 
 it('keeps an unpriced dispatch distinct from zero requests before the final join', async () => {
   const { context, input, requests, policy } = await rig(1);
   policy.missingUsage = true;
+  const relinquish = vi.fn(() => input.release());
+  let closing: Promise<void> | undefined;
   let release = () => {};
   const join = new Promise<void>((resolve) => {
     release = resolve;
@@ -1057,7 +1096,7 @@ it('keeps an unpriced dispatch distinct from zero requests before the final join
         },
       },
     },
-    () => input,
+    () => ({ ...input, release: relinquish }),
   );
   cleanups.push(() => host.close());
   const view = host.review();
@@ -1099,18 +1138,26 @@ it('keeps an unpriced dispatch distinct from zero requests before the final join
     await vi.waitFor(() => expect(host.expired).toBeDefined(), { timeout: 3000 });
     expect(host.review()).toBeUndefined();
     expect(releaseRow(host).detail).toContain('Closing');
+    expect(host.dismiss(run)).toBe(host.dismiss(run));
+    closing = host.close().then((result) => {
+      expect(result).toBeUndefined();
+    });
+    expect(host.review()).toBeUndefined();
+    expect(relinquish).not.toHaveBeenCalled();
   } finally {
     release();
   }
   await run.done;
   await vi.waitFor(() => expect(host.current).toBeUndefined());
+  await closing;
+  expect(relinquish).toHaveBeenCalledTimes(1);
   expect(releaseRow(host).detail).toContain('provider usage');
   expect(
     run
       .timing(1)
       .map((item) => item.phase)
-      .slice(-4),
-  ).toEqual(['joined', 'closing', 'settling', 'released']);
+      .slice(-5),
+  ).toEqual(['joined', 'closing', 'settling', 'released', 'group published']);
   expect(requests).toHaveLength(1);
 });
 
