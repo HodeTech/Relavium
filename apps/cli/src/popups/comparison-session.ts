@@ -501,6 +501,14 @@ export function openComparison(
       const result = status.check?.state;
       const wasChecking = checking;
       checking = result === 'waiting' || result === 'settling';
+      if (step === stop && !cleared && (status.finished || status.stopped)) {
+        child.setContent(stop, report([]));
+        child.setContent(live, progress(status));
+        child.goToStep(live);
+        child.notify(
+          status.finished ? 'Readers finished. Inspect the results.' : 'Stopping readers.',
+        );
+      }
       if (step === cancelCheck && result && result !== 'waiting') {
         child.setContent(cancelCheck, report([]));
         child.setContent(live, progress(status));

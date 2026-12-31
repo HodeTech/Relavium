@@ -1625,3 +1625,35 @@ it('retires an armed stop when the final review finishes and clears its notice o
     run.close();
   }
 });
+
+it('retires a group stop confirmation when the last readers finish', async () => {
+  const { begin, requests } = setup({ delay: 100 });
+  const run = begin();
+  await vi.advanceTimersByTimeAsync(210);
+  expect(run.inspect()).toMatchObject({ supported: 4, active: 2 });
+  const { r, show } = openCheck(run);
+  try {
+    for (let i = 0; i < 10; i++) {
+      const frame = r.host.getSnapshot().frame;
+      if (frame && highlightedRow(frame)?.id === 'stop') break;
+      r.press('', { downArrow: true });
+    }
+    show();
+    r.press('', { return: true });
+    show();
+    r.press('', { return: true });
+    show();
+    expect(r.words()).toContain('Stop all remaining readers?');
+    await vi.advanceTimersByTimeAsync(110);
+    expect(r.words()).toContain('Verified · 6/6 supported');
+    expect(r.notifications.getSnapshot().current?.text).toBe(
+      'Readers finished. Inspect the results.',
+    );
+    r.press('y', { ctrl: true });
+    expect(run.inspect()).toMatchObject({ stopped: false, complete: true, spent: 606 });
+    expect(requests).toHaveLength(6);
+  } finally {
+    r.host.dispose();
+    run.close();
+  }
+});
