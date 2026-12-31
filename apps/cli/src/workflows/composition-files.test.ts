@@ -73,6 +73,46 @@ function project() {
   return { dir, cwd, homeDir, child, agent, childDoc, agentDoc, request, route, catalog };
 }
 
+it.each([
+  ['cycle', 'references itself'],
+  ['output', 'declared child output'],
+  ['type', 'matching declared types'],
+  ['binding', 'workflow templates'],
+] as const)('identifies a nested %s fault without disclosing a source', async (kind, message) => {
+  const p = project();
+  const original = p.request({
+    file: kind === 'cycle' ? 'main.relavium.yaml' : '.relavium/workflows/child.relavium.yaml',
+  });
+  let text = original.text;
+  if (kind === 'output') text = text.replace('"output":"report"', '"output":"absent"');
+  if (kind === 'type') {
+    text = text
+      .replace('"nodes":', '"inputs":[{"name":"value","type":"string"}],"nodes":')
+      .replace(
+        '"input_mapping":[]',
+        '"input_mapping":[{"input":"count","from":{"input":"value"}}]',
+      );
+    writeFileSync(
+      p.child,
+      p.childDoc.replace('"nodes":', '"inputs":[{"name":"count","type":"number"}],"nodes":'),
+    );
+  }
+  if (kind === 'binding')
+    writeFileSync(
+      p.child,
+      p.childDoc.replace(
+        '"agent_ref":"leaf"',
+        '"agent_ref":"leaf","prompt_template":"{{run.outputs.private}}"',
+      ),
+    );
+  writeFileSync(original.source, text);
+  const attempt = readCompositionTree({ ...original, text });
+  await expect(attempt).rejects.toThrow(message);
+  await expect(attempt).rejects.not.toThrow(/private|main\.relavium|leaf\.agent/u);
+  writeFileSync(p.child, p.childDoc);
+  expect((await readCompositionTree(p.request())).current()).toBe(true);
+});
+
 it.each(['catalog', 'file'])('pins every source and fallback through %s', async (kind) => {
   const p = project();
   const request = p.request(

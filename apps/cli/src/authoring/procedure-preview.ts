@@ -16,6 +16,7 @@ function properties(step: Step) {
   if (read.scopes.length) rows.push('Other scopes ' + read.scopes.join(', '));
   if (step.conditional) rows.push('Depends on an earlier condition');
   if (step.attempts > 1) rows.push('Up to ' + step.attempts + ' node attempts');
+  if (step.requiredAnswer) rows.push('Required answer · incomplete or blank output stops the run');
   if (step.validatedOutput) rows.push('Output schema checked at runtime');
   if (route) {
     rows.push(
@@ -29,7 +30,9 @@ function properties(step: Step) {
       'Effort ' +
         (route.effort ?? 'host default') +
         ', token limit ' +
-        (route.maxTokens ?? 'host default'),
+        (route.maxTokens === undefined
+          ? 'host default'
+          : String(route.maxTokens) + ' (' + route.maxTokensSource + ')'),
       (route.narrowed ? 'Narrowed tools ' : 'Declared tools ') +
         (route.tools.join(', ') || 'none') +
         (route.discovery ? ', discovery pending' : ''),

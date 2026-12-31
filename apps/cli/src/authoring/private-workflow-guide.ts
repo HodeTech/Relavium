@@ -5,6 +5,8 @@ export const PRIVATE_WORKFLOW_GUIDE = {
     'Use every requested field name verbatim in inputs and references. Replace the example field text with the actual input name. Declare required: true for required strings. Use input values only in prompt_template.',
   sequence:
     'Use separate agent nodes for ordered tasks. To use a previous result write {{run.outputs["step"]}} where step is the previous node id. Use simple ASCII kebab-case ids. Quote all template strings.',
+  delivery:
+    'Set require_answer: true on each agent node whose answer is needed. This checks a normal stop and nonblank output only. Require assigned IDs, versions and exclusions from each reader. Verify them against sources before combining. This private graph cannot prove coverage or authorize action. Ask for human review when verification is required.',
   approval:
     'Only when approval is requested, insert this node before the output. Connect the previous step to it, and it to the output. Use the actual previous id in the message.',
   approvalNode: {

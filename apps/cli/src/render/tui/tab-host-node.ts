@@ -387,6 +387,9 @@ function readyLines(read: NodeDetailRead): readonly NodeLine[] {
     ...usageDetailLines(model.tokens.text, model.cost.text, model.durationText),
     ...partial,
     ...attemptLines(model),
+    ...(read.eventsComplete && read.stepsComplete
+      ? (model.deliveryLines ?? []).flatMap((line) => textRows(line, INDENT))
+      : []),
     ...toolLines(model),
     ...errorLines(model),
     ...outputLines(model),

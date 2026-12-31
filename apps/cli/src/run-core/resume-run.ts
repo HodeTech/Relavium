@@ -96,6 +96,7 @@ import {
 } from '../process/native-process-owner.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
+import { relaviumRunCommand } from '../render/run-command-text.js';
 import { redactSourceExcerpt, sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
@@ -176,6 +177,7 @@ function isExistingDirectory(path: string): boolean {
 async function resumeOrFail(
   engine: WorkflowEngine,
   params: Parameters<WorkflowEngine['resumeFromCheckpoint']>[0],
+  conflict: () => string,
 ): Promise<RunHandle> {
   try {
     return await engine.resumeFromCheckpoint(params);
@@ -185,6 +187,8 @@ async function resumeOrFail(
       // process is running this gate right now; the caller should retry shortly, not conclude the command
       // was malformed. Every other engine-state refusal is a permanent invocation fault.
       const code = isTransientEngineStateError(err) ? 'run_owned_elsewhere' : 'invalid_invocation';
+      if (code === 'run_owned_elsewhere' && params.gateId)
+        throw new CliError(code, conflict(), { cause: err });
       throw new CliError(code, `cannot resume run ${params.runId}: ${err.message}`, {
         cause: err,
       });
@@ -541,19 +545,23 @@ export async function resumeRun(
   lifetime.checkpoint();
   // THE COMMIT POINT (H1): the last checkpoint is behind us and the engine is next, so nothing may stop the leg between the two.
   ports.commit?.();
-  const handle = await resumeOrFail(engine, {
-    runId,
-    eventConsumption: 'iterated',
-    workflow,
-    inputs,
-    ...(hold === undefined ? {} : { dispatchHoldSequenceNumber: hold.sequenceNumber }),
-    ...(privateText?.approvalCeiling === undefined
-      ? {}
-      : { approvalCeilingMicrocents: privateText.approvalCeiling }),
-    ...(released ? { releasedDispatchSequenceNumber: parked.checkpoint.lastSequenceNumber } : {}),
-    // A media continue names neither: the engine then re-attaches the parked jobs and refuses a run that also waits on a gate.
-    ...(answer === undefined ? {} : { gateId: answer.gateId, decision: answer.request.decision }),
-  });
+  const handle = await resumeOrFail(
+    engine,
+    {
+      runId,
+      eventConsumption: 'iterated',
+      workflow,
+      inputs,
+      ...(hold === undefined ? {} : { dispatchHoldSequenceNumber: hold.sequenceNumber }),
+      ...(privateText?.approvalCeiling === undefined
+        ? {}
+        : { approvalCeilingMicrocents: privateText.approvalCeiling }),
+      ...(released ? { releasedDispatchSequenceNumber: parked.checkpoint.lastSequenceNumber } : {}),
+      // A media continue names neither: the engine then re-attaches the parked jobs and refuses a run that also waits on a gate.
+      ...(answer === undefined ? {} : { gateId: answer.gateId, decision: answer.request.decision }),
+    },
+    () => ownershipChanged(parked, ctx),
+  );
   lifetime.adoptHandle(handle);
   return { kind: 'resumed', engine, handle, db, mediaCasRoot: wiring.media.casRoot };
 }
@@ -710,6 +718,12 @@ function decideResume(
   }
   if (selection.kind === 'idempotent') {
     // A doubled decision (run finished / gate already resolved) — a clean no-op, NOT a double-advance.
+    const others = parked.checkpoint.pendingGates;
+    if (request.kind !== 'media' && others.length && parked.checkpoint.runStatus === 'paused')
+      return {
+        kind: 'settled',
+        message: selection.message + '. ' + gateProgress(ctx, parked.checkpoint, parked.liveLease),
+      };
     return { kind: 'settled', message: selection.message };
   }
 
@@ -719,7 +733,7 @@ function decideResume(
     const message =
       request.kind === 'media'
         ? MEDIA_RESUME_REFUSALS.liveLease
-        : gateOwnerNotice(parked.liveLease);
+        : gateProgress(ctx, parked.checkpoint, parked.liveLease);
     throw new CliError('run_owned_elsewhere', message);
   }
 
@@ -1075,12 +1089,59 @@ function readLiveLease(db: Db, runId: string, nowMs: number): RunLeaseSummary | 
 // Keep the holder and retry guidance a gate answer gets on losing the
 // engine's acquire (ADR-0079). Use the same snapshot as the early refusal.
 // A lease can renew, so this is the time to check again, not a promise.
+// A snapshot is advisory. Another process may already be advancing it.
+// A lost lease never licenses a replay and no draft or answer is echoed.
+function gateProgress(ctx: ResumeContext, checkpoint?: CheckpointState, lease?: RunLeaseSummary) {
+  const refresh =
+    ctx.deps.noticeSurface === 'tui'
+      ? 'Refresh the run in /workflows.'
+      : 'Refresh with ' + relaviumRunCommand('logs', ctx.runId) + '.';
+  const pending = checkpoint?.pendingGates;
+  const shown = pending
+    ?.slice(0, 4)
+    .map(
+      (gate) =>
+        (gate.isBudgetGate ? 'budget ' : 'gate ') +
+        (/^[a-zA-Z0-9_.:-]{1,160}$/u.test(gate.gateId)
+          ? redactSourceExcerpt(gate.gateId)
+          : '(see run)'),
+    );
+  const state = pending?.length
+    ? 'Pending at last check (' +
+      pending.length +
+      ') · ' +
+      shown?.join(', ') +
+      (pending.length > 4 ? ' …' : '') +
+      '.'
+    : 'Verify which decisions remain.';
+  return [
+    lease ? gateOwnerNotice(lease) : undefined,
+    state,
+    refresh,
+    'Answer only a gate still pending.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function ownershipChanged(parked: ParkedRun, ctx: ResumeContext) {
+  const notice = 'Run ownership changed. ';
+  try {
+    return parked.db.transaction(() => {
+      const lease = readLiveLease(parked.db, ctx.runId, Date.now());
+      return notice + gateProgress(ctx, readHistoryCheckpoint(parked.store, ctx.runId), lease);
+    });
+  } catch {
+    return notice + gateProgress(ctx);
+  }
+}
+
 function gateOwnerNotice(lease: RunLeaseSummary): string {
   const owner = /^[a-zA-Z0-9_-]{1,64}$/u.test(lease.ownerId)
     ? ` (held by ${redactSourceExcerpt(lease.ownerId)})`
     : '';
   const seconds = Math.max(0, Math.ceil((lease.expiresAt - Date.now()) / 1000));
-  return `another process owns this run${owner} — retry once it finishes or check again in ${String(seconds)}s.`;
+  return `another process owns this run${owner} — check again in ${String(seconds)}s or when it finishes.`;
 }
 
 function pendingList(pending: readonly { readonly gateId: string }[]): string {

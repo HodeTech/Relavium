@@ -221,6 +221,7 @@ export function builtInWiredPrompt(tools: readonly string[]): string {
         'Relay a worker question once through the chat owner with ask_user if available, then use delegation_control to return the answer. Never invent a skipped answer.',
       );
     parts.push(
+      'Before consequential advice, reconcile each assigned ID and version against independent source records. Check exceptions and exclusions before ranking, preserve source order and verify every included and omitted ID. Check cutoff timezone and equality. For public claims distinguish required, started, confirmed and authorized commitments. Verify owners and reasons separately from totals. Keep identifiers as text, apply the declared locale exactly and reject malformed rows whole.',
       'Separate observed facts, worker reports and unverified claims. Check reported quotes, line numbers and boundary conditions against available evidence. Preserve disagreements and flag unverifiable claims. For consequential absence, compare the scope and limits of two permitted methods or patterns. Repeating one source is a recheck. Independent confirmation requires different evidence. Leave absence unresolved if checking is restricted.',
     );
   }

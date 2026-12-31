@@ -4,6 +4,7 @@ import { WorkflowAttemptEvidenceSchema, type WorkflowAttemptEvidence } from '@re
 import { z } from 'zod';
 
 import { ADMISSION_CEILINGS } from '../limits.js';
+import { outputSchemaMiss } from '../output-schema.js';
 import { measureNodeOutput } from './size-bounds.js';
 
 // Opaque host references, never paths. Reject oversized lists before Zod
@@ -120,16 +121,16 @@ function assessReview(
   return { usable: true, outcome: conclusion.kind };
 }
 
-function assess(
-  expected: Definition,
-  result: WorkflowDelivery,
-  inspections: readonly WorkflowInspection[],
-): WorkflowAssessment {
-  const { evidence, output } = result;
+const unconfirmed = { usable: false, outcome: 'unconfirmed' } as const;
 
-  const unconfirmed = { usable: false, outcome: 'unconfirmed' } as const;
+function terminal(
+  evidence: WorkflowAttemptEvidence | undefined,
+  completed: boolean,
+):
+  | Extract<WorkflowAssessment, { usable: false }>
+  | { usable: true; delivery: 'visible' | 'structured' | 'empty-collection' | 'missing' } {
   const parsed = WorkflowAttemptEvidenceSchema.safeParse(evidence);
-  if (!parsed.success || result.operationId !== expected.operationId) return unconfirmed;
+  if (!parsed.success) return unconfirmed;
   const { send, stopReason, delivery, stage, cause } = parsed.data;
   if (send !== 'received') return unconfirmed;
   if (stopReason === 'content_filter') return { usable: false, outcome: 'refused' };
@@ -143,8 +144,60 @@ function assess(
     delivery !== 'missing'
   )
     return { usable: false, outcome: delivery };
-  if (result.status !== 'completed' || cause !== undefined || stage !== 'generation')
-    return unconfirmed;
+  if (!completed || cause !== undefined || stage !== 'generation') return unconfirmed;
+  return { usable: true, delivery };
+}
+
+/** ADR-0301. The engine has already measured the value. Check both the
+ * receipt and the result, including outcomes supplied by custom executors. */
+export function answerFailure(
+  evidence: WorkflowAttemptEvidence | undefined,
+  output: unknown,
+  schema: object | undefined,
+): string | undefined {
+  const check = terminal(evidence, true);
+  if (!check.usable) {
+    switch (check.outcome) {
+      case 'truncated':
+        return 'Required answer stopped at the output limit.';
+      case 'refused':
+        return 'Required answer was refused or filtered.';
+      case 'whitespace':
+      case 'reasoning-only':
+        return 'Required answer has no visible text.';
+      default:
+        return 'Required answer could not be confirmed.';
+    }
+  }
+  if (
+    check.delivery === 'missing' ||
+    output == null ||
+    (typeof output === 'string' && !output.trim())
+  )
+    return 'Required answer is empty.';
+  if (!schema)
+    return check.delivery === 'visible' && typeof output === 'string'
+      ? undefined
+      : 'Required answer must be text.';
+  const empty = typeof output === 'object' && Object.keys(output).length === 0;
+  if (
+    check.delivery !== (empty ? 'empty-collection' : 'structured') ||
+    outputSchemaMiss(schema, output)
+  )
+    return 'Required answer does not match the declared schema.';
+  return;
+}
+
+function assess(
+  expected: Definition,
+  result: WorkflowDelivery,
+  inspections: readonly WorkflowInspection[],
+): WorkflowAssessment {
+  if (result.operationId !== expected.operationId) return unconfirmed;
+  const check = terminal(result.evidence, result.status === 'completed');
+  if (!check.usable) return check;
+  const { delivery } = check;
+  const { output } = result;
   if (delivery === 'missing') {
     return expected.kind === 'no-output' && output === ''
       ? { usable: true, outcome: 'no-output' }

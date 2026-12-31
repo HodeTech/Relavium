@@ -2447,7 +2447,9 @@ it.each(['interactive', 'json', 'ci', 'pipe', 'declined', 'changed', ...invalidC
         await expect(result).rejects.toMatchObject({
           code: 'invalid_invocation',
           message:
-            'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
+            mode === 'cycle'
+              ? 'Workflow composition refused. A workflow references itself directly or through another child. Remove the cycle.'
+              : 'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
         });
       else await expect(result).rejects.toThrow();
       expect(review).toHaveBeenCalledTimes(

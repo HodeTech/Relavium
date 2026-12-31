@@ -354,6 +354,7 @@ four days after ADR-0220 was recorded.
 | 0299 | [Verify declared tables before relying on a summary](0299-verify-declared-tables-before-relying-on-a-summary.md) | Accepted | 2026-12-31 |
 | 0300 | [Bound a direct reader and explain a rejected reply](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | Accepted, amends [0119](0119-an-interrupted-turn-stays-as-a-content-free-marker.md), [0201](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | 2027-01-01 |
 | 0301 | [Require a usable text answer before workflow consumption](0301-require-a-usable-text-answer-before-workflow-consumption.md) | Accepted | 2027-01-01 |
+| 0302 | [Check assigned records before accepting a final list](0302-check-assigned-records-before-accepting-a-final-list.md) | Accepted | 2027-01-01 |
 
 ## Creating a new ADR
 

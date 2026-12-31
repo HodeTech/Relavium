@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest';
-import { verifyDeclaredTotals, verifyRankedQueue } from './declared-tables.js';
+import {
+  verifyAssignedRecords,
+  verifyDeclaredTotals,
+  verifyRankedQueue,
+} from './declared-tables.js';
 
 const indices = Array.from({ length: 20 }, (_, i) => i + 1);
 const id = (n: number) => String(n).padStart(2, '0');
@@ -173,4 +177,49 @@ it('holds recommendations on missing coverage, shifted lines, incorrect eligibil
     { inspections: Array.from({ length: 401 }, () => inspections[0]) },
   ])
     expect(verifyRankedQueue({ ...queue, ...changed })).toMatchObject({ state: 'invalid' });
+});
+
+it('reports the status of each supplied check separately at the exact coverage bound', () => {
+  const source = Array.from({ length: 200 }, (_, i) => ({
+    id: 'L' + String(i + 1),
+    reader: 'r' + String(i % 4),
+    version: 'V1',
+    disposition: i === 199 ? 'include' : 'exclude',
+  }));
+  const single = { count: 1, ids: ['L200'] };
+  const key = { count: 200, source };
+  expect(verifyAssignedRecords({ ...key, observed: [...source].reverse() })).toMatchObject({
+    observations: 'agrees',
+    matched: 200,
+    selection: 'unchecked',
+  });
+  expect(verifyAssignedRecords({ ...key, final: single })).toMatchObject({
+    observations: 'unchecked',
+    matched: undefined,
+    selection: 'agrees',
+  });
+  const repeated = [...source.slice(0, 199), source[0]];
+  for (const observed of [repeated, [...repeated].reverse()]) {
+    expect(verifyAssignedRecords({ ...key, observed, final: single })).toMatchObject({
+      state: 'disputed',
+      matched: 198,
+      observations: 'disputed',
+      selection: 'agrees',
+    });
+  }
+  expect(
+    verifyAssignedRecords({ ...key, observed: source, final: { count: 2, ids: single.ids } }),
+  ).toMatchObject({ observations: 'agrees', selection: 'disputed', countMismatch: true });
+  const extra = [...source, source[0]];
+  for (const data of [
+    key,
+    { ...key, observed: extra },
+    { count: 201, source: extra, final: single },
+    { ...key, final: { count: 1, ids: extra } },
+    { ...key, observed: [{ ...source[0], unexpected: 'private-value' }] },
+  ]) {
+    const result = verifyAssignedRecords(data);
+    expect(result.state).toBe('invalid');
+    expect(JSON.stringify(result)).not.toContain('private-value');
+  }
 });

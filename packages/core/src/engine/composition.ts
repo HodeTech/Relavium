@@ -3,6 +3,7 @@ import { parseWorkflow } from '../parser.js';
 import { parseAgent } from '../agent-parser.js';
 import { buildRunPlan } from '../dag.js';
 import { ADMISSION_CEILINGS } from '../limits.js';
+import { validateLaunchBindings } from '../interpolation/bindings.js';
 import { collectReferences } from '../interpolation/collect.js';
 import { templateReferences, type InterpolationReference } from '../interpolation/references.js';
 
@@ -88,6 +89,23 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
+const refusals = {
+  binding: 'Check the workflow templates and required text settings in each source.',
+  cycle: 'A workflow references itself directly or through another child. Remove the cycle.',
+  required: 'Map every required child input or give it a default.',
+  input: 'A mapped input is missing from the child declaration.',
+  output: 'A mapped output is missing. Select a declared child output node.',
+  type: 'A parent input and its child input need matching declared types.',
+} as const;
+export class CompositionRefusal extends Error {
+  constructor(readonly reason: keyof typeof refusals) {
+    super('Workflow composition refused. ' + refusals[reason]);
+  }
+}
+function requireMapping(condition: unknown, reason: keyof typeof refusals): asserts condition {
+  if (!condition) throw new CompositionRefusal(reason);
+}
+
 function check(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error('Workflow composition refused. ' + reason);
 }
@@ -141,21 +159,20 @@ function checkMappings(call: Call, definition: Workflow, child: Workflow) {
   const inputs = new Map((child.workflow.inputs ?? []).map((i) => [i.name, i]));
   const supplied = new Set(call.input_mapping.map((i) => i.input));
   for (const input of inputs.values()) {
-    check(
+    requireMapping(
       !input.required || input.default !== undefined || supplied.has(input.name),
-      'A required child input is missing.',
+      'required',
     );
   }
   const outputs = new Set(child.workflow.nodes.filter((n) => n.type === 'output').map((n) => n.id));
-  for (const item of call.output_mapping)
-    check(outputs.has(item.output), 'Map only declared child outputs.');
+  for (const item of call.output_mapping) requireMapping(outputs.has(item.output), 'output');
   for (const item of call.input_mapping) {
     const input = inputs.get(item.input);
-    check(input, 'Unknown child input.');
+    requireMapping(input, 'input');
     const from = item.from;
     if ('input' in from) {
       const source = definition.workflow.inputs?.find((i) => i.name === from.input);
-      check(source && source.type === input.type, 'Map compatible declared inputs.');
+      requireMapping(source && source.type === input.type, 'type');
     }
   }
 }
@@ -202,7 +219,7 @@ export async function admitComposition(
     parents: readonly string[],
     catalog?: string,
   ): Promise<CompositionPlan> {
-    check(!parents.includes(source.identity), 'The workflow references itself.');
+    requireMapping(!parents.includes(source.identity), 'cycle');
     const definition = freeze(parseWorkflow(source.text));
     const { workflow } = definition;
     check(!catalog || workflow.id === catalog, 'The catalog identity changed.');
@@ -244,6 +261,11 @@ export async function admitComposition(
     const calls: CompositionPlan['calls'][number][] = [];
     const plan = { source, definition, agents, routes, calls };
     const graph = buildRunPlan(definition, { agents: compositionAgents(plan) });
+    try {
+      validateLaunchBindings(definition, graph);
+    } catch {
+      throw new CompositionRefusal('binding');
+    }
     for (const vertex of graph.vertices.values()) {
       const { config } = vertex;
       if (config.kind !== 'agent') continue;

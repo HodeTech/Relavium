@@ -118,6 +118,9 @@ export function privateDelivery(
           delivery,
           evidence?.stopReason,
           evidence?.requestEvidence ? 'effort ' + evidence.requestEvidence.effort : undefined,
+          evidence?.requestEvidence
+            ? 'adapter output limit ' + String(evidence.requestEvidence.outputTokens)
+            : undefined,
         ]
           .filter(Boolean)
           .join(' - '),

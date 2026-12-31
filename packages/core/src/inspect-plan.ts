@@ -72,6 +72,12 @@ function route(config: PlanConfig) {
     discovery: Boolean(agent.mcp_servers?.length),
     narrowed: config.node.tools !== undefined,
     maxTokens: config.node.max_tokens ?? agent.max_tokens,
+    maxTokensSource:
+      config.node.max_tokens !== undefined
+        ? 'node'
+        : agent.max_tokens !== undefined
+          ? 'agent'
+          : 'unspecified',
   };
 }
 
@@ -159,6 +165,7 @@ function inspect(vertex: PlanVertex, plan: RunPlan, stage: number) {
     flow: flow(config),
     route: route(config),
     attempts: retry?.max ?? 1,
+    ...(config.kind === 'agent' && config.node.require_answer && { requiredAnswer: true }),
     validatedOutput:
       ('output_schema' in config.node && config.node.output_schema !== undefined) ||
       (config.kind === 'agent' && config.resolvedAgent?.output_schema !== undefined),

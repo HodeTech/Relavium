@@ -221,3 +221,109 @@ export function verifyRankedQueue(input: QueueSources) {
     next: issues.length ? undefined : order[input.places],
   } as const;
 }
+
+// ADR-0302. Case and leading zeroes are significant. The caller supplies
+// an independent source key, never inferred from a reader or the final list.
+const recordId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/u);
+const record = z
+  .object({
+    id: recordId,
+    reader: recordId,
+    version: recordId,
+    disposition: z.enum(['include', 'exclude']),
+  })
+  .strict();
+
+export function verifyAssignedRecords({
+  count,
+  source: expected,
+  observed,
+  final,
+}: {
+  count: number;
+  source: readonly unknown[];
+  observed?: readonly unknown[];
+  final?: { count: number; ids: readonly unknown[] };
+}) {
+  if (
+    !size.safeParse(count).success ||
+    !Array.isArray(expected) ||
+    expected.length !== count ||
+    (observed === undefined && final === undefined) ||
+    (observed !== undefined && (!Array.isArray(observed) || observed.length > 200)) ||
+    (final !== undefined &&
+      (!natural.max(200).safeParse(final?.count).success ||
+        !Array.isArray(final.ids) ||
+        final.ids.length > 200))
+  )
+    return invalid(
+      'Supply 1 to 200 source rows matching the count and at most 200 rows per comparison.',
+    );
+  const keyRows = record.array().safeParse(expected);
+  const rows = record.array().safeParse(observed ?? []);
+  const selection = recordId.array().safeParse(final?.ids ?? []);
+  if (!keyRows.success || !rows.success || !selection.success)
+    return invalid(
+      'Check the ID, reader, version and include or exclude on each row. Use one ID per final line.',
+    );
+  const byId = new Map(keyRows.data.map((item, index) => [item.id, { item, index }]));
+  if (byId.size !== count) return invalid('Each record needs a unique source ID.');
+  const seen = new Set<string>();
+  const issues: string[] = [];
+  const matched = new Set<string>();
+  for (const [i, row] of rows.data.entries()) {
+    const item = byId.get(row.id);
+    const label = 'Observation ' + String(i + 1);
+    if (!item) issues.push(label + ' · foreign ID');
+    else if (seen.has(row.id)) {
+      matched.delete(row.id);
+      issues.push(label + ' · duplicate ID');
+    } else {
+      seen.add(row.id);
+      const wrong = (['reader', 'version', 'disposition'] as const).filter(
+        (field) => row[field] !== item.item[field],
+      );
+      if (wrong.length)
+        issues.push(
+          label + ' · check ' + wrong.join(', ') + ' against source ' + String(item.index + 1),
+        );
+      else matched.add(row.id);
+    }
+  }
+  const ordered: string[] = [];
+  for (const [i, row] of keyRows.data.entries()) {
+    if (observed && !seen.has(row.id))
+      issues.push('Source ' + String(i + 1) + ' · missing observation');
+    if (row.disposition === 'include') ordered.push(row.id);
+  }
+  const first = ordered.findIndex((id, i) => id !== selection.data[i]);
+  const mismatch = !final
+    ? undefined
+    : first >= 0
+      ? first + 1
+      : selection.data.length === ordered.length
+        ? undefined
+        : ordered.length + 1;
+  const countMismatch = final !== undefined && final.count !== ordered.length;
+  return {
+    state:
+      issues.length === 0 && !mismatch && !countMismatch
+        ? ('agrees' as const)
+        : ('disputed' as const),
+    matched: observed ? matched.size : undefined,
+    observations: !observed
+      ? ('unchecked' as const)
+      : issues.length
+        ? ('disputed' as const)
+        : ('agrees' as const),
+    selection: !final
+      ? ('unchecked' as const)
+      : mismatch || countMismatch
+        ? ('disputed' as const)
+        : ('agrees' as const),
+    issues,
+    mismatch,
+    countMismatch,
+    ordered,
+  };
+}

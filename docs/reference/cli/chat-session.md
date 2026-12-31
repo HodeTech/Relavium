@@ -1779,6 +1779,19 @@ examples**. To compare results, enable **Compare workflow runs**.
 The switches are independent of model access and file approvals.
 Reopen `/create` or `/author` after changing them.
 
+A [required answer](../contracts/workflow-yaml-spec.md#agent-node)
+stops the workflow on a missing or incomplete reply. Review the schema
+and verify the records independently before relying on it. An example
+or private draft without that check can still finish with an empty
+answer. Do not trust a promise in the prompt as a delivery check.
+
+Compare the declared limit and its source with the last recorded
+adapter settings for each agent. Details can show a stop reason and
+delivery status on a single unambiguous attempt. An omitted adapter
+setting leaves the provider default unverified. Older runs, repeated
+attempt numbers and runs without receipt details may show unknowns.
+Check charges before starting fresh work.
+
 1. Choose **Review and rehearse a workflow**. With rehearsal disabled
    the label is **Review a workflow**. Compare three pairs of supplied
    counts or require two approvals. Give the new workflow a short ID.
@@ -1875,6 +1888,30 @@ Type `@help` in **Compare supplied values** to see the formats.
 These checks use the supplied rows alone. They start no readers.
 Keep LF or CRLF when pasting. If a terminal sent bare carriage
 returns, preserve line feeds and paste the entire table again.
+
+For assigned records, put a key you checked independently under
+`@source`. Give the ID, assigned reader, version and expected decision
+for **each** record, including exclusions. Case and leading zeroes count.
+Use the actual worker's identity when recording a return. Omit `@final`
+to check coverage before a summary, or omit `@observed` to check just a
+list. An omitted section stays unchecked.
+
+```text
+@coverage 2
+@source
+L02 west v3 include
+L18 east v3 exclude
+@observed
+L18 east v3 exclude
+L02 west v3 include
+@final 1
+L02
+```
+
+Enter the reported count and one included ID per line in source order.
+For no matches use `@final 0` and a line containing `[]`. Check any
+dispute against the records before proceeding. A matching final list can
+still hide a missing observation. No check authorizes action.
 
 For one additive series, put the number of rows after `@totals`.
 Optionally give all three claimed totals in expected, observed and

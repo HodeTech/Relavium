@@ -90,6 +90,8 @@ import {
   type ProviderId,
 } from '@relavium/llm';
 
+import { validateLaunchBindings } from '../interpolation/bindings.js';
+import { answerFailure } from './deliverable.js';
 import { buildRunPlan, type BuildRunPlanOptions } from '../dag.js';
 import { InterpolationError, WorkflowContextError } from '../errors.js';
 import {
@@ -4827,6 +4829,24 @@ class RunExecution {
       );
       return;
     }
+    if (vertex.config.kind === 'agent' && vertex.config.node.require_answer) {
+      const evidence = outcome.kind === 'completed' ? outcome.evidence : undefined;
+      const schema = vertex.config.node.output_schema ?? vertex.config.resolvedAgent?.output_schema;
+      const reason = answerFailure(evidence, outcome.output, schema);
+      if (reason) {
+        await this.#settleFailed(
+          vertex,
+          {
+            code: 'validation',
+            message: reason + ' Inspect this attempt before starting another run.',
+            retryable: false,
+          },
+          attemptNumber,
+          evidence ? { ...evidence, stage: 'validation' } : undefined,
+        );
+        return;
+      }
+    }
     this.#workflowStateBytes += measured.bytes;
 
     // `outcome.output` arrives ALREADY PINNED — `#pinMediaOutput` ran at the dispatch boundary, before
@@ -7593,6 +7613,7 @@ export class WorkflowEngine {
         ? { agents: compositionAgents(input.composition.plan), toolGrantsFinal: true }
         : input.planOptions,
     );
+    validateLaunchBindings(input.workflow, plan);
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
     // row, so a caller retrying with corrected inputs is not reasoning about a half-created run. It sits

@@ -1,4 +1,4 @@
-import { verifyDeclaredTotals, verifyRankedQueue } from '@relavium/core';
+import { verifyAssignedRecords, verifyDeclaredTotals, verifyRankedQueue } from '@relavium/core';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 import { comparisonInputProblem, comparisonInteger } from './comparison.js';
 
@@ -19,6 +19,11 @@ const help = [
   'numbers separated by commas, counting @checks as line 1.',
   'One or more parts and clear inspections qualify.',
   'Rank by score then age, highest first, then ID ascending.',
+  '@coverage count then @source and @observed',
+  'Each block uses id reader version include|exclude.',
+  'Add @final count then one ID per line in source order.',
+  'Use [] for an empty list. IDs are case sensitive.',
+  'Include @observed, @final or both. Missing checks stay open.',
   'Esc returns to input.',
 ];
 const invalid = (reason: string) => ({ ok: false, reason }) as const;
@@ -184,6 +189,57 @@ function queue(header: string[], rows: string[][]) {
   ]);
 }
 
+function coverage(header: string[], rows: string[][]) {
+  const count = number(header[1]);
+  const marker = (name: string) => rows.findIndex((row) => row.length === 1 && row[0] === name);
+  const split = marker('@observed');
+  const end = rows.findIndex((row) => row[0] === '@final');
+  const last = end < 0 ? rows.length : end;
+  if (
+    header.length !== 2 ||
+    count === undefined ||
+    marker('@source') !== 0 ||
+    (split < 0 && end < 0) ||
+    split >= last
+  )
+    return invalid('Use @coverage count, @source then @observed or @final count. See @help.');
+  function row(fields: string[]) {
+    const [id, reader, version, disposition] = fields;
+    return fields.length === 4 ? { id, reader, version, disposition } : undefined;
+  }
+  const claimed = number(rows[end]?.[1]);
+  const ids = rows.slice(last + 1).map((fields) => (fields.length === 1 ? fields[0] : undefined));
+  if (end >= 0 && (rows[end]?.length !== 2 || claimed === undefined || !ids.length))
+    return invalid('Use @final count and one ID per line or [] for an empty list.');
+  const check = verifyAssignedRecords({
+    count,
+    source: rows.slice(1, split < 0 ? last : split).map(row),
+    ...(split < 0 ? {} : { observed: rows.slice(split + 1, last).map(row) }),
+    ...(claimed === undefined
+      ? {}
+      : { final: { count: claimed, ids: ids.length === 1 && ids[0] === '[]' ? [] : ids } }),
+  });
+  if (check.state === 'invalid') return invalid(check.reason);
+  return result([
+    check.state === 'agrees'
+      ? 'Supplied records agree'
+      : 'Disputed · check the source and observations',
+    check.matched === undefined
+      ? 'Reader coverage not checked'
+      : 'Matching observations · ' + String(check.matched) + '/' + String(count),
+    check.selection === 'unchecked'
+      ? 'Final list not checked'
+      : check.mismatch
+        ? 'Final list differs at position ' + String(check.mismatch)
+        : 'Final list matches the source key',
+    ...(check.countMismatch ? ['Reported count differs from the source key'] : []),
+    ...check.issues,
+    'Expected in source order · ' + String(check.ordered.length),
+    ...check.ordered,
+    'Supplied data only. Actual reads and permission to act are unverified.',
+  ]);
+}
+
 /** These local-only tables have no route to a reader, even on a failed parse. */
 export function checkDeclaredTable(text: string) {
   if (!text.startsWith('@')) return undefined;
@@ -201,6 +257,7 @@ export function checkDeclaredTable(text: string) {
     fields.push(line.trim().split(/[ \t]+/u));
   }
   const [header, ...rows] = fields;
+  if (header?.[0] === '@coverage') return coverage(header, rows);
   if (header?.[0] === '@totals') return totals(header, rows);
   if (header?.[0] === '@queue') return queue(header, rows);
   return invalid('Type @help for local checks.');

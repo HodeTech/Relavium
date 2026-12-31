@@ -2842,3 +2842,88 @@ The second pass ran 162 core tests on interruption and auxiliary requests,
 49 focused CLI tests and 27 presentation and settlement checks. Selections
 overlap. The broader first-round regression ran 507 CLI tests in four
 files before the second-round changes. These are controlled runs.
+
+### Step 1 independent recheck
+
+After `3895ba0a2`, the first three reviewers informed `5f5913e02`
+and the next three informed `2094894d9`. A fresh cumulative reviewer and
+a separate security reviewer examined `7474c48c0..2094894d9`. Neither
+reported a remaining blocker, high or medium finding. The
+[repeat controls](qualification-results.md#recheck-after-the-second-reader-review)
+preserve the second measurements separately from the first.
+
+### Step 2 · Required answers and checked decisions
+
+**Scope.** R2, R4 and local verification of R5–R9. Implement
+[ADR-0301](../../../decisions/0301-require-a-usable-text-answer-before-workflow-consumption.md)
+and [ADR-0302](../../../decisions/0302-check-assigned-records-before-accepting-a-final-list.md).
+The design review kept literal system text out of runtime interpolation
+checks. It identified three separate tasks for assigned records. Check
+the actual producers before synthesis, check list and count afterwards,
+and support a local comparison with no reader evidence. The latter
+cannot confirm dispatch. The clarification also preserves case,
+leading zeroes, excluded records and explicit empty lists.
+
+**Implementation.** Resolve node prompts before paid work and apply the
+same static checks to authoring and nested admission. The engine checks
+the terminal attempt and the measured output before marking an agent
+complete. A failed contract preserves the charge and supplies a bounded
+validation error. An ordinary empty job keeps its old behavior. Display
+the declaration in procedure and tree review. History and comparison
+keep submitted settings, adapter evidence and unknowns apart. Pending
+gate snapshots remain advisory. A lost ownership race cannot approve a
+different decision. See the [workflow contract](../../../reference/contracts/workflow-yaml-spec.md#agent-node)
+and [local comparison](../../../reference/cli/chat-session.md#check-totals-or-a-queue-locally).
+
+**Development evidence.** With the declaration parsed but no enforcement,
+the first targeted run reported ten failures. Eight exposed missing
+checks. Two were test mistakes involving a YAML null type and the
+assumption that a stream with no terminal must report one cost event.
+After correction, text and structured controls, the machine projection,
+inherited schemas and binding controls run alongside the dispatch-label
+and business checks. The [case record](qualification-results.md#workflow-and-decision-controls)
+describes their limits. The first gate race check expected the prior
+generic message. Both competing paths now check the actual outstanding
+gate, the refresh destination and the single accepted decision.
+
+**Recovery.** Keep a compatible reader for a graph with a required
+answer. Disable new launches on an affected profile while retaining
+history, the current decision and settlement. Preserve explicit checks
+across reopening. A local table checks supplied data only. A procedure
+requiring semantic validation must carry its own verified steps, or
+wait for human review. Do not resume a live hold from a controlled pass.
+
+### Step 2 verification
+
+The first combined run overlapped corrections. Retain the first
+failures as well as their reruns. The cycle check in Home expected the
+old anonymous refusal. Verify the precise reason in Home and the shell,
+zero child starts and no review prompt. The history comparison test
+straddled a wording change. The reminder check now registers the
+shell-only logs builder and tests the separate Home refresh action.
+
+The optional review test failed to reach **Add tests** from a stale
+selection. In two of four paired repeats the Home cursor started at
+**Stop** for the first section after requesting the top row. The earlier
+**Resume starts** line could still be visible before the two running
+readers painted. Wait for that state, then require the first selected row.
+All three subsequent paired repeats and the combined seven-file recheck
+passed (268 tests). The focused run command suite also passed 101 tests
+alone after a process-exit exception in a concurrent run. A repeat pass
+cannot explain that exception.
+
+Local enforcement coverage ran 578 files with 15,393 passes and 13
+skips on the worktree before the last table boundary control. Line and
+branch coverage from the package LCOV file was 95.43% and 91.99% for
+core, 96.78% and 92.63% for LLM and 97.38% and 93.09% for MCP.
+The CLI package and map checks each stopped at `INCOMPLETE`. Keep the
+release asset requirement and the earlier profile holds.
+
+The combined CLI run had 40,639 passes, 114 skips and four failures
+across 1,554 files. All four files passed together in the recheck above.
+Subsequent checks passed the core and authoring suites, strict types,
+changed-file lint, the workspace build and Web coverage (1,008 passes,
+one skip, 92.44% lines and 85.73% branches). At the 200-row limit a
+duplicate now invalidates its earlier match in either order. The local
+API distinguishes unchecked, agreeing and disputed sections explicitly.
+The two table suites each passed six tests. This is development evidence.

@@ -141,6 +141,21 @@ export function treeReview(
             ' · node attempts up to ' +
             String(retry?.max ?? 1),
         );
+        if (node.require_answer)
+          details.push('Required answer · a blank or incomplete response stops this workflow.');
+        if (node.output_schema || agent.output_schema)
+          details.push('Output schema checked on completion.');
+        if (agent.reasoning_effort || output !== undefined)
+          details.push(
+            'Declared effort · ' +
+              (agent.reasoning_effort ?? 'unspecified') +
+              ' · output limit source · ' +
+              (node.max_tokens !== undefined
+                ? 'node'
+                : agent.max_tokens !== undefined
+                  ? 'agent'
+                  : 'unspecified'),
+          );
       }
       details.push(
         (index === 0 ? 'Primary' : 'Fallback ' + String(index)) +

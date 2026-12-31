@@ -36,6 +36,7 @@ async function seed(
   id: string,
   agent = original,
   mode:
+    | 'required'
     | 'ordinary'
     | 'retry'
     | 'budget'
@@ -55,7 +56,14 @@ async function seed(
       id: 'compare',
       name: 'Compare',
       agents: [agent],
-      nodes: [{ id: 'read', type: 'agent', agent_ref: 'reader' }],
+      nodes: [
+        {
+          id: 'read',
+          type: 'agent',
+          agent_ref: 'reader',
+          ...(mode === 'required' ? { require_answer: true, max_tokens: 900 } : {}),
+        },
+      ],
       edges: [],
     },
   };
@@ -154,6 +162,17 @@ async function seed(
               type: 'node:completed' as const,
               ...(mode === 'retry' ? { attemptNumber: 2 } : {}),
               nodeId: 'read',
+              ...(mode === 'required'
+                ? {
+                    evidence: {
+                      stage: 'generation',
+                      send: 'received',
+                      stopReason: 'stop',
+                      delivery: 'visible',
+                      requestEvidence: { effort: 'omitted', outputTokens: 880 },
+                    } as const,
+                  }
+                : {}),
               output: 'PRIVATE_ANSWER',
               tokensUsed: { input: 12, output: 10 },
               durationMs: 17,
@@ -171,6 +190,18 @@ async function seed(
   });
   client.sqlite.prepare('UPDATE runs SET project_root=? WHERE id=?').run(cwd, id);
 }
+it('separates a required answer and recorded adapter settings from an unverified older terminal', async () => {
+  await seed(first);
+  await seed(second, original, 'required');
+  const report = compareHistory({ home, cwd }, first, second);
+  expect(report).toContain('First - No required-answer check');
+  expect(report).toContain('Delivery and adapter settings unknown');
+  expect(report).toContain('Second - Answer required');
+  expect(report).toContain('output limit 900 (node)');
+  expect(report).toContain('output visible / finish stop');
+  expect(report).toContain('Adapter effort omitted / output limit 880');
+  expect(report).not.toContain('PRIVATE_');
+});
 it.each([
   ['rule', { system_prompt: 'PRIVATE_RULE_2' }],
   ['declared route', { model: 'alternative' }],

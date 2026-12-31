@@ -14,6 +14,7 @@ import {
   type InlineWorkflowNodeReceipt,
   type WorkflowAttemptEvidence,
 } from '@relavium/shared';
+import { deliveryRemedy } from '../render/workflow-remedy.js';
 
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
@@ -325,18 +326,18 @@ function nextStep(node: InlineWorkflowNodeReceipt): string {
   if (evidence?.cause === 'route_admission_limit')
     return 'Check connection pricing and token limits.';
   if (evidence?.cause === 'route_usage_limit') return 'Check reported usage before repeating work.';
-  if (evidence?.deploymentIndex !== undefined)
-    return evidence.deploymentIndex === 0
-      ? 'Review the primary model connection.'
-      : 'Review the connection for fallback ' + String(evidence.deploymentIndex) + '.';
   if (
     evidence?.send === 'invoked' ||
     evidence?.send === 'unknown' ||
     (evidence?.usageCoverage && !isUsageCoverageComplete(evidence.usageCoverage))
   )
     return 'Check provider usage before sending anything again.';
-  if (evidence?.stopReason === 'length')
-    return 'Review the output limit and split the task if needed.';
+  const delivery = deliveryRemedy(evidence);
+  if (delivery) return delivery;
+  if (evidence?.deploymentIndex !== undefined && evidence.stage !== 'validation')
+    return evidence.deploymentIndex === 0
+      ? 'Review the primary model connection.'
+      : 'Review the connection for fallback ' + String(evidence.deploymentIndex) + '.';
   return 'Review the task and any completed work before continuing.';
 }
 

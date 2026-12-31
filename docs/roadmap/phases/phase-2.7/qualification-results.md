@@ -5167,3 +5167,83 @@ read followed by a final reply, for forty child model requests. The
 test checks the distinct set of returned file markers in the parent
 and live results, plus a saved-frame status for each worker. The scripted parent's acknowledgement supplies
 no grade for model planning or a final twenty-row synthesis.
+
+### Recheck after the second reader review
+
+The [repeat at `2094894d9`](uat-2/evidence/reader-controls-2094894d9.jsonl)
+has a new set of 60 passes. Two hosts, three sizes, two paths and five
+repeats per cell again yielded 6,430 attempts, 12,860 scripted requests,
+32,120 reads and 45,010,000 synthetic microcents. Peak occupancy was
+four. Median completion at 200 was 6,197 ms clean and 6,078 ms after
+repair in Home, 6,124 and 5,287 ms in standalone chat. The slowest
+completion took 8,015 ms. The machine was also running other tests.
+Retain both sets. They do not establish an improvement, a regression
+or a limit for concurrent live agents.
+
+Recompute both sets offline from the repository root. Each line for a
+cell ends with median and maximum completion in milliseconds. The runner
+checks actual dispatch, delivery and retained results. The rows below
+allow checking counts and timing order after the fact. They cannot
+reconstruct individual source readings.
+
+```sh
+node --input-type=module <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+const root = 'docs/roadmap/phases/phase-2.7/uat-2/evidence/'
+for (const revision of ['2027-01-01', '2094894d9']) {
+  const raw = readFileSync(root + 'reader-controls-' + revision + '.jsonl', 'utf8')
+  const trials = raw.trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(trials.length, 60)
+  for (const surface of ['home-chat', 'standalone-chat']) {
+    for (const size of [20, 100, 200]) {
+      for (const repair of [false, true]) {
+        const cells = trials.filter(r => r.surface === surface && r.size === size && r.repair === repair)
+        assert.deepEqual(cells.map(r => r.trial).sort(), [1, 2, 3, 4, 5])
+        for (const row of cells) {
+          assert.equal(row.attempts, size + Number(repair))
+          assert.equal(row.reads, 5 * size + 4 * Number(repair))
+          assert.equal(row.cost, 7000 * row.attempts)
+          assert.ok(row.occupancy > 0 && row.occupancy <= 4)
+          assert.ok(row.first < row.initial && row.partial < row.initial)
+          assert.ok(row.critical >= row.confirmed)
+          assert.ok(row.answered <= row.closed && row.closed <= row.recovered)
+        }
+        const times = cells.map(r => r.answered).sort((a,b) => a-b)
+        console.log(revision, surface, size, repair, times[2], times[4])
+      }
+    }
+  }
+  for (const key of ['attempts', 'reads', 'cost'])
+    console.log(key, trials.reduce((sum, row) => sum + row[key], 0))
+}
+JS
+```
+
+### Workflow and decision controls
+
+These are local development controls on the Step 2 worktree. Business
+rules are part of the fixtures. They grant no operational permission.
+A scripted response exercises the engine and data contract. It cannot
+establish how a live model would plan or reason.
+
+| UAT 2 finding | What was exercised | Failure boundary and restoration |
+|---|---|---|
+| U2-01 | [Workflow execution](../../../../packages/core/src/engine/agent-runner.e2e.test.ts) with and without the requirement, text and structured text, 9 returns per cell. Repeat required structured answers with attempt details off | Empty, blank, filtering, length and malformed structure cannot feed a mandatory consumer. A parseable prefix still fails on length. Valid and restored outputs each run the consumer once. Zero and false are valid under their schemas. Null, absent terminal evidence and a custom success without evidence fail |
+| U2-02 | [Signed collection](../../../../packages/core/src/engine/decision-verification.test.ts) with a prior revision, ten unsigned copies, signed clauses, offset and scan | Hold at equality with P1, P2, L7. Compare one second either side, inclusive exception, ordinary shipment, missing offset and missing base rule. Dropping P1 fails even with the right verdict |
+| U2-03 and U2-08 | [Two and four actual branches](../../../../packages/core/src/engine/agent-runner.e2e.test.ts) with scripted responses, independent manifest and reversed log. Fourteen variants per width. [Local supplied evidence](../../../../apps/cli/src/chat/table-check.test.ts) separately | Missing, repeated, stale, foreign, misassigned and incorrectly included L18 stop the graph before a summary charge. Wrong count, substitution and order stop release after synthesis. Restore L02, L07, L20. Reverse the manifest, reinstate L13 or fix all prints for an empty list. Match every excluded record as well |
+| U2-04 | [Two local files](../../../../apps/cli/src/workflows/catalogue-import.test.ts) and inline equivalents. Plain, BOM in reversed order, quoted LF and malformed row. Compare five candidate byte strings per input | Exact UTF-8 and LF. Preserve 007, 010 and 7 as strings with 123450, 5 and 1230 cents. Reject 020, 030 and the planted malformed 040 when present. Changing the ID, amount, rejected set or newline blocks the consumer. A harness owns file access. This narrow transform is specific to the fixture |
+| U2-05 | [Customer reply](../../../../packages/core/src/engine/decision-verification.test.ts) with independent review-start, promise approval and C7 toggles | Compare UTC order and fixed phrases under 35 words. Reject invented action or commitment, preserve a conflict after C7. No customer contact. This does not grade arbitrary prose |
+| U2-06 | X07 in the same decision suite | Equal 29-page totals hide the D link, a page lost at N4 and two custody exceptions N6 and N7. Change ownership alone or remove merge authority. Only the corrected twin reaches the pointer check |
+| U2-07 | X06 in the same suite. Compare sandbox bit masks with independent subset expansion over 64 options for each of six settings | At eight devices CDEF gives 76. At nine BCD gives 81. Check the full feasible set and the best score including each branch. F occurs once and remains eligible. A false explanation fails even with the right allocation |
+| U2-09 | [Binding checks](../../../../packages/core/src/interpolation/bindings.ts), failed and restored prompts, literal system instructions and intentional defaults | No provider resolution on a statically invalid downstream template. Bracketed output access works. A valid reference to the wrong data still needs an independently keyed behavioral example |
+| U2-10 | [Concurrent decisions](../../../../apps/cli/src/home/run-host-resume.test.ts) and [shell recovery](../../../../apps/cli/src/commands/budget.test.ts) | Surface the gate owner, a bounded snapshot and host-appropriate refresh. A stale answer cannot advance a different gate. Busy ownership retains exit 6 |
+| U2-11 | [Adapter serialization](../../../../packages/llm/src/adapters/output-cap-wire.test.ts), [reader dispatch](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts), [history](../../../../apps/cli/src/authoring/run-comparison.test.ts) | Compare the declared bound, its source, the adapter's observed settings, the stop and missing evidence. Preserve omissions. Provider effort and parity across live roles remain unverified |
+| U2-12 | X04 in the decision suite and [nested workflow admission](../../../../apps/cli/src/workflows/composition-files.test.ts) | Four accepted events, five deliveries, three stored entries and one lost east identity. Return to four entries with text keys. Separately refuse a cycle, type mismatch, unknown output and broken binding. Restore the valid graph before execution |
+
+In the decision suite each source runs with bad intermediate evidence
+and a correct final answer, the reverse, and a restored pair. Check the
+first failing producer, whether synthesis started, the final consumer
+and clean departure. These controlled cases cannot qualify a general
+business verifier. Keep live outcomes, participant results and installed
+package claims in their own evidence sets.

@@ -2,6 +2,7 @@ import { MAX_MCP_TOOL_ID_LENGTH, mcpServerNamespace, namespacedMcpToolId } from 
 import {
   BUILTIN_TOOL_IDS,
   WorkflowValidationError,
+  validateLaunchBindings,
   buildRunPlan,
   collectAgentCeilingIssues,
   validateWorkflowToolArms,
@@ -129,7 +130,7 @@ export function validateAuthoredWorkflow(
     agents.set(agent.id, agent);
   }
   // Passing an explicit registry makes missing agent bindings a graph error.
-  buildRunPlan(definition, { agents });
+  validateLaunchBindings(definition, buildRunPlan(definition, { agents }));
   validateWorkflowToolArms(definition, { unwired: facts.unwired });
   validateWorkflowWithCatalog(definition, facts.catalog, {
     customRoute: facts.customEndpoint,

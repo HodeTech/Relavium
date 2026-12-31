@@ -295,6 +295,21 @@ function summary(h: History) {
     ...h.pauses,
   ];
 }
+function delivery(history: History, step: Step, row: NodeRow) {
+  if (step.type !== 'agent') return '';
+  const agent = declaration(history, step)?.definition;
+  const bound =
+    step.max_tokens !== undefined
+      ? String(step.max_tokens) + ' (node)'
+      : agent?.max_tokens !== undefined
+        ? String(agent.max_tokens) + ' (agent)'
+        : 'unspecified';
+  return [
+    step.require_answer ? 'Answer required' : 'No required-answer check',
+    'Declared effort ' + (agent?.reasoning_effort ?? 'unspecified') + ' / output limit ' + bound,
+    ...(row.deliveryLines ?? ['Delivery and adapter settings unknown']),
+  ].join(' - ');
+}
 function attempt(row: NodeRow) {
   const trace = row.toolActivity;
   const activity = trace.recorded
@@ -344,6 +359,7 @@ function describe(a: History, b: History) {
       ? 'Same recorded workflow definition.'
       : 'Workflow definition changed.',
     'Private inputs, human effort, live route and verification coverage unknown. No efficiency or resolution claim.',
+    'Adapter settings describe the recorded request only. Provider defaults and effective effort are unverified.',
     'The definition can include steps with no recorded start. Counts describe recorded events only.',
     'Recheck all current steps. Missing input history can affect every path. No prior authorization carries over.',
   ];
@@ -376,6 +392,8 @@ function describe(a: History, b: History) {
         (changes.length ? 'Changed or unknown - ' + changes.join(', ') : 'same recorded step'),
       'First selection - ' + attempt(before),
       'Second selection - ' + attempt(after),
+      ...(x.type === 'agent' ? ['First - ' + delivery(a, x, before)] : []),
+      ...(y.type === 'agent' ? ['Second - ' + delivery(b, y, after)] : []),
     );
   }
   return lines.join('\n');

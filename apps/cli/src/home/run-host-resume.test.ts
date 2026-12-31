@@ -708,7 +708,11 @@ describe('an overdue gate is answered in both orders, and never runs twice', () 
       kind: 'human',
       decision: rejectionDecision(),
     });
-    expect(second).toEqual({ kind: 'settled', message: `gate ${g2} already resolved` });
+    expect(second.kind).toBe('settled');
+    if (second.kind !== 'settled') throw Error('Missing disposition');
+    expect(second.message).toContain(`gate ${g2} already resolved`);
+    expect(second.message).toContain(g1);
+    expect(second.message).toContain('/workflows');
     expect(r.builds.mock.calls.length, 'no engine for the second action').toBe(buildsAfterFirst);
     expect(decisionsOf(client, runId), 'one decision, the person`s').toEqual([
       { nodeId: 'g2', decidedBy: 'cli', decision: 'approved' },
@@ -815,7 +819,12 @@ describe('a gate answered from the Home that another process already decided', (
       kind: 'human',
       decision: rejectionDecision(),
     });
-    expect(stale).toEqual({ kind: 'settled', message: `gate ${g1} already resolved` });
+    expect(stale.kind).toBe('settled');
+    if (stale.kind !== 'settled') throw Error('Missing disposition');
+    expect(stale.message).toContain(`gate ${g1} already resolved`);
+    expect(stale.message).toContain(g2);
+    expect(stale.message).toContain('/workflows');
+    expect(stale.message).not.toContain('relavium logs');
     expect(mine.builds.mock.calls).toHaveLength(buildsBefore);
     expect(decisionsOf(first, runId).map((entry) => entry.nodeId)).toEqual(['g1']);
     expect(runStatus(first, runId)).toBe('paused');

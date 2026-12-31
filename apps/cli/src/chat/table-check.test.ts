@@ -99,3 +99,55 @@ it('refuses malformed or sensitive private input without echoing any row', () =>
     if (!response.ok) expect(response.reason).toContain('LF or CRLF');
   }
 });
+
+const source = [
+  '@coverage 3',
+  '@source',
+  'L02 r1 v2 include',
+  'l02 r2 v2 exclude',
+  '007 r1 v2 include',
+];
+const observed = ['@observed', ...source.slice(2).reverse()];
+const list = ['@final 2', 'L02', '007'];
+it('distinguishes missing evidence from a bad final count or order without starting readers', () => {
+  const all = [...source, ...observed, ...list].join('\n');
+  expect(report(all)).toContain('Matching observations · 3/3');
+  expect(report(all)).toContain('Supplied records agree');
+  expect(report([...source, ...list].join('\n'))).toContain('Reader coverage not checked');
+  expect(report([...source, ...observed].join('\n'))).toContain('Final list not checked');
+  for (const [change, reason] of [
+    [observed.filter((s) => !s.startsWith('l02')), 'Source 2 · missing'],
+    [[...observed, source[2]], 'duplicate ID'],
+    [[...observed, 'x r2 v1 exclude'], 'foreign ID'],
+    [
+      observed.map((s) => s.replace('r1 v2 include', 'r2 v1 exclude')),
+      'check reader, version, disposition',
+    ],
+  ] as const) {
+    const text = report([...source, ...change, ...list].join('\n'));
+    expect(text).toContain('Disputed');
+    expect(text).toContain(reason);
+    expect(text).toContain('Final list matches');
+  }
+  expect(report(all.replace('@final 2', '@final 1'))).toContain('Reported count differs');
+  expect(report(all.replace('L02\n007', '007\nL02'))).toContain('position 1');
+  expect(report(all.replace('L02\n007', 'L02\n7'))).toContain('position 2');
+  expect(report(all + '\n007')).toContain('position 3');
+});
+it('requires a source key and explicit final rows even for an empty selection', () => {
+  const excluded = '@coverage 1\n@source\n7 a v1 exclude\n@final 0';
+  expect(report(excluded + '\n[]')).toContain('Supplied records agree');
+  for (const text of [
+    excluded,
+    excluded + '\n[]\n[]',
+    '@coverage 0\n@source\n@observed',
+    [...source, ...list, ...observed].join('\n'),
+    [...source, ...list].join('\n').replace('l02', 'L02'),
+    [...source, '@observed', 'private-only'].join('\n'),
+    source.join('\n'),
+  ]) {
+    const result = checkDeclaredTable(text);
+    expect(result?.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('private-only');
+  }
+});

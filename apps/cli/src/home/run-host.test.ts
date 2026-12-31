@@ -1751,7 +1751,9 @@ it.each(invalidChildren)(
         kind: 'refused',
         reason: 'rejected',
         message:
-          'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
+          mode === 'cycle'
+            ? 'Workflow composition refused. A workflow references itself directly or through another child. Remove the cycle.'
+            : 'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
       });
       expect(review).not.toHaveBeenCalled();
       expect(prompt).not.toHaveBeenCalled();

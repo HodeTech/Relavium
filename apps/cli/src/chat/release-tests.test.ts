@@ -113,12 +113,14 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     const visible = (text: string) =>
       vi.waitFor(() => expect(m.text()).toContain(text), { timeout: 3500 });
     const select = async (id: string) => {
+      const steps: string[] = [];
       for (let n = 0; n < 24; n++) {
         const frame = m.popupFrame();
+        steps.push((frame && highlightedRow(frame)?.id) ?? '?');
         if (frame && highlightedRow(frame)?.id === id) return press(KEYS.enter);
         await press(KEYS.down);
       }
-      throw Error('Missing ' + id + '\n' + m.text());
+      throw Error('Missing ' + id + ' ' + steps.join('>') + '\n' + m.text());
     };
     const read = async () => {
       let report = m.text();
@@ -161,8 +163,15 @@ it.each(['home-chat', 'standalone-chat'] as const)(
       await vi.waitFor(() =>
         expect(run.inspect()).toMatchObject({ requests: 2, running: 2, startsHeld: true }),
       );
+      // The service transitions before the popup publishes its new rows.
+      // The old frame also says Resume starts and can retain the old cursor.
+      await visible('2 running');
+      await m.settle();
       await press('\u001b[H');
-      await visible('Resume starts');
+      await vi.waitFor(() => {
+        const frame = m.popupFrame();
+        expect(frame && highlightedRow(frame)?.id).toBe('summary');
+      });
       await select('add-tests');
       const previewPage = await read();
       expect(previewPage).toContain('Preview only');

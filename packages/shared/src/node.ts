@@ -133,6 +133,8 @@ export const AgentNodeSchema = z
     temperature: temperatureSchema.optional(), // provider-agnostic [0, 2] (common.ts)
     max_tokens: positiveInt.optional(),
     output_schema: OutputSchemaSchema.optional(),
+    /** ADR-0301. Require a confirmed, usable text or structured answer before settlement. */
+    require_answer: z.boolean().optional(),
     output_modalities: OutputModalitiesSchema.optional(), // non-text output request (1.AF, ADR-0031/0044)
     // Media-volume knobs for a `media_surface: 'generative'` model (1.AG Section C, ADR-0045 §1): the author's
     // requested output volume, mapped to `MediaGenRequest.count`/`durationSeconds` at dispatch. `count` =

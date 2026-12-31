@@ -95,6 +95,7 @@ export {
   collectAgentCeilingIssues,
 } from './limits.js';
 export { ReviewAdmissionError } from './engine/review-error.js';
+export { validateLaunchBindings } from './interpolation/bindings.js';
 export { buildRunPlan, engineType as engineNodeType } from './dag.js';
 export type { BuildRunPlanOptions } from './dag.js';
 export type {
@@ -154,6 +155,7 @@ export {
   type ReviewRoute,
 } from './engine/review-route.js';
 export {
+  verifyAssignedRecords,
   verifyDeclaredTotals,
   verifyRankedQueue,
   type QueueSources,
@@ -198,7 +200,12 @@ export type {
 // the injected NodeExecutor seam (1.O/1.P fill it), and emits the canonical RunEvent stream with the
 // exactly-one-terminal-event guarantee (ADR-0036; sse-event-schema.md). Platform-free: host concerns
 // (clock / ids / persistence / abort) are injected via ExecutionHost.
-export { admitComposition, compositionAgents, COMPOSITION_LIMITS } from './engine/composition.js';
+export {
+  CompositionRefusal,
+  admitComposition,
+  compositionAgents,
+  COMPOSITION_LIMITS,
+} from './engine/composition.js';
 export type {
   CompositionBinding,
   CompositionPlan,

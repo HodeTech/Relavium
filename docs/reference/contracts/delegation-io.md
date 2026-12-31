@@ -771,11 +771,25 @@ acknowledgement of the actual input after any compaction.
 ### Local table checks
 
 [ADR-0299](../../decisions/0299-verify-declared-tables-before-relying-on-a-summary.md)
-adds [two explicit formats](../cli/chat-session.md#check-totals-or-a-queue-locally)
+introduces [local tables](../cli/chat-session.md#check-totals-or-a-queue-locally)
 in the private editor. Keep the 64 KiB limit, 256 ASCII characters
 per line, secret refusal, identifier grammar and safe integer
 inputs. Accept LF or CRLF and one optional final newline. No empty
-lines. Neither format can become a reader input or a model check.
+lines. No format can become a reader input or a model check.
+
+- [ADR-0302](../../decisions/0302-check-assigned-records-before-accepting-a-final-list.md)
+  adds `@coverage count`. Supply `@source` and exactly 1–200 independent
+  rows in source order, one per unique ID. Follow with `@observed` and
+  0–200 rows in any order or `@final count` with 1–200 IDs, one per line,
+  or both sections in that order. Use a single `[]` for a zero-length
+  list. Both row types use `id reader version include|exclude`. The three
+  identifiers in this format alone preserve case and leading zeroes.
+  Use 1–32 ASCII letters, digits, underscores or hyphens, starting with a
+  letter or digit. Each source needs exactly one matching observation,
+  including exclusions. Compare the final IDs and reported count against
+  the included source subsequence separately. Distinguish an unchecked
+  section, an invalid table and a disagreement. Matching supplied claims
+  cannot establish actual dispatch or independent verification.
 
 - `@totals` takes a count of 1 to 200 rows and optionally all three
   claims. Require one section, version and additive unit. Keep input

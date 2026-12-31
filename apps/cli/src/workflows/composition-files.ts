@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import {
+  CompositionRefusal,
   admitComposition,
   COMPOSITION_LIMITS,
   type CompositionPlan,
@@ -85,6 +86,8 @@ export async function readCompositionTree(request: CompositionRequest) {
     });
   } catch (error) {
     if (error instanceof CliError) throw error;
+    if (error instanceof CompositionRefusal)
+      throw new CliError('invalid_invocation', new CompositionRefusal(error.reason).message);
     throw new CliError(
       'invalid_invocation',
       'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',

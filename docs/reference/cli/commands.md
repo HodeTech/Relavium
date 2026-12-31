@@ -784,6 +784,14 @@ Current context qualification on resume does not rewrite completed outputs resto
 the [historical output/error guidance](../shared-core/database-schema.md#historical-output-and-error-data)
 also applies to human and budget recovery.
 
+If another operator answered first, check the remaining gates in
+`relavium logs <runId>` or refresh the run in `/workflows`. The ownership
+notice can show the holder, a time to check again and up to four IDs
+from the last snapshot. A renewed lease can outlast that estimate.
+A duplicate decision can succeed without advancing a different gate.
+Refresh the list and pin the pending gate ID before answering. These
+checks apply to human and budget decisions.
+
 #### Closing a retained workflow tree
 
 From the original project run `relavium gate <rootRunId> --close-tree`
