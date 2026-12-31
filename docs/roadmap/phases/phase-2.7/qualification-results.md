@@ -3982,3 +3982,61 @@ Separate [workspace checks](../../../../apps/cli/src/authoring/procedure-flow.te
 cover review without rehearsal and both outcomes after cancellation.
 These fixtures exercise the installed implementation with scripted
 input. They do not qualify production distribution or a real terminal.
+
+### L and O · Parent interruption and rollback
+
+Use the [rollback plan](implementation-plan.md#parent-interruption-and-rollback--2026-12-31)
+and [four installed cases](../../../../apps/cli/src/chat/release-rollback-installed.test.ts).
+Clean `ee990696e`, package-test SHA-256
+`3db1fa60605e4abd57155df1742321b8bff3f101eacfb5ed172d12c5187f307c`.
+Check all 423 installed files before each case. Run one per fork
+from the CLI workspace using `--pool=forks --maxWorkers=1 --no-file-parallelism`
+and the individual filters `from .stop. home=true$`,
+`from .disable. home=true$`, then each with `false`.
+These are host callbacks with scripted streams. Use the separate
+[keyboard tests](#l--closing-decisions-and-concurrent-input) for input.
+
+In each case approve storage and a 20-position release. Pause section
+two. Complete the first reader, then pause spending on request three
+with four readers active. Start and interrupt the ordinary turn.
+Join its late usage. Its signal alone was aborted. Check the still
+active child immediately before Stop or withdrawal. Both actions
+aborted that reader. No fourth send. Check the two commitments
+against exposure during the ordinary request and the admitted
+per-call bound. Each late receipt added 350 realized microcents
+once. Both [conservative commitments](../../../reference/shared-core/agent-runner.md)
+remained separate and identical in the model and session totals
+on reopen. A stop does not release an estimate.
+
+| Reopened observation | Stop | Withdraw pilot |
+|---|---|---|
+| First result under independent storage permission | Supported | Supported |
+| Interrupted reader | Uncertain outcome | Pending capture |
+| Other three active positions | Stopped | Pending capture |
+| Other fifteen positions | Unstarted | Unstarted |
+| Group cost and unknown charges | 1,050 and zero | 1,050 and zero |
+
+Reconcile each position to the third request's five paths. One reader
+had two calls, one had one and three had zero. With the interrupted
+parent and the new ordinary turn standalone had five calls and 1,750
+microcents. Home also had a greeting, six calls and 2,100 microcents.
+The installed hosts refused a new group. Verify the final user message
+and a distinct answer from disk. A first version of the test provider
+matched the earlier interrupted question in the same message. Checking
+the saved reply exposed this error even with correct total usage.
+
+For the other controls, retain a compatible reader and disable in
+place under the [rollback procedure](../phase-2.7-agent-workflow-coordination.md#rollout-and-rollback).
+Use the separate [store compatibility checks](implementation-log.md#previous-readers-and-upgrade-checks).
+Never open a live home for a downgrade.
+
+| Disable path | Remaining behavior |
+|---|---|
+| [Guidance](../../../../apps/cli/src/chat/review-guidance.test.ts), [adaptive changes](../../../../apps/cli/src/chat/adaptive-project.test.ts) | Withdraw after the first read for root and worker. The next projection is held. Revoking the scout stops dependent work. |
+| [Peer correction](#j--physical-peer-corrections), [final request](#l--spending-during-final-verification) | Withdrawal in lookup blocks new delivery and dispatch. Earlier bills survive. Include the independent retry and continuation checks under the same hold. |
+| [Storage](../../../../apps/cli/src/chat/release-run.test.ts) | Withdraw during a delayed capture. Preserve the ledger. Read prior committed data only under the separate inspection grant. A saved review cannot restart work. No group checkpoint continuation is enabled. |
+| [Local authoring](../../../../apps/cli/src/authoring/procedure-flow.test.ts) | The existing review retains opening options. On reopening disable comparison first, then rehearsal, then examples. Inspect the actual menus and preserve the two files and the unrelated draft. A withdrawn question cannot convert. |
+| [Ordinary workflow](../../../../apps/cli/src/commands/run.test.ts) | Execute before and after removing all three preferences with a malformed sibling. Verify both histories, the changed value and the same ordered join. |
+
+These checks cover the implemented local controls. They confer no live
+model, resumption or downgrade approval.

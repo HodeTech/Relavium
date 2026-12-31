@@ -2052,3 +2052,18 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   authoring build, diagnostics, lint and repacked control passed.
 - Fresh second round and D64 clear. 11 workstream and nine exit
   checks remain. No live provider call.
+
+### 2026-12-31 · Parent interruption and rollback
+
+- [Plan](implementation-plan.md#parent-interruption-and-rollback--2026-12-31)
+  and [observations](qualification-results.md#l-and-o--parent-interruption-and-rollback).
+  At `64a3d3381` passed 15 targeted checks and four installed cases.
+- Round one and D64. At `4aa14e57b` pin the signal and commitments
+  across settlement, check individual positions, accept watcher
+  cleanup and inspect both actual menus. Two targeted keyboard
+  cases and four newly packaged cases passed.
+- Second round and separate D64. At `ee990696e` bound polls within
+  the test, address the newest joined user input and verify the
+  saved response. Four workspace and four installed cases passed,
+  along with scoped diagnostics and lint. Independent cumulative
+  recheck clear. Nine workstream and nine exit checks remain.

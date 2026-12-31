@@ -2021,7 +2021,7 @@ Reject a stale confirmation and refresh the difference.
   request a blind review. Cancel one proposal and accept another while
   deliveries arrive. Compare the preview, committed revision and actual
   requests. The user's draft, prior result and cumulative cost survive.
-- [ ] Race each control with a queued retry, an active stream, an automatic
+- [x] Race each control with a queued retry, an active stream, an automatic
   child request and a closing call. From the acknowledged spending fence
   to authorized release require zero new potentially charged sends.
   Resume a branch under a wider hold and verify it stays blocked. Distinguish
@@ -2567,7 +2567,7 @@ owners. **Requires** — [2.7.M](#p27-m) and [2.7.N](#p27-n). Follow the
 - [ ] Reproduce the qualifying workload from the recorded instructions.
   An independent run obtains the same required sets and dispositions.
   Performance variation is reported against the declared tolerance.
-- [ ] Demonstrate each disable path on a partially occupied system.
+- [x] Demonstrate each disable path on a partially occupied system.
   Existing history remains readable as authorized. Charges reconcile
   without replay. Ordinary chat and prior workflows remain usable.
 - [x] Every claimed profile has a completed comparison and recorded
