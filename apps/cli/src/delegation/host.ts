@@ -13,9 +13,9 @@ import { inspectRoutes, type WorkerChoices, type WorkerRoute } from './worker-ch
 import {
   observeDelivery,
   ReportHistory,
-  remainingReturn,
+  watchReturn,
   returnWindow,
-  type ReturnWindow,
+  type ReturnWatch,
 } from './report-history.js';
 import { AgentRetention } from './agent-retention.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -431,6 +431,7 @@ interface Worker {
   /** The wall clock left when the worker was paused for a question; resumed, never reset to full. */
   timeoutRemainingMs?: number;
   timeoutStartedAt?: number;
+  timeoutElapsedUntil?: number;
   question: PendingQuestion | undefined;
   questionRevision: number;
   /** The destination a completed save used, so a later save of the same worker answers with the SAME pair. */
@@ -463,7 +464,7 @@ interface Worker {
   /** An id survives a follow-up. Only the current question or result may still reach the parent. */
   deliveryReceipt?: WorkerDeliveryUpdate;
   resultExpires?: number;
-  returnDeadline?: { window: ReturnWindow; timer: ReturnType<typeof setTimeout> };
+  returnDeadline?: ReturnWatch;
   deliveryInFlight?: true;
   currentDelivery?: DelegatedOutcome | DelegatedQuestion;
   summarized?: boolean;
@@ -992,10 +993,7 @@ export class DelegationHost {
     }
     if (worker.currentDelivery !== delivery)
       return !('request' in delivery) && this.#tree.reports.pending(delivery, this.#options.now());
-    if (
-      worker.returnDeadline &&
-      !remainingReturn(worker.returnDeadline.window, this.#options.now())
-    ) {
+    if (worker.returnDeadline && !worker.returnDeadline.current(this.#options.now())) {
       this.#expireReturn(worker);
       return false;
     }
@@ -1013,9 +1011,13 @@ export class DelegationHost {
     if ('request' in source) return;
     const worker = this.#workers.get(source.worker.id);
     if (worker?.currentDelivery === source) {
+      if (worker.returnDeadline && !worker.returnDeadline.current(this.#options.now())) {
+        this.#expireReturn(worker);
+        return;
+      }
       worker.deliveryInFlight = true;
       this.#waits.changed(worker.id);
-    } else if (worker) this.#tree.reports.begin(source);
+    } else if (worker) this.#tree.reports.begin(source, this.#options.now());
   }
 
   delivery(id: string, revision: number) {
@@ -1075,7 +1077,9 @@ export class DelegationHost {
       return;
     }
     if (worker.currentDelivery !== source)
-      return this.#tree.reports.record(source, details, this.#parentId);
+      return this.#tree.reports.record(source, details, this.#options.now(), this.#parentId);
+    if (worker.returnDeadline && !worker.returnDeadline.current(this.#options.now()))
+      details = { state: worker.deliveryInFlight ? 'unknown' : 'dropped' };
     delete worker.deliveryInFlight;
     const unsent = details.state === 'ready' || details.state === 'paused';
     if (!unsent || worker.modelRead) {
@@ -1480,7 +1484,7 @@ export class DelegationHost {
         ? {
             deadline,
             additional,
-            ...(worker.returnDeadline ? { window: worker.returnDeadline.window } : {}),
+            window: worker.returnDeadline?.window ?? this.#returnWindow(worker, now, deadline),
           }
         : undefined;
     return this.#tree.reports.archive(worker, frame, worker.revision, label, now, pending);
@@ -2775,6 +2779,7 @@ export class DelegationHost {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return;
     worker.timeoutStartedAt = this.#options.now();
     worker.timeoutRemainingMs = timeoutMs;
+    worker.timeoutElapsedUntil = performance.now() + timeoutMs;
     worker.timeout = setTimeout(() => {
       worker.timeout = undefined;
       if (isSettled(worker.status) && worker.settling !== true) return;
@@ -2805,7 +2810,11 @@ export class DelegationHost {
       0,
       this.#options.now() - (worker.timeoutStartedAt ?? this.#options.now()),
     );
-    worker.timeoutRemainingMs = Math.max(1, remaining - elapsed);
+    const elapsedLeft =
+      worker.timeoutElapsedUntil === undefined
+        ? remaining
+        : Math.ceil(worker.timeoutElapsedUntil - performance.now());
+    worker.timeoutRemainingMs = Math.max(1, Math.min(remaining - elapsed, elapsedLeft));
   }
 
   /** The bounded activity-row form of a question: every header and question, never an option body. */
@@ -3501,7 +3510,7 @@ export class DelegationHost {
 
   #cancelDeadline(worker: Worker): void {
     if (!worker.returnDeadline) return;
-    clearTimeout(worker.returnDeadline.timer);
+    worker.returnDeadline.close();
     delete worker.returnDeadline;
   }
 
@@ -3509,6 +3518,16 @@ export class DelegationHost {
     const frame = worker.currentDelivery;
     if (frame && !('request' in frame))
       this.recordDelivery(frame, { state: worker.deliveryInFlight ? 'unknown' : 'dropped' });
+  }
+
+  #returnWindow(worker: Worker, now: number, deadline: number) {
+    const window = returnWindow(now, deadline);
+    window.checkedThrough = Math.max(now, worker.endedAt ?? now);
+    if (worker.result !== undefined) {
+      window.checkedThrough = Math.max(window.checkedThrough, worker.timeoutStartedAt ?? now);
+      window.elapsedUntil = Math.min(window.elapsedUntil, worker.timeoutElapsedUntil ?? Infinity);
+    }
+    return window;
   }
 
   #armReturn(worker: Worker): void {
@@ -3523,17 +3542,14 @@ export class DelegationHost {
         : Number.POSITIVE_INFINITY;
     const expires = Math.min((worker.endedAt ?? now) + 5 * 60_000, end);
     worker.resultExpires = expires;
-    const window = returnWindow(worker.endedAt ?? now, expires);
-    const left = remainingReturn(window, now);
-    if (!left) {
+    const watch = watchReturn(this.#returnWindow(worker, now, expires), () => {
+      if (worker.returnDeadline === watch) this.#expireReturn(worker);
+    });
+    if (!watch.current(now)) {
       this.#expireReturn(worker);
       return;
     }
-    const timer = setTimeout(() => {
-      if (worker.returnDeadline?.timer === timer) this.#expireReturn(worker);
-    }, left);
-    timer.unref?.();
-    worker.returnDeadline = { window, timer };
+    worker.returnDeadline = watch;
   }
 
   #trackDetails(worker: Worker) {

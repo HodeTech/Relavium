@@ -1,6 +1,6 @@
 import { ReportHistory } from './report-history.js';
 import { AgentRetention, CONTEXT_OVERHEAD, HELD_BYTES, HELD_CONTEXTS } from './agent-retention.js';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
 
 function frame(body: string) {
@@ -271,11 +271,11 @@ it.each(['settle', 'check', 'active', 'expiry', 'invalid'] as const)(
         const source = queued[0];
         if (!source || 'request' in source) throw Error('Missing earlier report');
         expect(reports.pending(source, 300009)).toBe(true);
-        if (stage === 'active') reports.begin(source);
+        if (stage === 'active') reports.begin(source, 300009);
         const now = stage === 'invalid' ? Number.NaN : stage === 'expiry' ? 300010 : 300008;
         expect(reports.pending(source, now)).toBe(false);
         expect(reports.pending(source, 300009)).toBe(false);
-        reports.record(source, { state: 'sent' });
+        reports.record(source, { state: 'sent' }, 300009);
         if (stage === 'active') expect(reports.summaries(id)[0]?.delivery).toBe('Delivery unknown');
       }
       expect(reports.held(id)).toBe(false);
@@ -388,6 +388,32 @@ it.each([true, false])(
       expect(ledger.usage.held).toBe(0);
     } finally {
       reports.clear();
+    }
+  },
+);
+
+it.each([false, true])(
+  'releases the revised frame on a shortened timer without an acknowledgement · active %s',
+  (active) => {
+    vi.useFakeTimers();
+    const { ledger, reports, archive, frame } = previous();
+    try {
+      expect(archive()).toBe(true);
+      reports.settle(frame.worker.id, true, 11, (source) => {
+        expect(reports.pending(source, 300008)).toBe(true);
+        if (active) reports.begin(source, 300008);
+      });
+      vi.advanceTimersByTime(1);
+      expect(ledger.usage.held).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(ledger.usage.held).toBe(0);
+      expect(reports.summaries(frame.worker.id)[0]?.delivery).toBe(
+        active ? 'Delivery unknown' : 'Return expired · Read explicitly',
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      reports.clear();
+      vi.useRealTimers();
     }
   },
 );

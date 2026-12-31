@@ -5551,3 +5551,128 @@ it.each(['withdraw', 'elapsed'] as const)(
     }
   },
 );
+
+it.each(['current', 'archived'] as const)(
+  'keeps a late acknowledgement unknown without a second pending check · %s',
+  async (kind) => {
+    let wall = 100000;
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { host, outcomes } = rig({ now: () => wall, workerTimeoutMs: 600000 });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'First' });
+      if (launch.status !== 'accepted') throw Error('Missing launch');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      if (kind === 'archived') {
+        expect(
+          (
+            await host.control({
+              id,
+              action: 'send',
+              message: 'Other',
+              assignmentRevision: 1,
+              deliverable: 'additional',
+            })
+          ).status,
+        ).toBe('ok');
+        await host.status([id], 1000);
+      }
+      const frame = outcomes[kind === 'archived' ? 1 : 0];
+      if (!frame) throw Error('Missing frame');
+      wall += 299999;
+      monotonic.mockReturnValue(2000);
+      expect(host.isDeliveryPending(frame)).toBe(true);
+      host.beginDelivery(frame);
+      monotonic.mockReturnValue(2002);
+      host.recordDelivery(frame, { state: 'sent' });
+      if (kind === 'archived')
+        expect(host.operator.history?.(id)).toMatchObject([
+          { revision: 1, delivery: 'Delivery unknown' },
+        ]);
+      else expect(host.delivery(id, 1)?.state).toBe('unknown');
+    } finally {
+      monotonic.mockRestore();
+      await host.close();
+    }
+  },
+);
+
+it.each(['active', 'queued', 'pause', 'rollback'] as const)(
+  'preserves the earlier assignment limit at return · %s',
+  async (stage) => {
+    let wall = 100000;
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { host, outcomes, built, children } = rig({
+      now: () => wall,
+      workerTimeoutMs: 10000,
+      hangFirstOnly: true,
+      onQuestion: () => {},
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'First' });
+      if (launch.status !== 'accepted') throw Error('Missing launch');
+      const id = launch.worker.id;
+      if (stage === 'queued')
+        expect(
+          (
+            await host.control({
+              id,
+              action: 'send',
+              message: 'Other',
+              assignmentRevision: 1,
+              deliverable: 'additional',
+            })
+          ).status,
+        ).toBe('ok');
+      wall += stage === 'rollback' ? -1 : 1000;
+      monotonic.mockReturnValue(10000);
+      let expiry = 11000;
+      if (stage === 'pause') {
+        const ask = built[0]?.options.askUser;
+        if (!ask) throw Error('Missing relay');
+        const question = ask({
+          questions: [
+            {
+              header: 'Path',
+              question: 'Which way?',
+              multiSelect: false,
+              options: [
+                { label: 'Left', description: 'A' },
+                { label: 'Right', description: 'B' },
+              ],
+            },
+          ],
+        });
+        wall += 500;
+        monotonic.mockReturnValue(10500);
+        expect(
+          (await host.control({ id, action: 'answer', questionRevision: 1, message: 'Left' }))
+            .status,
+        ).toBe('ok');
+        await question;
+        expiry += 500;
+      }
+      children[0]?.release();
+      if (stage === 'queued') {
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+        children[0]?.release();
+      }
+      await host.status([id], 1000);
+      if (stage === 'rollback') {
+        expect(outcomes).toHaveLength(0);
+        return;
+      }
+      const first = outcomes[0];
+      if (!first) throw Error('Missing result');
+      if (stage === 'queued') expect(first.revision).toBe(1);
+      monotonic.mockReturnValue(expiry - 1);
+      expect(host.isDeliveryPending(first)).toBe(true);
+      monotonic.mockReturnValue(expiry);
+      expect(host.isDeliveryPending(first)).toBe(false);
+    } finally {
+      children[0]?.release();
+      monotonic.mockRestore();
+      await host.close();
+    }
+  },
+);
