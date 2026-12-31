@@ -78,6 +78,7 @@ function controls() {
     workerTokens: 0,
     onSend: () => {},
     transport: false,
+    missingUsage: false,
     failRecheck: false,
     reader: true,
     reverseReads: false,
@@ -472,6 +473,14 @@ export function readerFixture(
       }
       requests.push(request);
       policy.onSend();
+      if (policy.missingUsage) {
+        yield {
+          type: 'stop',
+          stopReason: 'stop',
+          usage: { kind: 'missing', reason: 'missing_fields' },
+        };
+        return;
+      }
       if (policy.transport && requests.length === 1) {
         yield {
           type: 'error',

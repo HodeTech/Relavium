@@ -4893,3 +4893,118 @@ Keep the [prior study](#o--deepseek-usage-reconciliation) separate.
 No retry of uncertain requests or secondary account use. These
 figures come from local pricing and usage receipts. Exact external
 billing remains unconfirmed.
+
+### O · Replay the sanitized scores
+
+Use the [per-trial observations](trial-observations.jsonl). The
+balanced rows retain each completed batch as the first ID, elapsed
+ms and returned set. Timers are rounded up. The local verification
+and recording timestamps may straddle a clock tick. The workflow
+rows retain the case, elapsed times, costs and equality checks.
+`pairs` denotes the first model graph and `verified` the revised
+graph. The first failure retains no field-level diagnosis. The
+directions and differing positions in the other rows are grader
+outputs. Reproduce the aggregate grades without any service, model
+or credential. This does not regenerate model output or replay the
+provider's clock. No per-token or raw user transcript is retained.
+
+From the repository root run the following local check. Read the
+columns as group, exact jobs, all five, median ms, maximum ms and
+microcents per successful job including the cost of failures. For
+example at 100 workers serial execution cost 140,940 per success,
+overlap 422,580. The two model graphs averaged 22,258 and about
+8,948 microcents per success respectively. The local graph remains
+preferable for the supplied integers.
+
+```sh
+node --input-type=module - <<'JS'
+import { strict as check } from 'node:assert'
+import { readFileSync } from 'node:fs'
+const path = 'docs/roadmap/phases/phase-2.7/trial-observations.jsonl'
+const rows = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+const universe = Array.from({length: 200}, (_, i) => i)
+const different = [24, 82, 126, 127, 128]
+const groups = new Map()
+for (const r of rows) {
+  const balanced = r.profile === 'balanced'
+  const key = balanced ? r.count + '/' + r.width : r.profile + '/' + r.case
+  if (balanced) {
+    check([1, 4, 20, 100, 200].includes(r.count) && [1, 4].includes(r.width))
+    check(r.peak === Math.min(r.count, r.width) && r.cost <= 80000000)
+    const good = new Set(), seen = new Set(), size = 200 / r.count
+    let first, quarter, critical, last = 0
+    for (const [start, ms, found] of r.batches) {
+      check(start >= 0 && start < 200 && start % size === 0 && ms >= last)
+      last = ms
+      const ids = universe.slice(start, start + size)
+      check(new Set(found).size === found.length && found.every(id => ids.includes(id)))
+      for (const id of ids) {
+        check(!seen.has(id))
+        seen.add(id)
+        if (found.includes(id) === different.includes(id)) {
+          good.add(id)
+          first ??= ms
+          if (different.includes(id)) critical ??= ms
+        }
+      }
+      if (!quarter && good.size >= 50) {
+        quarter = ms
+        check.deepEqual(universe.filter(id => !good.has(id)), r.remaining)
+      }
+    }
+    check(seen.size === 200 && r.ms >= last)
+    for (const [a,b] of [[first,r.first],[quarter,r.quarter],[critical,r.critical]])
+      check(a >= b && a - b <= 2)
+    check.equal(r.pass, good.size === 200 && r.ms <= 600000)
+  } else {
+    check(['pairs','verified'].includes(r.profile) && universe.slice(0,7).includes(r.case))
+    check(r.cost <= 2400000 && r.controlMs <= 30000)
+    if (r.mismatch === null) {
+      check(key === 'pairs/0' && r.trial === 0 && !r.pass)
+    } else check.equal(r.pass, r.directionCorrect && !r.mismatch.length && r.ms <= 30000)
+  }
+  if (!groups.has(key)) groups.set(key, [])
+  groups.get(key).push(r)
+}
+check.equal(groups.size, 24)
+for (const [key, jobs] of groups) {
+  check.deepEqual(jobs.map(r => r.trial).sort(), [0,1,2,3,4])
+  const passed = jobs.filter(r => r.pass).length
+  const cost = jobs.reduce((sum,r) => sum + r.cost, 0)
+  const times = jobs.map(r => r.ms).sort((a,b) => a-b)
+  console.log(key, passed, passed === 5, times[2], times[4], passed ? cost/passed : null)
+}
+JS
+```
+
+### L and O · First review corrections
+
+The [mounted test](../../../../apps/cli/src/chat/release-stop-feedback.test.ts)
+now fails one real teardown callback during the delayed join. At
+100 positions refuse a history write as well. Verify both warnings
+in the parent Activity frame before and after cleanup. At 200 keep
+a sibling attempt open through the failure, show the job warning
+and preserve the selected attempt on return. The [missing usage
+test](../../../../apps/cli/src/chat/release-run.test.ts) separately
+expires the job before the blocked reader is released. Its recorded
+calls can be zero while the actual request count is already one.
+A stopped job never gains another slot during this wait.
+
+On `402e70ebe` repeat the [passive sample](#o--passive-activity-sampling)
+for trial 1 on both hosts, sizes 20, 100 and 200, clean and repaired.
+All twelve matched the controls. First observed Activity took 240 ms
+on Home, then 4–6 ms for the other eleven. A separate fresh process
+on standalone at 20 clean (trial 2) took 235 ms. Loading
+`report-session.ts` in a temporary Vitest setup file before each
+first case gave 13 ms on Home and 11 ms on standalone. Setup itself
+took 3,001 and 2,724 ms including shared dependencies. This isolates
+first-use module loading in the test environment. Retain lazy loading.
+No evidence of a packaged terminal gain or need for product preloading.
+
+For both saved origins repeat each of the seven [fresh counts](#o--source-identity-on-changed-counts)
+five times with a new destination, empty home, sandbox and engine.
+All 70 jobs matched the entire answer with zero model activity.
+Both files retained their identity. Binding bl to br failed origin
+validation and reversing the first greater-than condition failed
+the changed-al example. The original credentials and release history
+were unnecessary for every replay.

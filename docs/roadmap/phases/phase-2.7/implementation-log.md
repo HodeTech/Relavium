@@ -2325,3 +2325,18 @@ nine overlapping exit checks remain.
   measured progress, procedure flow and paired readings with one
   worker. Eight changed TypeScript files passed targeted compiler
   diagnostics, ESLint and formatting. Integrated checks remain separate.
+
+### 2026-12-31 · 8 · First independent review
+
+Three reviewers examined `255332523..402e70ebe`. The highest
+finding was a lost charge warning beside a storage failure. Preserve
+both in Activity and on closure. A short label replaces clipped
+instructions. An offscreen cost row no longer hides the warning.
+Count only recorded calls during shutdown. A delayed-join control,
+an actual failed cleanup callback, a refused capture and foreground
+assertions cover these cases. The [corrections](qualification-results.md#l-and-o--first-review-corrections)
+include 70 fresh executions and both fault controls across the two
+saved paths. Added a [sanitized replay](qualification-results.md#o--replay-the-sanitized-scores).
+The three targeted files passed 23 affected cases. All four
+200-position display cases passed again after the focus assertion.
+The reviewers could not attribute the unconfirmed native join.

@@ -20,26 +20,59 @@ const cases = [2, 10, 20].flatMap((sections) =>
 it.each(cases)(
   'acknowledges Stop before releasing active readers in $surface $renderer with $sections sections',
   async ({ sections, surface, renderer }) => {
-    const { context, input, requests, tree, policy } = await rig(sections);
+    const { context, input, requests, tree, policy, root, client } = await rig(sections);
     let unlock = () => {};
     const blocked = new Promise<void>((resolve) => {
       unlock = resolve;
     });
     let waiting = 0;
+    const storageFault = sections === 10;
+    const storage = {
+      db: client.db,
+      access: {
+        sessionId: root.sessionId,
+        project: 'a'.repeat(64),
+        recipient: 'b'.repeat(64),
+        current: () => true,
+        policyRevision: () => 0,
+        permits: () => true,
+        now: context.host.now,
+      },
+    };
+    let fail = () => {};
+    const failure = new Promise<void>((resolve) => {
+      fail = resolve;
+    });
+    let first = true;
     const release = new ReleaseHost(
       {
         ...context,
+        ...(storageFault ? { storage } : {}),
         host: {
           ...context.host,
           buildSession: async (options) => {
             const child = await context.host.buildSession(options);
+            const fails = first && sections !== 2;
+            first = false;
             return {
               ...child,
               whenHostSafeToClose: async () => {
                 await child.whenHostSafeToClose();
                 waiting++;
+                if (fails) {
+                  await failure;
+                  if (storageFault) waiting--;
+                  throw Error('Cleanup unconfirmed');
+                }
                 await blocked;
                 waiting--;
+              },
+              closeOutputStore: async () => {
+                if (fails && !storageFault) {
+                  await blocked;
+                  waiting--;
+                }
+                await child.closeOutputStore?.();
               },
             };
           },
@@ -65,7 +98,7 @@ it.each(cases)(
         : mountStandaloneChat(variant, setup, options);
     // The inline emulator keeps scrollback. Only the last screenful is visible.
     const screen = () => m.frame().slice(-variant.size.rows).join('\n');
-    const visible = (label: string) => expect.poll(screen).toContain(label);
+    const visible = (label: string) => expect.poll(screen, { timeout: 3500 }).toContain(label);
     const press = (key: string) => {
       m.skip(2300);
       m.key(key);
@@ -76,8 +109,12 @@ it.each(cases)(
     };
     try {
       await m.settle();
-      const view = release.review();
-      const run = view && release.confirm(view);
+      const view = release.review(storageFault);
+      if (storageFault)
+        client.sqlite.exec(
+          "CREATE TRIGGER no_space BEFORE UPDATE ON session_artifacts BEGIN SELECT RAISE(ABORT,'full'); END",
+        );
+      const run = view && release.confirm(view, view.storage);
       if (!run) throw Error('Missing release');
       policy.onSend = () => {
         if (requests.length === 1) run.hold('spending', true);
@@ -116,8 +153,20 @@ it.each(cases)(
       if (sections === 20) {
         // The physical join is still blocked. The first Stop must not
         // hide a later reconciliation failure or enable another reader.
-        run.stop('uncertain');
+        for (let i = 0; i < 6 && selected() !== 'read/4'; i++) {
+          const before = selected();
+          press(KEYS.down);
+          await expect.poll(selected, { timeout: 3000 }).not.toBe(before);
+        }
+        expect(selected()).toBe('read/4');
+        press(KEYS.enter);
+        await visible('Attempt 4 · generation');
+        fail();
+        await visible('Review cost uncertain');
+        await visible('Attempt 4 · generation');
+        press(KEYS.escape);
         await visible('Check /cost before retrying');
+        expect(selected()).toBe('read/4');
         await visible('unknown exposure');
         await stopped(readers);
         expect(run.inspect().unknownExposure).toBe(true);
@@ -131,23 +180,21 @@ it.each(cases)(
         expect(run.repair()).toBeUndefined();
         expect(run.inspect().running).toBe(waiting);
       } else if (sections === 10) {
-        // Expiry must close the view even if a provider never joins.
-        // Retain the existing owner until settlement actually finishes.
-        run.stop('uncertain');
-        policy.time = 300000;
-        await expect.poll(() => m.popupFrame()?.spec.id).not.toBe('release-review');
+        // A real cleanup failure followed by a refused history write.
+        // Other readers still own their slots and keep the join open.
+        fail();
+        await expect.poll(() => m.popupFrame()?.spec.id, { timeout: 3500 }).toBe('activity');
+        await visible('storage failed · cost uncertain');
+        await visible('Closing · check /cost');
         expect(release.current).toBe(run);
         expect(release.review()).toBeUndefined();
-        expect(releaseRow(release)).toMatchObject({
-          label: 'Release review · cost uncertain',
-          detail: 'Closing readers · check /cost',
-        });
       }
       unlock();
       await run.done;
       if (sections === 10) {
         await expect.poll(() => release.current).toBeUndefined();
-        expect(releaseRow(release).detail).toContain('provider usage');
+        await visible('storage failed · cost uncertain');
+        await visible('Check provider usage');
       } else await stopped(0);
       if (sections === 20) {
         await visible('unknown exposure');
@@ -157,13 +204,14 @@ it.each(cases)(
       expect(waiting).toBe(0);
       expect(tree.active).toBe(0);
       expect(run.inspect()).toMatchObject({
-        reason: sections === 10 ? 'expired' : 'stopped',
+        reason: sections === 10 ? 'withdrawn' : 'stopped',
         busy: false,
         running: 0,
       });
       expect(requests).toHaveLength(1);
       expect(m.submitted).toEqual([]);
     } finally {
+      fail();
       unlock();
       m.unmount();
     }

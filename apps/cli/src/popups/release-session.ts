@@ -25,27 +25,40 @@ const progress = (status: Status) =>
   ' running';
 
 const storageAdvice = 'Check Saved reviews for gaps and /cost for charges.';
+const unresolvedAdvice = 'Check /cost and provider usage.';
+
+function closingNotice(storageFailed: boolean, uncertain: boolean) {
+  if (uncertain)
+    return (storageFailed ? 'Storage failed. ' : '') + 'Cost uncertain. ' + unresolvedAdvice;
+  return storageFailed
+    ? 'Storage failed. ' + storageAdvice
+    : 'The live evidence is no longer available.';
+}
 
 export function releaseRow(owner: ReleaseHost): PopupListRow {
   const status = owner.current?.inspect();
   const uncertain = status?.unknownExposure ?? owner.lastCostUncertain;
+  const closing = status && !status.remainingMs && status.busy;
+  if (uncertain)
+    return {
+      id: 'release',
+      label: owner.storageFailed
+        ? 'Release · storage failed · cost uncertain'
+        : 'Release review · cost uncertain',
+      enterVerb: 'open',
+      detail: closing ? 'Closing · check /cost' : 'Check provider usage',
+    };
   return {
     id: 'release',
-    label: owner.storageFailed
-      ? 'Release review · storage failed'
-      : uncertain
-        ? 'Release review · cost uncertain'
-        : 'Release review',
+    label: owner.storageFailed ? 'Release review · storage failed' : 'Release review',
     enterVerb: 'open',
     detail: owner.storageFailed
-      ? storageAdvice
-      : status && !status.remainingMs && status.busy
+      ? 'Check Saved reviews and /cost'
+      : closing
         ? 'Closing readers · check /cost'
-        : !status && uncertain
-          ? 'Check /cost and provider usage before retrying'
-          : status
-            ? progress(status)
-            : (owner.expired ?? 'Check original readings without saving results'),
+        : status
+          ? progress(status)
+          : (owner.expired ?? 'Check original readings without saving results'),
   };
 }
 const testLines = (tests: TestAddition['tests']) =>
@@ -281,7 +294,7 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
       : undefined;
   return {
     kind: 'list',
-    lead: view.lead,
+    lead: s.unknownExposure ? 'Cost uncertain · ' + progress(s) : view.lead,
     rows,
     ...(focusRow ? { focusRow } : {}),
     ...(preserveChoice ? { preserveChoice: true } : {}),
@@ -725,11 +738,7 @@ export function openRelease(
     if (!run) return;
     const status = run.inspect();
     if (run !== owner.current || !status.remainingMs)
-      return child.close(
-        status.storageFailed
-          ? 'Storage failed. ' + storageAdvice
-          : 'The live evidence is no longer available.',
-      );
+      return child.close(closingNotice(status.storageFailed, status.unknownExposure));
     if (action && 'tests' in action && !run.testsCurrent(action)) {
       action = undefined;
       child.setContent(decision, report([]));
@@ -747,8 +756,9 @@ export function openRelease(
       expired = status.repairExpired;
     }
     if (child.stepIndex() === live || child.stepIndex() === detail) {
-      const notice =
-        status.reason || status.storageFailed || status.partialAccepted
+      const notice = status.unknownExposure
+        ? closingNotice(status.storageFailed, true)
+        : status.reason || status.storageFailed || status.partialAccepted
           ? undefined
           : !status.busy && status.canRepair
             ? 'Review one replacement for the missing reading.'

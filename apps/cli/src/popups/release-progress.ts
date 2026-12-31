@@ -99,7 +99,7 @@ export function releaseProgress(s: ReleaseStatus) {
     s.ceiling +
     ' starts · ' +
     s.requests +
-    (s.unknownExposure ? ' calls · settlement uncertain' : ' settled calls');
+    (s.unknownExposure ? ' calls recorded · settlement uncertain' : ' settled calls');
   const summary = [{ id: 'cost', label: spending, detail: counts }, ...rows];
   const detail = [
     'Review ' + s.operation + ' · revision ' + s.revision,
@@ -167,6 +167,7 @@ export function releaseAttempt(s: ReleaseStatus, n: number) {
   if (!row) return;
   const m = row.settlement;
   return [
+    ...(s.unknownExposure ? ['Review cost uncertain. Check /cost and provider usage.'] : []),
     row.section + ' · ' + row.subject + ' · ' + row.role + ' · ' + row.state,
     'Attempt ' +
       row.attempt +

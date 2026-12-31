@@ -711,7 +711,7 @@ it.each(['begin', 'capture'])(
     await vi.waitFor(() => expect(host.current).toBeUndefined(), { timeout: 3500 });
     expect(releaseRow(host)).toMatchObject({
       label: 'Release review · storage failed',
-      detail: 'Check Saved reviews for gaps and /cost for charges.',
+      detail: 'Check Saved reviews and /cost',
     });
     host.review();
     expect(releaseRow(host).label).toContain('storage failed');
@@ -1005,6 +1005,56 @@ it('leaves the root free after a configuration getter fails at confirmation', as
   const run = fresh.confirm(fresh.view);
   if (!run) throw Error();
   await run.close();
+});
+
+it('keeps an unpriced dispatch distinct from zero requests before the final join', async () => {
+  const { context, input, requests, policy } = await rig(1);
+  policy.missingUsage = true;
+  let release = () => {};
+  const join = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const host = new ReleaseHost(
+    {
+      ...context,
+      host: {
+        ...context.host,
+        buildSession: async (options) => {
+          const child = await context.host.buildSession(options);
+          return {
+            ...child,
+            whenHostSafeToClose: async () => {
+              await child.whenHostSafeToClose();
+              await join;
+            },
+          };
+        },
+      },
+    },
+    () => input,
+  );
+  cleanups.push(() => host.close());
+  const view = host.review();
+  const run = view && host.confirm(view);
+  if (!run) throw Error('Missing launch');
+  try {
+    await vi.waitFor(() => expect(run.inspect().unknownExposure).toBe(true), { timeout: 3000 });
+    expect(requests).toHaveLength(1);
+    const status = run.inspect();
+    expect(status).toMatchObject({ running: 1, requests: 0, busy: true });
+    expect(releaseProgress(status).summary[0]?.detail).toContain('0 calls recorded');
+    expect(releaseRow(host).label).toContain('cost uncertain');
+    policy.time = 300000;
+    await vi.waitFor(() => expect(host.expired).toBeDefined(), { timeout: 3000 });
+    expect(host.review()).toBeUndefined();
+    expect(releaseRow(host).detail).toContain('Closing');
+  } finally {
+    release();
+  }
+  await run.done;
+  await vi.waitFor(() => expect(host.current).toBeUndefined());
+  expect(releaseRow(host).detail).toContain('provider usage');
+  expect(requests).toHaveLength(1);
 });
 
 it.each(['join', 'mcp', 'store', 'stopped'])(

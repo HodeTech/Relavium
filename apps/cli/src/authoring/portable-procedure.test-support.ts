@@ -130,30 +130,38 @@ export async function reopenPortableComparison(
   const pair = openProcedure(fresh, slug, true);
   expect(pair.current()).toBe(true);
   if (!pair.cases) throw Error('Missing comparison');
-  // Neither producer gets to rely on a rehearsal answer. Run the
-  // reopened, unchanged artifact on values absent from its examples.
-  const sandbox = await createExpressionSandbox();
-  for (const { values, direction } of readingCases) {
-    const engine = new WorkflowEngine({
-      host: createInMemoryHost(),
-      executor: createStandardNodeExecutor({ sandbox }),
-    });
-    const handle = engine.start({ workflow: parseWorkflow(pair.source), inputs: values });
-    const events: RunEvent[] = [];
-    for await (const event of handle.events) events.push(event);
-    expect(await handle.depart()).toMatchObject({ kind: 'closed' });
-    expect(events.some((event) => event.type.startsWith('agent:'))).toBe(false);
-    expect(events.at(-1)).toMatchObject({
-      type: 'run:completed',
-      totalCostMicrocents: 0,
-      outputs: {
-        answer: {
-          unit: 'count',
-          direction,
-          sources: Object.entries(values).map(([label, value]) => ({ label, value })),
-        },
-      },
-    });
+  for (let trial = 0; trial < 5; trial++) {
+    for (const [index, { values, direction }] of readingCases.entries()) {
+      const destination = join(root, 'repeat-' + trial + '-' + index);
+      const options = { cwd: join(destination, 'project'), home: join(destination, 'home') };
+      const outside = join(options.cwd, '.relavium', 'workflows');
+      mkdirSync(outside, { recursive: true });
+      mkdirSync(options.home);
+      copyFileSync(file, join(outside, slug + '.relavium.yaml'));
+      copyFileSync(sibling, join(outside, slug + '.relavium.cases.json'));
+      const reopened = openProcedure(options, slug, true);
+      expect(reopened.source).toBe(source);
+      expect(reopened.cases).toBe(cases);
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost(),
+        executor: createStandardNodeExecutor({ sandbox: await createExpressionSandbox() }),
+      });
+      const handle = engine.start({ workflow: parseWorkflow(reopened.source), inputs: values });
+      const events: RunEvent[] = [];
+      for await (const event of handle.events) events.push(event);
+      expect(await handle.depart()).toMatchObject({ kind: 'closed' });
+      expect(events.some((event) => event.type.startsWith('agent:'))).toBe(false);
+      const end = events.at(-1);
+      if (end?.type !== 'run:completed') throw Error('Fresh workflow failed');
+      expect(end.totalCostMicrocents).toBe(0);
+      expect(end.outputs['answer']).toEqual({
+        unit: 'count',
+        direction,
+        sources: Object.entries(values).map(([label, value]) => ({ label, value })),
+      });
+      expect(reopened.current()).toBe(true);
+      expect(readdirSync(options.home)).toEqual([]);
+    }
   }
   const original = await rehearseProcedure(pair.source, pair.cases, signal);
   expect(original.complete).toBe(true);
@@ -170,6 +178,27 @@ export async function reopenPortableComparison(
     edges: [...graph.edges].reverse(),
   };
   const emit = (workflow: unknown) => JSON.stringify({ ...definition, workflow });
+  const change = (id: string, from: string, to: string) =>
+    emit({
+      ...graph,
+      nodes: graph.nodes.map((node) => {
+        if (node.id !== id || node.type !== 'transform') return node;
+        expect(node.transform).toContain(from);
+        return { ...node, transform: node.transform.replace(from, to) };
+      }),
+    });
+  await expect(
+    rehearseProcedure(change('bl', 'inputs.bl', 'inputs.br'), pair.cases, signal),
+  ).rejects.toThrow(/Independent origin unproved at bl/u);
+  const faulty = await rehearseProcedure(
+    change('check', ' > ', ' < '),
+    pair.cases,
+    signal,
+    undefined,
+    original,
+  );
+  expect(faulty.complete).toBe(false);
+  expect(faulty.results.find((r) => r.id === 'change-al')).toMatchObject({ state: 'failed' });
   const reverse = await rehearseProcedure(emit(reordered), pair.cases, signal);
   expect(reverse.complete).toBe(true);
   expect(reverse.candidate).not.toBe(original.candidate);
