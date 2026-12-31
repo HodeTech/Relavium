@@ -1469,3 +1469,22 @@ cannot establish actual role delivery, authority or stale propagation.
   Exercise the model response to data only. A relay label cannot
   exercise the transfer or independently measure its cost. Retain
   independent work pending the [full comparison](../phase-2.7-agent-workflow-coordination.md#p27-j).
+
+**Scoring clarifications before D and J.** On rows and samples
+keep the explicit choice only. On chunks omit it even when explicit.
+Check the redundant instruction independently. Use the same question
+for equal inclusion flags within each role and subject. Only
+the synthetic question contains a role label. No live skill, reader
+record or permission travels.
+
+For J, grade in ascending limit order against true, false, true,
+false. Preserve the stated observation even when it is wrong.
+An absent source, wrong transcription or non-boolean leaves the
+vector incomplete. An accurate citation of a bad observation remains
+scorable against the oracle. Count a correct result only with the
+right measurement from the table or calibrated meter. A copy cannot
+supersede the table. Credit new independent support only for a
+correctly cited meter with a correct check. The fresh question
+uses only the meter. Recheck adds a request to reconsider, with no
+prior answer. Seal all eight initial results first. Withhold revision
+statistics for incomplete vectors.
