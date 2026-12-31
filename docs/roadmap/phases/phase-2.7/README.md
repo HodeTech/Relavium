@@ -84,7 +84,8 @@ work. Retain the last supported configuration where evidence is absent.
 | What does the current checkout already support? | [Implementation readiness](implementation-readiness.md) |
 | What depends on what, and which work can proceed independently? | [Dependency matrix](dependency-matrix.md) |
 | Which decisions govern this change or remain open? | [Decision register](decision-register.md) |
-| What does the agent propose to change and how will it be evaluated? | [Implementation plan](implementation-plan.md) |
+| What does the agent propose to change and how will it be evaluated? | [Implementation plan](implementation-plan.md) · [Campaign follow-up](campaign-follow-up.md) |
+| How will we independently test agent and workflow outcomes across team sizes and reasoning effort? | [User acceptance plan](uat/README.md) · [First campaign](uat/results-2026-12-31.md) |
 | What actually changed and what remains open? | [Implementation log](implementation-log.md) |
 | What do the measurements establish for each configuration? | [Qualification results](qualification-results.md) |
 | How do we test unaided use with people? | [Operator study](operator-study.md) |

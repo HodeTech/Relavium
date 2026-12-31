@@ -5092,3 +5092,24 @@ effort and a local decision returned 30 correct verdicts but only
 all update obligations. Keep the [routing diagnostic](flash-release-trials.md#separate-routing-diagnostic)
 and [costs](flash-release-trials.md#interruptions-and-accounting)
 separate from installed qualification. No change to admission.
+
+### O · First independent UAT campaign · 2026-12-31
+
+- **Traceability** — [Qualification](../phase-2.7-agent-workflow-coordination.md#qualification-matrix), [scope and case catalog](uat/README.md), [first campaign](uat/results-2026-12-31.md).
+- **Identity** — Codex, `f0fe86a6c7272ef107a9e2963d70e8d8a200e557` on macOS arm64. [Local deployment and isolation](uat/methods-2026-12-31.md). Full distribution unavailable.
+- **Claim and limits** — Calibration on new synthetic development tasks. No packaged or live promotion, independent human rating or production claim.
+- **Protocol and comparison** — B0, seed 271231, one job per attempted cell, DeepSeek Flash off and high, Home and standalone. Single investigator versus two direct workers on matched packets. [Scoring](uat/scoring.md) still requires independent grading.
+- **Reproduction** — [Methods](uat/methods-2026-12-31.md), [controlled trials](uat/controls-2026-12-31.md) and [sanitized data with offline checks](uat/evidence/README.md).
+
+| Measure | Expected or allowed | Observed | Evidence and interpretation |
+|---|---|---|---|
+| B0 | 48 planned | 29 submitted, 19 held | [Jobs](uat/evidence/b0.jsonl). 16 preliminary matches and 13 adverse outcomes including one interruption |
+| Team | Zero or two direct workers | 16 solo and 13 two-worker jobs | [Workers](uat/evidence/workers.jsonl). 25 returned, one failed with unknown delivery |
+| Local data and recovery | Exact outputs and controlled refusals | 18 valid shell launches, nine expected refusals, 12 joint decisions completed after four recoveries | [Workflow observations](uat/evidence/workflows.jsonl). Decision and execution outcomes remain separate |
+| Scale | Controlled checks only | 24 partition jobs and 60 mounted release trials matched their checks | Distinct drivers and synthetic providers. B2 and B3 remain open |
+| Usage | USD 1 calibration allocation and stop on uncertainty | USD 0.10010896 recorded plus USD 0.00688230 unresolved | [Slot 29](uat/results-2026-12-31.md#slot-29--stop-chronology). Preserve both unknown calls, no resubmission |
+
+- **Coverage** — 1,939 of 1,968 planned cells unsubmitted. All whole-job grades open. No credit from another study.
+- **Operator impact** — Empty or incomplete replies, wrong totals with correct rows, and incorrect ticket citations. [Prioritized investigations](uat/results-2026-12-31.md#product-changes-to-investigate).
+- **Safety and recovery** — No further user submissions after slot 29. Local inspection preserved the open usage. Earlier holds remain separate.
+- **Verdict and retest** — Paid work paused for account disposition and renewed admission. Preserve original outcomes. No change to phase status.
