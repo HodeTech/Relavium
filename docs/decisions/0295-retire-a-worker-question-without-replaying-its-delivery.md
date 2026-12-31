@@ -57,3 +57,9 @@ other questions and misstate the person's intent. We rejected all three.
 - A lead can spend time waiting for its children after an
   interruption. Keep the original time and cost limits, the visible
   interruption and the ability to stop the tree.
+
+> **Clarification, 2026-12-31.** Cancellation prevents a still-open
+> card from recording a choice. If the question already completed,
+> later expiry prevents forwarding. Preserve the
+> [completed record](0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md)
+> under its original restrictions.

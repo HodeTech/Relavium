@@ -429,6 +429,19 @@ answer back with `delegation_control {action:'answer'}`.
   that distinction. Skipping resolves only the live matching question. A question times out
   after ten minutes. The child sees the existing skipped result for an unanswered question.
   The operator's Chat flow distinguishes a skip, timeout, unavailable relay and stop.
+- [A retired card](../../decisions/0295-retire-a-worker-question-without-replaying-its-delivery.md)
+  cannot record a choice. Identical admitted questions require a fresh
+  match after the set changes. A rejected duplicate leaves an existing
+  card intact. Check the original deadline through nested relays.
+  A completed choice can remain in restricted history even when its
+  onward delivery is no longer valid. A later turn can withhold the
+  entire mixed batch. Never replay it or reconstruct missing options.
+  Check Activity for remaining waits. A new card requires the exact
+  live question. Otherwise the worker can time out.
+- After a confirmed interruption caused by a stale relay, a lead waits
+  for independently active children within existing limits. Only a
+  separate eligible delivery can produce a new synthesis. Preserve
+  explicit stops, account restrictions and uncertain delivery holds.
 - A question is not approval. A governed action is still refused in a child.
 
 ## The read-only floor, child delegation and depth
