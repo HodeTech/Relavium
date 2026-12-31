@@ -581,6 +581,20 @@ successful tool call alone cannot verify a conclusion. Reserve each
 required member's bytes for every attempt. A shared read can reduce
 consumption only after admission.
 
+Check the originating permission on every use. If it becomes unreadable,
+retire the capture. A failed check for a particular consumer retires that
+receipt. Keep eligible siblings separate. For a comparison with ordered
+prerequisites, require every contributing receipt for the same reader at
+capture, reconciliation, projection and use. A lost premise blocks its
+descendants even if they already have a selection. Recompute coverage in
+dependency order. An inspection-only report is never a model-use receipt.
+
+In the isolated pool, pass the current route set to inspection to explain
+a wait. Distinguish an unavailable route, full residents, an operator hold,
+an invalid clock, question pressure and physical teardown. The first
+question deadline can require an earlier wake. Only the lease owner can
+release the resident after teardown.
+
 [Comparison verification](../../../packages/core/src/engine/review-verification.ts)
 checks the expected producer, member, version, unit and value on each
 side before computing the direction. The controlled limit profile needs

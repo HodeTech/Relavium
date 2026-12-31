@@ -2821,3 +2821,32 @@ the [earlier measured results](#o--changing-routes-and-obligations).
 | [Evidence scope](../../../../apps/cli/src/chat/evidence-grants.test.ts) | For widths 1, 2, 4, 8 and 32 in both orders count 1,210 distinct intervals at 255 observations and 989 at 256. The uneven last batches explain the larger first count. Require one opaque audience per distinct interval, all original contributions for each of five purposes and refusal at 257. | A scope is local to a single owner. The test grants no additional recipient. |
 | [Spare check](../../../../packages/core/src/engine/release-review.test.ts) | Keep one check unassigned through 89 ms of virtual time. A timely final comparison allows start 20. At expiry or withdrawal, settle the 19 starts with 38 calls and 133 synthetic microcents. No spare runs. Hide the history. Only expiry exposes anonymous counts. | Scripted ledger inside the book. A host must still check the time and price of a real start. |
 | [Comparison](../../../../apps/cli/src/authoring/procedure-flow.test.ts) | Show the count on the first page. Changing the first input includes the input and split, one producer and three consumers. Changing only independence includes both producers and the same three consumers. A missing input requires inspection of all eleven steps. Earlier evidence cannot resolve a changed obligation. | Both keyboard paths use prompt snapshots. The comparison cannot start or skip work. |
+
+### B–H · Permission, service and dependency checks
+
+On 2026-12-31 use `pnpm exec vitest run --maxWorkers=1 --no-file-parallelism`
+with the linked files. Tests use synthetic fixtures on development.
+
+- [Permission](../../../../apps/cli/src/delegation/worker-choices.test.ts)
+  exercises one slot and two assignments. A task choice fails preflight.
+  End the turn after releasing its unspent claim. Neither the earlier
+  choice nor a chat choice withdrawn after the first binding can admit
+  the next assignment. There is no dispatch port on a proposal.
+- [Pool](../../../../packages/core/src/engine/review-pool.test.ts)
+  passed the delayed-arrival and changing-route controls above, including
+  equal and unequal prices, the slow branch and the timed permit race.
+  With 20 residents waiting on questions, inspection showed 180 ready
+  and the first timeout. Expiry kept the resident until teardown.
+- [Delivery](../../../../packages/core/src/engine/review-delivery.test.ts)
+  failed five new cases before correction. On withdrawal, expiry or a
+  throwing permission check at p1, p4 and p5 also lose support. The
+  other three remain eligible. A selected derivative cannot count as
+  consumed. Test capture during withdrawal and local-only inspection
+  separately. All 19 cases and 46 coordination comparisons passed.
+- [Source](../../../../apps/cli/src/chat/review-source.test.ts) and
+  [guidance](../../../../apps/cli/src/chat/review-guidance.test.ts)
+  failed five new checks on unavailable owners. All 79 tests across
+  those files, [reads](../../../../apps/cli/src/chat/review-reads.test.ts)
+  and permission passed after correction. The six-file pool, admission,
+  delivery, funds, window and launch cost selection passed 82 tests,
+  including the 19 above. These do not exercise paid transport.

@@ -757,7 +757,7 @@ A changed domain invalidates the absence even when no old item changed.
 
 **Acceptance**
 
-- [ ] With two positions, one slot and one task-only choice, refuse a
+- [x] With two positions, one slot and one task-only choice, refuse a
   two-start promise. End the turn with an unclaimed choice and prove it
   cannot be used. Repeat with an eligible chat permission and revoke it
   between assignments. No second send can rely on the first decision.
@@ -1054,7 +1054,7 @@ Neither optimization is a prerequisite for honest bounded scheduling.
 - [x] Six jobs on two slots finish and transfer while the root model is
   unavailable but holds no required permit. Repeated simultaneous claims
   produce exactly one initial dispatch per eligible assignment attempt. Reversing completion order preserves the required set.
-- [ ] At width one, each of B continuously eligible equal-cost branches
+- [x] At width one, each of B continuously eligible equal-cost branches
   receives service within B ordinary grants, including under new arrivals.
   Test unequal costs, slow branches, a saturated route and timed wake races.
 - [ ] Exercise ten sections of ten leaves. A resident lead and child under
