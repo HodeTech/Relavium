@@ -14,6 +14,9 @@ measures independent batches. It grants no additional capacity.
 The [campaign corrections](phase-2.7/campaign-follow-up.md) trace the
 matched experiments and [first UAT](phase-2.7/uat/results-2026-12-31.md)
 to three reviewed changes. They preserve the release hold.
+The [remaining action plan](phase-2.7/remaining-action-plan.md) maps
+both UAT campaigns and the [twenty-worker chat refusal](phase-2.7/delegation-turn-limit.md)
+to the outstanding workstream and exit checks.
 
 ## Goal
 

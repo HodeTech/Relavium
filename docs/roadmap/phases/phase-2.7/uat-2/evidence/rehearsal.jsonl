@@ -1,0 +1,50 @@
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"pairs-0","missing":0,"passed":1,"untested":0}
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"pairs-1","missing":0,"passed":5,"untested":0}
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"pairs-3","missing":0,"passed":15,"untested":0}
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"pairs-20","missing":0,"passed":81,"untested":0}
+{"id":"pairs-21","issue":"Use the strict version 1 format.","refused":true}
+{"id":"al-set3","issue":"Independent origin unproved at al. Use the direct projection of al.","refused":true}
+{"complete":false,"earlier":0,"failIds":["item1","item2"],"failed":2,"id":"al-setweak","missing":0,"passed":13,"untested":0}
+{"id":"bl-set3","issue":"Independent origin unproved at bl. Use the direct projection of bl.","refused":true}
+{"complete":false,"earlier":0,"failIds":["baseline","item1","item2","item3","item4","item7","item8"],"failed":7,"id":"bl-setweak","missing":0,"passed":8,"untested":0}
+{"id":"cl-set3","issue":"Independent origin unproved at cl. Use the direct projection of cl.","refused":true}
+{"complete":false,"earlier":0,"failIds":["item7"],"failed":1,"id":"cl-setweak","missing":0,"passed":14,"untested":0}
+{"complete":false,"earlier":0,"failIds":["baseline","item1","item3","item4","item7","item8"],"failed":6,"id":"index-set3","missing":0,"passed":9,"untested":0}
+{"complete":false,"earlier":0,"failIds":["baseline","item1","item3","item4","item7","item8"],"failed":6,"id":"index-setweak","missing":0,"passed":9,"untested":0}
+{"complete":false,"earlier":0,"failIds":["baseline","item1","item2","item3","item4","item5","item6","item7","item8"],"failed":9,"id":"unit-set3","missing":0,"passed":6,"untested":0}
+{"complete":false,"earlier":0,"failIds":["baseline","item1","item2","item3","item4","item5","item6","item7","item8"],"failed":9,"id":"unit-setweak","missing":0,"passed":6,"untested":0}
+{"id":"swap-set3","issue":"Independent origin unproved at al. Use the direct projection of al.","refused":true}
+{"complete":false,"earlier":0,"failIds":["item1","item2"],"failed":2,"id":"swap-setweak","missing":0,"passed":13,"untested":0}
+{"id":"reorder-set3","issue":"The branch order changed. Review the positions at the join.","refused":true}
+{"id":"reorder-setweak","issue":"The branch order changed. Review the positions at the join.","refused":true}
+{"id":"duplicate-set3","issue":"node `split`.parallel_of: duplicate parallel_of member(s)","refused":true}
+{"id":"duplicate-setweak","issue":"node `split`.parallel_of: duplicate parallel_of member(s)","refused":true}
+{"id":"expr-set3","issue":"Independent origin unproved at br. Use the direct projection of br.","refused":true}
+{"complete":false,"earlier":0,"failIds":["baseline","item1","item2","item3","item4","item5","item6","item7","item8"],"failed":9,"id":"expr-setweak","missing":0,"passed":6,"untested":0}
+{"complete":false,"earlier":0,"failIds":[],"failed":0,"id":"subset-good","missing":0,"passed":1,"untested":14}
+{"complete":false,"earlier":1,"failIds":[],"failed":0,"id":"merge-subset","missing":0,"passed":2,"untested":13}
+{"complete":false,"earlier":0,"failIds":[],"failed":0,"id":"edited-artifact","missing":0,"passed":1,"untested":14}
+{"complete":false,"earlier":0,"failIds":["baseline"],"failed":1,"id":"subset-bad","missing":0,"passed":0,"untested":14}
+{"complete":false,"earlier":1,"failIds":["baseline"],"failed":1,"id":"retain-failure","missing":0,"passed":1,"untested":13}
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"restored","missing":0,"passed":15,"untested":0}
+{"id":"missing-key","issue":"Use the strict version 1 format.","refused":true}
+{"id":"duplicate-key","issue":"Use one canonical JSON record followed by one newline.","refused":true}
+{"id":"wrong-version","issue":"Use the strict version 1 format.","refused":true}
+{"id":"wrong-workflow","issue":"The examples belong to another workflow.","refused":true}
+{"id":"over-limit","issue":"Use the strict version 1 format.","refused":true}
+{"id":"wrong-expectation","issue":"The expected directions disagree with the supplied numbers.","refused":true}
+{"id":"no-lf","issue":"Use one canonical JSON record followed by one newline.","refused":true}
+{"id":"unknown-field","issue":"Use the strict version 1 format.","refused":true}
+{"id":"wrong-id","issue":"Use a distinct identifier for each item, input and producer in its collection.","refused":true}
+{"id":"bad-json","issue":"Use the strict version 1 format.","refused":true}
+{"id":"stale-label","issue":"The branch order changed. Review the positions at the join.","refused":true}
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"reversed","missing":0,"passed":15,"untested":0}
+{"complete":false,"earlier":0,"failIds":[],"failed":0,"id":"incomplete","missing":18,"passed":1,"untested":0}
+{"id":"oversize","issue":"The file exceeds 64 KiB.","refused":true}
+{"id":"ordinary-two-branches","issue":"Review the guarded and denied outcomes.","refused":true}
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"gates-both","missing":0,"passed":12,"untested":0}
+{"complete":false,"earlier":0,"failIds":["ar-first","ar-second","ar-concurrent"],"failed":3,"id":"gates-first","missing":0,"passed":9,"untested":0}
+{"complete":false,"earlier":0,"failIds":["ra-first","ra-second","ra-concurrent"],"failed":3,"id":"gates-second","missing":0,"passed":9,"untested":0}
+{"complete":false,"earlier":0,"failIds":["ar-first","ar-second","ar-concurrent","ra-first","ra-second","ra-concurrent"],"failed":6,"id":"gates-either","missing":0,"passed":6,"untested":0}
+{"complete":false,"earlier":0,"failIds":["aa-first","aa-second","aa-concurrent"],"failed":3,"id":"gates-never","missing":0,"passed":9,"untested":0}
+{"complete":true,"earlier":0,"failIds":[],"failed":0,"id":"gates-restore","missing":0,"passed":12,"untested":0}

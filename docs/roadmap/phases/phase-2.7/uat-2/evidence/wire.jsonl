@@ -1,0 +1,7 @@
+{"tier":"default","sends":1,"model":"deepseek-flash","thinking":null,"effort":null,"max":8192,"stop":"stop"}
+{"tier":"off","sends":1,"model":"deepseek-flash","thinking":"disabled","effort":null,"max":8192,"stop":"stop"}
+{"tier":"low","sends":1,"model":"deepseek-flash","thinking":null,"effort":"low","max":8192,"stop":"stop"}
+{"tier":"medium","sends":1,"model":"deepseek-flash","thinking":null,"effort":"high","max":8192,"stop":"stop"}
+{"tier":"high","sends":1,"model":"deepseek-flash","thinking":null,"effort":"high","max":8192,"stop":"stop"}
+{"tier":"max","sends":1,"model":"deepseek-flash","thinking":null,"effort":"max","max":8192,"stop":"stop"}
+{"tier":"default","sends":1,"model":"deepseek-flash","thinking":null,"effort":null,"max":8192,"stop":"stop"}

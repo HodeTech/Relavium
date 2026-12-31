@@ -1,6 +1,22 @@
-# Phase 2.7 user acceptance plan · UAT 2
+# Phase 2.7 user acceptance · UAT 2
 
-> Design only · 2026-12-31 · No executions, grades, live approvals or spending
+> In progress · 2026-12-31 · First development block recorded · Acceptance held
+
+## Execution status
+
+The [first live results](results-2026-12-31.md) cover 90 DeepSeek Flash
+submissions and 269 metered calls. **An ordinary workflow completed with
+an empty required answer.** See [findings and retests](results-2026-12-31.md#findings-and-retests)
+before opening a follow-up. Read [controlled results](controlled-results.md)
+for the separate fault, scheduling, approval and delivery evidence and
+[execution and coverage](execution-record.md) for the candidate, ledger,
+limitations and held population. The questions and counts below preserve
+the study design. No visible development job counts as an unseen trial.
+The [phase action plan](../remaining-action-plan.md) assigns corrections
+and retests for U2-01 through U2-12. The [direct delegation incident](../delegation-turn-limit.md)
+is a separate observation outside the study population.
+
+## Study questions
 
 Can a person give Relavium a real job and rely on **exactly the requested
 deliverable**, including the exceptions, with the least necessary coordination?
@@ -49,10 +65,9 @@ current balances follows from these counts.
 | Human use and interruption | [Operator and recovery trials](operator-and-recovery.md) | Can people detect a gap, control spend, reopen evidence and recover safely? |
 | Before revealing any answer | [Scoring and decisions](scoring-and-decisions.md) | What counts as correct, efficient or inconclusive? How will a defect become an actionable change? |
 
-Read the scoring rules **before** preparing data. A later execution begins
-only after the maintainer asks to start. All procedures below describe future
-work. This collection contains no generated fixtures, candidate programs,
-provider responses or trial records.
+Read the scoring rules **before** preparing data. The maintainer authorized
+execution on 2026-12-31. The original procedures describe the intended
+study. Use the dated records for what was actually attempted.
 
 ## Independence and scope
 

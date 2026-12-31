@@ -1,0 +1,16 @@
+{"delivery":"visible","stopReason":"stop","usable":true,"outcome":"visible"}
+{"delivery":"missing","stopReason":"stop","usable":false,"outcome":"missing"}
+{"delivery":"whitespace","stopReason":"stop","usable":false,"outcome":"whitespace"}
+{"delivery":"reasoning-only","stopReason":"length","usable":false,"outcome":"reasoning-only"}
+{"delivery":"truncated","stopReason":"length","usable":false,"outcome":"truncated"}
+{"delivery":"visible","stopReason":"length","usable":false,"outcome":"truncated"}
+{"delivery":"refused","stopReason":"content_filter","usable":false,"outcome":"refused"}
+{"delivery":"visible","stopReason":"stop","usable":true,"outcome":"visible"}
+{"mode":"valid","usable":true,"outcome":"no-findings"}
+{"mode":"stale","usable":false,"outcome":"unsupported"}
+{"mode":"duplicate","usable":false,"outcome":"unsupported"}
+{"mode":"missing","usable":false,"outcome":"unsupported"}
+{"mode":"wrong-reader","usable":false,"outcome":"unsupported"}
+{"mode":"omission","usable":false,"outcome":"unsupported"}
+{"mode":"empty","usable":false,"outcome":"malformed"}
+{"mode":"restored","usable":true,"outcome":"no-findings"}

@@ -1,6 +1,6 @@
 # Operator and recovery trials
 
-> Proposed study and technical controls · No participants recruited, sessions opened or actions taken
+> Proposed study and technical controls · [Technical observations](execution-record.md) are separate from the pending human study
 
 ## O01–O05 · What can a person safely decide?
 

@@ -1,0 +1,15 @@
+{"pattern":"00000?011","optimistic":["m8","m9"],"certain":["m8","m9"],"allowed":["m8"]}
+{"pattern":"1101??00?","optimistic":["m1","m2"],"certain":["m1"],"allowed":["m1"]}
+{"patterns":19171,"full":512,"completions":261632,"unsafe":3378,"inevitable":264,"comparisons":39366}
+{"n":2,"mode":"equal","actual":[],"uncovered":[],"unassigned":2}
+{"n":2,"mode":"one","actual":["m1","m10"],"uncovered":[],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":2,"mode":"packed","actual":["m1","m2"],"uncovered":[],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":2,"mode":"extra","actual":["m1","m10"],"uncovered":["m8"],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":10,"mode":"equal","actual":[],"uncovered":[],"unassigned":10}
+{"n":10,"mode":"one","actual":["m1","m10","m19","m28","m37","m46","m55","m64","m65","m74"],"uncovered":[],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":10,"mode":"packed","actual":["m1","m9","m2","m3","m4","m5","m6","m7","m8","m10"],"uncovered":[],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":10,"mode":"extra","actual":["m1","m10","m19","m28","m37","m46","m55","m64","m65","m74"],"uncovered":["m8"],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":20,"mode":"equal","actual":[],"uncovered":[],"unassigned":20}
+{"n":20,"mode":"one","actual":["m1","m10","m19","m28","m37","m46","m55","m64","m65","m74","m83","m92","m101","m110","m119","m128","m129","m138","m147","m156"],"uncovered":[],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":20,"mode":"packed","actual":["m1","m9","m17","m2","m3","m4","m5","m6","m7","m8","m10","m11","m12","m13","m14","m15","m16","m18","m19","m20"],"uncovered":[],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}
+{"n":20,"mode":"extra","actual":["m1","m10","m19","m28","m37","m46","m55","m64","m65","m74","m83","m92","m101","m110","m119","m128","m129","m138","m147","m156"],"uncovered":["m8"],"unassigned":0,"withdrawn":true,"restored":true,"stale":false,"replayed":false}

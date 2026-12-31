@@ -1,0 +1,1 @@
+{"schema_version":"1.0","workflow":{"edges":[{"from":"start","to":"pick"},{"from":"pick","to":"report"}],"id":"depot","inputs":[{"name":"count","required":true,"type":"number"}],"nodes":[{"id":"start","type":"input"},{"id":"pick","transform":"({available:inputs.count})","type":"transform"},{"id":"report","type":"output"}]}}

@@ -23,6 +23,10 @@ The [campaign corrections](phases/phase-2.7/campaign-follow-up.md)
 cover uncertain charges, incomplete replies, transfer decisions,
 local evidence checks and workflow review. Two UAT receipts remain
 unresolved. Keep the paid campaign paused.
+The [second UAT](phases/phase-2.7/uat-2/results-2026-12-31.md) recorded
+90 development submissions, including a completed workflow with an empty
+required answer. The [proposed action plan](phases/phase-2.7/remaining-action-plan.md)
+also covers a separate [direct chat response limit](phases/phase-2.7/delegation-turn-limit.md).
 The [installed replay](phases/phase-2.7/qualification-results.md#o--independent-installed-replay)
 covers both CLI hosts with scripted readers. Keep larger reviews,
 directed exchange and editing in their tested profiles. Workflow

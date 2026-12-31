@@ -8,6 +8,11 @@ The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
 owns scope and acceptance. [Current work](../../current.md) owns scheduling.
 Only measured profiles can be promoted. Keep the blank sections below each record for reuse.
 
+Use the [remaining action plan](remaining-action-plan.md) to trace the
+UAT findings to corrections, retests and the [open exit checks](remaining-action-plan.md#closure-crosswalk).
+The [twenty-worker chat investigation](delegation-turn-limit.md) separates
+a response-width refusal from the earlier Home cleanup failure.
+
 ## Review checkpoint
 
 Use the [implementation log](implementation-log.md) for revisions and
@@ -88,8 +93,9 @@ work. Retain the last supported configuration where evidence is absent.
 | What depends on what, and which work can proceed independently? | [Dependency matrix](dependency-matrix.md) |
 | Which decisions govern this change or remain open? | [Decision register](decision-register.md) |
 | What does the agent propose to change and how will it be evaluated? | [Implementation plan](implementation-plan.md) · [Campaign follow-up](campaign-follow-up.md) |
+| What follows both UAT campaigns and the reported chat failure? | [Remaining action plan](remaining-action-plan.md) · [Response limit investigation](delegation-turn-limit.md) |
 | How will we independently test agent and workflow outcomes across team sizes and reasoning effort? | [User acceptance plan](uat/README.md) · [First campaign](uat/results-2026-12-31.md) |
-| How will we compare fresh real-world tasks across agents and workflows? | [UAT 2 design](uat-2/README.md) · Execution pending |
+| How will we compare fresh real-world tasks across agents and workflows? | [UAT 2](uat-2/README.md) · [First development results](uat-2/results-2026-12-31.md) · Acceptance held |
 | What actually changed and what remains open? | [Implementation log](implementation-log.md) |
 | What do the measurements establish for each configuration? | [Qualification results](qualification-results.md) |
 | How do we test unaided use with people? | [Operator study](operator-study.md) |

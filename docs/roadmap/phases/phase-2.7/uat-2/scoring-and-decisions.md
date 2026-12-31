@@ -1,6 +1,6 @@
 # Scoring and decisions
 
-> Preregistration proposal · No observations, defects, provider bills or recommendations recorded
+> Scoring protocol · Observations and recommendations are in the [first report](results-2026-12-31.md)
 
 ## Before opening a holdout
 

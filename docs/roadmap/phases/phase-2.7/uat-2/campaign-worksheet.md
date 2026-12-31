@@ -1,9 +1,9 @@
 # Campaign worksheet
 
-> Scheduling design only · No ledger populated or account checked
+> Scheduling protocol · [Execution and coverage](execution-record.md) tracks populated rows and holds
 
 Use this page to turn the [experiment design](experiment-design.md) into
-a finite, auditable work list **after** a separate instruction to begin.
+a finite, auditable work list for each authorized block.
 A missing product control, a spending hold or an unavailable reviewer
 must remain visible at the exact affected step.
 

@@ -1,6 +1,6 @@
 # Experiment design
 
-> Proposed protocol · All cells unrun
+> Study protocol · See [execution status](README.md#execution-status) for observed and held work
 
 ## Questions and competing explanations
 
@@ -229,7 +229,7 @@ No other model is part of this plan.
 ### Budget worksheet
 
 The stated balances are **USD 30 DeepSeek and USD 20 Anthropic**. Treat
-them as separate planning envelopes. This design spends neither. No
+them as separate planning envelopes. See the [live ledger](execution-record.md#live-ledger) for measured usage. No
 assumption that the complete plan fits. Before later batches check available
 funds, earlier holds, exposure, a positive binding root ceiling where needed
 and the authorization for those exact sends. Use
