@@ -201,20 +201,30 @@ export class LiveEvidence implements SessionOriginBinding {
     return this.#used.map((row) => ({ ...row }));
   }
 
+  transferSourceCurrent(check: object = {}): boolean {
+    return (
+      this.grants.chatPlanCurrent() !== false &&
+      (this.#selected
+        ? this.allows(this.#selected, 'turn', this.#primary.model, this.#primary.provider, check)
+        : this.available())
+    );
+  }
   mayDelegate(key: string) {
+    const check = {};
     return (
       this.work.user &&
       !!this.#selected &&
-      this.available() &&
-      this.grants.allows(this.#selected, 'delegate', key)
+      this.transferSourceCurrent(check) &&
+      this.grants.allows(this.#selected, 'delegate', key, check)
     );
   }
   canContinue(id: string): boolean {
+    const check = {};
     return (
       (this.work.user || this.work.assigned) &&
       !!this.#selected &&
-      this.available() &&
-      this.grants.allows(this.#selected, 'continue', id)
+      this.transferSourceCurrent(check) &&
+      this.grants.allows(this.#selected, 'continue', id, check)
     );
   }
   readonly #assignments = new Map<string, Map<number, string>>();

@@ -70,11 +70,13 @@ export function denialResultText(
           ? ' For future authorized file operations use make_directory, move_file or delete_file.'
           : '')
       );
+    case 'relay':
+      return 'No answer was relayed. Check the current question in Activity. Use only its exact live answer. Do not retry the old answer.';
     case 'transfer':
     case 'stale_transfer':
       return (
         (denialClass === 'transfer'
-          ? 'Sharing this evidence with the requested destination has not been reviewed.'
+          ? 'No current transfer approval covers this evidence and destination.'
           : 'The evidence or recipient approval is no longer current.') +
         ' Nothing was sent or changed by this action. Do not retry or suggest switching modes. Use only current results. Keep required independent review pending. Ask the operator to inspect Activity and review a fresh assignment.'
       );

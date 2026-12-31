@@ -29,21 +29,13 @@ const local = new Set<string>([
   'delegation_status',
 ]);
 
-function refuse(tool: string, evidence: LiveEvidence): never {
-  const scope = evidence.current();
-  // A live parent with no permission to transfer can still inspect its
-  // own report. A revoked parent must not rely on that earlier approval.
-  let stale = true;
-  try {
-    stale = !evidence.available() || (!!scope && !evidence.grants.allows(scope, 'turn'));
-  } catch {
-    /* An unavailable proof cannot grant access. */
-  }
+function refuse(tool: string, evidence: LiveEvidence, relay = false): never {
+  const stale = !evidence.transferSourceCurrent();
   throw new ToolDeniedByUserError(
     tool,
     'user_rejected',
     'Worker evidence cannot be shared by this action.',
-    { denialClass: stale ? 'stale_transfer' : 'transfer' },
+    { denialClass: relay ? 'relay' : stale ? 'stale_transfer' : 'transfer' },
   );
 }
 
@@ -89,7 +81,7 @@ export class EvidenceTools {
       answer.card.owner.current()
     )
       return withRelayCard(ctx, answer.card);
-    return refuse(call.name, evidence);
+    return refuse(call.name, evidence, control.action === 'answer');
   }
   #restricted(
     call: Call,

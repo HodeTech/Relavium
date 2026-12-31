@@ -2611,3 +2611,20 @@ were not retained, so their precise shape remains unknown.
 The first popup width run caught an overlong label. After correction
 155 tests passed in seven files, including 29 pool cases. The eight
 controlled transport cases passed. No paid service was contacted.
+
+### 2026-12-31 · O · Campaign corrections · 2 · Review one
+
+Two reviewers of `206a7a502` identified clipped costs and summaries,
+extra catalog reads, a misleading stale relay, warning content and
+test gaps. The selected row now keeps effort, local report status,
+transfer details when available, cost and overlap separate. Both
+renderers passed at 80 and 120 columns. The 16-worker lookup uses a
+shared inspection. Removed model identifiers from diagnostics. Check
+the pending revision and use a relay-specific instruction. Withheld
+arguments stayed out of the next request and a fresh approval worked.
+For rise, stable, stale and missing inputs, host and registry tests
+used controlled reports. Protected stock never started a second
+reader. An eligible request started exactly one and retained stock.
+Confirmed costs were 34 and 68 synthetic microcents respectively.
+These test dispatch and returned evidence. They cannot establish that
+a model read a file independently. Passed 35 focused checks.

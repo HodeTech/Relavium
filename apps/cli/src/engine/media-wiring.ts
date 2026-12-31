@@ -82,11 +82,8 @@ export function createWorkflowModelCatalog(
       const key = JSON.stringify([providerId ?? provider, modelId]);
       if (!warn || warnedModels.has(key)) return;
       warnedModels.add(key);
-      const safe = /^[a-zA-Z0-9._/-]{1,128}$/u.test(modelId) ? "'" + modelId + "'" : 'selected';
       warn(
-        'media: ' +
-          safe +
-          ' has invalid capability metadata. Refresh the model catalog before relying on media support. The media check was deferred.',
+        'media: Invalid model capability metadata. The media check was deferred. Choose a model with verified media support.',
       );
     };
     let record: ModelCatalogRecord | undefined;

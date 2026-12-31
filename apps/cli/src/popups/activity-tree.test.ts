@@ -1,3 +1,4 @@
+import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { SiblingWaits } from '../delegation/sibling-wait.js';
 import { describe, it, expect, vi } from 'vitest';
 import { LiveEvidence } from '../chat/live-evidence.js';
@@ -132,8 +133,8 @@ describe('Activity worker inspection', () => {
     },
   );
 
-  it('shows each host assignment, its own cost and missing reports across a 20-worker page', () => {
-    const { projection, owner, port } = arrange();
+  it('shows each host assignment, its own cost and missing reports across a 20-worker page', async () => {
+    const { projection, owner, port, open, rig } = arrange();
     for (let i = 0; i < 20; i++)
       projection.register(
         {
@@ -150,11 +151,27 @@ describe('Activity worker inspection', () => {
     const page = new ActivityTree(port).rows();
     expect(page).toHaveLength(20);
     expect(page.filter((item) => item.detail?.includes('same task summary'))).toHaveLength(2);
-    expect(page.filter((item) => item.detail?.includes('report ready'))).toHaveLength(19);
+    expect(page.filter((item) => item.detail?.includes('local report'))).toHaveLength(19);
     const missing = page.find((item) => item.id === 'delegate:1');
     expect(missing?.detail).toContain('no report');
     expect(missing?.detail).toContain('host off');
-    expect(missing?.estimate).toContain('0.00000002');
+    expect(missing?.effect).toContain('0.00000002');
+    open();
+    await painted(rig);
+    const frame = rig.host.getSnapshot().frame;
+    if (!frame) throw new Error('no Activity frame');
+    for (const renderer of ['alt', 'inline'] as const)
+      for (const cols of [80, 120]) {
+        const text = popupBoxOf(frame, {
+          renderer,
+          color: false,
+          size: { cols, rows: 24 },
+        }).rows.join('\n');
+        expect(text).toContain('Host off');
+        expect(text).toContain('Est.');
+        expect(text).toContain('stock');
+        expect(text).toContain('same task summary');
+      }
   });
   it('keeps duplicate-name labels with their worker across order changes and suffix collisions', () => {
     const first = 'alpha-123456';

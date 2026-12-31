@@ -619,6 +619,15 @@ class BatchRefusal extends ToolDeniedByUserError {
   }
 }
 
+function transferRefusal(err: unknown): err is ToolDeniedByUserError {
+  return (
+    err instanceof ToolDeniedByUserError &&
+    (err.denialClass === 'transfer' ||
+      err.denialClass === 'stale_transfer' ||
+      err.denialClass === 'relay')
+  );
+}
+
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
 function deniedResultText(err: ToolDeniedByUserError): string {
   if (err.repeated) return REPEATED_DENIAL_TEXT;
@@ -1843,11 +1852,7 @@ function toolFailureMessage(
         role: 'tool',
         content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
       },
-      withholdArguments:
-        paused ||
-        feedback !== undefined ||
-        (err instanceof ToolDeniedByUserError &&
-          (err.denialClass === 'transfer' || err.denialClass === 'stale_transfer')),
+      withholdArguments: paused || feedback !== undefined || transferRefusal(err),
       // Only a local Web stop or a rejected result count can supply this feedback.
       // An error receipt could also mean a server responded and restricts a resumed chat.
       outcome: err.code === 'tool_denied' || feedback !== undefined ? 'denied' : 'error',
@@ -2234,10 +2239,7 @@ async function dispatchToolCalls(
       }
       // Recheck authority on dispatch. An identical transfer denied twice in one
       // turn must not purchase another model round. Never cache an approval.
-      if (
-        err instanceof ToolDeniedByUserError &&
-        (err.denialClass === 'transfer' || err.denialClass === 'stale_transfer')
-      ) {
+      if (transferRefusal(err)) {
         const key = invocationKey(call);
         if (key !== undefined) {
           if (denied.get(key) === 'transfer')

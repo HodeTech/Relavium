@@ -1723,7 +1723,7 @@ export class DelegationHost {
         (read && !this.#visible(worker, after))
       )
         return refusal('The assignment changed. Check the current worker status.');
-      return this.#read(worker, true, read);
+      return this.#read(worker, true, read, after);
     });
   }
 
@@ -4063,7 +4063,12 @@ export class DelegationHost {
     };
   }
 
-  #read(worker: Worker, forModel = false, read?: PendingToolRead): DelegationResult {
+  #read(
+    worker: Worker,
+    forModel = false,
+    read?: PendingToolRead,
+    statusCheck?: ReturnType<typeof inspectRoutes>,
+  ): DelegationResult {
     read?.contributing?.(worker.id, worker.revision);
     this.#pendingQuestion(worker);
     const snapshot = forModel ? this.#snapshot(worker) : this.#activitySnapshot(worker);
@@ -4071,12 +4076,13 @@ export class DelegationHost {
     // setting. No connection, catalog choice, or provider execution claim.
     if (
       forModel &&
+      statusCheck &&
       worker.built &&
       !worker.taskOnly &&
       worker.source === 'ephemeral' &&
       worker.agent.reasoning_effort &&
       worker.status !== 'stopped' &&
-      this.#visible(worker, inspectRoutes())
+      (read !== undefined || this.#visible(worker, statusCheck))
     )
       snapshot.hostLaunchEffort = worker.agent.reasoning_effort;
     if (snapshot.questionRevision !== undefined)

@@ -197,8 +197,14 @@ describe('buildMediaEngineWiring (2.S — the shared run/gate media wiring)', ()
       model('legacy', { tools: 'PRIVATE' });
       for (let i = 0; i < 10; i++) expect(resolve('legacy')).toBeUndefined();
       expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain('Refresh');
-      expect(warnings[0]).not.toContain('PRIVATE');
+      expect(warnings[0]).toContain('verified media support');
+      expect(warnings[0]).not.toMatch(/PRIVATE|legacy/u);
+      client.sqlite
+        .prepare("UPDATE model_catalog SET capabilities='[]' WHERE model_id=?")
+        .run('text');
+      expect(resolve('text')).toBeUndefined();
+      expect(warnings).toHaveLength(2);
+      expect(warnings[1]).not.toContain('text');
     });
 
     it('defers (undefined) for a row whose capabilities fail CapabilityFlagsSchema — never throws', () => {

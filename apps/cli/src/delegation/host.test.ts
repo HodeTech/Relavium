@@ -3144,6 +3144,91 @@ it('keeps a settled summary when a late cancellation and a later usage receipt b
   }
 });
 
+it.each([
+  ['rise', 'Q17,P2,4,3100,SETTLED', 'P2r4'],
+  ['stable', '', 'P2r4'],
+  ['stale', 'Q17,P2,2,3100,VOID', 'P2r4'],
+  ['missing', null, 'Payment missing. Hold.'],
+] as const)(
+  'checks payment refresh against protected and clean parent context (%s)',
+  async (_label, change, report) => {
+    for (const protectedStock of [true, false]) {
+      const { host, children } = rig({ hang: true });
+      const live = new LiveEvidence(
+        PARENT,
+        () => true,
+        () => {},
+      );
+      host.bindEvidence(live);
+      const end = live.work.begin('user');
+      try {
+        const stock = await host.delegateTask({ name: 'Stock', task: 'Count on hand' });
+        const reader = children[0];
+        if (stock.status !== 'accepted' || !reader) throw new Error('Missing stock worker');
+        reader.reply = 'S1r1 S2r3 6';
+        reader.release();
+        await host.status([stock.worker.id], 1000);
+        if (protectedStock)
+          live.protect([{ id: stock.worker.id, revision: 1, source: 'worker-result' }]);
+        const guard = new EvidenceTools(new Set(), host.delegates, 'owner-session');
+        const call = {
+          type: 'tool_call',
+          id: 'payment',
+          name: 'delegate_task',
+          args: {
+            name: 'Payment',
+            task: 'Check current records with update ' + JSON.stringify(change),
+            tools: [],
+          },
+        } as const;
+        const ctx: ToolDispatchContext = {
+          ...host.delegates,
+          nodeId: 'parent',
+          grantedToolIds: new Set([call.name]),
+          config: {},
+          toolPolicy: {},
+          fsScope: 'sandboxed',
+          gateApproved: false,
+          effects: unwiredEffectJournal(),
+          effectSlot: 0,
+        };
+        const send = () =>
+          createToolRegistry({ tools: BUILTIN_TOOLS, host: {} }).dispatch(
+            call,
+            guard.context(call, ctx, live),
+          );
+        if (protectedStock) {
+          expect(send).toThrow('Worker evidence cannot be shared');
+          expect(children).toHaveLength(1);
+        } else {
+          await send();
+          const payment = children[1];
+          if (!payment) throw new Error('Missing payment worker');
+          expect(payment.sent).toHaveLength(1);
+          expect(payment.sent[0]).not.toContain('S1r1');
+          payment.reply = report;
+          payment.release();
+          await host.status(undefined, 1000);
+          expect(children).toHaveLength(2);
+          const paid = host.list().find((row) => row.name === 'Payment');
+          if (!paid) throw new Error('missing launch');
+          expect(host.result(paid.id)).toMatchObject({ result: report });
+          expect(host.list().some((row) => row.name === 'Payment' && row.resultAvailable)).toBe(
+            true,
+          );
+        }
+        expect(host.result(stock.worker.id)).toMatchObject({ result: 'S1r1 S2r3 6' });
+        expect(host.list().reduce((sum, row) => sum + row.costMicrocents, 0)).toBe(
+          protectedStock ? 34 : 68,
+        );
+      } finally {
+        end();
+        await host.close();
+      }
+    }
+  },
+);
+
 async function toolRead(
   delegates: DelegationDelegates,
   name: string,
@@ -4469,6 +4554,7 @@ it('shares one catalog read across 16 active workers and stops dependent work an
 
   const { host, children, built } = rig({
     choices,
+    parentReasoningEffort: () => 'off',
     hang: true,
     maxActive: 16,
     onQuestion: () => {},

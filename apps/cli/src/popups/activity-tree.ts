@@ -355,15 +355,22 @@ export class ActivityTree {
         .filter(Boolean)
         .join(' ');
       const family = worker.depth > 1 ? 'from ' + clipLine(workerParent(op, worker), 14) : '';
+      const same = shared.has(flowLine(worker.task).trim());
+      const report =
+        worker.status === 'completed'
+          ? worker.resultAvailable
+            ? 'local report'
+            : 'no report'
+          : '';
+      const delivery = op?.delivery?.(worker.id, worker.revision);
+      const cost = formatWorkerCost(worker).full;
       const detail = [
         branch && !open ? String(worker.descendants.current) + ' hidden' : '',
         condition,
         op?.alert?.(worker.id)?.reason ?? '',
-        ...(worker.status === 'completed'
-          ? [worker.resultAvailable ? 'report ready' : 'no report']
-          : []),
+        report,
         ...(worker.effort ? ['host ' + worker.effort] : []),
-        ...(shared.has(flowLine(worker.task).trim()) ? ['same task summary'] : []),
+        ...(same ? ['same task summary'] : []),
         clipLine(flowLine(worker.task), 32),
         family,
         formatElapsed(liveWorkerElapsed(worker)),
@@ -377,7 +384,13 @@ export class ActivityTree {
         id: 'delegate:' + worker.id,
         label,
         detail,
-        ...(worker.costMicrocents > 0 ? { estimate: formatWorkerCost(worker).full } : {}),
+        effect: ['Host ' + (worker.effort ?? 'unset'), cost, same ? 'same task summary' : '']
+          .filter(Boolean)
+          .join(' · '),
+        effectDetails: [
+          ...(delivery ? [clipLine(flowLine(delivery), 60)] : []),
+          clipLine(flowLine(worker.task), 52),
+        ],
         tag: state,
         enterVerb: 'inspect',
         controls,

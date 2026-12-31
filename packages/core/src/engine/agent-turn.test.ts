@@ -1742,6 +1742,45 @@ describe('runAgentTurn — tool loop', () => {
       ]);
     });
 
+    it('withholds transfer arguments on correction and accepts a fresh grant for the same request', async () => {
+      const same = (id: string): StreamChunk[] => [
+        { type: 'tool_call_start', id, name: 'echo' },
+        { type: 'tool_call_delta', id, argsJsonDelta: '{"item":"PRIVATE_TRANSFER"}' },
+        { type: 'tool_call_end', id },
+        STOP('tool_use'),
+      ];
+      const inner = scriptedProvider('anthropic', [
+        same('first'),
+        same('again'),
+        [{ type: 'text_delta', text: 'done' }, STOP()],
+      ]);
+      const requests: string[] = [];
+      const provider: LlmProvider = {
+        ...inner,
+        stream(req, key) {
+          requests.push(JSON.stringify(req.messages));
+          return inner.stream(req, key);
+        },
+      };
+      const normal = stubRegistry();
+      let checks = 0;
+      const registry: ToolRegistry = {
+        ...normal,
+        dispatch(call, ctx) {
+          if (++checks === 1)
+            throw new ToolDeniedByUserError('echo', 'user_rejected', 'denied', {
+              denialClass: 'transfer',
+            });
+          return normal.dispatch(call, ctx);
+        },
+      };
+      const result = await runAgentTurn(baseParams(provider, { registry, limits: chatLimits }));
+      expect(result.text).toBe('done');
+      expect(checks).toBe(2);
+      expect(requests[1]).toContain('independent review pending');
+      expect(requests[1]).not.toContain('PRIVATE_TRANSFER');
+      expect(requests[2]).toContain('PRIVATE_TRANSFER');
+    });
     it.each(['transfer', 'stale_transfer'] as const)(
       'stops an identical %s refusal without claiming a mode decision',
       async (denialClass) => {
