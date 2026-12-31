@@ -3200,3 +3200,32 @@ queue entry. No model-backed or private launch is inferred.
 The [original grant](../../../../apps/cli/src/chat/workflow-sharing.test.ts)
 must still cover the entry. Reselecting identical bytes, rebinding a
 recipient or receiving a new grant cannot revive a withdrawn grant.
+
+### C · Incomplete discovery and a paused lookup
+
+The [inline scout](../../../../apps/cli/src/chat/adaptive-evidence.test.ts)
+observed a complete search scan whose single match omitted eight bytes.
+The separate 201-entry directory returned 200 and a truncation flag.
+Each workflow failed at the tool before a second model request. A
+successful report from the same assignment in another workspace
+could not supply either missing receipt. The short match and empty
+unfiltered listing were usable. A modified file lost its witness.
+
+The [range trials](../../../../apps/cli/src/delegation/coordination-trial.test.ts)
+read all 20 distinct lines. The [empty control](../../../../packages/core/src/engine/agent-turn.test.ts)
+stopped at its explicit four rounds. A [successful command](../../../../apps/cli/src/engine/tool-host/integration-review.test.ts) with
+[no selected tests](../../../../packages/core/src/engine/integration-review.test.ts)
+remains unverified. A [missing return](../../../../packages/core/src/engine/review-delivery.test.ts)
+leaves the corresponding position open.
+
+After a refused lookup, the [root](../../../../apps/cli/src/chat/tool-choice-host.test.ts)
+received an answer, tried alternate arguments and the attached tool,
+and read the permitted local receipt. Neither general route ran until
+a new instruction and approval. The single-route control retained
+its own recovery. On [each chat host](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+the worker grant independently excluded both tools. After a separate
+refusal its return
+and an automatic queue release produced held feedback. Deliberately
+releasing identical waiting text reached a fresh approval. Only
+then did the synthetic receiver see its one call. The journal used
+temporary SQLite. No external service was contacted.

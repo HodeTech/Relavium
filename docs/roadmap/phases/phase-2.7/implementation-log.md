@@ -1719,3 +1719,19 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
 - Reconciled two M checks. 43 workstream and nine exit checks remain.
   Separately clarified the [SubQ refusal](qualification-results.md#o--live-limit-readings-on-2026-12-31).
   No model event or new charge observed on that admission check.
+
+### 2026-12-31 · Partial observations and refused actions
+
+- [Plan](implementation-plan.md#partial-observations-and-refused-actions--2026-12-31)
+  and [evidence](qualification-results.md#c--incomplete-discovery-and-a-paused-lookup).
+  At `7ace33d5c` 53 focused CLI, 36 additional CLI and 15 core cases
+  passed. One question fixture was retested after lint.
+- First review and D64 separated grant checks from actual dispatch.
+  Two host tests initially omitted the effect journal and correctly
+  failed to dispatch. Connect temporary SQLite. Follow the original
+  refusal until a deliberately released instruction and fresh approval.
+  Propagate queued send errors and record raw scan metadata. At
+  `74a089671` 13 focused cases passed. Two fresh reviewers and the
+  separate D64 recheck cleared both paths. Targeted TypeScript and
+  ESLint passed. Reconciled both C checks. 41 workstream and nine exit
+  checks remain.

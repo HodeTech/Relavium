@@ -844,7 +844,7 @@ A changed domain invalidates the absence even when no old item changed.
   generated child, last-depth worker and workflow node. Compare the actual
   outgoing offer, dispatch log, result and verification. An unavailable
   delegate never becomes a model instruction to call it.
-- [ ] A clipped search, partial directory, changed file, zero matching tests
+- [x] A clipped search, partial directory, changed file, zero matching tests
   and missing return cannot establish success. A deliberate second page can.
   Repeated empty reads terminate at an explicit bound. A productive
   uncapped search can continue beyond the same number of rounds.
@@ -855,7 +855,7 @@ A changed domain invalidates the absence even when no old item changed.
   intent. Change the active override, then an unrelated profile. Check
   exactly which answer changes. Repeat in English and Turkish, including
   a reversed verdict with the same numbers and a valid citation.
-- [ ] Refuse the same prohibited action through command, MCP, alternate
+- [x] Refuse the same prohibited action through command, MCP, alternate
   spelling, reassignment and automatic follow-up. A queued automatic send,
   report or question answer cannot release a pause. A new deliberate user
   instruction can, subject to all other checks. Include one eligible

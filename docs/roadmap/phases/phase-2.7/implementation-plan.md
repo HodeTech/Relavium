@@ -904,3 +904,20 @@ a fresh deliberate release and independent worker policy. Verify
 the actual instruction boundary for queued text, answers and worker
 reports. Use synthetic fixtures and focused checks only. Two independent
 review rounds and separate authority review.
+
+### Operator decisions during delivery · 2026-12-31
+
+For [G](../phase-2.7-agent-workflow-coordination.md#p27-g) sample the
+actual policy when a worker returns, a report is attached and adaptive
+work enters the model. Compare Auto, Accept Edits and Plan. Check
+standing grants and the next ordinary instruction independently.
+For [L](../phase-2.7-agent-workflow-coordination.md#p27-l), extend
+the held-reader control to the actual terminal frame and notification
+owner on each host. Start at submission to the controlled comparison.
+Measure first supported progress and ten supported positions with
+gaps visible. Plant one difference at 1, 100 and 199 in the released
+order. Measure its verification, first warning, keyboard effort to
+open the evidence, remaining estimates at 10 and 100 if available,
+and withdrawal while open. Check for stale notifications and leaked
+values. Keep the complete-history control separate. No live model or
+packaged claim. Two independent rounds and a separate permission check.
