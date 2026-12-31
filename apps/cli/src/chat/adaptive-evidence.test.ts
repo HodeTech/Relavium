@@ -57,7 +57,7 @@ async function run(
   script: StreamChunk[],
   allowed = true,
   fixture = project(),
-  trace?: (path: string, signal?: { readonly aborted: boolean }) => void,
+  trace?: (path: string, signal?: { readonly aborted: boolean }) => void | Promise<void>,
   ...further: StreamChunk[][]
 ) {
   const { home, dir } = fixture;
@@ -87,8 +87,8 @@ async function run(
               ...fs,
               readFile: (path, opts, signal) => {
                 const pending = fs.readFile(path, opts, signal);
-                trace(path, signal);
-                return pending;
+                const delay = trace(path, signal);
+                return delay ? Promise.all([pending, delay]).then(([result]) => result) : pending;
               },
             })
           : evidence.restrict(fs),
@@ -471,6 +471,11 @@ it.each(['close', 'withdraw'] as const)(
     if (action === 'close') view.close();
     else allowed = false;
     expect(await pending).toBeUndefined();
+    expect(await evidence.current(undefined)).toBe(false);
+    await expect(evidence.baseline(undefined)).rejects.toThrow('complete read');
+    const linked = new AdaptiveEvidence(task, evidence);
+    expect(await linked.current(undefined)).toBe(false);
+    await expect(linked.baseline(undefined)).rejects.toThrow('complete read');
     expect(reads).toEqual(['docs/item']);
     if (action === 'close') expect(first?.aborted).toBe(true);
     expect(signal.aborted).toBe(false);
@@ -481,3 +486,35 @@ it.each(['close', 'withdraw'] as const)(
     expect(await observedReview('worktree', fresh.evidence, owner)?.recheck(signal)).toBeDefined();
   },
 );
+
+it('retires all readers immediately on cancellation without retaining a prior caller', async () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let delay = false;
+  let count = 0;
+  const { evidence } = await run(task, read('docs/item'), true, project(), () => {
+    if (delay && ++count === 1) return held;
+    return;
+  });
+  const owner = { startedAt: 0, now: () => 1, current: () => true, finished: () => true };
+  const view = observedReview('worktree', evidence, owner);
+  if (!view) throw Error('Missing live view');
+  const done = new AbortController();
+  expect(await view.recheck(done.signal)).toBeDefined();
+  done.abort();
+  delay = true;
+  const caller = new AbortController();
+  const first = view.recheck(caller.signal);
+  try {
+    expect(count).toBe(1);
+    caller.abort();
+    expect(await view.recheck(new AbortController().signal)).toBeUndefined();
+    expect(count).toBe(1);
+  } finally {
+    release();
+    await first;
+  }
+  expect(await first).toBeUndefined();
+});

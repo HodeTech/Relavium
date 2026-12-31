@@ -59,15 +59,16 @@ export class AdaptiveEvidence {
   readonly #inspections: Inspection[] = [];
   readonly #raw = new WeakMap<object, Inspection>();
   #reads = 0;
-  #observed = false;
+  #replay: 'adaptive' | 'observation' | undefined;
 
   // A completed attempt belongs to a single live view. Do not allow
   // another wrapper to renew it after revocation or add later reads.
   claimObservation() {
-    if (this.#observed || this.#reads !== this.#inspections.length || !this.literalOnly)
-      return false;
-    this.#observed = true;
-    return true;
+    if (this.prior || this.#replay || this.#reads !== this.#inspections.length || !this.literalOnly)
+      return;
+    this.#replay = 'observation';
+    return (signal: Signal, beforeRead: () => boolean) =>
+      this.#current(signal, undefined, beforeRead);
   }
   #retained = 0;
   get retainedBytes(): number {
@@ -117,7 +118,7 @@ export class AdaptiveEvidence {
         (input) => input.path === path && input.kind === kind,
       );
       if (
-        this.#observed ||
+        this.#replay === 'observation' ||
         ++this.#reads > 64 ||
         !this.assignment.tools.includes(tool) ||
         !this.projectRead(path) ||
@@ -224,6 +225,8 @@ export class AdaptiveEvidence {
    * current read versions separately. Never refresh a past report in
    * place or treat these checks as inspections by the new reviewer. */
   async baseline(signal: Signal): Promise<AdaptiveEvidence> {
+    if (this.#replay === 'observation') refused();
+    this.#replay = 'adaptive';
     const prior = await this.prior?.baseline(signal);
     const next = new AdaptiveEvidence(this.assignment, prior);
     let changed = prior !== this.prior;
@@ -236,9 +239,18 @@ export class AdaptiveEvidence {
     next.#retained = this.#retained;
     return changed ? next : this;
   }
-  async current(signal: Signal, listed?: ListedKind, beforeRead?: () => boolean): Promise<boolean> {
+  current(signal: Signal, listed?: ListedKind): Promise<boolean> {
+    if (this.#replay === 'observation') return Promise.resolve(false);
+    this.#replay = 'adaptive';
+    return this.#current(signal, listed);
+  }
+  async #current(
+    signal: Signal,
+    listed?: ListedKind,
+    beforeRead?: () => boolean,
+  ): Promise<boolean> {
     try {
-      if (this.prior && !(await this.prior.current(signal, listed, beforeRead))) return false;
+      if (this.prior && !(await this.prior.current(signal, listed))) return false;
       for (const receipt of this.#inspections) {
         if (
           (beforeRead && !beforeRead()) ||

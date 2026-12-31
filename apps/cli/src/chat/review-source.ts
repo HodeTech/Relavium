@@ -243,17 +243,18 @@ export function observedReview(
       () => live() && owner.startedAt === startedAt && witness.assignment === assignment,
     ) &&
     active(signal);
-  if (!current() || !witness.claimObservation()) return;
+  if (!current()) return;
+  const reread = witness.claimObservation();
+  if (!reread) return;
   const close = () => lifetime.abort();
   return Object.freeze({
     async recheck(caller: AbortSignal) {
+      const signal = AbortSignal.any([lifetime.signal, caller]);
+      // Cancellation retires concurrent readers immediately, even if
+      // the pending filesystem operation is still unwinding.
+      signal.addEventListener('abort', close, { once: true });
       try {
-        const signal = AbortSignal.any([lifetime.signal, caller]);
-        if (
-          current(signal) &&
-          (await witness.current(signal, undefined, () => current(signal))) &&
-          current(signal)
-        ) {
+        if (current(signal) && (await reread(signal, () => current(signal))) && current(signal)) {
           const end = owner.now();
           if (Number.isSafeInteger(end) && end >= last && current(signal)) {
             last = end;
@@ -262,6 +263,8 @@ export function observedReview(
         }
       } catch {
         // Without the witness or its clock we cannot establish the observation interval.
+      } finally {
+        signal.removeEventListener('abort', close);
       }
       close();
       return;
