@@ -3050,3 +3050,43 @@ CLI comparisons remain capped at two concurrent requests.
 | [Selective repair](../../../../packages/core/src/engine/review-coverage.test.ts) | Synthetic charge of n microcents for attempt n. Incremental repair restored 97 locally and repeated 98 and 99. Whole repair repeated 97–99. With the independent attempt at 100 the totals were 103 starts and 5,356 microcents versus 104 and 5,460. A fresh independent decision controlled resolution. Both six-position [host controls](../../../../apps/cli/src/chat/comparison-host.test.ts) reconciled the durable charge and required the exact approval for start seven. |
 | [Final use](../../../../packages/core/src/engine/review-coverage.test.ts) | The last permission check changed or withdrew one shared source before accepting 99 complete rows. Exactly 42 and 97 reopened. All other rows matched the earlier offer. A fresh partial decision succeeded once. The original 99 starts still cost 4,950 synthetic microcents. This is an allocation control, with no new payment at acceptance. |
 | [Peer isolation](../../../../apps/cli/src/chat/comparison-host.test.ts) | Two addressed readers completed while both the parent response and the blind opinion were in progress. Releasing the blind reader left one pending invocation. A separate targeted recheck used its own grant. All four requests used exactly the reviewed system text and original row, without tools or earlier opinions. The sum of their recorded costs matched the durable ledger before releasing the parent. In the busy case both addressed conclusions were current until withdrawal retired them. The parent then finished with no pending invocation. |
+
+### B, D and H · Observations and private rechecks
+
+The [live CLI reader](../../../../apps/cli/src/chat/adaptive-evidence.test.ts)
+read two files in an isolated project. Move the fixture branch, then
+replace the first value again without committing. The actual last
+request contained the uncommitted value and the final observation.
+An edit to the first file, one removal and an addition during the last
+read left both individual checks valid within their observation interval.
+The directory comparison and a later content check refused the changed
+source. Reverting the edit did not renew the view. The CLI refused Git
+and point-in-time claims. Replacement by a link also failed revalidation.
+
+The supplied control retained all three original identities, versions
+and bodies. A denied second page prevented capture. After withdrawal,
+none of the three original worker receipts returned data. Complete
+authorized membership is necessary for [absence](../../../../apps/cli/src/chat/review-source.test.ts).
+A visible listing cannot prove content or release-wide absence.
+Only the controlled helper claims a live observation. It is separate
+from ordinary adaptive baselines and grants no new filesystem access.
+
+The [guidance control](../../../../apps/cli/src/chat/review-guidance.test.ts)
+used no optional procedure, a boundary method and a heading check.
+For each profile, the same four questions carried the same rule.
+All 24 optional requests and 24 position controls across root and
+review-worker profiles excluded unselected text. The independent
+verifier rejected one scripted reversal and accepted one correct
+decision per language in each arm. These counts measure checking and
+isolation. They cannot rank model or automatic selection quality.
+
+In the [compaction control](../../../../packages/core/src/engine/session-compaction-reliability.test.ts)
+the host checked the private record before retry. Four primary turns
+were available before the first send. Three remained after compaction
+and the first answer. No extra send while the rule stood. The revised
+clause reopened one check. Reject a proposed replacement before verifying
+the streamed answer, then accept the matching observation. Two primary
+turns remained. No subsequent retry, sibling access or private summary
+text. Summary requests are separate from the primary allowance.
+The CLI capture checks the original record, outstanding check, reader
+and live allowance. This does not enable unattended retry.

@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-30
+> Last updated: 2026-12-31
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -23,8 +23,11 @@ The [controlled trials](phases/phase-2.7/qualification-results.md#o--scope-of-th
 cover bounded teams, review and recovery in both CLI hosts. Keep larger
 jobs, directed sharing and editing in their tested profiles. Local
 workflow examples, rehearsal and comparison require operator opt-in.
-The [latest review](phases/phase-2.7/implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification)
-covers mixed routes, delayed decisions and the scope shown to operators.
+The [follow-up reviews](phases/phase-2.7/README.md#review-checkpoint)
+cover mixed routes, changed review obligations, operator priority,
+interruption and source withdrawal. [Live measurements](phases/phase-2.7/qualification-results.md#o--live-limit-readings-on-2026-12-31)
+do not support promotion. One [cancellation](phases/phase-2.7/qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
+lacks reported usage.
 The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
 remains open for full acceptance cases, qualified models, performance,
 human trials, platform results and CI. Preserve ordinary execution and

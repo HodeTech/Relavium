@@ -23,10 +23,14 @@ routing, automatic recovery or release is approved here.
 | 5 · L–N | [Operator decisions, procedures and editing](implementation-log.md#2026-12-30--ln--implementation-review-complete) | [Changed obligations](qualification-results.md#m--changed-obligations-and-historical-evidence) require fresh evidence. [Coding controls](qualification-results.md#n--matched-runs-after-review) require a trusted host |
 | 6 · O | [Qualification and rollback](implementation-log.md#2026-12-30--o--controlled-qualification) | [Installed drivers](qualification-results.md#o--installed-release-drivers) used scripted providers. [Claim decisions](qualification-results.md#o--which-results-apply) name the next evidence owners |
 
-The [latest controls](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification)
-separate the expected scheduling, evidence and first-page behavior
-from results already measured. Runtime checks on these changes are
-pending.
+The [follow-up plan](implementation-plan.md#remaining-work-on-development--2026-12-31)
+tracks development after the six original steps. Focused checks now
+cover mixed routes, changed review obligations, [section priority](../../../decisions/0294-reorder-ready-sections-within-a-release-rotation.md),
+[interruption](qualification-results.md#il--priority-and-interruption),
+[delayed consumers](qualification-results.md#delivery-correction-and-independent-readers)
+and [private rechecks](qualification-results.md#b-d-and-h--observations-and-private-rechecks).
+See the [review record](implementation-log.md#2026-12-31--source-observations-and-private-rechecks)
+for revisions and corrections. Integrated verification remains open.
 
 ### What remains before acceptance
 
@@ -48,7 +52,11 @@ pending.
 - Compare the complete mandatory matrix on qualified model profiles,
   including unseen examples, live time and cost, the two large sizes,
   both packaged hosts and independent scoring. The local result rules
-  out promoting the tested wording. Live accounts need separate permission.
+  out promoting the tested wording. The maintainer authorized the
+  configured DeepSeek and SubQ accounts. In [live trials](qualification-results.md#o--live-limit-readings-on-2026-12-31)
+  only five of 20 DeepSeek pairs met every requirement. SubQ lacked
+  a reviewed output ceiling. An [unreported cancellation](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
+  stopped the revised DeepSeek trial. Keep the unknown charge visible.
 - Verify the [operator study](operator-study.md) on actual terminals
   with new and experienced users, including assistive technology.
   Key handling and rendering checks alone cannot establish comprehension.

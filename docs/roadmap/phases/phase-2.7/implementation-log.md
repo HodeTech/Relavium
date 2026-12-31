@@ -1632,3 +1632,26 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   before withdrawal. All six peer controls passed. The root check uses
   a controlled execution callback. Keep the ordinary streaming case
   and the approved 100-position operator repair trial open.
+
+### 2026-12-31 · Source observations and private rechecks
+
+- [Plan](implementation-plan.md#source-observations-and-optional-guidance--2026-12-31)
+  and [controlled results](qualification-results.md#b-d-and-h--observations-and-private-rechecks).
+  Six failed owner checks preceded `258924a61`. With `00e783257` and
+  `d6cd09d0d`, 60 CLI cases passed. The revised guidance and record
+  controls passed 27 cases and the selected compaction case.
+- Two first reviewers and a separate D64 reviewer found a read could
+  start after withdrawal during the prior read. Eight red controls
+  included attempts to reopen the old view. They also required the
+  actual revised answer, remaining primary allowance and exclusion
+  of the default procedure. At `2a1160b05`, `58674bb8d` and
+  `bb14b2d2c`, 62 CLI cases and the compaction case passed.
+- Two new reviewers required retirement even while cancellation was
+  unwinding, including linked baseline reads. They distinguished
+  rejecting a duplicate fact from preventing a send. Three lifetime
+  and two guidance controls reproduced the gaps. `9ab6b614f`,
+  `517cf1d85` and `d4a2e44e0` passed 39 source, 29 guidance and record
+  cases and the focused compaction check. ESLint and focused TypeScript
+  diagnostics passed. The separate D64 reviewer cleared the production
+  corrections. Four cases reconciled, leaving 48 workstream and nine
+  exit checks open.

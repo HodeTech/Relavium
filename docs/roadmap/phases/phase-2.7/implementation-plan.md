@@ -823,3 +823,26 @@ and [ADR-0279](../../../decisions/0279-scope-live-assignment-guidance-and-facts.
 
 Use the same small test scope and independent review sequence. No new
 tool, storage, route, policy or dependency.
+
+### Delivery capacity and time · 2026-12-31
+
+Under [ADR-0281](../../../decisions/0281-reserve-read-only-work-through-verification.md)
+exercise G as one group across the CLI and core.
+
+- Keep the existing direct delivery queue as a measured compatibility
+  control. Count failed holds, lost frames, truncated frames and missing
+  suffixes separately. Use 100 unique reports of each specified encoding,
+  a single oversized frame and a second run with a full drain.
+- Exercise the separate admitted comparison at the last byte and one
+  byte beyond it. A blocked parent cannot substitute worker completion
+  for consumer use. Account for each reservation, resident and grant at
+  capacity, after a receipt is refused, after release and after stop.
+  Keep ordinary excerpts separate from promised facts.
+- Replay the five expiry traces. Check the admission upper bound,
+  the first affected recipient and exact affected sets, a shorter
+  worker grant, loss during repair, a clock going backwards and an
+  independently reviewed longer interval. No implicit extension or
+  general authorization for longer jobs.
+
+Keep controlled profiles explicit. Preserve the two review rounds,
+single-worker focused checks and the separate defense review.

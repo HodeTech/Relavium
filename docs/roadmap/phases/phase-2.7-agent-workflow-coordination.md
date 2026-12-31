@@ -777,7 +777,7 @@ A changed domain invalidates the absence even when no old item changed.
   Remove the independent check for the join and verify the proposer
   withdraws the unsupported split. Restore it and compare the alternatives
   at equal scope, including an eligible local computation.
-- [ ] Move a branch name, change an uncommitted file, replace a target with
+- [x] Move a branch name, change an uncommitted file, replace a target with
   a link and deny a page of the inventory. Inspect the actual worker bytes
   against each source promise. Only a complete authorized search can prove
   absence. Withdrawal still blocks use of a frozen copy.
@@ -946,7 +946,7 @@ decisions. Start at the [child factory](../../../apps/cli/src/delegation/session
 
 **Acceptance**
 
-- [ ] Compare no guidance, eligible guidance and an irrelevant procedure
+- [x] Compare no guidance, eligible guidance and an irrelevant procedure
   using identical inputs where the guidance is optional. A required
   boundary test must have its own result.
   The presence of the skill in the request cannot satisfy that test.
@@ -967,7 +967,7 @@ decisions. Start at the [child factory](../../../apps/cli/src/delegation/session
   and an unavailable tool. Measure selection errors separately from method
   effectiveness, completed checks, cost and extra rounds. Remove optional
   context one layer at a time to measure its effect.
-- [ ] Compact after a failed hypothesis. Avoid repeating the same check
+- [x] Compact after a failed hypothesis. Avoid repeating the same check
   while its inputs stand. Change one premise and allow the justified retry
   within the remaining budget. A sibling cannot read the rejected claim.
 - [ ] Complete the [first comparison](#first-comparison-across-both-entry-points)
@@ -1552,7 +1552,7 @@ journey at the authorized 100-position pilot.
   structure. Independently reject exactly those ten using the
   [source rules](#limit-comparisons). Restore the claims and verify all
   100. This check needs no model or authored workflow.
-- [ ] Add a file, remove one, and edit the first input while the last
+- [x] Add a file, remove one, and edit the first input while the last
   input is being rechecked. Verify the immutable control retains its
   original inventory and content. A live scan cannot assert atomic
   release-wide currency, even when every individual recheck succeeded.
