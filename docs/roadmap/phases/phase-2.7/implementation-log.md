@@ -2164,3 +2164,29 @@ Separate controlled, installed, real-model and human evidence.
 Report the first divergent transition, its impact and a focused test.
 Keep review local. Do not change accounts, run live calls or publish.
 ```
+
+### 2026-12-31 · O · Bounded live comparison
+
+The [fixed-budget plan](implementation-plan.md#deepseek-follow-up-under-a-fixed-budget--2026-12-31)
+at `bd077a261` starts a separate study. The first review identified
+two ways to overstate the evidence. The one-shot checker verified
+each source separately. The workflow checker retained both probe
+flags without requiring both at the repeat gate. Require each flag
+and a joint one-shot disposition. For the first 16 session pairs
+reconstruct that disposition offline only when the stored exact
+source, fields and independent probe checks passed. Retain checked
+decision inputs on later pairs.
+
+The first workflow emitted prices separately from invocation
+identities. Stop and match its two durable settlements before
+continuing. Check all 16 initial workflows against the stored trial
+charges as multisets with exact multiplicity, both expected nodes,
+priced attempts and terminal coverage. All matched. No replay.
+The initial one-shot checks used the acknowledged updates. On
+repeats require matching node, model and invocation, explicit pricing
+and attempt number, zero unreported or pending usage, confirmed
+coverage and equal terminal costs for both entry points. Reject a
+nonzero exit or a workflow accounting write without acknowledgment.
+The first arm used a 75 s subprocess timeout and a 60 s score
+threshold. For repeats enforce the 60 s subprocess allowance,
+subtracting the first session launch from the second's allowance.

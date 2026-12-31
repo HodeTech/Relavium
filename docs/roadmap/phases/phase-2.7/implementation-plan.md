@@ -1418,3 +1418,54 @@ operation. Start separate synthetic jobs with their own usage records.
   at most 480 attempt slots. Keep a failure in the denominator. No
   holdout, human approval, provider independence or larger group
   qualification follows from this trial.
+
+#### Reproduction and additional comparisons
+
+Keep the historical definitions intact. Add an explicit worked-example
+variant in [test support](../../../../packages/core/test-support/checked-limits.ts).
+Check its exact correspondence to both measured definitions, its
+per-node attempt limits and all eight outcomes with an offline
+provider. Preserve the older controls. No changes to the default
+product, permissions, model or paid automation.
+
+Use the [same limits](#deepseek-follow-up-under-a-fixed-budget--2026-12-31)
+for two further diagnostic experiments if the ledger reconciles.
+Allow 104 extra one-shot launches at 256 output tokens and 60 s each.
+With the first 240 launches, reserve 688 attempt slots plus the
+earlier allowance, USD 2.852. No repairs. Use English and temperature
+zero. Send synthetic exercises only. Never send a real projection,
+a previous response or a model-generated observation. These probes
+cannot establish actual role delivery, authority or stale propagation.
+
+- **D.** Run the [recommendation and capture](../../../../apps/cli/src/chat/review-guidance.test.ts)
+  locally on two synthetic audiences. Compare mandatory content,
+  explicit procedure, automatic choice and explicit plus a redundant
+  rule. Keep the mandatory rule in every arm. Rotate arm order by
+  case and audience. Use seven new local subjects with integer
+  thresholds in order. Packets < 73, frames <= 29, retries < 8
+  and pages <= 43 match. Rows < 91 has no match, samples <= 17
+  has two versions and chunks < 56 requires an absent tool. Choose
+  the project method independently for the explicit arm where
+  eligible. Score presence and omission before any model response.
+  Use the resulting inclusion flags to construct synthetic questions
+  for two role labels, without activating skills. Require the exact
+  clause and three ordered boolean checks below, at and above the
+  boundary. Count extra rounds, time and priced usage separately.
+- **J.** Freeze four first readings for each of two workloads before
+  asking for any revision. Use inclusive limits 10, 20, 30 and 40 ms.
+  The independent reference values are 10, 21, 29 and 42. For the
+  useful correction, start from 11, 20, 29 and 42 and supply the
+  calibrated reference. For the common mistake, start from the reference
+  and supply erroneous copies 11, 20, 31 and 40 from the same origin.
+  Compare an unchanged question, private recheck, independent new
+  measurement, addressed challenge and owner relay on identical
+  additional call and token allowances. Only the fresh measurement
+  always gets a new reference. Challenge and relay get the same
+  additional observation within each workload. Rotate by position.
+  Require a source, value and boolean. Compare with the fixed oracle,
+  counting a repeated conclusion without a cited new valid origin
+  separately. Use the [revision scorer](../../../../packages/core/src/engine/review-premise.ts)
+  for complete boolean vectors. Keep malformed answers as misses.
+  Exercise the model response to data only. A relay label cannot
+  exercise the transfer or independently measure its cost. Retain
+  independent work pending the [full comparison](../phase-2.7-agent-workflow-coordination.md#p27-j).
