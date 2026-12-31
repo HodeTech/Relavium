@@ -1,3 +1,4 @@
+import { checkReviewLimit } from './review-verification.js';
 import { ReviewRecord } from './review-record.js';
 import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
@@ -200,6 +201,15 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
   const reader = {};
   let version = 'v1';
   let remaining = 4;
+  let checked: string | undefined;
+  const revised = {
+    member: 'rule',
+    version: 'v2',
+    profile: 'local',
+    subject: 'duration',
+    unit: 's',
+  };
+  const clause = 'local duration <= 10 s';
   const record = new ReviewRecord({
     reader,
     objective: 'Test 10',
@@ -207,7 +217,7 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
     current: () => true,
     supported: (entry) => entry.sources.every((source) => source.version === version),
     rechecked: (before, after) =>
-      before.kind === 'refuted' && after.kind === 'observation' && version === 'v2',
+      before.kind === 'refuted' && after.kind === 'observation' && after.text === checked,
     resolve: () => false,
   });
   const premise = {
@@ -222,6 +232,11 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
   const h = fixture({
     window: 12000,
     threshold: 0.7,
+    get mainText() {
+      return version === 'v2'
+        ? JSON.stringify({ ...revised, operator: '<=', threshold: 10, span: clause, passes: true })
+        : '10 fails';
+    },
     onRequest(request) {
       if (request.maxTokens === 64) remaining--;
     },
@@ -241,7 +256,7 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
     },
   });
   try {
-    await h.session.sendMessage('Check the profile');
+    await h.session.sendMessage('local duration < 10 s. Does 10 pass?');
     const summaries = h.requests.filter((request) => request.maxTokens === 4096);
     expect(summaries.length).toBeGreaterThan(0);
     expect(JSON.stringify(summaries)).not.toContain('PRIVATE_REFUTATION');
@@ -254,29 +269,46 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
     expect(record.apply(reader, { base: 1, put: [premise], resolved: [], next: 'Try again' })).toBe(
       'unresolved',
     );
+    if (!turns[0]) throw Error('Missing initial request');
+    expect(body(turns[0])).toContain('"remaining":4');
     expect(remaining).toBe(3);
     version = 'v2';
     record.changed('rule', version);
-    await h.session.sendMessage('Review the new version');
-    const checks = h.requests.filter((request) => request.maxTokens === 64);
-    expect(checks).toHaveLength(2);
-    expect(JSON.stringify(checks[1])).not.toContain('PRIVATE_REFUTATION');
-    expect(JSON.stringify(checks[1])).toContain('inclusive');
-    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 2 });
     const observation = {
       ...premise,
       kind: 'observation',
       text: '10 is included in the revised rule',
       sources: [{ member: 'rule', version }],
     };
-    expect(
-      record.apply(reader, {
-        base: 2,
-        put: [observation],
-        resolved: [],
-        next: 'Compare the two versions',
-      }),
-    ).toBe('applied');
+    const proposal = {
+      base: 2,
+      put: [observation],
+      resolved: [],
+      next: 'Compare the two versions',
+    };
+    expect(record.apply(reader, proposal)).toBe('unresolved');
+    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 3 });
+    const start = h.events.length;
+    await h.session.sendMessage('Updated rule v2: ' + clause + '. Does 10 pass?');
+    const checks = h.requests.filter((request) => request.maxTokens === 64);
+    expect(checks).toHaveLength(2);
+    expect(JSON.stringify(checks[1])).not.toContain('PRIVATE_REFUTATION');
+    const retry = checks[1];
+    if (!retry) throw Error('Missing revised request');
+    expect(body(retry)).toContain('inclusive');
+    expect(body(retry)).toContain(clause);
+    expect(body(retry)).toContain('"remaining":3');
+    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 2 });
+    const answer: unknown = JSON.parse(
+      h.events
+        .slice(start)
+        .filter((event) => event.type === 'agent:token')
+        .map((event) => event.token)
+        .join(''),
+    );
+    const check = checkReviewLimit({ ...revised, clause }, 10, answer);
+    if (check.state === 'verified' && check.passes) checked = '10 is included in the revised rule';
+    expect(record.apply(reader, proposal)).toBe('applied');
     expect(record.view(reader)).toMatchObject({
       facts: [observation],
       outstanding: [],
