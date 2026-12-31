@@ -318,3 +318,86 @@ it('reports the upstream malformed observation before its downstream failure', a
   );
   expect(result.results[0]?.issue).toMatch(/Incorrect observation at al.*answer affected/u);
 });
+
+it('compares held-out runs after simplifying a check, adding inputs and renaming a check', async () => {
+  const { reviewProcedure, compareProcedures } = await import('@relavium/authoring');
+  const { observedChanges } = await import('./procedure-comparison.js');
+  const { suite } = parseWorkflowCases(suppliedExamples('compare', 'trial'), 'trial');
+  if (suite.objective !== 'compare') throw Error('Missing pairs');
+  suite.cases.push({
+    id: 'held-out',
+    values: { al: 0, ar: 13, bl: 19, br: 18, cl: 0, cr: 0 },
+    expected: [-1, 1, 0],
+  });
+  const cases = canonicalJson(suite) + '\n';
+  const direct = procedureDraft(cases, 'trial');
+  const redundant = direct.replace(
+    'run.outputs.combine[0].value',
+    '(run.outputs.combine[0].value + 0)',
+  );
+  expect(redundant).not.toBe(direct);
+  const evaluate = async (candidate: string, text: string) => {
+    const review = reviewProcedure(candidate, text);
+    const report = await run(candidate, text);
+    expect(report.complete).toBe(true);
+    const result = report.results.find((r) => r.id === 'held-out');
+    if (!result || result.state !== 'passed') throw Error('Missing new release');
+    expect(result.steps.toSorted()).toEqual(review.plan.order.toSorted());
+    return { review, example: result.id, state: result.state, result };
+  };
+  const prior = await evaluate(redundant, cases);
+  const simpler = await evaluate(direct, cases);
+  const change = compareProcedures(prior, simpler);
+  expect(change).toMatchObject({ revised: true, comparable: true, changed: [] });
+  expect(observedChanges(change, prior.result, simpler.result)).toEqual({
+    changed: [],
+    missed: [],
+    removed: [],
+    extra: simpler.review.plan.order,
+  });
+  const wrong = direct.replace('inputs.al', 'inputs.ar');
+  expect(() => reviewProcedure(wrong, cases)).toThrow(/Independent origin unproved at al/u);
+  const baseline = suite.cases.find((r) => r.id === 'baseline');
+  const pair = suite.items[0];
+  if (!pair || !baseline || baseline.expected === 'missing') throw Error('No baseline');
+  pair.id = 'renamed';
+  suite.items.push({
+    id: 'd',
+    left: 'dl',
+    right: 'dr',
+    leftProducer: 'dl',
+    rightProducer: 'dr',
+    independent: true,
+    unit: 'count',
+  });
+  for (const sample of suite.cases) {
+    Object.assign(sample.values, { dl: 7, dr: 7 });
+    if (sample.expected !== 'missing') sample.expected.push(0);
+  }
+  for (const side of ['dl', 'dr']) {
+    const values = { ...baseline.values };
+    delete values[side];
+    suite.cases.push({ id: 'omit-' + side, values, expected: 'missing' });
+    suite.cases.push({
+      id: 'change-' + side,
+      values: { ...values, [side]: 8 },
+      expected: [...baseline.expected.slice(0, 3), side === 'dl' ? 1 : -1],
+    });
+  }
+  const expanded = canonicalJson(suite) + '\n';
+  const next = await evaluate(procedureDraft(expanded, 'trial'), expanded);
+  const diff = compareProcedures(simpler, next);
+  expect(diff).toMatchObject({
+    added: ['renamed', 'd'],
+    removed: ['a'],
+    comparable: false,
+    changed: ['dl', 'dr'],
+  });
+  expect(diff.affected.map((step) => step.id)).toEqual(next.review.plan.order);
+  const observed = observedChanges(diff, simpler.result, next.result);
+  expect(observed?.missed).toEqual([]);
+  expect(observed?.changed).toEqual(
+    expect.arrayContaining(['dl', 'dr', 'combine', 'check', 'answer']),
+  );
+  expect(observed?.extra).toEqual(expect.arrayContaining(['al', 'ar', 'bl', 'br', 'cl', 'cr']));
+}, 15000);

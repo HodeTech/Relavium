@@ -20,6 +20,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1965,6 +1966,190 @@ it(
         'Same recorded workflow',
       );
       expect(runCount()).toBe(2);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it(
+  'binds a fresh agent reference but resumes the original decision across external changes',
+  async () => {
+    const { prepareAuthoredWorkflow } = await import('../authoring/preflight.js');
+    const { parseWorkflow } = await import('@relavium/core');
+    const { scriptedResolver, textTurn } = await import('../chat/test-support.js');
+    const cwd = realpathSync(root);
+    const home = mkdtempSync(join(tmpdir(), 'reference-history-'));
+    scratch.push(home);
+    fallbackHome = home;
+    mkdirSync(join(home, '.relavium'));
+    mkdirSync(join(cwd, '.git'));
+    const dbPath = join(home, '.relavium', 'history.db');
+    client.sqlite.close();
+    client = createClient(dbPath);
+    runMigrations(client.db);
+    const yaml = `schema_version: '1.0'
+workflow:
+  id: reference-control
+  inputs:
+    - { name: n, type: number }
+  agents:
+    - { $ref: reader.agent.yaml }
+  nodes:
+    - { id: start, type: input }
+    - { id: confirm, type: human_gate, gate_type: approval }
+    - { id: read, type: agent, agent_ref: reader, prompt_template: 'Check {{inputs.n}}' }
+    - id: decide
+      type: condition
+      expression: "run.outputs.read === 'pass'"
+      branches: [{ when: true, target_node: match }]
+      default: check
+    - { id: match, type: transform, transform: '1' }
+    - { id: check, type: transform, transform: '0' }
+    - { id: answer, type: output }
+  edges:
+    - { from: start, to: confirm }
+    - { from: confirm, to: read }
+    - { from: read, to: decide }
+    - { from: match, to: answer }
+    - { from: check, to: answer }
+`;
+    const original = {
+      id: 'reader',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      system_prompt: 'PRIVATE_RULE_1',
+      tools: ['read_file'],
+      max_tokens: 128,
+    };
+    const rawInputs = { n: '42' };
+    const source = join(cwd, 'trial.relavium.yaml');
+    const ref = join(cwd, 'reader.agent.yaml');
+    writeFileSync(source, yaml);
+    writeFileSync(ref, JSON.stringify(original));
+    const requests: import('@relavium/llm').LlmRequest[] = [];
+    const providers = scriptedResolver(
+      ['pass', 'pass', 'pass', 'pass', 'pass', 'pass', 'fail', 'pass'].map(textTurn),
+      'anthropic',
+      (request) => requests.push(request),
+    );
+    const launch = (workflow: string) => ({
+      workflow,
+      rawInputs,
+      expectedSourceDigest: workflowSourceDigest(yaml),
+      expectedReferenceDigest: prepareAuthoredWorkflow(parseWorkflow(yaml), workflow, home)
+        .referenceDigest,
+    });
+    const initial = launch(source);
+    expect(initial.expectedReferenceDigest).toBeDefined();
+    const first = rig({ homeDir: home, providers }, cwd);
+    const parked = await started(first.host.start(initial));
+    expect(parked.handedOff).toBe(true);
+    await first.host.close();
+    expect(requests).toEqual([]);
+    client.sqlite.close();
+    client = createClient(dbPath);
+    const { host } = rig({ homeDir: home, providers }, cwd);
+    const history = createRunHistoryReader(client.db);
+    const answer = async (runId: string) => {
+      const pause = history.loadRunEvents(runId).find((e) => e.type === 'human_gate:paused');
+      if (!pause) throw Error('Missing original decision');
+      const end = await started(
+        host.resume({ runId, kind: 'human', gate: pause.gateId, decision: approvalDecision() }),
+      );
+      expect(end.terminal.disposition).toBe('completed');
+      const events = history.loadRunEvents(runId);
+      expect(events.filter((e) => e.type === 'human_gate:resumed')).toHaveLength(1);
+      expect(events.filter((e) => e.type === 'node:started' && e.nodeId === 'read')).toHaveLength(
+        1,
+      );
+      return events;
+    };
+    try {
+      writeFileSync(ref, JSON.stringify({ ...original, tools: [] }));
+      expect(await host.start(initial)).toMatchObject({ kind: 'refused' });
+      expect(requests).toEqual([]);
+      expect(runCount()).toBe(1);
+      await answer(parked.runId);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.system).toContain(original.system_prompt);
+      expect(requests[0]?.tools?.map((t) => t.name)).toEqual(['read_file']);
+      expect(JSON.stringify(requests[0]?.messages)).toContain('42');
+      const moved = join(cwd, 'moved');
+      mkdirSync(moved);
+      const alternate = join(moved, 'trial.relavium.yaml');
+
+      rmSync(ref);
+      expect(await host.start(initial)).toMatchObject({ kind: 'refused' });
+      expect(runCount()).toBe(1);
+      const rule = { system_prompt: 'PRIVATE_RULE_2' };
+      const model = { model: 'claude-haiku-4-5' };
+      const grant = { tools: [] };
+      let last = '';
+      for (const [variant, difference, expected] of [
+        ['agent', { max_tokens: 96 }, 'agent definition'],
+        ['rule', rule, 'agent definition, rule'],
+        ['route', model, 'agent definition, declared route'],
+        ['grant', grant, 'agent definition, tool policy'],
+        [
+          'combined',
+          { ...rule, ...model, ...grant },
+          'agent definition, rule, declared route, tool policy',
+        ],
+        ['verdict', {}, 'same recorded step'],
+        ['moved', rule, 'agent definition, rule'],
+      ] as const) {
+        if (variant === 'moved') renameSync(source, alternate);
+        const workflow = variant === 'moved' ? alternate : source;
+        const agent = { ...original, ...difference };
+        writeFileSync(
+          variant === 'moved' ? join(moved, 'reader.agent.yaml') : ref,
+          JSON.stringify(agent),
+        );
+        const before = requests.length;
+        if (variant !== 'verdict') {
+          expect(await host.start({ ...initial, workflow })).toMatchObject({ kind: 'refused' });
+          expect(requests).toHaveLength(before);
+          expect(runCount()).toBe(before);
+        }
+        const next = await started(host.start(launch(workflow)));
+        expect(next.handedOff).toBe(true);
+        const events = await answer(next.runId);
+        last = next.runId;
+        expect(requests).toHaveLength(before + 1);
+        const actual = requests[before];
+        expect(actual?.system).toContain(agent.system_prompt);
+        expect(actual?.model).toBe(agent.model);
+        expect(actual?.maxTokens).toBe(agent.max_tokens);
+        expect(actual?.tools?.map((t) => t.name) ?? []).toEqual(agent.tools);
+        expect(actual?.messages).toEqual(requests[0]?.messages);
+        expect(
+          events.filter(
+            (e) => e.type === 'node:started' && (e.nodeId === 'check' || e.nodeId === 'match'),
+          ),
+        ).toMatchObject([{ nodeId: variant === 'verdict' ? 'check' : 'match' }]);
+        const report = compareHistory({ cwd, home }, parked.runId, next.runId);
+        expect(report?.split('\n')).toContain(
+          'read - ' + (variant === 'verdict' ? '' : 'Changed or unknown - ') + expected,
+        );
+        expect(report).toContain('Stream gaps with verified durable predecessors');
+        expect(report).not.toMatch(/PRIVATE_|read_file|claude|anthropic/u);
+        if (variant !== 'verdict') expect(report).not.toContain('Recorded execution changed');
+        if (variant === 'verdict')
+          expect(
+            report?.split('\n').filter((line) => line.startsWith('Recorded execution changed')),
+          ).toEqual(['Recorded execution changed - match', 'Recorded execution changed - check']);
+        expect(requests).toHaveLength(before + 1);
+      }
+      expect(runCount()).toBe(8);
+      const remove = client.sqlite.prepare(
+        "DELETE FROM run_events WHERE run_id=? AND event_type='cost:usage_pending'",
+      );
+      expect(remove.run(last).changes).toBe(1);
+      expect(compareHistory({ cwd, home }, parked.runId, last)).toBeUndefined();
+      expect(runCount()).toBe(8);
+      expect(requests).toHaveLength(8);
     } finally {
       await host.close();
     }

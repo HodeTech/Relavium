@@ -651,3 +651,33 @@ it.each(['missing', 'PRIVATE_GATE_right'])(
     expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
   },
 );
+
+it('reads a pre-0075 contiguous history without migrating or inferring a link', async () => {
+  await seed(first);
+  await seed(second);
+  client.sqlite.exec('ALTER TABLE run_events DROP COLUMN checked_previous_seq');
+  const version = client.sqlite.pragma('schema_version', { simple: true });
+  expect(compareHistory({ cwd, home }, first, second)).toContain('Same recorded');
+  expect(client.sqlite.pragma('schema_version', { simple: true })).toBe(version);
+  client.sqlite
+    .prepare(
+      "UPDATE run_events SET seq=5,payload_json=json_set(payload_json,'$.sequenceNumber',5) WHERE run_id=? AND seq=3",
+    )
+    .run(second);
+  expect(compareHistory({ cwd, home }, first, second)).toBeUndefined();
+});
+
+it.each([
+  'UPDATE run_events SET checked_previous_seq=0 WHERE run_id=? AND seq=0',
+  'UPDATE run_events SET checked_previous_seq=1 WHERE run_id=? AND seq=2',
+  "UPDATE run_events SET seq=7, payload_json=json_set(payload_json,'$.sequenceNumber',7), checked_previous_seq=2 WHERE run_id=? AND seq=3",
+  "INSERT INTO run_events(id,run_id,seq,event_type,payload_json,ts) VALUES ('outside',?,-1,'unknown','{}',0)",
+])(
+  'refuses inconsistent durable predecessors or rows outside the display cursor · %s',
+  async (patch) => {
+    await seed(first);
+    await seed(second);
+    client.sqlite.prepare(patch).run(second);
+    expect(compareHistory({ cwd, home }, first, second)).toBeUndefined();
+  },
+);

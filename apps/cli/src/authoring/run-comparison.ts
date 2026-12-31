@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   createRunHistoryReader,
   loadComparisonDefinition,
+  comparisonContinuity,
   openReadOnlyClient,
   type Db,
 } from '@relavium/db';
@@ -225,8 +226,7 @@ function selected(db: Db, projectRoot: string, runId: string) {
     detail.skippedRows ||
     detail.events.at(-1)?.type !== 'run:' + run.status ||
     detail.events.some(
-      ({ seq, type }, index) =>
-        seq !== index ||
+      ({ type }, index) =>
         type === 'run:admission_contract' ||
         (index > 0 && type === 'run:started') ||
         (index < detail.events.length - 1 &&
@@ -235,6 +235,8 @@ function selected(db: Db, projectRoot: string, runId: string) {
     detail.workflowSlug !== workflow.id
   )
     return;
+  const continuity = comparisonContinuity(db, runId, detail.events);
+  if (!continuity) return;
   const rows = new Map(
     detail.model.rows.map((row) => [row.nodeId, { ...row, status: history.status(row) }]),
   );
@@ -258,6 +260,7 @@ function selected(db: Db, projectRoot: string, runId: string) {
   }
   return {
     workflow,
+    jumps: continuity.jumps,
     rows,
     nodes,
     header: detail.model.header,
@@ -288,6 +291,7 @@ function summary(h: History) {
       ' - ' +
       (header.durationMs === undefined ? 'duration unknown' : header.durationMs + ' ms'),
     h.nodes.size + ' declared steps',
+    ...(h.jumps ? ['Stream gaps with verified durable predecessors - ' + h.jumps] : []),
     ...h.pauses,
   ];
 }
@@ -312,6 +316,11 @@ function describe(a: History, b: History) {
   const removed = [...a.nodes.keys()].filter((id) => !b.nodes.has(id));
   const added = [...b.nodes.keys()].filter((id) => !a.nodes.has(id));
   const shared = [...a.nodes.keys()].filter((id) => b.nodes.has(id));
+  const execution = shared.filter((id) => {
+    const first = a.rows.get(id);
+    const second = b.rows.get(id);
+    return first?.status !== second?.status || first?.attemptCount !== second?.attemptCount;
+  });
   const lines = [
     ...summary(a),
     ...summary(b),
@@ -322,6 +331,12 @@ function describe(a: History, b: History) {
       ' added, ' +
       removed.length +
       ' removed.',
+    ...(execution.length
+      ? [
+          ...execution.map((id) => 'Recorded execution changed - ' + id),
+          'Status or start count differs. Review both selections for each step below.',
+        ]
+      : []),
     ...removed.map((id) => 'Removed - ' + id),
     ...added.map((id) => 'Added - ' + id),
     'A rename is unresolved. Read status as execution history only.',

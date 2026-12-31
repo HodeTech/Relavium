@@ -223,8 +223,16 @@ event and step bounds. Require both historical definitions and unambiguous
 node identities. The first profile admits only manual local 1.0 histories.
 The ordinary writer leaves the admission marker empty. Require that row,
 no private binding, no custody or composition membership and a matching
-local start with the same workflow ID. Require consecutive event numbers
-from zero through a single terminal matching the recorded outcome. Reject
+local start with the same workflow ID. Require a continuous durable
+history from zero through a single terminal matching the recorded
+outcome. Check the complete ordered [event projection](../shared-core/database-schema.md#run_events).
+Require consecutive numbers except for a nonterminal jump whose
+later row carries the exact predecessor verified at append under
+[ADR-0296](../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md).
+Reject unsupported jumps even on older installations. A consecutive
+pair must have no link. Show the count of verified gaps and flag
+changes in step status or recorded starts separately from declaration
+changes. Keep actual values private. Reject
 any admission event, additional start, workflow metadata, composition
 node, graph over 200 nodes, deleted row, truncated read or unrecognized
 event. A definition can supply a step row without a recorded start.
