@@ -1177,3 +1177,21 @@ approval. Use the existing coalescing and keyboard controls.
 Record actual sizes and consumer boundaries. Keep screen-reader
 and live-model measurements separate. Repeat the two reviews
 including an independent permission check.
+
+### Closing decisions and concurrent input · 2026-12-31
+
+Continue [L](../phase-2.7-agent-workflow-coordination.md#p27-l).
+Mount Home and standalone with controlled readers, a long valid
+English member label and a Turkish draft. At 80 by 24 and after
+resize use the real keys to inspect the completed readings, a
+dispute and a stopped group. Verify the optional final check
+separately from reader coverage. Exercise failed verification and
+explicit approval of the partial packet. Check the exact exceptions,
+costs, sends and retained results. Race a withdrawn question while a
+second worker waits, an independent completion and a pending approval
+during editing and Activity inspection. Verify the old keys and
+excerpts cannot cross to the next owner. Exercise both renderers,
+including the inline escape hatch. Keep actual screen-reader use
+and comprehension under the operator study. Run focused files or
+filters serially and use two new review teams with separate D64
+checks.

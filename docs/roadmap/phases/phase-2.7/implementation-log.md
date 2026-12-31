@@ -1966,3 +1966,21 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   nested cases, diagnostics, ESLint and the D64 recheck passed.
   Closed the two permission controls at their tested scope.
   16 workstream and nine exit checks remain.
+
+### 2026-12-31 · Release gap from the first view
+
+- [Plan](implementation-plan.md#release-gap-from-the-first-view--2026-12-31)
+  and [results](qualification-results.md#l--same-comparison-fails-at-three-points).
+  At `e43236cf8` passed ten targeted cases on both Activity
+  origins, diagnostics and lint.
+- First review and D64. At `622602bda` distinguish deadline and
+  expiry, keep the gap visible under a long section name and drive
+  the clocks independently of input. Two of 30 checks exposed the
+  fixture's incorrect paging assumption. After using actual offsets
+  five overlapping cases, diagnostics and lint passed.
+- Fresh second review and D64. Reproduced late approval on the last
+  ledger read. At `44aef5482` reject the stale decision, test a changed
+  balance and expiry before the next timer, identify the read by
+  ordinal and use the report geometry. Passed 35 selected CLI and
+  40 engine tests, core build, scoped diagnostics, ESLint and D64
+  recheck. 15 workstream and nine exit checks remain.

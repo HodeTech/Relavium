@@ -1991,7 +1991,7 @@ Reject a stale confirmation and refresh the difference.
   partial cases in Home and standalone chat. At 80 × 24, after resize and
   with long Turkish or English labels, all critical decisions remain
   available by keyboard. Use text equivalents and bounded announcements.
-- [ ] Exercise the [first views](#what-the-operator-sees-first) at narrow
+- [x] Exercise the [first views](#what-the-operator-sees-first) at narrow
   width without color for all three failure times. Verify live counts,
   settled counts and the proposed additional allowance independently.
   Navigate from the gap to its evidence, return to

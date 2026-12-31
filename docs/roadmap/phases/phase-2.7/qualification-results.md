@@ -3769,3 +3769,51 @@ fixture rates ($1 and $5 per million), 42,000 synthetic microcents.
 There were no paid requests. Responses were fixed in advance. These
 results cannot establish whether a method improves model decisions.
 Keep the live held-out and position comparisons open.
+
+### L · Same comparison fails at three points
+
+Filter the [release tests](../../../../apps/cli/src/chat/release-run.test.ts)
+on `same fifth-read gap`. Start twenty sections and four readers.
+Block the fifth read of the first comparison in the first four
+sections. For the middle and last cases release the other three
+first. Fail `s0-c1-m4` after the specified number of positions
+settle. Advance the test timeout clock separately so that a slow
+test machine cannot induce an earlier reader failure. Release work
+on the schedule even without any keypress. Charges below are
+synthetic at 3,500 microcents per acknowledged request.
+
+| Failure | Starts | Verified | Still running | Calls settled | Microcents |
+|---|---:|---:|---:|---:|---:|
+| Early | 8 | 4 | 3 | 13 | 45,500 |
+| Middle | 100 | 99 | 0 | 200 | 700,000 |
+| Last | 199 | 198 | 0 | 398 | 1,393,000 |
+
+Each run finished with the same 994 successful reads, 990 supported
+observations, 198 of 199 positions verified and one unresolved
+selection. SQLite agreed on the cost. One of 200 starts remained.
+The proposed 201st start adds up to $0.03072002. A replacement
+and the possible recheck together allow up to $0.06144004. The
+approval cutoff is 20 seconds before live inspection ends. At
+16 seconds left a lone recheck could still proceed, a replacement
+plus recheck could not.
+
+Use both Activity origins over the same owner. For each, render
+both popup layouts at 80 by 24 without color. The middle case has
+a 96-character section name. A stable section number and attempt
+keep the missing read visible. Inspect the gap, return to its row,
+page through the cost and confirmation reports and leave with Esc.
+The gap remains open with no extra requests, approval or accepted
+omissions. Each open view requested a single replacement notice.
+An earlier visible gap also requested one inspection notice.
+This checks popup delivery and rendered text. The two origins
+share a test host implementation. See the [mounted release checks](#l--inspection-during-an-active-job)
+for the separate application hosts. No human timing or screen-reader
+result follows from these checks.
+
+Two names differing beyond the clip point retained the original
+read number on both layouts. With a decision open, a sibling
+charge or the cutoff hid the terms before the next key. A balance
+read deliberately crossed the deadline during approval. Before the
+fix, approval advanced the generation and then stopped. The corrected
+trace retained 18 of 19 positions, generation one, 38 settled
+requests and an available partial decision.
