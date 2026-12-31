@@ -361,7 +361,11 @@ export class ActivityTree {
           ? worker.resultAvailable
             ? 'local report'
             : 'no report'
-          : '';
+          : worker.status === 'failed'
+            ? worker.resultAvailable
+              ? 'partial report'
+              : 'no report'
+            : '';
       const delivery = op?.delivery?.(worker.id, worker.revision);
       const cost = formatWorkerCost(worker).full;
       const detail = [
@@ -384,12 +388,11 @@ export class ActivityTree {
         id: 'delegate:' + worker.id,
         label,
         detail,
-        effect: ['Host ' + (worker.effort ?? 'unset'), cost, same ? 'same task summary' : '']
-          .filter(Boolean)
-          .join(' · '),
+        effect: [report, 'Host ' + (worker.effort ?? 'unset'), cost].filter(Boolean).join(' · '),
         effectDetails: [
-          ...(delivery ? [clipLine(flowLine(delivery), 60)] : []),
-          clipLine(flowLine(worker.task), 52),
+          ...(delivery ? ['Delivery · ' + clipLine(flowLine(delivery), 46)] : []),
+          (same ? 'Task (same task summary) · ' : 'Task · ') +
+            clipLine(flowLine(worker.task), same ? 28 : 48),
         ],
         tag: state,
         enterVerb: 'inspect',

@@ -1781,7 +1781,7 @@ describe('runAgentTurn — tool loop', () => {
       expect(requests[1]).not.toContain('PRIVATE_TRANSFER');
       expect(requests[2]).toContain('PRIVATE_TRANSFER');
     });
-    it.each(['transfer', 'stale_transfer'] as const)(
+    it.each(['transfer', 'stale_transfer', 'relay'] as const)(
       'stops an identical %s refusal without claiming a mode decision',
       async (denialClass) => {
         const registry = stubRegistry(() => {
@@ -1801,7 +1801,9 @@ describe('runAgentTurn — tool loop', () => {
         await expect(runAgentTurn(params)).rejects.toMatchObject({ code: 'tool_denied' });
         const results = failedSummaries(params);
         expect(results).toHaveLength(2);
-        expect(results[0]).toContain('independent review pending');
+        expect(results[0]).toContain(
+          denialClass === 'relay' ? 'current question' : 'independent review pending',
+        );
         expect(results[0]).not.toMatch(/PRIVATE|SECRET|current mode|user declined/u);
       },
     );

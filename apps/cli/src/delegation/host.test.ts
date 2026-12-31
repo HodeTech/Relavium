@@ -385,6 +385,15 @@ describe('the delegation host (2.6.N)', () => {
       expect(built[1]?.agent.reasoning_effort).toBe('off');
       await host.delegateTask({ name: 'Next specialist', task: 'Inspect the workspace' });
       expect(built[2]?.agent.reasoning_effort).toBe('high');
+      const id = launch.worker.id;
+      const read = { recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} };
+      expect(await host.status([id], 0, read)).toMatchObject([
+        { worker: { hostLaunchEffort: 'off' } },
+      ]);
+      await host.control({ id, action: 'stop' });
+      const [stopped] = await host.status([id], 0);
+      expect(stopped).toMatchObject({ worker: { status: 'stopped' } });
+      expect(stopped).not.toHaveProperty('worker.hostLaunchEffort');
     } finally {
       children[0]?.release();
       await host.close();

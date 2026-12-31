@@ -37,3 +37,4 @@ development. Track actual outcomes below and in the log.
 - 1 · Review two · Two fresh reviewers verified the follow-up. Guard worker starts, preserve receipts and distinguish price from usage.
 - 2 · Transfer and launch evidence · Separated denied transfers from mode decisions. Added host effort on eligible status reads and bounded catalog diagnostics.
 - 2 · Review one · Tested actual host admission and rendered Activity at 80 and 120 columns.
+- 2 · Review two · Confirmed transfer boundaries and corrected selected report state and catalog deduplication.

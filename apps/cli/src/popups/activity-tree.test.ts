@@ -139,6 +139,7 @@ describe('Activity worker inspection', () => {
       projection.register(
         {
           ...worker(String(i)),
+          name: 'Shared reviewer label',
           task: i < 2 ? 'stock' : 'part ' + String(i),
           status: 'completed',
           costMicrocents: i + 1,
@@ -158,6 +159,8 @@ describe('Activity worker inspection', () => {
     expect(missing?.effect).toContain('0.00000002');
     open();
     await painted(rig);
+    for (let i = 0; i < 20 && select(rig) !== 'delegate:1'; i++) rig.press('', { downArrow: true });
+    expect(select(rig)).toBe('delegate:1');
     const frame = rig.host.getSnapshot().frame;
     if (!frame) throw new Error('no Activity frame');
     for (const renderer of ['alt', 'inline'] as const)
@@ -169,9 +172,28 @@ describe('Activity worker inspection', () => {
         }).rows.join('\n');
         expect(text).toContain('Host off');
         expect(text).toContain('Est.');
-        expect(text).toContain('stock');
-        expect(text).toContain('same task summary');
+        expect(text).toContain('Task (same task summary) · stock');
+        expect(text).toContain('no report');
+        expect(text).toContain('0.00000002');
       }
+  });
+  it('distinguishes partial reports from missing failed replies and keeps zero-cost uncertainty', () => {
+    const { projection, owner, port } = arrange();
+    for (const resultAvailable of [true, false])
+      projection.register(
+        {
+          ...worker(String(resultAvailable)),
+          status: 'failed',
+          resultAvailable,
+          costComplete: false,
+        },
+        undefined,
+        owner,
+      );
+    const rows = new ActivityTree(port).rows();
+    expect(rows.find((r) => r.id === 'delegate:true')?.effect).toContain('partial report');
+    expect(rows.find((r) => r.id === 'delegate:false')?.effect).toContain('no report');
+    expect(rows.every((r) => r.effect?.includes('Cost unverified'))).toBe(true);
   });
   it('keeps duplicate-name labels with their worker across order changes and suffix collisions', () => {
     const first = 'alpha-123456';

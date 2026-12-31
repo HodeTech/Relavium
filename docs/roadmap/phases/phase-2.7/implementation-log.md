@@ -2628,3 +2628,16 @@ reader. An eligible request started exactly one and retained stock.
 Confirmed costs were 34 and 68 synthetic microcents respectively.
 These test dispatch and returned evidence. They cannot establish that
 a model read a file independently. Passed 35 focused checks.
+
+### 2026-12-31 · O · Campaign corrections · 2 · Review two
+
+Two fresh reviewers checked through `73930b144`. Identify the
+local report in the selected row even when an alert precedes it.
+Distinguish partial and absent reports. Label the task separately.
+Use the resolved provider for malformed object diagnostics. Confirm
+effort on a current model read and its omission after stop. Test
+repeated relay refusals. The scoped lint and CLI type checks passed
+on the first corrections. Another 59 Activity and five targeted
+cases passed. The [series replay](experiments/series-replay.md)
+confirmed 359 calls and 19,094,491 microcents including all workflow
+pairs. The separate UAT ledger reconciled with its open receipts.

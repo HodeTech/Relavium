@@ -78,8 +78,8 @@ export function createWorkflowModelCatalog(
   return (modelId, provider) => {
     const providerId = provider === undefined ? undefined : ids?.get(provider);
     if (provider !== undefined && ids !== undefined && providerId === undefined) return undefined;
-    const invalid = () => {
-      const key = JSON.stringify([providerId ?? provider, modelId]);
+    const invalid = (owner = providerId ?? provider) => {
+      const key = JSON.stringify([owner, modelId]);
       if (!warn || warnedModels.has(key)) return;
       warnedModels.add(key);
       warn(
@@ -108,7 +108,7 @@ export function createWorkflowModelCatalog(
       return undefined;
     const parsed = CapabilityFlagsSchema.safeParse(record.capabilities);
     if (!parsed.success) {
-      invalid();
+      invalid(record.providerId);
       return undefined;
     }
     return { ...parsed.data, media: { ...parsed.data.media, surface: record.mediaSurface } };

@@ -196,6 +196,7 @@ describe('buildMediaEngineWiring (2.S — the shared run/gate media wiring)', ()
       expect(warnings).toEqual([]);
       model('legacy', { tools: 'PRIVATE' });
       for (let i = 0; i < 10; i++) expect(resolve('legacy')).toBeUndefined();
+      expect(resolve('legacy', 'openai')).toBeUndefined();
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain('verified media support');
       expect(warnings[0]).not.toMatch(/PRIVATE|legacy/u);
