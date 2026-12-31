@@ -1007,8 +1007,11 @@ export function openHostedActivityPopup(
         ),
       );
     if (release) {
-      if (release.current) rows.unshift(releaseRow(release));
-      else rows.push(releaseRow(release));
+      const review = [releaseRow(release)];
+      // Deadline counts survive dismissal, even beside an unsettled charge.
+      if (release.expired) review.push(emptyRow('release-expired', release.expired, ''));
+      if (release.current) rows.unshift(...review);
+      else rows.push(...review);
       if (release.storage && !release.current)
         rows.push({
           id: 'release-save',

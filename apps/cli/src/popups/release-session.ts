@@ -24,14 +24,13 @@ const progress = (status: Status) =>
   String(status.running) +
   ' running';
 
-const storageAdvice = 'Check Saved reviews for gaps and /cost for charges.';
-const unresolvedAdvice = 'Check /cost and provider usage.';
-
 function closingNotice(storageFailed: boolean, uncertain: boolean) {
   if (uncertain)
-    return (storageFailed ? 'Storage failed. ' : '') + 'Cost uncertain. ' + unresolvedAdvice;
+    return storageFailed
+      ? 'Storage failed. Cost uncertain. Check provider usage.'
+      : 'Cost uncertain. Check /cost and provider usage.';
   return storageFailed
-    ? 'Storage failed. ' + storageAdvice
+    ? 'Storage failed. Check Saved reviews and /cost.'
     : 'The live evidence is no longer available.';
 }
 
@@ -58,7 +57,7 @@ export function releaseRow(owner: ReleaseHost): PopupListRow {
         ? 'Closing readers · check /cost'
         : status
           ? progress(status)
-          : (owner.expired ?? 'Check original readings without saving results'),
+          : 'Check original readings without saving results',
   };
 }
 const testLines = (tests: TestAddition['tests']) =>

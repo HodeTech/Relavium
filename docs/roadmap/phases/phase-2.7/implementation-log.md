@@ -2340,3 +2340,16 @@ saved paths. Added a [sanitized replay](qualification-results.md#o--replay-the-s
 The three targeted files passed 23 affected cases. All four
 200-position display cases passed again after the focus assertion.
 The reviewers could not attribute the unconfirmed native join.
+
+### 2026-12-31 · 8 · Second independent review
+
+Two new reviewers examined `255332523..2e76663f9`. Both found that
+an uncertain charge hid the deadline counts. Show [expiry and
+cost together](qualification-results.md#l--deadline-counts-during-settlement)
+in Activity. Keep the warning short enough to read at 80 columns.
+Distinguish the two reasons for closure in the earlier record and
+assert the recorded-call qualifier on screen. Four old expectations
+for the shorter count failed. Check the compact count and full
+report separately. All 38 selected cases passed in two files with
+one worker. Targeted compiler diagnostics, lint and formatting
+passed on eleven files. No change to grants, dispatch or settlement.

@@ -1949,9 +1949,12 @@ key event labels have only a short repeat guard.
 - If Activity reports **cost uncertain**, the amount shown covers
   known charges only. Check `/cost` and the provider's usage records
   before trying again. Stopping work cannot retract a sent request.
+  **Recorded calls** may exclude sent requests that have no receipt.
   The warning can appear while readers close. If live inspection
-  expires during cleanup, wait for those readers to close before
-  starting another review. Check saved history for any pending work.
+  expires, Activity shows zero time left and the counts of unresolved
+  sections, undecided checks and unchecked differences. Wait for
+  readers to close before starting another review. Check saved
+  history for any pending work.
 
 **Local history.** Choose **Release review** to keep readings
 only for the live review. If available, **Release review with

@@ -702,7 +702,7 @@ it.each(['begin', 'capture'])(
     expect(report.report.supported).toBe(0);
     expect(report.cost).toBe(left.inspect().microcents);
     expect(report.report.results[0]?.state).toBe(fault === 'begin' ? 'unstarted' : 'pending');
-    const notice = 'Storage failed. Check Saved reviews for gaps and /cost for charges.';
+    const notice = 'Storage failed. Check Saved reviews and /cost.';
     if (fault === 'capture') {
       await vi.waitFor(() => expect(r.notifications.getSnapshot().current?.text).toBe(notice), {
         timeout: 2500,
@@ -1042,7 +1042,10 @@ it('keeps an unpriced dispatch distinct from zero requests before the final join
     expect(requests).toHaveLength(1);
     const status = run.inspect();
     expect(status).toMatchObject({ running: 1, requests: 0, busy: true });
-    expect(releaseProgress(status).summary[0]?.detail).toContain('0 calls recorded');
+    expect(releaseProgress(status).summary[0]?.detail).toBe('Recorded calls 0');
+    expect(releaseProgress(status).detail.join(' ')).toContain(
+      '0 calls recorded · settlement uncertain',
+    );
     expect(releaseRow(host).label).toContain('cost uncertain');
     policy.time = 300000;
     await vi.waitFor(() => expect(host.expired).toBeDefined(), { timeout: 3000 });
@@ -1108,7 +1111,10 @@ it.each(['join', 'mcp', 'store', 'stopped'])(
       microcents: cost,
     });
     expect(releaseProgress(s).summary[0]?.label).toContain('unknown exposure');
-    expect(releaseProgress(s).summary[0]?.detail).toContain('2 calls');
+    expect(releaseProgress(s).summary[0]?.detail).toBe('Recorded calls 2');
+    expect(releaseProgress(s).detail.join(' ')).toContain(
+      '2 calls recorded · settlement uncertain',
+    );
     expect(releaseAttempt(s, 1)?.join(' ')).toContain('unknown exposure');
   },
 );

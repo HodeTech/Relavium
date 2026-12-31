@@ -4827,10 +4827,11 @@ this requirement. Keep this profile disabled.
 
 Exercise [both mounted hosts](../../../../apps/cli/src/chat/release-stop-feedback.test.ts)
 with inline and alternate rendering at 20, 100 and 200 positions.
-Stop after one scripted request. All twelve cases displayed Stop
-while the active readers were still retained. At 100, expire live
-evidence while the last join is blocked. Keep the row and refuse
-new admission. After cleanup preserve the cost warning without
+Stop after one scripted request. The initial twelve cases displayed
+Stop while the active readers were still retained. The 100-position
+condition changed during [review](#l-and-o--first-review-corrections)
+from expiry to storage withdrawal. Keep the row and refuse new
+admission. After cleanup preserve the cost warning without
 preserving source data. At 200, introduce uncertain usage after
 Stop. Keep the warning visible in the open report, shrink to
 56 × 16, send Ctrl+Y below the floor, restore 80 × 24 and verify
@@ -5008,3 +5009,18 @@ Both files retained their identity. Binding bl to br failed origin
 validation and reversing the first greater-than condition failed
 the changed-al example. The original credentials and release history
 were unnecessary for every replay.
+
+### L · Deadline counts during settlement
+
+Retest the [mounted cases](../../../../apps/cli/src/chat/release-stop-feedback.test.ts)
+on both hosts and renderers at 80 × 24. All sixteen passed. At
+100 positions test each cause of closure separately. Fail a join
+and then expire the live scope while cleanup remains blocked.
+Activity must show cost uncertainty alongside zero seconds left,
+ten unresolved sections, ten undecided and zero unchecked, both
+before and after the last join. Refusing a storage write instead
+must show both faults without claiming expiry. The deadline row
+has no action and contains no originals. At 200 verify that the
+recorded call count is visible with its qualifier. Open the full
+report for starts and settlement. These controlled faults do not
+resolve the [live incident](#o--two-installed-drivers-on-flash).

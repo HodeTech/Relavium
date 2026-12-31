@@ -11,22 +11,26 @@ import { FRAME_MS } from '../render/tui/tui-constants.js';
 import { ReleaseHost } from './release-host.js';
 import { cleanups, rig } from './release-run.test-support.js';
 
-const cases = [2, 10, 20].flatMap((sections) =>
+const cases = [
+  { sections: 2, storageFault: false },
+  { sections: 10, storageFault: true },
+  { sections: 10, storageFault: false },
+  { sections: 20, storageFault: false },
+].flatMap((scenario) =>
   (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
-    (['inline', 'alt'] as const).map((renderer) => ({ sections, surface, renderer })),
+    (['inline', 'alt'] as const).map((renderer) => ({ ...scenario, surface, renderer })),
   ),
 );
 
 it.each(cases)(
-  'acknowledges Stop before releasing active readers in $surface $renderer with $sections sections',
-  async ({ sections, surface, renderer }) => {
+  'acknowledges Stop before releasing active readers in $surface $renderer with $sections sections (storage fault $storageFault)',
+  async ({ sections, storageFault, surface, renderer }) => {
     const { context, input, requests, tree, policy, root, client } = await rig(sections);
     let unlock = () => {};
     const blocked = new Promise<void>((resolve) => {
       unlock = resolve;
     });
     let waiting = 0;
-    const storageFault = sections === 10;
     const storage = {
       db: client.db,
       access: {
@@ -99,6 +103,15 @@ it.each(cases)(
     // The inline emulator keeps scrollback. Only the last screenful is visible.
     const screen = () => m.frame().slice(-variant.size.rows).join('\n');
     const visible = (label: string) => expect.poll(screen, { timeout: 3500 }).toContain(label);
+    const closingWarnings = async () => {
+      if (storageFault) {
+        await visible('storage failed · cost uncertain');
+        expect(screen()).not.toContain('0 s left');
+      } else {
+        await visible('cost uncertain');
+        await visible('0 s left · unresolved sections 10 · undecided 10 · unchecked 0');
+      }
+    };
     const press = (key: string) => {
       m.skip(2300);
       m.key(key);
@@ -168,6 +181,7 @@ it.each(cases)(
         await visible('Check /cost before retrying');
         expect(selected()).toBe('read/4');
         await visible('unknown exposure');
+        await visible('Recorded calls ' + run.inspect().requests);
         await stopped(readers);
         expect(run.inspect().unknownExposure).toBe(true);
         terminal.resize(m, { cols: 56, rows: 16 });
@@ -180,11 +194,15 @@ it.each(cases)(
         expect(run.repair()).toBeUndefined();
         expect(run.inspect().running).toBe(waiting);
       } else if (sections === 10) {
-        // A real cleanup failure followed by a refused history write.
-        // Other readers still own their slots and keep the join open.
+        // Distinguish a refused history write from a deadline while
+        // other readers still own their slots and keep the join open.
         fail();
+        if (!storageFault) {
+          await visible('unknown exposure');
+          policy.time = 300000;
+        }
         await expect.poll(() => m.popupFrame()?.spec.id, { timeout: 3500 }).toBe('activity');
-        await visible('storage failed · cost uncertain');
+        await closingWarnings();
         await visible('Closing · check /cost');
         expect(release.current).toBe(run);
         expect(release.review()).toBeUndefined();
@@ -193,7 +211,7 @@ it.each(cases)(
       await run.done;
       if (sections === 10) {
         await expect.poll(() => release.current).toBeUndefined();
-        await visible('storage failed · cost uncertain');
+        await closingWarnings();
         await visible('Check provider usage');
       } else await stopped(0);
       if (sections === 20) {
@@ -204,7 +222,7 @@ it.each(cases)(
       expect(waiting).toBe(0);
       expect(tree.active).toBe(0);
       expect(run.inspect()).toMatchObject({
-        reason: sections === 10 ? 'withdrawn' : 'stopped',
+        reason: storageFault ? 'withdrawn' : sections === 10 ? 'expired' : 'stopped',
         busy: false,
         running: 0,
       });

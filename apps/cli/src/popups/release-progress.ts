@@ -100,7 +100,8 @@ export function releaseProgress(s: ReleaseStatus) {
     ' starts · ' +
     s.requests +
     (s.unknownExposure ? ' calls recorded · settlement uncertain' : ' settled calls');
-  const summary = [{ id: 'cost', label: spending, detail: counts }, ...rows];
+  const compact = s.unknownExposure ? 'Recorded calls ' + s.requests : counts;
+  const summary = [{ id: 'cost', label: spending, detail: compact }, ...rows];
   const detail = [
     'Review ' + s.operation + ' · revision ' + s.revision,
     lead,
