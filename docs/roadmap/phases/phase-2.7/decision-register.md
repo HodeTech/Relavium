@@ -126,3 +126,7 @@ separate bounded admission. Keep both writes and actual use independent.
 [ADR-0293](../../../decisions/0293-bind-integration-evidence-to-one-reviewed-candidate.md)
 keeps one authorized editor and requires evidence for the actual tests on
 the integrated candidate. Never pass uncertain work to another agent.
+
+[ADR-0294](../../../decisions/0294-reorder-ready-sections-within-a-release-rotation.md)
+separates the order of service from the release inventory. Require an
+explicit move within one rotation and a separate resume action.

@@ -1890,6 +1890,14 @@ key event labels have only a short repeat guard.
   still incur charges. Known charges can appear before the
   reader closes. Deliberate pre-dispatch waiting pauses the
   reader's active work timer. The original deadline still applies.
+- To move a section up, choose **Pause new readers** and wait for
+  active readers to finish. Choose **Prioritize** beside a later
+  ready section. Review the old and proposed order and the remaining
+  allowance. Confirm with Ctrl+Y or cancel with Esc. One move per
+  rotation is available. Sections already served wait for the next
+  rotation. The new order continues in later rotations. Choose
+  **Resume starts** separately. A spending pause still applies.
+  Moving a section cannot change which findings need a recheck.
 - Pause or stop a single section to leave its siblings working.
   Match the number beside the action to the section in the reviewed
   inventory. It stays the same even if titles look alike or a stopped

@@ -783,6 +783,15 @@ and waiting slots, room to capture each return and capacity for the next
 physical request. Decline an infeasible topology before starting the lead.
 Never hold a request permit across a dependency wait.
 
+[ADR-0294](../../decisions/0294-reorder-ready-sections-within-a-release-rotation.md)
+allows one change of service order among the ready sections awaiting
+their turn. Require a pause on starts and zero active readers. Preserve
+the order of all other sections and the original inventory for every
+allocation and stored position. Reject changes during a replacement
+or after a change to the displayed terms. A move cannot release a
+hold or dispatch a request. Only a claim crossing the end of the
+rotation restores the opportunity to move.
+
 The first release profile promises immediate local verification and
 operator inspection only. Consume the exact eligible handoff at capture,
 within the earliest contributing deadline, at most five minutes from its

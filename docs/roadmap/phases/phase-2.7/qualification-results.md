@@ -2888,3 +2888,40 @@ maximum output and observational preview prices. One-shot and workflow
 admission returned exit 2 before any event. The model probe required
 a reviewed context and output limit. There is no scored result or
 inferred tariff for this route. Preserve the refusal.
+
+### I–L · Priority and interruption
+
+[ADR-0294](../../../decisions/0294-reorder-ready-sections-within-a-release-rotation.md)
+keeps the original inventory and rotates service. Checked all 40
+[book tests](../../../../packages/core/src/engine/release-review.test.ts)
+and 43 related CLI cases for the two Activity origins, stable actions,
+stop feedback, capture and priority. Both origins cancelled and then
+confirmed the same move. No reader started before a separate resume.
+Thirty assignments made 60 scripted requests and 150 observations.
+The three recheck targets remained in inventory order.
+
+A separate [drain](../../../../apps/cli/src/chat/release-run.test.ts)
+moved section 20 first and paused new starts at 186. Reopening twice
+showed 930 supported observations, 14 unstarted positions and 372
+requests, with no additional sends. The first source was position 172.
+Recheck 181 depended on comparison 176. Removing both left 184 supported
+positions with all 186 attempts still accounted for.
+
+Eight [process interruptions](../../../../apps/cli/src/chat/review-interruption.e2e.test.ts)
+use a separate Node process with a real SQLite writer, fixed observations
+and synthetic priced ledger entries. Kill only the fixture. Open two
+fresh connections after each cut, compare every position and charge
+and check expiry. No provider or launch capability on this path.
+
+| Last writer action | Supported | Settled attempts | Other evidence |
+|---|---:|---:|---|
+| Create | 0 | 0 | 200 unstarted |
+| Assign or start invocation 186 | 185 | 185 | One uncertain, 14 unstarted |
+| Settle 186 or interrupt capture inside the transaction | 185 | 186 | One pending, 14 unstarted |
+| Commit 186 or interrupt two removals inside the transaction | 186 | 186 | 930 observations, 14 unstarted |
+| Commit both removals | 184 | 186 | Two withdrawn, 14 unstarted |
+
+At the capture boundary a denied read yielded withheld, then a damaged
+slot yielded lost with the same total cost. These are level 2 controls
+on this host. They do not resume groups, qualify a platform or exercise
+a live provider during abrupt termination.
