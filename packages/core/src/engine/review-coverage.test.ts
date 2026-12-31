@@ -162,6 +162,15 @@ it.each(['whole', 'incremental'] as const)(
       expect(h.group.accept(h.reader, h.offer(), false, 1)).toBe(decisive);
       expect(h.starts.map((item) => item.position)).toEqual([...sequence(100), ...reads, 100]);
       expect(result.attempts).toBe(h.starts.length);
+      const last = h.starts.length;
+      expect(result.rows.slice(96).map((row) => row.attempts)).toEqual(
+        mode === 'incremental'
+          ? [[97], [98, 101], [99, 102], [100, last]]
+          : [[101], [102], [103], decisive ? [100, last] : [last]],
+      );
+      for (const row of result.rows)
+        for (const attempt of row.attempts)
+          expect(h.starts[attempt - 1]?.position).toBe(Number(row.position));
       expect(h.starts.reduce((sum, item) => sum + item.cost, 0)).toBe(
         mode === 'whole' ? 5460 : 5356,
       );

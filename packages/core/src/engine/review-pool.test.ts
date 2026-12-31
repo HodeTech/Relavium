@@ -553,9 +553,10 @@ it.each([
     expect(pool.claim(open)).toBeUndefined();
     expect(pool.expire(10)).toEqual(questions);
     expect(pool.inspect(10)).toMatchObject({ residents: seats, stopping: seats });
-    for (const question of questions) {
-      expect(pool.answer(question, 10)).toBe(false);
+    for (const question of questions) expect(pool.answer(question, 10)).toBe(false);
+    for (const [index, question] of questions.entries()) {
       expect(pool.settle(question, 'cancelled', 11)).toBe(false);
+      expect(pool.inspect(11).residents).toBe(seats - index - 1);
     }
     expect(pool.inspect(11).residents).toBe(0);
   },
