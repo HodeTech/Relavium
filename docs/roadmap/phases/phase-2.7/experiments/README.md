@@ -23,3 +23,5 @@ separate. The previous 370-job schedule is retired. No provider
 comparison, default change, acceptance claim or release follows here.
 The [Home receipt hold](../qualification-results.md#home-receipt-reconciliation)
 and [operator study](../operator-study.md) retain their own gates.
+
+See the [matched product series](series.md) for the next six experiments.
