@@ -1026,3 +1026,27 @@ Stop one while a question or stream is open, settle late usage
 and inspect the survivor and cleanup. Keep these tests serial and
 local. Two independent reviews and D64. No new data, permission,
 replay or checkpoint design.
+
+### Effective references and historical results · 2026-12-31
+
+For [M2, M4 and M6](../phase-2.7-agent-workflow-coordination.md#p27-m),
+use ordinary local 1.0 admission, the existing reference reader
+and [historical comparison](../../../reference/contracts/workflow-cases.md#historical-comparison).
+Start in Home, park before the model, edit only the referenced
+agent or move the declaring path. Refuse a stale fresh launch
+before any call. Reopen and answer the original gate. Check its
+request against the original snapshot. Admit a separately confirmed
+new run and inspect both histories. Exercise missing sources, an
+agent setting, explicit rule, model route, tool policy, a combined
+change and different verdicts at fixed inputs. Use scripted requests
+and a private temporary project. Keep recorded control flow distinct
+from a changed declaration. Report differences without revealing any
+values. Do not infer equivalence, authority or input identity.
+
+Rehearse the complete control with held-out examples. Remove
+redundant computation separately from a required reading. Vary
+membership, an unresolved rename and a new input. Reconcile every
+changed output and conservative extra with the proposed review set.
+Keep the [portable profile](../../../decisions/0292-rehearse-portable-workflow-cases-without-launch-authority.md)
+closed and isolated. No promotion, added schema, private producer
+or live request. Use targeted tests, two review rounds and D64.
