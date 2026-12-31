@@ -84,6 +84,8 @@ describe('fixed project snapshot', () => {
       { ...review.assignment, dependsOn: ['missing'] },
       { ...review.assignment, dependsOn: ['scout', 'scout'] },
       { ...review.assignment, tools: [] },
+      { ...review.assignment, tools: ['read_file' as const] },
+      { ...review.assignment, tools: ['list_directory' as const, 'list_directory' as const] },
     ]) {
       expect(() => fixedProjectWorkflow('example', [scout, { ...review, assignment }])).toThrow(
         /requires live workflow controls/u,
@@ -99,6 +101,38 @@ describe('fixed project snapshot', () => {
         },
       ]),
     ).toThrow(/requires live workflow controls/u);
+    const verify: AdaptiveOccurrence = {
+      ...review,
+      assignment: {
+        ...review.assignment,
+        id: 'second',
+        role: 'verify',
+        tools: ['list_directory', 'read_file'],
+      },
+    };
+    const complete: AdaptiveOccurrence = {
+      ...synthesis,
+      assignment: { ...synthesis.assignment, dependsOn: ['second', 'review'] },
+    };
+    for (const items of [
+      [scout, review, verify, synthesis],
+      [scout, { ...synthesis, assignment: { ...synthesis.assignment, dependsOn: ['scout'] } }],
+      [
+        scout,
+        review,
+        synthesis,
+        { ...synthesis, assignment: { ...synthesis.assignment, id: 'again' } },
+      ],
+    ])
+      expect(() => fixedProjectWorkflow('example', items)).toThrow(
+        /requires live workflow controls/u,
+      );
+    const joined = fixedProjectWorkflow('example', [scout, review, verify, complete]);
+    expect(joined).toContain('read_file');
+    expect(joined.indexOf('run.outputs["task-3"].report')).toBeGreaterThan(-1);
+    expect(joined.indexOf('run.outputs["task-2"].report')).toBeGreaterThan(
+      joined.indexOf('run.outputs["task-3"].report'),
+    );
     const yaml = fixedProjectWorkflow('example', [scout, review]);
     expect(yaml).toContain('timeout_ms: 900000');
     expect(yaml).toContain('run.outputs["task-1"].report');
