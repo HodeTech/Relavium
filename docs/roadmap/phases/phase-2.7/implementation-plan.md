@@ -1195,3 +1195,21 @@ including the inline escape hatch. Keep actual screen-reader use
 and comprehension under the operator study. Run focused files or
 filters serially and use two new review teams with separate D64
 checks.
+
+### Spending during final verification · 2026-12-31
+
+For [L](../phase-2.7-agent-workflow-coordination.md#p27-l), follow
+the live controls from [ADR-0291](../../../decisions/0291-bind-job-controls-to-the-displayed-operation.md)
+through the existing physical dispatch hold. Keep the extra
+[one-shot root check](../../../decisions/0287-verify-one-review-input-in-the-root-session.md)
+controllable after the independent readers finish. Test a hold
+before the check enters the session, inside route preparation and
+while the stream or receipt is outstanding. Require no new send
+until release. Check the original timeout, cutoff, grant, late cost,
+cancel, source withdrawal, repeat keys and an overlapping hold in
+both origins. Keep already sent calls accountable. Compare the
+active reader, its automatic tool continuation, rejected retry
+and independent parent interrupt against their respective owners.
+Do not add a retry or fallback route. A suppressed call cannot be
+replayed as new work. Run only matching controls and two fresh
+reviews including separate D64 checks.

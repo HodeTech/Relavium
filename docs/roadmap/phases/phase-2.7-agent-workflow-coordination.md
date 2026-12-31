@@ -1987,7 +1987,7 @@ Reject a stale confirmation and refresh the difference.
 
 **Acceptance**
 
-- [ ] Run the same complete, disputed, stopped, failed synthesis and approved
+- [x] Run the same complete, disputed, stopped, failed synthesis and approved
   partial cases in Home and standalone chat. At 80 × 24, after resize and
   with long Turkish or English labels, all critical decisions remain
   available by keyboard. Use text equivalents and bounded announcements.
@@ -2009,7 +2009,7 @@ Reject a stale confirmation and refresh the difference.
   Withdraw one between display and submission. A stale card cannot answer
   the surviving question. Require a newly matched card. Test a timeout
   while the parent is busy and keep unrelated branches moving.
-- [ ] Race two questions, an approval, a withdrawn selection and background
+- [x] Race two questions, an approval, a withdrawn selection and background
   completions during editing. No lost draft, wrong answer, stale approval,
   leaked excerpt or extra model request from inspection.
 - [ ] Exercise keyboard control in both renderers. Test screen-reader

@@ -1984,3 +1984,19 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   ordinal and use the report geometry. Passed 35 selected CLI and
   40 engine tests, core build, scoped diagnostics, ESLint and D64
   recheck. 15 workstream and nine exit checks remain.
+
+### 2026-12-31 · Closing decisions and concurrent input
+
+- [Plan](implementation-plan.md#closing-decisions-and-concurrent-input--2026-12-31)
+  and [results](qualification-results.md#l--closing-decisions-and-concurrent-input).
+  At `0103424a5` passed 25 comparison, 16 card and 13 consumer
+  and presenter checks. Repeat four mounted cases after accounting
+  for the new approval taking priority. Scoped diagnostics and lint.
+- First review and D64. Reproduced a stale stop prompt. At
+  `3a0d76e3e` restore the result, replace verdict notices with one
+  neutral completion transition, clear under the guard and assert
+  the covered card receives none of the three keys. Passed 24
+  selected tests then four overlapping controls, diagnostics and lint.
+- Second independent round and D64. At `2ac48f95c` retire the
+  readers' stop prompt on settlement too. Passed 21 targeted tests,
+  diagnostics and lint. 13 workstream and nine exit checks remain.

@@ -3817,3 +3817,48 @@ read deliberately crossed the deadline during approval. Before the
 fix, approval advanced the generation and then stopped. The corrected
 trace retained 18 of 19 positions, generation one, 38 settled
 requests and an available partial decision.
+
+### L · Closing decisions and concurrent input
+
+Filter [the two mounted chats](../../../../apps/cli/src/chat/comparison-run.test.ts)
+on `keeps reader results`. Start six independent assignments with
+a 32-character member, a Turkish draft and no color. Use Home on
+the alternate screen and standalone inline. Inspect at 80 by 24,
+resize to 101 by 30 and return to the original size. Each host
+gave these results with scripted dispatch and replies.
+
+| Trial | Supported | Reader calls | Extra calls | Operator result |
+|---|---:|---:|---:|---|
+| Complete | 6 | 6 | 1 | Exact partition agreed |
+| Disputed | 5 | 6 | 0 | No verified observation for that member |
+| Stopped before first admission | 0 | 0 | 0 | Interrupted |
+| Failed final verification | 6 | 6 | 1 | Reply unverified, reader evidence preserved |
+| Approved partial | 5 | 6 | 1 | Missing row named before approval and still unresolved |
+
+Each reader cost 101 synthetic microcents and each extra check
+reported seven. Opening and paging the decision started no check.
+Only after Enter and Ctrl+Y did the reviewed packet reach the
+scripted root consumer. The draft was absent and remained editable.
+If the check settled while a stop was armed, the stale prompt
+originally persisted. Return to the result and announce completion
+once. No verdict in the notice. Withdraw the consumer and retain
+only reader access and the reported expense.
+
+Filter [the card race](../../../../apps/cli/src/delegation/host.test.ts)
+on `keeps an edited draft`. Exercise both renderers in both
+mounted chats. Bind the selected worker's question to the parent
+tool dispatch. A second question waited. A competing approval
+could not displace the active sheet. Stop the selected worker
+and complete the unrelated third worker. A fresh approval took
+priority. Reopen Activity with Ctrl+Down. Neither the digit nor
+Ctrl+Y or Ctrl+N reached the approval handler. No answer passed
+to the survivor. After cancellation, editing and queuing the
+draft preserved its exact text. Each simulated worker still had
+one initial message. The parent submitted none. See the
+[separate identical-question controls](#l--retiring-an-open-question)
+for the new owner decision. Physical assistive technology use
+and human recognition remain unmeasured.
+
+With four finished and two active, arm the stop for the readers.
+Let both finish normally. The outcome replaced the armed prompt.
+A late Ctrl+Y left all six supported and cost unchanged.
