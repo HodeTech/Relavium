@@ -505,3 +505,58 @@ it('keeps the next relay deadline during teardown with spare seats but no ready 
   expect(pool.inspect(10, open.routes).wait).toEqual({ cause: 'teardown', until: 11 });
   expect(pool.expire(11)).toEqual([b]);
 });
+
+it.each([
+  { seats: 20, ask: 200 },
+  { seats: 20, ask: 20 },
+  { seats: 1, ask: 20 },
+])(
+  'retains $seats seats independently of four request permits with $ask questioners',
+  ({ seats, ask }) => {
+    const pool = create(200, seats, undefined, false, ask);
+    const window = new ReviewWindow(4);
+    const send = { now: 1, deadline: 100, current: true, held: false, priced: true };
+    const questions: ReviewLease[] = [];
+    const finished: string[] = [];
+    while (questions.length < seats) {
+      const batch: { lease: ReviewLease; permit: object }[] = [];
+      for (let n = 0; n < Math.min(4, seats - questions.length); n++) {
+        const lease = take(pool);
+        const request = window.acquire(send);
+        if (request.state !== 'ready') throw Error('Missing request permit');
+        batch.push({ lease, permit: request.permit });
+      }
+      if (batch.length === 4) expect(window.inspect(send).state).toBe('busy');
+      for (const { lease, permit } of batch) {
+        expect(window.release(permit, 'success')).toBe(true);
+        if (lease.mayAsk) {
+          expect(pool.question(lease, 1, 10)).toBe(true);
+          questions.push(lease);
+        } else {
+          expect(questions).toHaveLength(seats - 1);
+          expect(pool.settle(lease, 'equal', 1)).toBe(true);
+          finished.push(lease.position);
+        }
+      }
+      expect(window.active).toBe(0);
+      if (ask === 20 && finished.length === 180 && questions.length < seats)
+        expect(pool.inspect(1)).toMatchObject({ residents: seats - 1, supported: 180 });
+    }
+    expect(finished).toEqual(Array.from({ length: 200 - ask }, (_, n) => 'p' + (ask + n)));
+    expect(pool.inspect(1, open.routes)).toMatchObject({
+      waiting: seats,
+      residents: seats,
+      ready: ask - seats,
+      supported: 200 - ask,
+      wait: { cause: 'questions', until: 10 },
+    });
+    expect(pool.claim(open)).toBeUndefined();
+    expect(pool.expire(10)).toEqual(questions);
+    expect(pool.inspect(10)).toMatchObject({ residents: seats, stopping: seats });
+    for (const question of questions) {
+      expect(pool.answer(question, 10)).toBe(false);
+      expect(pool.settle(question, 'cancelled', 11)).toBe(false);
+    }
+    expect(pool.inspect(11).residents).toBe(0);
+  },
+);

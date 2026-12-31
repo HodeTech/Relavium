@@ -33,6 +33,9 @@ function control(mode: CoverageRequirement['reuse'] = 'incremental', size = 100)
     { operation: 'release', generation: 1, reader, expires: 300000 },
     required,
   );
+  // Each paid launch has a distinct synthetic charge. A duplicate
+  // delivery or local recovery must never allocate a second one.
+  const starts: { position: number; cost: number }[] = [];
   let attempt = 0,
     now = 1;
   const bind = (n: number, who = contributor, current = () => true) => {
@@ -54,6 +57,7 @@ function control(mode: CoverageRequirement['reuse'] = 'incremental', size = 100)
       now,
     );
     if (!handle) throw new Error('No receipt handle');
+    starts.push({ position: n, cost: attempt });
     return (data: unknown, proof?: object, retained: unknown = []) =>
       group.receive(handle, data, now, proof, retained);
   };
@@ -77,6 +81,7 @@ function control(mode: CoverageRequirement['reuse'] = 'incremental', size = 100)
   };
   return {
     group,
+    starts,
     reader,
     facts,
     bind,
@@ -155,6 +160,11 @@ it.each(['whole', 'incremental'] as const)(
       expect(result.rows.slice(0, 96)).toEqual(prior.rows.slice(0, 96));
       expect(h.group.accept(h.reader, next, true, 1)).toBe(false);
       expect(h.group.accept(h.reader, h.offer(), false, 1)).toBe(decisive);
+      expect(h.starts.map((item) => item.position)).toEqual([...sequence(100), ...reads, 100]);
+      expect(result.attempts).toBe(h.starts.length);
+      expect(h.starts.reduce((sum, item) => sum + item.cost, 0)).toBe(
+        mode === 'whole' ? 5460 : 5356,
+      );
     }
   },
 );
@@ -185,6 +195,7 @@ it.each(['source', 'withdrawal', 'decision'] as const)(
     });
     expect(h.group.accept(h.reader, proposal, true, 1)).toBe(false);
     expect(late(1)).toBe(false);
+    expect(h.starts.map((item) => item.position)).toEqual(sequence(100));
     h.group.revalidate(h.reader, 'rule', 1);
     if (kind === 'decision') {
       expect(h.inspect().supported).toBe(96);
@@ -325,5 +336,45 @@ it.each(['method', 'prototype'])(
     origin.eligible = false;
     expect(h.group.accept(h.reader, offer, false, 1)).toBe(false);
     expect(h.inspect().supported).toBe(0);
+  },
+);
+
+it.each(['source', 'withdrawal'] as const)(
+  'rejects a complete offer invalidated by the final authorization check · %s',
+  (kind) => {
+    const h = control('incremental', 99);
+    let invalidate = false;
+    for (const n of sequence(99)) {
+      const receive = h.bind(n, {}, () => {
+        if (n === 99 && invalidate) {
+          invalidate = false;
+          h.group.change(kind, 'shared');
+        }
+        return true;
+      });
+      expect(receive(h.facts(n))).toBe(true);
+    }
+    const offer = h.offer();
+    expect(offer.complete).toBe(true);
+    invalidate = true;
+    expect(h.group.accept(h.reader, offer, false, 1)).toBe(false);
+    expect(invalidate).toBe(false);
+    expect(h.group.accept(h.reader, offer, true, 1)).toBe(false);
+    const remaining = h.inspect();
+    expect(remaining).toMatchObject({
+      supported: 97,
+      gaps: ['42', '97'],
+      attempts: 99,
+      complete: false,
+    });
+    const unaffected = (row: { position: string }) => !['42', '97'].includes(row.position);
+    expect(remaining.rows.filter(unaffected)).toEqual(offer.rows.filter(unaffected));
+    const partial = h.offer();
+    expect(h.group.accept(h.reader, partial, false, 1)).toBe(false);
+    expect(h.group.accept(h.reader, partial, true, 1)).toBe(true);
+    expect(h.group.accept(h.reader, partial, true, 1)).toBe(false);
+    expect(h.group.offer(h.reader, 1)).toBeUndefined();
+    expect(h.inspect().attempts).toBe(99);
+    expect(h.starts.reduce((sum, item) => sum + item.cost, 0)).toBe(4950);
   },
 );
