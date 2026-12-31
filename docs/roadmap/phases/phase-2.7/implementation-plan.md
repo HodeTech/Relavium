@@ -921,3 +921,27 @@ open the evidence, remaining estimates at 10 and 100 if available,
 and withdrawal while open. Check for stale notifications and leaked
 values. Keep the complete-history control separate. No live model or
 packaged claim. Two independent rounds and a separate permission check.
+
+### Resident leads and root streams · 2026-12-31
+
+Exercise both remaining [E checks](../phase-2.7-agent-workflow-coordination.md#p27-e)
+under [ADR-0281](../../../decisions/0281-reserve-read-only-work-through-verification.md)
+in isolation. Keep the existing admission, pool and physical window.
+
+- Count one ordered chain of resident leads as mandatory quoted
+  positions before independent leaves. Bind exact parent returns,
+  depth and available simultaneous captures at admission. Restrict this
+  control to a static chain and independent leaves. Refuse incompatible
+  grouping, repair, questions and extra dependencies. Keep logical
+  sections as the ordinary alternative. No new model or workflow input.
+- Yield requests while joining children. Keep occupied residents
+  and captures through reverse completion or acknowledged cancellation.
+  Check ten logical sections with ten leaves, one and two seats, depth
+  exhaustion, an attempted cycle while finishing and a lost child.
+- Hold a real scripted root stream on one isolated request window.
+  Check the same-window wait and expiry, unrelated progress, normal
+  release, delayed cancellation teardown and an unoccupied control.
+  Keep the quota assertion local to this fixture. No changes to
+  ordinary provider traffic or permissions.
+- Run the affected files serially. Use two independent review rounds
+  and a separate boundary review. No new decision or dependency.
