@@ -541,10 +541,13 @@ it.each([
   ['missing', '<=', 'missing', 'gap'],
   ['en', '<', '<=', 'review'],
   ['tr', '<=', 'missing', 'gap'],
+  ['tr', 'missing', '<', 'gap'],
+  ['en', 'missing', '<', 'gap'],
 ] as const)(
   'verifies the effective authored limit and actual gate for %s',
   async (fault, left, right, expected) => {
-    const guide = 'guide local duration ' + left + ' 10 s';
+    const guide =
+      left === 'missing' ? 'guide local duration 10 s' : 'guide local duration ' + left + ' 10 s';
     const profile = fault === 'override' ? 'override' : 'local';
     const value = fault === 'converted' ? 10000 : fault === 'threshold' ? 11 : 10;
     const unit = fault === 'converted' ? 'ms' : 's';
@@ -621,7 +624,15 @@ it.each([
       return;
     }
     const terminal = trace.at(-1);
-    const verified = expected !== 'gap' || fault === 'override';
+    const verified = left === 'missing' || expected !== 'gap' || fault === 'override';
+    if (locale)
+      for (const request of requests) {
+        expect(request.system).toContain(
+          locale === 'tr' ? 'Yalnızca bu ifadeyi oku' : 'Read only this clause',
+        );
+        expect(request.tools?.length ?? 0).toBe(0);
+        expect(request.model).toBe('deepseek-flash');
+      }
     if (locale && terminal?.type === 'run:completed')
       expect(terminal.outputs['answer']).not.toHaveProperty('decision');
     expect(terminal).toMatchObject({
@@ -632,9 +643,20 @@ it.each([
           sources: [
             {
               reader: 'documented',
-              valid: true,
-              probes: ['pass', left === '<' ? 'fail' : 'pass', 'fail'],
-              rule: { comparison: left, span: guide },
+              valid: left !== 'missing',
+              ms: left === 'missing' ? null : 10000,
+              probes:
+                left === 'missing'
+                  ? ['unknown', 'unknown', 'unknown']
+                  : ['pass', left === '<' ? 'fail' : 'pass', 'fail'],
+              rule: {
+                comparison: left,
+                span: guide,
+                profile: 'local',
+                unit: 's',
+                value: 10,
+                subject: 'duration',
+              },
             },
             {
               reader: 'actual',
@@ -643,7 +665,14 @@ it.each([
                 ? ['pass', right === '<' ? 'fail' : 'pass', fault === 'threshold' ? 'pass' : 'fail']
                 : ['unknown', 'unknown', 'unknown'],
               ms: verified ? (unit === 's' ? 1000 * value : value) : null,
-              rule: { profile, comparison: fault === 'forged' ? left : right, value, unit },
+              rule: {
+                profile,
+                comparison: fault === 'forged' ? left : right,
+                value,
+                unit,
+                subject: 'duration',
+                span: fault === 'bare' ? '10' : fault === 'wrong source' ? guide : observed,
+              },
             },
           ],
           ...(expected === 'review' && !locale ? { decision: 'approved' } : {}),
