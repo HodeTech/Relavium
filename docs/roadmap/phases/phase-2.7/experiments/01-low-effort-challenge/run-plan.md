@@ -9,10 +9,13 @@ to the wrong half of C. Two independent reviewers confirmed it.
 The run stopped before any complete checkpoint. All [17 sends](prior.json)
 settled for 2,484,538 microcents. Fourteen non-normal stops used the
 full output allowance. Retain the original 25 planned jobs, five
-interrupted and twenty omitted, with zero whole passes. Never pool
+interrupted and twenty omitted, with zero whole passes. A1 was queued
+and interrupted before dispatch. The four other jobs have receipts.
+Never pool
 these with the second cohort. No delivery or usage was unknown.
 
-Restart with new trial identities prefixed by cohort two. Change the
+Use the cohort and local ID together as the unique trial identity.
+Change the
 final notice to an old but still correct claim from revision one and
 assign it to C's first timeline reader. Use larger, matched total
 output allowances and explicit role validation. The same case family
@@ -90,9 +93,12 @@ the owner attempt even on a format failure. No paid replay on restart.
   1–64 and 65–128 to two groups, splits the alarm origins at service
   six and has two specialists check the joint plan from the two sets
   of four actions. The host selects affected specialties using the
-  frozen scope schedule. Supply only the assigned order range to
-  split timeline and impact readers, the payment rows of order 33 to
-  graph readers and the action constraints to schedulers. Require the
+  frozen scope schedule. Filter the events table to the assigned order
+  range for split timeline and impact readers and to the payment rows
+  of order 33 for graph readers. These readers share the current
+  change log, including notices and corrections from both ranges.
+  This is a division of work, with no claim of data isolation.
+  Schedulers receive only the action constraints. Require the
   exact assigned keys for a usable handoff. Check correctness separately.
 - D adds a fresh reader of the whole current packet without any
   proposal or previous verdict. The coordinator sees that reading
