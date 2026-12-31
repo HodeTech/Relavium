@@ -19,6 +19,7 @@ import { createProviderResolver } from '../engine/providers.js';
 import { noInstructions } from '../instructions/options.js';
 import { DelegationTree } from '../delegation/host.js';
 import { ReviewExchange } from '@relavium/core';
+import { comparisonProcedure } from './comparison.js';
 import { runReviewPeer } from './review-exchange.js';
 import { ComparisonHost } from './comparison-host.js';
 import { ComparisonRun } from './comparison-run.js';
@@ -73,7 +74,7 @@ async function fixture(
     },
     stream: async function* (request) {
       await Promise.resolve();
-      requests.push(request);
+      requests.push(structuredClone(request));
       const item = /member([0-9])/u.exec(JSON.stringify(request.messages))?.[1];
       if (item === undefined) throw new Error('missing comparison row');
       if (failure === 'pressure') {
@@ -617,12 +618,13 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
     const busy: LlmProvider = {
       ...scriptedProvider([]),
       stream: async function* (request) {
-        if (JSON.stringify(request.messages).includes('Busy parent control')) {
+        if (parents === 0) {
           parents++;
+          expect(JSON.stringify(request.messages)).toContain('Busy parent control');
           yield { type: 'text_delta', text: 'Private parent response' };
           await parent.pending;
         } else {
-          peers.push(request);
+          peers.push(structuredClone(request));
           yield { type: 'text_delta', text: 'member0 v2 ms 4 different' };
           if (peers.length === 1) await opinion.pending;
         }
@@ -700,7 +702,10 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
     });
     if (!funds) throw Error('Missing group holds.');
     const requests = mode === 'busy' ? peers : regular;
-    const turn = mode === 'busy' ? root.session.sendMessage('Busy parent control') : undefined;
+    const turn =
+      mode === 'busy'
+        ? Promise.allSettled([root.session.sendMessage('Busy parent control')])
+        : undefined;
     try {
       if (turn) await vi.waitFor(() => expect(parents).toBe(1));
       expect(exchange.publish(producer, { ...base, report: 1, content: 1 })?.admitted).toBe(2);
@@ -708,14 +713,14 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
         const actor = actors[i],
           ticket = funds.starts[i - 1];
         if (!actor || !ticket || !tree.admit()) throw Error('Missing seat.');
-        const [notice] = exchange.pending(actor);
-        expect(!!notice).toBe(i === 1 || i === 2);
-        const role = notice
-          ? { kind: 'addressed' as const, notice }
-          : i === 3
-            ? { kind: 'blind' as const }
-            : { kind: 'targeted' as const };
         try {
+          const [notice] = exchange.pending(actor);
+          expect(!!notice).toBe(i === 1 || i === 2);
+          const role = notice
+            ? { kind: 'addressed' as const, notice }
+            : i === 3
+              ? { kind: 'blind' as const }
+              : { kind: 'targeted' as const };
           const outcome = await runReviewPeer({
             exchange,
             actor,
@@ -748,10 +753,12 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
       const results = [];
       if (turn) {
         let committed = false;
-        const blind = read(3).then((result) => {
-          committed = true;
-          return result;
-        });
+        const blind = Promise.allSettled([
+          read(3).finally(() => {
+            committed = true;
+          }),
+        ]);
+        let addressed = false;
         try {
           await vi.waitFor(() => expect(peers).toHaveLength(1));
           for (const i of [1, 2]) results.push(await read(i));
@@ -761,10 +768,17 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
           expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(
             2,
           );
+          addressed = true;
         } finally {
           opinion.release();
-          results.unshift(await blind);
+          if (!addressed) {
+            parent.release();
+            await blind;
+          }
         }
+        const [settled] = await blind;
+        if (settled.status === 'rejected') throw settled.reason;
+        results.unshift(settled.value);
         results.push(await read(4));
         expect(parents).toBe(1);
         expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(1);
@@ -777,14 +791,20 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
       expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
         results.reduce((sum, r) => sum + (r?.cost ?? 0), 0),
       );
-      const messages = requests.map((r) => JSON.stringify(r.messages));
-      for (const text of messages) {
-        expect(text).toContain('member0');
-        expect(text).not.toMatch(
-          /local-evidence|second|peer-|blind|p0|targeted|earlier vote|Busy parent control|Private parent response|member0 v2 ms 4 different/u,
-        );
+      const task = JSON.stringify({
+        member: 'member0',
+        version: 'v2',
+        unit: 'ms',
+        expected: 7,
+        observed: 4,
+      });
+      for (const request of requests) {
+        expect(request.system).toBe(comparisonProcedure);
+        expect(request.tools ?? []).toEqual([]);
+        expect(request.messages).toEqual([
+          { role: 'user', content: [{ type: 'text', text: task }] },
+        ]);
       }
-      expect(new Set(messages).size).toBe(delivered ? 1 : 0);
       if (mode === 'denied' || mode === 'unavailable') {
         expect(results.map((r) => r?.current())).toEqual([true, true, true, true]);
         missing.add(1);
@@ -814,6 +834,8 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
       await turn;
     }
     if (turn) {
+      const [settled] = await turn;
+      if (settled.status === 'rejected') throw settled.reason;
       expect(tree.active).toBe(0);
       expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(0);
     }

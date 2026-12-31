@@ -206,35 +206,42 @@ it('shares a request window across chats and counts cancelled readers until tear
 });
 
 it.each(['complete', 'cancel', 'silent'] as const)(
-  'keeps the only shared request permit until the root stream closes · %s',
+  'keeps the only shared request permit until the root check settles · %s',
   async (mode) => {
     const window = new ReviewWindow(1);
     const shared = setup({ window });
     const other = setup();
-    const root = new AbortController();
     let resume = () => {};
     const teardown = new Promise<void>((resolve) => {
       resume = resolve;
     });
-    async function* stream() {
-      if (mode === 'silent') return;
-      const acquired = window.acquire({
-        now: Date.now(),
-        deadline: shared.host.deadline,
-        current: true,
-        held: false,
-        priced: true,
-      });
-      if (acquired.state !== 'ready') throw Error('No root permit');
-      try {
-        yield 'busy';
-      } finally {
-        await teardown;
-        window.release(acquired.permit, root.signal.aborted ? 'cancelled' : 'success');
-      }
+    let selection = '';
+    const execute = vi.fn<RootCheckPort['execute']>(async ({ signal }) => {
+      await teardown;
+      if (signal.aborted) return { kind: 'unconfirmed', cost: 7 };
+      return {
+        kind: 'used',
+        cost: 7,
+        reply:
+          selection +
+          '\n' +
+          Array.from(
+            { length: 6 },
+            (_, i) => 'm' + i + ' v1 ' + (i === 2 ? 'different' : 'equal'),
+          ).join('\n'),
+      };
+    });
+    const parent = setup({ window, check: consumer(execute) }).begin();
+    await vi.advanceTimersByTimeAsync(200);
+    const check = parent.check;
+    if (!check || !parent.inspect().complete) throw Error('Missing root check');
+    if (mode !== 'silent') {
+      const view = preview(parent);
+      selection = view.id;
+      expect(check.confirm(view)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(execute).toHaveBeenCalledOnce();
     }
-    const parent = stream();
-    expect((await parent.next()).done).toBe(mode === 'silent');
     const child = shared.begin();
     const unrelated = other.begin();
     try {
@@ -250,29 +257,31 @@ it.each(['complete', 'cancel', 'silent'] as const)(
         reason: 'request limit',
         deadline: shared.host.deadline,
       });
-      if (mode === 'cancel') root.abort();
-      const closing = parent.return(undefined);
+      if (mode === 'cancel') check.stop();
+      expect(execute.mock.calls[0]?.[0].signal.aborted).toBe(mode === 'cancel');
       child.wake();
       await vi.advanceTimersByTimeAsync(200);
       expect(shared.requests).toHaveLength(0);
       expect(window.active).toBe(1);
       resume();
-      await closing;
+      await check.done;
+      expect(check.inspect()?.state).toBe(mode === 'cancel' ? 'unconfirmed' : 'agrees');
       // No parent wake. The comparison's own timer must make progress.
       await vi.advanceTimersByTimeAsync(1200);
       expect(child.inspect().complete).toBe(true);
       expect(shared.requests).toHaveLength(6);
     } finally {
       resume();
-      await parent.return(undefined);
+      await check.done;
+      parent.close();
       child.close();
       unrelated.close();
       await vi.advanceTimersByTimeAsync(100);
       await Promise.all([child.done, unrelated.done]);
+      expect(window.active).toBe(0);
+      expect(shared.tree.active).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
     }
-    expect(window.active).toBe(0);
-    expect(shared.tree.active).toBe(0);
-    expect(vi.getTimerCount()).toBe(0);
   },
 );
 
