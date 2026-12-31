@@ -2496,3 +2496,14 @@ count before and after authoring. Assert a real menu for the partial
 case, a closed flow after dismissal and the saved workflow before
 approving examples. The three paths passed again with zero calls
 to generation or launch during authoring.
+
+### 2026-12-31 · M and O · Comparison procedure review two
+
+Two new reviewers checked `4d1da77fa..c06312561` without further
+findings. All 53 comparison host cases passed on the corrected test.
+Deduplicating by file and full test name confirmed 274 distinct
+passing cases across seven reports. All seven Markdown checks passed.
+The offline replay reproduced the edit matrix, both complete workflow
+runs, the missing-input refusal and the live ledger totals. Keep the
+[observed limits](experiments/results.md#product-decisions) in force.
+No broad local suite, CI, Sonar, PR or production activation.
