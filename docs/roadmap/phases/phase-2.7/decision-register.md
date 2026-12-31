@@ -143,3 +143,13 @@ Keep transient activity out of local history.
 permits one predeclared pair of independent test readings in a separately
 enabled live review. Reserve capacity at launch and require a fresh
 decision to use it. Keep targeted checks and stored reviews separate.
+
+[ADR-0298](../../../decisions/0298-stop-chat-spending-on-unknown-usage.md)
+keeps a spending stop at chat admission and dispatch under operator
+control. Preserve existing work and show incomplete replies on resume.
+The [ADR-0117 amendment](../../../decisions/0117-a-denied-tool-call-returns-to-the-model.md#amendment--2026-12-31--protected-evidence)
+distinguishes transfer refusal from a mode restriction.
+
+[ADR-0299](../../../decisions/0299-verify-declared-tables-before-relying-on-a-summary.md)
+keeps declared checks in the private editor. A calculation supplies
+no independent review or launch authority.

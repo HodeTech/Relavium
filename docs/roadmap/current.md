@@ -19,6 +19,10 @@ Production signing, publishing and a website switch remain pending.
 **Agent and workflow coordination · Under review on `development` · 2026-12-31.**
 [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
 [record of eight steps and their reviews](phases/phase-2.7/README.md#review-checkpoint).
+The [campaign corrections](phases/phase-2.7/campaign-follow-up.md)
+cover uncertain charges, incomplete replies, transfer decisions,
+local evidence checks and workflow review. Two UAT receipts remain
+unresolved. Keep the paid campaign paused.
 The [installed replay](phases/phase-2.7/qualification-results.md#o--independent-installed-replay)
 covers both CLI hosts with scripted readers. Keep larger reviews,
 directed exchange and editing in their tested profiles. Workflow

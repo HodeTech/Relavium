@@ -32,6 +32,8 @@ local deployment. Paid work is paused with two calls of unknown usage.
 See the [stop record](results-2026-12-31.md#cost-and-stop-record),
 [controlled results](controls-2026-12-31.md) and
 [offline evidence checks](evidence/README.md#check-the-totals-offline).
+See the [engineering follow-up](../campaign-follow-up.md) for changes
+since the first campaign and checks on the new build.
 The original design below remains the comparison baseline. No phase
 acceptance or live release expansion follows from this campaign.
 

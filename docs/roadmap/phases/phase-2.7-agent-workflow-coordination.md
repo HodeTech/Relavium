@@ -11,6 +11,9 @@ keeps the live release pilot on hold. The [installed Home trial](phase-2.7/quali
 stopped at twenty readers with unresolved usage. The [200-check
 comparison](phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 measures independent batches. It grants no additional capacity.
+The [campaign corrections](phase-2.7/campaign-follow-up.md) trace the
+matched experiments and [first UAT](phase-2.7/uat/results-2026-12-31.md)
+to three reviewed changes. They preserve the release hold.
 
 ## Goal
 

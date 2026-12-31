@@ -53,7 +53,10 @@ can still conceal a missed service issue.
 The [six product experiments](experiments/README.md) exercise Relavium
 through chat, host controls and the workflow engine. The
 [matched series](experiments/series-results.md) informs the
-[coordination action plan](experiments/action-plan.md). The operator
+[coordination action plan](experiments/action-plan.md). The
+[follow-up record](campaign-follow-up.md) maps that plan and the
+[first UAT](uat/results-2026-12-31.md) to three implementation steps
+and two independent review rounds per step. The operator
 stopped the [earlier adapter diagnostic](flash-diagnostic/README.md).
 It contributes no product observations.
 

@@ -2,7 +2,9 @@
 
 [Experiments](README.md) · [Findings](series-results.md) · [Recheck](series-replay.md) · [Glossary](../../../../glossary.md)
 
-These are proposed changes and acceptance checks. The series changes
+The [engineering follow-up](../campaign-follow-up.md) maps these
+proposals to implementation, tests and open qualification evidence.
+The original acceptance checks follow. The series changes
 no runtime behavior, permission, default route or release state.
 Start with the two failures that left a required review or a final
 answer incomplete. Follow with observability and catalog work.

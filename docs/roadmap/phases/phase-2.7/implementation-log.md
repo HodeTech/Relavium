@@ -2687,3 +2687,16 @@ The corrected s3 checker prints both observations before assertions.
 Confirmed 183 and 20 before, 343 and 50 after. The six focused
 files passed 271 tests, including the reopened and replacement paths,
 private snapshot cleanup and malformed table diagnostics.
+
+### 2026-12-31 · O · Campaign corrections · Integrated evidence
+
+The [campaign record](campaign-follow-up.md#outcome-on-development)
+lists the six review rounds and their corrections. The local build
+at `db3e0b0ff` passed the [workflow replay](campaign-follow-up.md#local-build-and-workflow-replay)
+in an isolated CLI home. Both sets of retained evidence reconciled
+offline. The earlier Home hold and slot 29 remain distinct.
+Scoped ESLint and Prettier passed for the 63 changed TypeScript files.
+The CLI type check, core and current-host CLI builds and seven
+documentation link tests passed. No full suite, CI, Sonar, paid
+submission or publication. Keep [qualification](campaign-follow-up.md#qualification)
+separate from this correction record.

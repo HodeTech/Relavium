@@ -4,6 +4,8 @@
 
 The maintainer scheduled the full phase on 2026-12-30. Copy the section below for each package.
 Keep observed outcomes in the [implementation log](implementation-log.md).
+The [campaign follow-up](campaign-follow-up.md) owns the three
+correction steps after the matched experiments and UAT.
 
 ## Package template
 
