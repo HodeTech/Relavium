@@ -1058,3 +1058,27 @@ Add one nullable column, with no backfill. Verify old contiguous
 runs, legitimate gaps, missing or altered events, bad metadata,
 terminal gaps and interrupted migration. Preserve existing local
 history consumers and the event wire format.
+
+### Portable entry and clean rehearsal · 2026-12-31
+
+For [M1 and M3](../phase-2.7-agent-workflow-coordination.md#p27-m)
+apply [ADR-0241](../../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md)
+and [ADR-0292](../../../decisions/0292-rehearse-portable-workflow-cases-without-launch-authority.md).
+The foreground host already excludes selected deployments. Verify
+that the fixed projection itself refuses a one-use choice and any
+unrepresentable input or effort. Preserve ordinary file loading,
+eligible topology by occurrence, the separate [conversation export](../../../reference/contracts/agent-session-spec.md#export-to-workflow)
+and fresh launch. Rehearsal has no recipient or effect substitute.
+
+Use an actual completed release and the two keyboard paths. Require
+the exact smaller scope before acceptance. Check all requests and
+both saved files against the reviewed synthetic control. Refusal
+leaves the investigation available. Open only those bytes with
+a fresh home and project. Reverse declarations while preserving
+the selected order and vary the join, approval, expectation and
+missing substitute. Check failed, partial, historical and current
+states. No ambient grant, implicit role, model access or prior
+selection. Separate source controls from installation evidence.
+Use a clean installed bundle for the latter when the candidate
+is ready. Keep production, full CI and quality gates separate.
+Use focused cases, two fresh review rounds and D64.
