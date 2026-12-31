@@ -108,7 +108,8 @@ function pending(assignment: AdaptiveAssignment, revision: number, previous?: Jo
 function scout(plan: AdaptivePlan): AdaptiveAssignment {
   return { id: 'scout', role: 'scout', ...plan.scout, dependsOn: [], covers: [], optional: false };
 }
-function validInputs(task: AdaptiveAssignment): boolean {
+/** Keep a fixed projection within the same input and tool limits as a live job. */
+export function validAdaptiveInputs(task: AdaptiveAssignment): boolean {
   const refs = new Set(task.inputs.map((item) => item.id));
   const tools = new Set(task.tools);
   return (
@@ -465,7 +466,7 @@ export class AdaptiveRun {
       job.continueFrom ||
       job.optional ||
       !['review', 'verify'].includes(job.role) ||
-      !validInputs(job)
+      !validAdaptiveInputs(job)
     )
       return refuse('Select an eligible reviewer in Activity.');
     const decision = this.#commit(op, [job], host);
@@ -492,7 +493,7 @@ export class AdaptiveRun {
     if (this.#plan) return refuse('Only one start is allowed.');
     const ids = new Set(op.plan.required.map((item) => item.id));
     const first = scout(op.plan);
-    if (ids.size !== op.plan.required.length || !validInputs(first))
+    if (ids.size !== op.plan.required.length || !validAdaptiveInputs(first))
       return refuse('Use unique coverage IDs, input IDs and paths with matching read tools.');
     if (op.action === 'preview')
       return host.authorize(op, [first]) ? yes : refuse('Review inputs and recipients.');
@@ -561,7 +562,7 @@ export class AdaptiveRun {
     return this.#checkContinuation(entry);
   }
   #checkCoverage(entry: AdaptiveAssignment, plan: AdaptivePlan): Decision {
-    if (!validInputs(entry))
+    if (!validAdaptiveInputs(entry))
       return refuse(
         'Use distinct input IDs and paths within a task. Files need read_file. Directories need a directory tool.',
       );

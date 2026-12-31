@@ -115,6 +115,7 @@ export type {
 
 export {
   AdaptiveRun,
+  validAdaptiveInputs,
   type AdaptiveAdmission,
   type AdaptiveAssignment,
   type AdaptiveAttempt,
