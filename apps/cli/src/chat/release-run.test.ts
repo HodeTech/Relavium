@@ -1953,6 +1953,7 @@ it.each(['home', 'chat'] as const)(
       const status = run.inspect();
       expect(status.remainingMs).toBeGreaterThan(260000);
       policy.time += 35000;
+      if (origin === 'chat') expect(r.words()).not.toContain('Move s6');
       await run.done;
       expect(run.inspect()).toMatchObject({ reason: 'stopped', moved: false });
       await vi.waitFor(() => expect(r.words()).not.toContain('Resume before'));

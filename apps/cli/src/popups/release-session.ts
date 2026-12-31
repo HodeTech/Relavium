@@ -367,7 +367,10 @@ export function openRelease(
     stillVisible: () =>
       offer
         ? owner.currentView(offer)
-        : !!run && run === owner.current && run.inspect().remainingMs > 0,
+        : !!run &&
+          run === owner.current &&
+          run.inspect().remainingMs > 0 &&
+          (!action || !('before' in action) || run.priorityCurrent(action)),
     enter: (child, row) => {
       const step = child.stepIndex();
       if (step === summary || step === decision || step === launch) {
