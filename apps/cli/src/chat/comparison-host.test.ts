@@ -18,7 +18,7 @@ import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { noInstructions } from '../instructions/options.js';
 import { DelegationTree } from '../delegation/host.js';
-import { ReviewExchange } from '@relavium/core';
+import { ReviewExchange, ReviewWindow } from '@relavium/core';
 import { comparisonProcedure } from './comparison.js';
 import { runReviewPeer } from './review-exchange.js';
 import { ComparisonHost } from './comparison-host.js';
@@ -844,6 +844,99 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
       if (settled.status === 'rejected') throw settled.reason;
       expect(tree.active).toBe(0);
       expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(0);
+    }
+  },
+);
+
+it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
+  'retains the sole permit through root stream teardown · %s',
+  async (mode) => {
+    const window = new ReviewWindow(1);
+    const body = holdStream(),
+      cleanup = holdStream();
+    let streaming: LlmRequest | undefined,
+      draining = false,
+      released = 0;
+    const provider: LlmProvider = {
+      ...scriptedProvider([]),
+      stream: async function* (request) {
+        const now = Date.now() + trialStart;
+        const held = window.acquire({
+          now,
+          deadline: now + 300000,
+          current: true,
+          priced: true,
+          held: false,
+        });
+        if (held.state !== 'ready') throw Error('Root did not acquire its permit');
+        try {
+          streaming = request;
+          yield { type: 'text_delta', text: 'Partial response' };
+          await body.pending;
+          if (!request.signal?.aborted) yield stop('stop');
+        } finally {
+          draining = true;
+          await cleanup.pending;
+          if (window.release(held.permit, request.signal?.aborted ? 'cancelled' : 'success'))
+            released++;
+        }
+      },
+    };
+    const { root } = await fixture(undefined, undefined, provider);
+    const shared = await fixture();
+    const separate = await fixture();
+    const turn =
+      mode === 'silent'
+        ? undefined
+        : Promise.allSettled([root.session.sendMessage('Stream a response')]);
+    try {
+      if (turn) await vi.waitFor(() => expect(streaming).toBeDefined());
+      // Supply the fixture's verified one-permit owner only to this
+      // comparison. Ordinary foreground traffic has no such binding.
+      const begin = ComparisonRun.start.bind(ComparisonRun);
+      vi.spyOn(ComparisonRun, 'start').mockImplementationOnce((port, text, repair) =>
+        begin({ ...port, window }, text, repair),
+      );
+      const child = start(shared.host, 's member0 v2 ms 7 4');
+      const other = start(separate.host, 's member0 v2 ms 7 4');
+      await other.done;
+      expect(other.inspect().complete).toBe(true);
+      if (turn) {
+        await vi.waitFor(() => expect(child.inspect().reason).toBe('request limit'));
+        expect(child.inspect()).toMatchObject({
+          active: 0,
+          attempts: 0,
+        });
+        expect(child.inspect().deadline).toBeGreaterThan(Date.now() + trialStart);
+        expect(child.inspect().deadline).toBeLessThanOrEqual(Date.now() + trialStart + 300000);
+        if (mode === 'cancel') root.session.cancel();
+        expect(streaming?.signal?.aborted).toBe(mode === 'cancel');
+        body.release();
+        await vi.waitFor(() => expect(draining).toBe(true));
+        child.wake();
+        await vi.waitFor(() => expect(child.inspect().reason).toBe('request limit'));
+        expect(shared.requests).toHaveLength(0);
+        expect(shared.tree.active).toBe(0);
+        expect(window.active).toBe(1);
+        if (mode === 'expire') {
+          shared.policy.time = 300000;
+          expect(child.inspect().reason).toBe('expired');
+        }
+        cleanup.release();
+        await turn;
+        await vi.waitFor(() => expect(released).toBe(1));
+      }
+      // No completion notification from the parent.
+      await child.done;
+      expect(shared.requests).toHaveLength(mode === 'expire' ? 0 : 1);
+      expect(child.inspect().complete).toBe(mode !== 'expire');
+      expect(window.active).toBe(0);
+      expect(shared.tree.active).toBe(0);
+      expect(released).toBe(Number(mode !== 'silent'));
+    } finally {
+      body.release();
+      cleanup.release();
+      await turn;
     }
   },
 );
