@@ -1,4 +1,7 @@
-import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { ReleaseHost } from '../chat/release-host.js';
+import { rig as releaseRig, cleanups, trialInventory } from '../chat/release-run.test-support.js';
+import { repeatQuestions } from './repeat-question.js';
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Key } from 'ink';
@@ -44,9 +47,47 @@ it.each(['home', 'chat'] as const)(
   'uses deliberate keyboard choices for rehearsal and independent writes from %s',
   async (origin) => {
     let now = 0;
-    const cwd = join(root, 'project'),
+    const live = origin === 'chat' ? await releaseRig(1) : undefined;
+    const release = live ? new ReleaseHost(live.context, () => live.input) : undefined;
+    if (release && live) {
+      cleanups.push(() => release.close());
+      writeFileSync(join(live.context.host.cwd, 'AGENTS.md'), 'PRIVATE_WORKSPACE_INSTRUCTION');
+      const offer = release.review();
+      if (!offer) throw Error('Missing release review');
+      const group = release.confirm(offer);
+      if (!group) throw Error('Missing foreground review');
+      expect(repeatQuestions(release, undefined)).toEqual([]);
+      await group.done;
+      trialInventory(1, false).live(group.inspect(), live.receipts);
+      expect(live.requests).toHaveLength(20);
+      const expected = Array.from({ length: 10 }, (_, i) =>
+        JSON.stringify({
+          role: i === 0 ? 'source' : i === 9 ? 'recheck' : 'comparison',
+          paths: Array.from(
+            { length: 5 },
+            (_, j) => 's0-c' + (i === 9 ? 1 : i) + '-m' + j + '.json',
+          ),
+        }),
+      );
+      const actual: string[] = [];
+      for (const request of live.requests) {
+        expect(JSON.stringify(request)).not.toContain('PRIVATE_WORKSPACE_INSTRUCTION');
+        const user = request.messages.filter((message) => message.role === 'user');
+        expect(user).toHaveLength(1);
+        const text = user[0]?.content[0];
+        if (text?.type !== 'text') throw Error('Expected an assignment');
+        expect(user[0]?.content).toHaveLength(1);
+        actual.push(text.text);
+        expect(request.tools?.map((tool) => tool.name)).toEqual(['read_file']);
+        const members = new Set(JSON.stringify(request).match(/s0-c[0-8]-m[0-4]/gu));
+        expect(members.size).toBe(5);
+        expect(new Set([...members].map((member) => member.split('-m')[0])).size).toBe(1);
+      }
+      expect(actual.toSorted()).toEqual([...expected, ...expected].toSorted());
+    }
+    const cwd = live?.context.host.cwd ?? join(root, 'project'),
       home = join(root, 'home');
-    mkdirSync(cwd);
+    if (!live) mkdirSync(cwd);
     mkdirSync(home);
     mkdirSync(join(home, '.relavium'));
     writeFileSync(
@@ -55,10 +96,14 @@ it.each(['home', 'chat'] as const)(
       { mode: 0o600 },
     );
     const readOperator = vi.fn(() => loadChatConfig({ cwd, home }).globalConfig);
-    let eligible = true;
-    const repeatQuestions = () =>
-      origin === 'chat' ? [{ source: 'release' as const, current: () => eligible }] : [];
-    const options = { cwd, home, readOperator, repeatQuestions, onSaved: vi.fn(), launch: vi.fn() };
+    const options = {
+      cwd,
+      home,
+      readOperator,
+      repeatQuestions: () => repeatQuestions(release, undefined),
+      onSaved: vi.fn(),
+      launch: vi.fn(),
+    };
     const channel = createNativePromptChannel({ now: () => now });
     const { ui } = channel;
     ui.bindVisibility((s) => s === ui.getSnapshot());
@@ -104,6 +149,9 @@ it.each(['home', 'chat'] as const)(
       if (label.startsWith('Narrow')) {
         const prompt = await wait('chord');
         expect(prompt.details.join(' ')).toContain('cannot repeat discovery');
+        expect(prompt.details.join(' ')).toContain('live roles, peer decisions');
+        expect(prompt.details.join(' ')).toContain('Supply all six counts');
+        expect(prompt.details.join(' ')).toContain('No optional context');
         press(ctrl, 'y');
       }
       await wait('text');
@@ -189,6 +237,13 @@ it.each(['home', 'chat'] as const)(
       await confirm('Review saving examples', true);
       await wait('select');
       expect(openProcedure(options, id, true).cases).toBeDefined();
+      const publicExamples = suppliedExamples('compare', id);
+      expect(readFileSync(file, 'utf8')).toBe(procedureDraft(publicExamples, id));
+      expect(readFileSync(cases, 'utf8')).toBe(publicExamples);
+      if (live) {
+        expect(live.requests).toHaveLength(20);
+        expect(release?.current?.inspect().complete).toBe(true);
+      }
       await choose('Close review');
       await operation;
       const second = 'next-comparison';
@@ -256,12 +311,12 @@ it.each(['home', 'chat'] as const)(
       expect(closed.message).toContain('historical');
       press(enter);
       await reopen;
-      if (origin === 'chat') {
+      if (live && release) {
         for (const withdraw of [false, true]) {
           const pending = run();
           await choose('Narrow the completed release review');
           await wait('chord');
-          eligible = !withdraw;
+          if (withdraw) live.policy.enabled = false;
           press(ctrl, withdraw ? 'y' : 'n');
           if (withdraw) {
             const message = await wait('select');
@@ -269,6 +324,8 @@ it.each(['home', 'chat'] as const)(
             press(enter);
           }
           await pending;
+          if (!withdraw) expect(release.current?.inspect().complete).toBe(true);
+          expect(live.requests).toHaveLength(20);
         }
       }
       expect(options.onSaved).toHaveBeenCalledOnce();

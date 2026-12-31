@@ -72,8 +72,9 @@ async function select(
       message: 'Keep only the comparison question?',
       details: [
         'A fixed workflow cannot repeat discovery, reader choices or independent review.',
-        'Start again with three public count examples. Supply all six values at launch.',
-        'No prior values, grants, messages or decisions travel. The original review stays separate.',
+        'It cannot use project instructions, live roles, peer decisions or a prior selection.',
+        'Supply all six counts at launch. No optional context, tools or model recipients.',
+        'Start with synthetic examples. The original review and its permissions stay separate.',
       ],
       allow: 'Use three new pairs',
       deny: 'Keep review only',

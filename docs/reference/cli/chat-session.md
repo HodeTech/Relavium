@@ -1757,8 +1757,10 @@ Reopen `/create` or `/author` after changing them.
 **Starting from a completed review.** In a chat with an eligible live
 review, choose **Narrow the completed release review** or **Narrow the
 completed comparison**. Review what will be left out. Only the question
-can travel. Discovery, independent readers and the selection of new
-checks stay in the original review. Accept **Use three new pairs** to
+can travel. Discovery, project instructions, live roles, peer decisions
+and the selection of new checks stay in the original review. The
+procedure needs six fresh counts. It has no optional chat context,
+model recipients or tools. Accept **Use three new pairs** to
 start with the same public examples as above. Declining leaves the
 original review intact. This is separate from exporting a conversation.
 
@@ -2200,6 +2202,10 @@ new team. Saving does not start a run. Open `/run` in the Home to
 choose the saved file, enter a fresh goal and one instruction for
 each assignment, then confirm the run. Each task supplies a text
 `report` to its successors. The run checks the current connection.
+Keep working in chat when a one-use model choice, narrower source
+access, optional work or an earlier conversation is essential.
+The fixed file cannot carry these restrictions or change the
+requested effort to make a task eligible.
 
 Use **Release context** to forget the selected idle reviewer’s
 conversation. Check the run, reviewer and recipient. **Cancel** keeps
