@@ -1678,3 +1678,26 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
 - Reconciled two G checks. Keep full producer pacing, physical memory
   measurement and real longer-lived permission open. There are 46
   remaining workstream checks and nine exit checks.
+
+### 2026-12-31 · Worker questions and stale decisions
+
+- [Plan](implementation-plan.md#worker-questions-and-stale-decisions--2026-12-31)
+  and [results](qualification-results.md#l--retiring-an-open-question).
+  At `678a2efb8` five failures out of eight became eight passes.
+- Two reviewers and a separate D64 reviewer identified delayed
+  expiry during ordinary reads. A failed reservation must preserve
+  the first match. Six red controls. Added real store cancellation
+  and mixed deliveries at `329b8f57b`. All 18 focused cases passed.
+- Two fresh reviewers and D64 checked the actual dispatch, frame
+  ownership, local transcript and nested suspension. Seven further
+  controls failed, plus two nested lead cases. An independent review
+  of [ADR-0295](../../../decisions/0295-retire-a-worker-question-without-replaying-its-delivery.md)
+  clarified queue admission, existing children and prior choices
+  at `7ff3e84b7` and `8bbb64762`. At `75393856c` all 116 focused
+  cases passed. The recheck caught two more failures. An overflow
+  notice could replace an interrupted synthesis. An unavailable
+  second account could still retire the first card. At `d8cefea83`
+  127 cases across six files and 14 keyboard and renderer cases
+  passed. D64 confirmed both fixes. Focused TypeScript and ESLint
+  passed. No full run or live request for this group.
+- Reconciled one L criterion. 45 workstream and nine exit checks remain.

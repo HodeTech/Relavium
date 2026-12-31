@@ -3139,3 +3139,30 @@ observed deadline takes effect even with no further queue read.
 The [host transfer](../../../../apps/cli/src/delegation/report-history.ts)
 and the current return use the same time checks. The synthetic
 longer interval does not qualify a long-lived production grant.
+
+### L · Retiring an open question
+
+[Host controls](../../../../apps/cli/src/delegation/host.test.ts)
+exercise identical questions in both arrival orders, including a second
+arrival after matching. Withdrawing one retires the card. The original
+key cannot answer the survivor. A fresh, explicitly supplied full
+request, newly acknowledged frame and matching revision can transfer
+one answer. No automatic retry. A withdrawn mixed batch can be withheld
+as a whole. A fresh full request may be unavailable. Never rebuild the
+choices from a status excerpt.
+
+Before the timer callback, the first matching, status, context, wait,
+follow-up, answer, skip and delivery operations enforce the elapsed
+boundary. Late dispatch opens no card. Ambiguous or late submission
+leaves no local choice. A refused duplicate keeps the first card.
+A later relay cannot extend its child's deadline.
+
+[Real sessions](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+used scripted provider streams. In both chat hosts, stopping the asker
+originally stopped the independent reader as well. In the corrected
+trace the reader finishes and its separate result reaches the lead
+once. The withdrawn question is absent from that request. Without a
+fresh result the lead fails. A separate bounded queue test withdrew
+eight outstanding frames with one loss notice. Only the original
+delivery started. These checks cover the display store and session
+behavior. Operator and assistive technology qualification stay open.

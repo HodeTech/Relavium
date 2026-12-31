@@ -2005,7 +2005,7 @@ Reject a stale confirmation and refresh the difference.
   and the [progress measurements](#progress-measurements) in both hosts.
   Release the held branch and verify the final state. O owns packaged
   qualification.
-- [ ] Present identical questions from two workers. Do not guess an owner.
+- [x] Present identical questions from two workers. Do not guess an owner.
   Withdraw one between display and submission. A stale card cannot answer
   the surviving question. Require a newly matched card. Test a timeout
   while the parent is busy and keep unrelated branches moving.

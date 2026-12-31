@@ -866,3 +866,27 @@ No direct worker answer or new approval capability.
   Keep scripted key behavior, real assistive technology and measured
   operator performance separate. Use focused tests and two independent
   reviews with the same reporting rules.
+
+### Portable procedure and named launch · 2026-12-31
+
+For [M](../phase-2.7-agent-workflow-coordination.md#p27-m), connect
+the real authoring preview and separate save to ordinary Home and CLI
+launch. Reopen the reviewed bytes. Require zero history on save and
+on a missing required input. Use matching fresh values, one changed
+position and the real history comparison. Preserve malformed companion
+isolation. Verify the two original authoring entries and their narrower
+purpose. Preserve changed independence checks in both directions.
+
+Inspect the name catalog, actual provider requests, queue and fresh
+execution. Exercise no selection, one selection, withdrawal, changed
+recipient and a real but unshared name. A queued receipt cannot serve
+as a run result. Keep authored, model-backed, private and composition
+evidence separate. Two independent review rounds and a separate D64
+check for authority. Use only focused local tests.
+
+Reconcile live readiness through the packaged CLI. ADR-0239 allows
+some bounded workflow attempts even when a maximum is unknown.
+Do not infer permission from a catalog listing or using a development
+loader. Check the original diagnostic on a synthetic workflow only
+under the original account and output limits. Preserve the halt on
+DeepSeek and all existing price and provenance requirements.
