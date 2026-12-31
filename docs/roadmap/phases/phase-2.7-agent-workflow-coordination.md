@@ -767,7 +767,7 @@ A changed domain invalidates the absence even when no old item changed.
 - [x] Test 15, 16, 17 and 100 ordinary calls in a response and a later
   refusal after earlier success. No call from a rejected response dispatches.
   Earlier successful work remains available.
-- [ ] Exercise the [worker limit cases](#worker-limit-cases) and lower
+- [x] Exercise the [worker limit cases](#worker-limit-cases) and lower
   and higher overrides. Compare the resolved, displayed and enforced
   values. An impossible group fails before creating a child.
   A changed scope requires a new admission and leaves the original visible.
@@ -1189,7 +1189,7 @@ independent reads within the existing response rules.
 - [x] Run separate chats sharing a process and independent processes.
   Report actual scope. Demonstrate a bounded queue, timely cancellation,
   teardown and no leaked permit. Retain the fixed policy if gains are unclear.
-- [ ] With a `$10` root cap, zero other cost and serial direct workers at
+- [x] With a `$10` root cap, zero other cost and serial direct workers at
   exactly `$0.0475` each, 200 would cost `$9.50`. After 190, `$9.025` is spent
   and start 191 is blocked. Predict the refusal before promising 200.
   Test one microcent below the 90% boundary, equality, concurrent
@@ -1372,7 +1372,7 @@ separately. Treat these as illustrative minimums, never production limits.
   eight returns, then repeat with a full drain. Include an oversized single
   item. Account separately for failed holds, queue losses, clipping and
   absent tails. Pause producers before a promised return can be lost.
-- [ ] Test 255, 256 and 257 distinct contributions and the last free
+- [x] Test 255, 256 and 257 distinct contributions and the last free
   combination at 4,096. Build the same eligible set in different orders
   and group sizes. Measure intermediate combinations. Reuse an existing
   scope at capacity and refuse an unrepresentable new one. Compare any
@@ -1647,14 +1647,14 @@ completions. Consider only sections already complete in the pattern.
 
 **Acceptance**
 
-- [ ] Across 261,632 completions, treating unknowns as agreements gives
+- [x] Across 261,632 completions, treating unknowns as agreements gives
   an unsafe selection in a complete section in 3,378 patterns. Only 264
   patterns have an additional selection guaranteed beyond the completed
   sections' first checks. Compare actual selection with the conservative
   policy above, including reversed arrivals, timeout and withdrawal.
   Measure waiting time separately. The counts describe this finite
   exercise and confer no permission to start early.
-- [ ] Reproduce the [team fixture](../../analysis/agent-workflow-improvement/team-trial-2026-12-29.md) with actual receipts.
+- [x] Reproduce the [team fixture](../../analysis/agent-workflow-improvement/team-trial-2026-12-29.md) with actual receipts.
   Compare ten and twenty sections, no differences, twenty differences and
   twenty-one differences. Exceeding the conditional allowance creates a
   visible decision without omitting the extra difference. Test clustered
@@ -1679,7 +1679,7 @@ completions. Consider only sections already complete in the pattern.
   overlap after the sample. Verify exact remaining membership, per-item
   evidence and accounting through an accepted, declined and stale regrouping.
   Only 200 distinct fresh workers satisfy the explicit independence case.
-- [ ] In the [release review](#a-release-review-that-must-work-end-to-end)
+- [x] In the [release review](#a-release-review-that-must-work-end-to-end)
   give A two mismatches, B none and the other 18 one each. A initially
   gets B's spare slot. Correct B to one. Its first mismatch now takes
   priority over A's second. Repeat before, during and after A's second
@@ -1867,7 +1867,7 @@ Reconcile charges separately even when content is removed or unreadable.
 - [ ] Exercise deletion with a concurrent reader, changed policy, failed
   migration and interrupted cleanup. A second cleanup is safe. Ineligible
   content stays absent from history, export, summaries and subsequent sends.
-- [ ] Terminate after 186 of 200 positions are durably supported, with
+- [x] Terminate after 186 of 200 positions are durably supported, with
   14 unstarted. On a level 2 profile recover exactly those 186 while
   eligible, identify the 14 and make zero sends on reopen. Repeat at the
   acknowledgement boundary, after expiry, with one corrupt record and

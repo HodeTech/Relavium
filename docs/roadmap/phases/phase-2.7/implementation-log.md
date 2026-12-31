@@ -1594,3 +1594,23 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   flow (4) and evidence grants (3) with one worker. All 42 passed.
   Neither the all-nonquestioning pilot nor an empty historical change
   list is evidence that the respective regression could not occur.
+
+### 2026-12-31 · Controlled acceptance follow-up
+
+- [Evidence](qualification-results.md#controlled-acceptance-follow-up)
+  and [plan](implementation-plan.md#controlled-acceptance-follow-up--2026-12-31).
+  `efdcb4d58` and `b2b5c44ed` passed 57 core, 37 configuration and
+  launch and 28 receipt controls. The serial control processes each
+  delivery before advancing. No production capacity change.
+- First independent review found that the fallback tree did not exercise
+  the normal root ledger. Two newly failing tests confirmed late
+  launch refusal on both chat surfaces. At `aab5dbfbf` a new worker
+  sees paid spend before the next repaint. Continuations retain their
+  distinct full-cap threshold. `801299799` and `f955d4b65` separate
+  reassignment from regrouping and add an independent distribution
+  oracle and concurrent control. The focused reruns passed 15 cases
+  and 29 host orders. ESLint and focused TypeScript diagnostics passed.
+- Two new reviewers and a separate D64 reviewer checked the combined
+  changes through `f955d4b65`. No further findings. Reconciled seven
+  controls in B, F, G, I and K. Level 3 remains optional. The matrix
+  still has 56 open workstream checks and nine exit checks.

@@ -2811,11 +2811,12 @@ unqualified.
 ### O · Review scope and delayed grants
 
 The [remaining controls](implementation-plan.md#remaining-controlled-cases-on-development)
-on `2834ffcaa` have the following expected results. Runtime
-verification is pending. Keep these expectations separate from
-the [earlier measured results](#o--changing-routes-and-obligations).
+introduced on `2834ffcaa` passed on development on 2026-12-31.
+The [permission and scheduling checks](#bh--permission-service-and-dependency-checks)
+and [acceptance follow-up](#controlled-acceptance-follow-up)
+extend the [earlier results](#o--changing-routes-and-obligations).
 
-| Control | Expected observation | Limit |
+| Control | Verified observation | Limit |
 |---|---|---|
 | [Rotation and permit ownership](../../../../packages/core/src/engine/review-pool.test.ts) | With one resident, start sections 0, 1 and 2 before a repeat. New sections 3 and 4 enter behind established work. Repeat with unequal prices and a slow branch. In the separate two-resident case grant B twice while the root holds A. Admit the first A worker after release. Its permit blocks a duplicate wake despite the free resident. Refuse the expired request at tick 50. The new request at 51 can take the last position. | The fixture supplies route readiness from the process-local window. No provider transport or root stream. |
 | [Evidence scope](../../../../apps/cli/src/chat/evidence-grants.test.ts) | For widths 1, 2, 4, 8 and 32 in both orders count 1,210 distinct intervals at 255 observations and 989 at 256. The uneven last batches explain the larger first count. Require one opaque audience per distinct interval, all original contributions for each of five purposes and refusal at 257. | A scope is local to a single owner. The test grants no additional recipient. |
@@ -2978,3 +2979,58 @@ No retry was observed. Keep paid work stopped. A future trial must
 either enforce the single-send premise at dispatch or account for both
 attempts in the protocol and check each one. This changes no runtime
 retry policy.
+
+### Controlled acceptance follow-up
+
+2026-12-31 on development. Use the [follow-up plan](implementation-plan.md#controlled-acceptance-follow-up--2026-12-31)
+and the same single-worker command as the [permission controls](#bh--permission-service-and-dependency-checks).
+No remote requests.
+
+- B. All 26 [worker override combinations](../../../../apps/cli/src/config/resolve.test.ts)
+  matched the resolver, display and live tree. An impossible group
+  stopped before quotes. Changing only the assignment of members at the
+  same generation and regrouping at a new generation both required fresh
+  [scope review](../../../../packages/core/src/engine/review-admission.test.ts).
+  The original two-position admission remained intact. This test examines
+  the host callback and result.
+- F. At $0.0475 per worker the [forecast](../../../../apps/cli/src/delegation/review-cost.test.ts)
+  and [serial launches](../../../../apps/cli/src/delegation/host.test.ts)
+  agreed. At $10 the host refused start 191 after $9.025. Under a
+  separate $10.51 ceiling all 200 cost $9.50. An initial undrained
+  control stopped at 50. Observe each returned report and let cleanup
+  run before the next serial launch. Two concurrent $4.50 charges
+  also prevented the next start at $10. A nested launch remains subject
+  to the root budget without inheriting the direct headroom check.
+  An unpriced close prevents a quote.
+- F. On [both chat hosts](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+  root and nested worker receipts persisted before the next repaint.
+  The earlier launch path accepted another worker at 900,000,000
+  microcents of 1,000,000,000. After `aab5dbfbf` both hosts refused
+  that launch and admitted the control one microcent below it. The
+  calls are scripted. Admission alone guarantees no paid dispatch.
+- I. The [independent oracle](../../../../packages/core/src/engine/review-selection.test.ts)
+  checked both arrival orders in 19,171 incomplete patterns and
+  261,632 completions. Guessing agreement made 3,378 premature choices
+  possible. In 264 patterns an extra check was guaranteed. The policy
+  retained the wait in every case. See [delayed grants](#o--review-scope-and-delayed-grants)
+  for the terminal outcomes.
+- I. [Host receipts](../../../../apps/cli/src/chat/release-run.test.ts)
+  matched the independently computed file multiplicities, selected
+  targets and gaps in 28 ordered runs. Use ten and twenty sections
+  with zero, twenty and twenty-one differences and also ten and eleven
+  differences at ten sections. For every nonempty set plant clustered
+  and dispersed differences. Open the next section only after all nine
+  primary assignments have settled. Repeat in reverse. A further
+  ten-section concurrent run delayed the first source. Each difference
+  beyond the allowance remained visible in a partial review.
+- I. At [correction](../../../../packages/core/src/engine/release-review.test.ts),
+  the first check in B displaced A's spare. All three schedules left
+  21 differences and 20 targets. Before dispatch B could use start 20,
+  leaving A's second difference unchecked. During or after dispatch
+  A retained its own evidence and B needed authorization for start 21.
+  This control covers the allocation and settlement owner. Changing
+  the originals still requires a new release.
+- K. [Interruption results](#il--priority-and-interruption) qualify the
+  specified 186-position recovery control at level 2. Level 3 is a
+  [separate optional profile](../phase-2.7-agent-workflow-coordination.md#recovery-levels).
+  No resumption or second-owner guarantee.
