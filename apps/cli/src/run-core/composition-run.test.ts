@@ -7,7 +7,8 @@ import { readFileSync, mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWorkflowHistoryStore, createClient, runMigrations } from '@relavium/db';
-import type { RunHandle } from '@relavium/core';
+import { ADMISSION_CEILINGS, type RunHandle } from '@relavium/core';
+import { createRunHistoryReader, loadCompositionSnapshot } from '@relavium/db';
 import type { GateDecision, HumanGatePausedEvent, RunEvent } from '@relavium/shared';
 import { it, expect, afterEach, vi } from 'vitest';
 import { readCompositionTree } from '../workflows/composition-files.js';
@@ -1247,3 +1248,246 @@ it.each([2, 3])(
   },
   8000,
 );
+
+function projectTree(test: Awaited<ReturnType<typeof fixture>>, producer: 'home' | 'run') {
+  const { source, options } = test;
+  return readCompositionTree({
+    source,
+    text: readFileSync(source, 'utf8'),
+    cwd: options.reviewed.workspace,
+    homeDir: options.homeDir,
+    interactive: true,
+    producer,
+    route: (_from, _node, route) => compositionRoute(options.providers, route),
+  });
+}
+
+it.each(['home', 'run'] as const)(
+  'pins mapped occurrences through independent edits from %s',
+  async (producer) => {
+    const test = await fixture(false, 2);
+    const { options, client, requests, source } = test;
+    const leaf = join(options.reviewed.workspace, 'leaf.relavium.yaml');
+    const inputs = { number: 4, alternate: 9 };
+    const def = options.reviewed.plan.definition;
+    const root = (second: string) =>
+      JSON.stringify({
+        ...def,
+        workflow: {
+          ...def.workflow,
+          inputs: [
+            ...(def.workflow.inputs ?? []),
+            { name: 'alternate', type: 'number', required: true },
+          ],
+          nodes: def.workflow.nodes.map((n) =>
+            n.type === 'subworkflow'
+              ? {
+                  ...n,
+                  input_mapping: [
+                    { input: 'count', from: { input: n.id === 'child-1' ? second : 'number' } },
+                  ],
+                  output_mapping: [
+                    { output: 'result', as: n.id === 'child-1' ? 'second' : 'first' },
+                  ],
+                }
+              : n,
+          ),
+        },
+      });
+    writeFileSync(source, root('number'));
+    const history = createRunHistoryReader(client.db);
+    const admitted = new Set<string>();
+    const prior: (() => void)[] = [];
+    const count = () => client.sqlite.prepare('SELECT count(*) FROM runs').pluck().get();
+    for (const version of ['initial', 'mapping', 'definition']) {
+      const reviewed = await projectTree(test, producer);
+      expect(admitted.has(reviewed.planDigest)).toBe(false);
+      admitted.add(reviewed.planDigest);
+      const second = version === 'initial' ? 'number' : 'alternate';
+      const card = treeReview(reviewed, inputs, new Map());
+      expect(card.details.filter((line) => line.includes(' → count'))).toEqual([
+        '  Input number → count',
+        '  Input ' + second + ' → count',
+      ]);
+      expect(card.details).toContain('Review digest · ' + reviewed.planDigest);
+      const ports = { ...options, inputs, reviewed };
+      const launch = await prepareCompositionRun(ports);
+      const rootLog = await finish(await launch.begin());
+      const { runId } = launch;
+      const values = second === 'number' ? [4, 4] : [4, 9];
+      const outputs = values.map((count) => ({
+        count: version === 'definition' ? count + 1 : count,
+      }));
+      expect(rootLog.at(-1)).toMatchObject({
+        type: 'run:completed',
+        totalCostMicrocents: 0,
+        outputs: { out: { 'child-0': { first: outputs[0] }, 'child-1': { second: outputs[1] } } },
+      });
+      const children = new Set<string>();
+      const logs = [history.loadRunEvents(runId)];
+      for (const [i, value] of values.entries()) {
+        const nodeId = 'child-' + String(i);
+        const child: unknown = client.sqlite
+          .prepare(
+            'SELECT run_id FROM composition_runs WHERE root_run_id=? AND parent_run_id=? AND parent_node_id=? AND parent_attempt=1 AND depth=1 AND plan_digest=?',
+          )
+          .pluck()
+          .get(runId, runId, nodeId, reviewed.planDigest);
+        if (typeof child !== 'string') throw Error('Missing linked child');
+        children.add(child);
+        const events = history.loadRunEvents(child);
+        logs.push(events);
+        expect(events[0]).toMatchObject({
+          type: 'run:started',
+          runId: child,
+          parentRunId: runId,
+          inputs: { count: value },
+        });
+        expect(events.at(-1)).toMatchObject({
+          type: 'run:completed',
+          parentRunId: runId,
+          totalCostMicrocents: 0,
+          outputs: { result: outputs[i] },
+        });
+        const completed = rootLog.filter((e) => e.type === 'node:completed' && e.nodeId === nodeId);
+        expect(completed).toMatchObject([
+          { output: { [i === 0 ? 'first' : 'second']: outputs[i] } },
+        ]);
+      }
+      expect(children.size).toBe(2);
+      expect(count()).toBe(3 * admitted.size);
+      prior.push(() => {
+        expect(loadCompositionSnapshot(client.db, runId)).toEqual({
+          planDigest: reviewed.planDigest,
+          snapshotJson: reviewed.snapshotJson,
+        });
+        expect([runId, ...children].map((id) => history.loadRunEvents(id))).toEqual(logs);
+      });
+      if (version === 'definition') break;
+      const stale = await prepareCompositionRun(ports);
+      if (version === 'initial') writeFileSync(source, root('alternate'));
+      else {
+        const original = reviewed.plan.calls[0]?.child.definition;
+        if (!original) throw Error('Missing leaf');
+        writeFileSync(
+          leaf,
+          JSON.stringify({
+            ...original,
+            workflow: {
+              ...original.workflow,
+              nodes: [
+                { id: 'start', type: 'transform', transform: '({count: inputs.count + 1})' },
+                { id: 'result', type: 'output' },
+              ],
+            },
+          }),
+        );
+      }
+      await expect(stale.begin()).rejects.toMatchObject({ code: 'invalid_invocation' });
+      expect(count()).toBe(3 * admitted.size);
+    }
+    for (const check of prior) check();
+    expect(requests).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['home', 'run'] as const)(
+  'refuses cyclic, future and over-expanded trees before any start from %s',
+  async (producer) => {
+    const test = await fixture(false, 2);
+    const { options, source, client, requests } = test;
+    const root = options.reviewed.plan.definition;
+    const leaf = options.reviewed.plan.calls[0]?.child.definition;
+    if (!leaf) throw Error('Missing leaf');
+    const path = join(options.reviewed.workspace, 'leaf.relavium.yaml');
+    const refuse = async () => {
+      await expect(projectTree(test, producer)).rejects.toMatchObject({
+        code: 'invalid_invocation',
+      });
+      for (const table of ['runs', 'composition_runs', 'run_events', 'run_leases'])
+        expect(
+          client.sqlite
+            .prepare('SELECT count(*) FROM ' + table)
+            .pluck()
+            .get(),
+        ).toBe(0);
+      expect(requests).not.toHaveBeenCalled();
+    };
+    writeFileSync(path, JSON.stringify({ ...leaf, schema_version: '9.0' }));
+    await refuse();
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...root,
+        workflow: {
+          ...leaf.workflow,
+          nodes: [
+            {
+              id: 'call',
+              type: 'subworkflow',
+              workflow_id: { file: 'root.relavium.yaml' },
+              input_mapping: [{ input: 'number', from: { input: 'count' } }],
+              output_mapping: [{ output: 'out', as: 'mapped' }],
+            },
+            { id: 'result', type: 'output' },
+          ],
+          edges: [{ from: 'call', to: 'result' }],
+        },
+      }),
+    );
+    await refuse();
+    const extra =
+      Math.floor((ADMISSION_CEILINGS.nodes - root.workflow.nodes.length) / 2) -
+      leaf.workflow.nodes.length;
+    const expand = (n: number) =>
+      writeFileSync(
+        path,
+        JSON.stringify({
+          ...leaf,
+          workflow: {
+            ...leaf.workflow,
+            nodes: [
+              ...leaf.workflow.nodes,
+              ...Array.from({ length: n }, (_, i) => ({ id: 'extra-' + String(i), type: 'input' })),
+            ],
+          },
+        }),
+      );
+    expand(extra);
+    const fits = await projectTree(test, producer);
+    expect(fits.plan.calls).toHaveLength(2);
+    expand(extra + 1);
+    await refuse();
+    expect(readFileSync(source, 'utf8')).toBe(options.reviewed.plan.source.text);
+  },
+);
+
+it('charges each occurrence once and leaves the calling root uncharged', async () => {
+  const { ready, client, requests, events } = await fixture(false, 2, { mode: 'warn' });
+  const root = await finish(await ready.begin());
+  expect(requests).toHaveBeenCalledTimes(2);
+  expect(root.at(-1)).toMatchObject({ type: 'run:completed', totalCostMicrocents: 0 });
+  const children = events.filter((e) => e.type === 'run:completed');
+  expect(new Set(children.map((e) => e.runId)).size).toBe(2);
+  expect(children).toHaveLength(2);
+  // Each scripted Haiku completion consumes ten input and five
+  // output tokens at $1 and $5 per million respectively.
+  for (const child of children)
+    expect(child).toMatchObject({
+      parentRunId: ready.runId,
+      totalCostMicrocents: 3500,
+      totalTokensUsed: { input: 10, output: 5 },
+      cumulativeUnpricedCalls: 0,
+      usageCoverage: { pendingInvocations: 0, unknownCalls: 0, unverified: false },
+    });
+  const totals = () =>
+    client.sqlite
+      .prepare(
+        'SELECT c.depth, count(*) AS owners, sum(r.total_cost_microcents) AS cost FROM composition_runs c JOIN runs r ON r.id=c.run_id WHERE c.root_run_id=? GROUP BY c.depth ORDER BY c.depth',
+      )
+      .all(ready.runId);
+  expect(totals()).toEqual([
+    { depth: 0, owners: 1, cost: 0 },
+    { depth: 1, owners: 2, cost: 7000 },
+  ]);
+});
