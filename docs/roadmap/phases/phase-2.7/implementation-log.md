@@ -2216,3 +2216,58 @@ subtracting the first session launch from the second's allowance.
   before any trial and close the local launcher after completion.
   No additional provider calls for review. The reservation is a
   local control. It cannot force a provider billing limit.
+
+### 2026-12-31 · J · Revalidate a contrary copy
+
+The [model trial](qualification-results.md#j--deepseek-corrections-and-contrary-copies)
+showed four adverse reversals under each of two prompt labels.
+No model verdict was used to authorize a delivery.
+[Reproduce the same values](implementation-plan.md#j--follow-the-contrary-copy-through-the-host)
+on the real in-memory exchange.
+
+- `569120271` tested refusal after preview, a dependent use,
+  insufficient corroboration and a fresh verified publication.
+  The two first reviewers identified a possible false pass.
+  Introducing another source could itself block delivery and
+  clearing a stale check alone would not prove reattachment.
+- `6e76c55bd` keeps a matching third entry from the start. Change
+  only its value. Check retention before the conflict and check
+  both identities after replacement. The 33 exchange and five
+  premise tests passed with one worker before and after the change.
+  Scoped TypeScript diagnostics and ESLint passed. The [measurement](qualification-results.md#rechecking-delivery-after-preview)
+  covers the final test setup. Inspection revalidates both readers.
+- Fresh second round. No outstanding finding on the exchange tests.
+  A separate reviewer recomputed the [tables](qualification-results.md#o--deepseek-usage-reconciliation)
+  from 344 local aggregate records. Counts, cost, timing and all
+  scored vectors agreed. Clarified the exact synthetic clause,
+  probe values and independent inclusion of the optional note.
+  Added mean cost per successful pair and elapsed totals.
+  No change to the admission policy or the model results.
+
+### 2026-12-31 · Remaining qualification after the paid study
+
+The [known limit cases](qualification-results.md#o--deepseek-worked-limits-on-2026-12-31),
+[role questions](qualification-results.md#d--deepseek-questions-after-local-selection)
+and [copy control](qualification-results.md#rechecking-delivery-after-preview)
+advance specific checks. Keep all five remaining workstream criteria
+and nine exit criteria open. The first two need actual eligible
+roles and matched teams. The operator study requires consenting
+people. The two large sizes need a qualified route on both installed
+hosts, with recovery and independent grading. The
+[minimum example](../phase-2.7-agent-workflow-coordination.md#qualification-by-claim)
+alone needs 6,000 worker requests before other arms. Do not extrapolate
+from these short one-shot prompts or count them as distinct workers.
+A workflow built from accepted work needs its own paired qualification.
+Keep full CI and Sonar for the integrated revision.
+
+At `6e76c55bd` repeated the [46 pool and procedure checks](#2026-12-31--review-checkpoint-on-development)
+and eight optional selection cases. All passed. Across the paid
+study and copy follow-up the distinct focused selection comprises
+71 comparison, 38 exchange and premise, 46 pool and procedure
+and eight selection cases. Use one worker. No local full suite
+or publication in this follow-up.
+
+Extend the [review instructions](#review-instructions-for-the-integrated-change)
+through `6e76c55bd`. Check the provider requests against the measured
+definitions, distinguish model extraction from local decisions and
+verify that a reused origin cannot restore a stale result.

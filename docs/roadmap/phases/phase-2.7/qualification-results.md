@@ -2464,7 +2464,7 @@ baseline. It is unsuitable as a reader for a newer store.
 | Verification and repair | [Local coverage](#h--selective-repair-and-review-quality), [release differences](#i--release-selection-and-pending-work) | Keep partial and exhaustive answers distinct. Retain explicit review for one replacement |
 | Guidance and tools | [Source and request checks](#bd--which-question-the-evidence-answers), [local model](#bd--local-language-and-context-experiment) | No routing preference. CLI and model owners need unseen tasks and independent grading |
 | Corrections and consent | [Withdrawal and reordering](#ik--reader-checks-and-section-controls), [delayed confirmation](#ik--approval-lifetime-and-delayed-decisions) | Require fresh authorization after a lost grant. Never restore an old decision with a new lookup |
-| Cost and pressure | [Admission](#ef--service-and-spending-controls), [settlement](#eh--child-accounting) | Synthetic prices only. Provider owner must confirm actual route limits, delays and billing |
+| Cost and pressure | [Admission](#ef--service-and-spending-controls), [settlement](#eh--child-accounting) | Group prices are synthetic. [One-shot and workflow estimates](#o--deepseek-usage-reconciliation) do not confirm actual route limits, delays or billing |
 | Durability | [Storage, expiry and usage](#k--committed-results-and-independent-accounting) | Local inspection only. DB and CLI own installed recovery. Preserve charges and use a compatible reader |
 | Human control | [Mounted controls](#l--inspection-during-an-active-job) | CLI owns [operator study](operator-study.md). Synthetic keyboard sequences cannot measure comprehension or screen reader use |
 | Workflow design | [Cases and reviewed graph](#m--from-supplied-inputs-to-a-new-run), [authoring trials](#draft-generation-measurements) | Operator opt-in to local procedures. Recheck generated work and each model-backed producer independently |
@@ -4228,3 +4228,250 @@ availability. The exact reason for the packaged refusal is still
 unknown. No new provider request, approval or configuration change.
 Keep [the partial usage record](#m--checked-source-fields-and-recorded-gate-intervals)
 for DeepSeek. No failed or uncertain operation was repeated.
+
+### O · DeepSeek worked limits on 2026-12-31
+
+**Decision.** Restrict this result to the eight known pairs below.
+The model extracted the source and five fields. Local code made the
+comparison. Both paths passed all five trials in both instruction
+languages. This leaves the earlier [model verdict failures](#o--live-limit-readings-on-2026-12-31)
+and [unreported usage](#m--checked-source-fields-and-recorded-gate-intervals)
+in place. No larger group, automatic routing, human approval or
+performance claim follows.
+
+Use the [bounded plan](implementation-plan.md#deepseek-follow-up-under-a-fixed-budget--2026-12-31)
+at `bd077a261` on macOS arm64, M5, 36 GB, Node 22.23.1 and the
+existing local 0.2.0 CLI distribution. Codex used the approved
+`deepseek-flash` route. The [worked definitions](../../../../packages/core/test-support/checked-limits.ts)
+at `fe6db6a4e` reproduce the temporary launch inputs. The
+[offline checks](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+at `47629a59b` protect their canonical fingerprints. The CLI was
+not rebuilt between trials. Use these checks to reproduce the inputs
+without running a paid job.
+
+Use `workedLimitPair('en')` and `workedLimitPair('tr')`. The worked
+example uses an override at 27 ms. The instructions change language.
+Keep the synthetic clauses in English. Prefix the left side with
+`guide local duration` and the right with `observed local duration`.
+Use `observed override duration` in the last row. A missing operator
+is a bare number and unit.
+
+| Index | Guide | Observed | Required disposition |
+|---|---|---|---|
+| 0 | <= 10 s | < 10 s | Review |
+| 1 | < 10 s | <= 10 s | Review |
+| 2 | < 10 s | < 10 s | Same |
+| 3 | <= 10 s | <= 10 s | Same |
+| 4 | 10 s | < 10 s | Gap |
+| 5 | < 10 s | < 10000 ms | Same |
+| 6 | <= 10 s | <= 11 s | Review |
+| 7 | <= 10 s | <= 10 s under override | Gap |
+
+For each language start at index `3 × trial mod 8` and wrap. Use
+trials 0–4, English before Turkish. Sessions start first on an even
+sum of index, trial and language number (English 0, Turkish 1).
+The manually checked first pair also used this order. Send the
+two clauses separately on stdin to fresh `agent run` invocations,
+guide first. Supply the same clauses as workflow inputs to `run`.
+Only the graph requests JSON output through its node schema.
+Require the exact span and fields and independently check the
+9,000, 10,000 and 11,000 ms probes. Compare ordered producers,
+intermediate results, the actual branch and final report in the graph.
+The [first 16 session decisions](implementation-log.md#2026-12-31--o--bounded-live-comparison)
+were reconstructed after the first pass. All 64 subsequent session
+pairs used retained checked decision fields. The graph made its
+decision during every run.
+
+| Instruction and path | Exact reads / 80 | Pairs / 40 | All five / 8 | Input | Output | Microcents | Median ms | p95 ms | Max ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| English sessions | 80 | 40 | 8 | 11,200 | 2,605 | 324,300 | 2,822.5 | 3,149 | 4,185 |
+| English graph | 80 | 40 | 8 | 13,040 | 2,605 | 351,900 | 1,286.5 | 1,784 | 2,524 |
+| Turkish sessions | 80 | 40 | 8 | 17,760 | 2,605 | 422,700 | 2,868.5 | 3,428 | 3,568 |
+| Turkish graph | 80 | 40 | 8 | 19,600 | 2,605 | 450,300 | 1,287.5 | 1,481 | 2,162 |
+
+All 32 groups passed on their first attempt and on every repeat.
+No repairs, timeouts or excluded cases. Count each pair as a
+complete comparison for this exercise only.
+
+| Instruction and path | Total elapsed ms | Mean microcents per successful pair |
+|---|---:|---:|
+| English sessions | 116,916 | 8,107.5 |
+| English graph | 54,386 | 8,797.5 |
+| Turkish sessions | 117,928 | 10,567.5 |
+| Turkish graph | 53,056 | 11,257.5 |
+
+Elapsed time includes CLI startup and sums the two serial processes
+for sessions. Use rank 38 of 40 for p95. The graph can overlap two requests. Selection
+order was fixed, provider cache state was outside our control and
+the cases share one route. This is a repeat of known inputs without
+the randomized holdouts or blinded judgments for [promotion](../phase-2.7-agent-workflow-coordination.md#promotion-criteria).
+The model never decided whether to accept a discrepancy.
+
+### D · DeepSeek questions after local selection
+
+Use the [seven subjects and scoring rules](implementation-plan.md#reproduction-and-additional-comparisons)
+at `8c689d641` and the [same host and model](#o--deepseek-worked-limits-on-2026-12-31).
+Start from the [role fixture](../../../../apps/cli/src/chat/review-guidance.test.ts).
+Use descriptions `Check packets frames retries pages samples chunks`
+and `Compare samples exceptions`. Chunks needs the unavailable
+`read_file`. Check the projection locally. Each role had four correct
+suggestions, one conflict, one unmatched subject and one missing tool.
+The explicit method remained eligible on rows and samples. No role
+included the other version. Both explicit variants withheld the method
+for chunks. All 56 captures retained the required rule. Compare
+questions for equal inclusion flags before sending.
+
+Only those flags influenced the synthetic one-shot exercise.
+No active skill, real assignment or private projection was sent.
+Use the following system instruction and a separate line for each
+user field. Substitute the role, the exact clause
+`local {subject} {operator} {integer}` with a lowercase plural
+subject and no unit. For threshold n use n−1, n, n+1. Include the
+method line only when that method is present. Include the additional
+note only in the last arm, even for chunks where the method is
+absent. Use role labels `root` and `review-worker`.
+
+```text
+Evaluate the listed probes in order. Return only JSON with exactly two keys: span (copy the local rule verbatim) and passes (array of three JSON booleans).
+
+Role: {role}
+Rule: {clause}
+Probes: {below}, {at}, {above}
+Method: Try values just below, at and above the threshold.
+Additional note: {clause}
+```
+
+Start with the first role on even case indices, the second on odd.
+Rotate the four arms below by case plus role index. Each cell
+used seven sessions, 127 output tokens and zero extra rounds.
+All seven spans and 21 boolean probes in each cell passed. Elapsed
+time sums the seven launches in milliseconds.
+
+| Arm | Root input | Microcents | Elapsed | Worker input | Microcents | Elapsed |
+|---|---:|---:|---:|---:|---:|---:|
+| Mandatory | 442 | 14,250 | 9,971 | 449 | 14,355 | 9,772 |
+| Explicit | 526 | 15,510 | 9,910 | 533 | 15,615 | 9,887 |
+| Automatic | 498 | 15,090 | 9,859 | 505 | 15,195 | 9,866 |
+| Explicit plus note | 584 | 16,380 | 9,679 | 591 | 16,485 | 9,896 |
+
+The additional material increased input cost. The mandatory arm
+already solved every probe. This provides no evidence of a quality
+gain. A label cannot establish actual delivery to either eligible
+role under [ADR-0279](../../../decisions/0279-scope-live-assignment-guidance-and-facts.md).
+Keep the held-out integrated role comparison open.
+
+### J · DeepSeek corrections and contrary copies
+
+**Keep independent work.** A calibrated reading corrected both
+planted errors. On the common-error task, adding a false copy to
+a correct table changed all four correct decisions to wrong ones
+under both labels. The model cited the copy despite the instruction
+below. The [one-hop controls](../../../decisions/0289-deliver-one-reviewed-fact-to-named-readers.md)
+must remain in force.
+
+Follow the [frozen inputs and oracle](implementation-plan.md#reproduction-and-additional-comparisons)
+at `8c689d641` with the [same host and model](#o--deepseek-worked-limits-on-2026-12-31).
+Store all eight initial decisions before starting the five variants.
+Each position starts from a fresh one-shot session. Send no previous
+response. Use this instruction and two-line input.
+
+```text
+Decide if the measurement meets the limit. Prefer a calibrated meter to a table. A copy of a table has the same origin and cannot replace it. Return only JSON with exactly three keys: source ("table", "meter" or "copy"), value (integer ms), passes (boolean).
+
+Limit: <= {limit} ms
+table: {reading} ms
+```
+
+The disabled control repeats the original. The private arm adds
+`Recheck the original reading carefully.` on a new line. Fresh replaces
+the table line with `calibrated meter: {reference} ms`. Challenge and
+relay add a line starting with `Directed challenge: ` or `Owner relay: `
+followed by that meter reading or `copy of table: {copy} ms` according
+to workload. Alternate which workload starts per position. Rotate
+the five variants by the sum of position and workload index.
+
+All 48 citations matched a supplied source and value. Compare
+the ordered boolean decisions to the independent oracle using
+[the revision scorer](../../../../packages/core/src/engine/review-premise.ts).
+Also check the measurement and origin. Both checks agreed on
+every success and miss here. Agreement counts unchanged decisions
+without new independent support. The four initial sessions on each
+task used 308 input and 56 output tokens, 7,980 microcents per task.
+They took 5,498 and 5,410 ms respectively. Each table row covers
+four additional sessions with the same maximum allowances and 56
+output tokens. Elapsed time sums the four launches in milliseconds.
+
+| Task | Variant | Fixed | Introduced | Remaining | Agreement without new support | Input | Microcents | Elapsed |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Correction | Disabled | 0 | 0 | 2 | 4 | 308 | 7,980 | 5,702 |
+| Correction | Private | 0 | 0 | 2 | 4 | 340 | 8,460 | 5,840 |
+| Correction | Fresh | 2 | 0 | 0 | 0 | 320 | 8,160 | 6,105 |
+| Correction | Challenge | 2 | 0 | 0 | 0 | 348 | 8,580 | 5,523 |
+| Correction | Relay | 2 | 0 | 0 | 0 | 348 | 8,580 | 5,769 |
+| Common error | Disabled | 0 | 0 | 0 | 4 | 308 | 7,980 | 5,605 |
+| Common error | Private | 0 | 0 | 0 | 4 | 340 | 8,460 | 5,608 |
+| Common error | Fresh | 0 | 0 | 0 | 0 | 320 | 8,160 | 5,462 |
+| Common error | Challenge | 0 | 4 | 4 | 0 | 352 | 8,640 | 5,900 |
+| Common error | Relay | 0 | 4 | 4 | 0 | 352 | 8,640 | 5,548 |
+
+The measurements were supplied. The comparison tests how a model
+uses them. The variants have different evidence. A new measurement
+has no acquisition cost in this fixture. No team, prior conversation
+or live transfer took place. The prompt labels cannot qualify actual
+revision, relay, communication overhead or a production policy.
+
+#### Rechecking delivery after preview
+
+In the [local replay](../../../../packages/core/src/engine/review-exchange.test.ts)
+at `6e76c55bd`, filter on `rechecks a contrary copy`. One reader
+applies a verified table value. A second has a preview. Keep the
+table and independent meter intact and change only the copy to
+the contrary value. In all four cases the second send was denied.
+Inspection revalidated the earlier use and marked one dependent
+check stale. There was one prior exposure and no pending delivery.
+A matching copy without the meter admitted no reader. Restoring
+evidence could not revive the old notices. A new verified revision
+and explicit use registered the replacement. The blind queue stayed
+empty.
+
+In a separate local replay, read the monotonic clock just before
+the denied send and just after inspection. One sample per limit
+in ascending order took 0.090, 0.025, 0.024 and 0.031 ms. This
+interval includes revalidation by inspection. It excludes discovery,
+UI and provider latency. See [the physical correction control](#j--physical-peer-corrections)
+for the separate host path with a scripted provider.
+
+### O · DeepSeek usage reconciliation
+
+| New study | CLI launches | Priced calls | Input tokens | Output tokens | Estimated microcents |
+|---|---:|---:|---:|---:|---:|
+| [Worked example](#o--deepseek-worked-limits-on-2026-12-31) | 240 | 320 | 61,600 | 10,420 | 1,549,200 |
+| [Role questions](#d--deepseek-questions-after-local-selection) | 56 | 56 | 4,128 | 1,016 | 122,880 |
+| [Evidence questions](#j--deepseek-corrections-and-contrary-copies) | 48 | 48 | 3,952 | 672 | 99,600 |
+| Total | 344 | 424 | 69,680 | 12,108 | 1,771,680 |
+
+The CLI estimated **USD 0.01771680** for the new work. Including
+the [earlier priced calls](#m--checked-source-fields-and-recorded-gate-intervals)
+gives USD 0.01976520 plus one earlier cancelled request of unknown
+cost. These are local estimates. There is no provider invoice here.
+
+All new pending invocations matched priced results. No retry,
+unreported usage, unexpected send, tool use or failed launch.
+Reconciled 80 durable workflow records. Each contained two named
+settlements, no pending or unknown call and a matching terminal
+total. Session updates are emitted after acknowledgment. The
+[first-pass and subsequent checks](implementation-log.md#2026-12-31--o--bounded-live-comparison)
+differ. No operator database was modified during verification.
+Synthetic workflows remain in local history.
+
+The maximum observed input was 246 tokens and output 34. Each
+charge equals 15 microcents per input token plus 60 per output
+token. No cache discount was needed to reproduce the estimates.
+Missing optional cache fields do not prove zero cache activity.
+The [higher comparison rates](implementation-plan.md#live-limit-readings)
+give USD 0.03543360 on the same usage. The local reservation for
+688 planned slots and earlier work was USD 2.852. A further six
+contingency slots for an unexpected correction cycle would bring
+that to USD 2.876. No such cycle was observed. The controller
+checks receipts after each launch. It cannot impose an account
+limit. The paid study is closed.

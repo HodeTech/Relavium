@@ -24,9 +24,11 @@ covers both CLI hosts with scripted readers. Keep larger reviews,
 directed exchange and editing in their tested profiles. Workflow
 examples, rehearsal and comparison require operator opt-in.
 
-[Live readings](phases/phase-2.7/qualification-results.md#o--live-limit-readings-on-2026-12-31)
-did not qualify a model. One [cancelled reading](phases/phase-2.7/qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
-lacks usage. [Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)
+The [worked DeepSeek comparison](phases/phase-2.7/qualification-results.md#o--deepseek-worked-limits-on-2026-12-31)
+passed known inputs with local decisions. [Contrary copies](phases/phase-2.7/qualification-results.md#j--deepseek-corrections-and-contrary-copies)
+reversed correct model answers. Keep independent readings and
+origin checks. The [cost record](phases/phase-2.7/qualification-results.md#o--deepseek-usage-reconciliation)
+includes one earlier call with unknown usage. [Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)
 includes held-out comparisons, human accessibility trials and integrated
 verification on the final revision. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
 remains open. Preserve ordinary execution, the published 0.2.0 baseline
