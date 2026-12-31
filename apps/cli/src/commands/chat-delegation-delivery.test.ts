@@ -4,6 +4,7 @@
  * person typing anything. The child is a real `AgentSession` built by the delegated factory; its lifecycle
  * is also covered by `delegation/host.test.ts`.
  */
+import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   readFileSync,
@@ -19,12 +20,15 @@ import { join } from 'node:path';
 
 import {
   createClient,
+  createEffectJournalPort,
+  createEffectJournalStore,
   createSessionStore,
   createSessionUsageStore,
   runMigrations,
   type DbClient,
   type SessionStore,
 } from '@relavium/db';
+import { buildServerToolDefs } from '@relavium/mcp';
 import { checkReviewLimit } from '@relavium/core';
 import { priceModel, type LlmRequest, type StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1407,88 +1411,134 @@ it.each([
 );
 
 it.each([false, true])(
-  '2.7.C only deliberate queued instructions can release a pause · standalone %s',
+  '2.7.C keeps the refusal through reassignment, return and automatic queue · standalone %s',
   async (inline) => {
-    const requests: LlmRequest[] = [];
-    const parent = scriptedResolver(
-      [textTurn('Received.'), textTurn('Proceed.')],
-      'openai',
-      (request) => requests.push(request),
+    const service = 'mcp_github_pr_view';
+    const target = { repository: 'example/project', number: 42 };
+    const { defs } = buildServerToolDefs('github', [
+      {
+        name: 'pr_view',
+        description: 'Inspect a pull request.',
+        inputSchema: {
+          type: 'object',
+          properties: { repository: { type: 'string' }, number: { type: 'integer' } },
+          required: ['repository', 'number'],
+        },
+      },
+    ]);
+    const receiver = vi.fn(() =>
+      Promise.resolve({
+        content: [{ type: 'text' as const, text: 'Controlled response' }],
+        isError: false,
+      }),
     );
-    const { built, handler, persister, chat, close } = await openChat(
-      parent,
-      false,
-      true,
-      { inline, children: scriptedResolver([], 'openai') },
-      true,
+    const connected = vi
+      .spyOn(await import('../mcp/attached-client.js'), 'connectAttachedMcp')
+      .mockResolvedValue({
+        capability: { call: receiver },
+        toolDefs: defs,
+        toolIdsByServer: new Map([['github', [service]]]),
+        childPids: [],
+        skipped: [],
+        availableToolIds: () => new Set([service]),
+        attachmentObservations: () => [],
+        refreshToolDiscovery: () => Promise.resolve(),
+        close: () => Promise.resolve(),
+      });
+    const child: LlmRequest[] = [];
+    const requests: LlmRequest[] = [];
+    const children = scriptedResolver([textTurn('No eligible service tool.')], 'openai', (q) =>
+      child.push(q),
+    );
+    const providers = scriptedResolver(
+      ['first', 'returned', 'automatic', 'manual'].flatMap((id) => [
+        workerToolRound([id, service, target]),
+        textTurn('Finished ' + id),
+      ]),
+      'openai',
+      (q) => requests.push(q),
     );
     try {
-      if (!built.toolChoice) throw Error('Missing root policy');
-      const prepare = vi.spyOn(built.toolChoice, 'prepare');
-      persister.start();
-      built.session.start();
-      for (const manual of [false, true]) {
-        expect(queueDraft(chat, 'Read this again.', [], true)).toBe(true);
-        chat.updateQueue((state) => settleQueueTurn(state, true));
-        const done = latch();
-        const onError = vi.fn();
-        expect(
-          releaseQueuedDrafts({
-            store: chat,
-            reader: undefined,
-            manual,
-            canRelease: () => true,
-            canCommit: () => true,
-            recordHistory: vi.fn(),
-            onError,
-            submit: async (...args) => {
-              try {
-                await handler.processLine(...args);
-              } finally {
-                done.resolve();
-              }
-            },
+      const { built, persister, chat, handler, delegation, close } = await openChat(
+        providers,
+        false,
+        false,
+        { inline, children },
+        true,
+      );
+      const result = (index: number) => JSON.stringify(requests[index]?.messages.at(-1));
+      const approval = () => vi.waitFor(() => expect(chat.getSnapshot().approval).toBeDefined());
+      try {
+        persister.start();
+        built.session.start();
+        const journal = createEffectJournalStore(client.db, { uuid: randomUUID, now: Date.now });
+        built.attachEffectJournal((correlation) =>
+          createEffectJournalPort(journal, correlation, {
+            providerAttempt: 1,
+            toolCallId: 'session',
           }),
-        ).toBe(true);
-        await done.promise;
-        expect(onError).not.toHaveBeenCalled();
-        expect(requests).toHaveLength(manual ? 2 : 1);
-        expect(prepare).toHaveBeenCalledTimes(manual ? 1 : 0);
+        );
+        const first = handler.processLine('Read pull request 42 in example/project.');
+        await approval();
+        chat.answerApproval({ outcome: 'reject' });
+        await first;
+        expect(requests[0]?.tools?.map((t) => t.name)).toEqual(
+          expect.arrayContaining(['run_command', service]),
+        );
+        expect(receiver).not.toHaveBeenCalled();
+        const launch = await delegation.delegates.delegateTask({
+          name: 'Reader',
+          task: 'Read pull request 42 in example/project.',
+          tools: ['run_command', service],
+        });
+        if (launch.status !== 'accepted') throw Error(launch.reason);
+        expect(launch.worker.grant?.granted).toEqual([]);
+        await vi.waitFor(() => expect(requests).toHaveLength(4), { timeout: 3000 });
+        expect(child).toHaveLength(1);
+        expect(child[0]?.tools ?? []).toEqual([]);
+        expect(result(2)).toContain('No eligible service tool.');
+        expect(result(3)).toContain('wait for a new instruction');
+        expect(receiver).not.toHaveBeenCalled();
+        const deliver = (manual: boolean) =>
+          new Promise<void>((resolve, reject) => {
+            if (!queueDraft(chat, 'Use the service for the same lookup.', [], true))
+              throw Error('Queue refused');
+            chat.updateQueue((state) => settleQueueTurn(state, true));
+            if (
+              !releaseQueuedDrafts({
+                store: chat,
+                reader: undefined,
+                manual,
+                canRelease: () => true,
+                canCommit: () => true,
+                recordHistory: vi.fn(),
+                onError: reject,
+                submit: (...args) => {
+                  const pending = handler.processLine(...args);
+                  resolve(pending);
+                  return pending;
+                },
+              })
+            )
+              throw Error('Queue held');
+          });
+        await deliver(false);
+        expect(requests).toHaveLength(6);
+        expect(result(5)).toContain('wait for a new instruction');
+        expect(receiver).not.toHaveBeenCalled();
+        const manual = deliver(true);
+        await approval();
+        expect(receiver).not.toHaveBeenCalled();
+        chat.answerApproval({ outcome: 'approve', scope: 'once' });
+        await manual;
+        expect(receiver).toHaveBeenCalledOnce();
+        expect(requests).toHaveLength(8);
+        expect(result(7)).toContain('Controlled response');
+      } finally {
+        await close();
       }
     } finally {
-      await close();
-    }
-  },
-);
-
-it.each([false, true])(
-  '2.7.C excludes both general routes from a reassigned lookup · standalone %s',
-  async (inline) => {
-    const requests: LlmRequest[] = [];
-    const children = scriptedResolver([textTurn('No eligible tool.')], 'openai', (request) =>
-      requests.push(request),
-    );
-    const { built, persister, delegation, close } = await openChat(
-      scriptedResolver([textTurn('Wait.')], 'openai'),
-      false,
-      true,
-      { inline, children },
-      true,
-    );
-    try {
-      persister.start();
-      built.session.start();
-      const launch = await delegation.delegates.delegateTask({
-        name: 'Reader',
-        task: 'Read pull request 42 in example/project.',
-        tools: ['run_command', 'mcp_github_pr_view'],
-      });
-      if (launch.status !== 'accepted') throw Error(launch.reason);
-      expect(launch.worker.grant?.granted).toEqual([]);
-      await vi.waitFor(() => expect(requests).toHaveLength(1));
-      expect(requests[0]?.tools ?? []).toEqual([]);
-    } finally {
-      await close();
+      connected.mockRestore();
     }
   },
 );

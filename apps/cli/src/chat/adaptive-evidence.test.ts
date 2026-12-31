@@ -66,6 +66,11 @@ async function run(
   const evidence = new AdaptiveEvidence(assignment);
   const attempts = { reserve: vi.fn(() => true), current: () => allowed };
   const sent: LlmRequest[] = [];
+  const discovery: unknown[] = [];
+  const record = <T>(value: T) => {
+    discovery.push(value);
+    return value;
+  };
   const result = await runInlineWorkflow({
     inputs: { packet: 'assignment-42' },
     yaml: adaptiveJobDocument({ assignment, provider: 'anthropic', model: 'claude-sonnet-4-6' }),
@@ -92,10 +97,22 @@ async function run(
                 return delay ? Promise.all([pending, delay]).then(([result]) => result) : pending;
               },
             })
-          : evidence.restrict(fs),
+          : evidence.restrict({
+              ...fs,
+              listDirectory: (...args) => fs.listDirectory(...args).then(record),
+              ...(fs.searchFiles
+                ? {
+                    searchFiles: async (...args) => {
+                      const found = await fs.searchFiles?.(...args);
+                      if (!found) throw Error('Missing search result');
+                      return record(found);
+                    },
+                  }
+                : {}),
+            }),
     },
   });
-  return { result, dir, evidence, attempts, sent };
+  return { result, dir, evidence, attempts, sent, discovery };
 }
 describe('live read witnesses on the inline engine', () => {
   it('binds the report to the admitted reads and rechecks untracked data', async () => {
@@ -147,7 +164,7 @@ describe('live read witnesses on the inline engine', () => {
         areas: variant === 'empty' ? [] : [{ input: 'files', detail: 'Review docs/item' }],
         uncertainty: [],
       });
-      const { sent, evidence, result } = await run(
+      const { sent, evidence, result, discovery } = await run(
         assignment,
         read('docs', tool, search ? { pattern: 'present' } : {}),
         true,
@@ -163,11 +180,43 @@ describe('live read witnesses on the inline engine', () => {
         true,
       );
       if (variant === 'clipped' || variant === 'partial') {
+        expect(discovery).toHaveLength(1);
+        expect(discovery[0]).toMatchObject(
+          search
+            ? { stats: { incomplete: false }, matches: [{ omittedBytes: 8 }] }
+            : {
+                entryLimit: 200,
+                truncated: true,
+              },
+        );
+        if (!search) expect(discovery[0]).toHaveProperty('entries.length', 200);
+        expect(result.status).toBe('failed');
+        expect(sent).toHaveLength(1);
         expect(evidence.examined).toEqual([]);
         expect(evidence.empty).toBe(false);
         expect(outcome.report).toBeUndefined();
         expect(outcome.result.state).toBe('failed');
-        expect(JSON.stringify(sent)).not.toMatch(/entry-1|present aaaa/u);
+        // Even a valid report from a complete attempt cannot replace this
+        // attempt's missing receipt. The failed tool stopped its own turn.
+        const other = project();
+        writeFileSync(join(other.dir, 'docs', 'item'), 'present');
+        const valid = await run(
+          assignment,
+          read('docs', tool, search ? { pattern: 'present' } : {}),
+          true,
+          other,
+          undefined,
+          textTurn(answer),
+        );
+        const attempt = { assignment, attempt: 1, revision: 1 };
+        expect(assessAssignment(attempt, valid.evidence, valid.result, [], true).result.state).toBe(
+          'usable',
+        );
+        expect(assessAssignment(attempt, evidence, valid.result, [], true).result).toMatchObject({
+          state: 'failed',
+          reason:
+            'Incomplete inspection. Check file and directory targets and read the assigned inputs.',
+        });
         expect(
           observedReview('worktree', evidence, {
             current: () => true,
