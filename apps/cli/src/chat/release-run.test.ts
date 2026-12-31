@@ -379,23 +379,29 @@ it.each(
   [10, 20].flatMap((sections) =>
     [...new Set([0, sections, sections + 1, 20, 21])].flatMap((count) =>
       (count === 0 ? [false] : [true, false]).flatMap((clustered) =>
-        [false, true].map((reverse) => ({ sections, count, clustered, reverse })),
+        (clustered && count === 21 && sections === 10
+          ? ['forward', 'reverse', 'concurrent']
+          : ['forward', 'reverse']
+        ).map((mode) => ({ sections, count, clustered, mode })),
       ),
     ),
   ),
 )(
-  'collects $count differences in $sections sections · clustered $clustered · reverse $reverse',
-  async ({ sections, count, clustered, reverse }) => {
+  'collects $count differences in $sections sections · clustered $clustered · $mode',
+  async ({ sections, count, clustered, mode }) => {
     const { preview, requests, sessions, receipts, plan } = await rig(
       sections,
       false,
       (s, c) => (clustered ? s * 8 + c - 1 : (c - 1) * sections + s) < count,
+      mode === 'concurrent',
     );
-    const groups = plan.sections.map((s) =>
-      s.comparisons
-        .filter((row) => row.originals[0]?.value !== row.originals[1]?.value)
-        .map((row) => row.id),
-    );
+    // Derive the targets independently of the fixture's input values.
+    const groups = Array.from({ length: sections }, (_, index) => {
+      const length = clustered
+        ? Math.min(8, Math.max(0, count - 8 * index))
+        : Math.floor(count / sections) + Number(index < count % sections);
+      return Array.from({ length }, (_, n) => 's' + index + '-c' + (n + 1));
+    });
     const expected = [
       ...groups.flatMap((group) => group.slice(0, 1)),
       ...groups.flatMap((group) => group.slice(1)),
@@ -406,28 +412,33 @@ it.each(
     // Let every primary reading in one section settle before the next opens.
     // Rechecks remain free to run whenever the selection permits them.
     const order = plan.sections.map((section) => section.id);
-    if (reverse) order.reverse();
-    for (const section of order.slice(1)) expect(run.branch(section, 'paused')).toBe(true);
-    for (const [index, section] of order.entries()) {
-      if (index) expect(run.branch(section, 'active')).toBe(true);
-      await vi.waitFor(
-        () => {
-          const completed = run
-            .inspect()
-            .history.filter(
-              (row) =>
-                row.section === section &&
-                row.role !== 'recheck' &&
-                (row.state === 'equal' || row.state === 'different'),
-            );
-          expect(completed).toHaveLength(9);
-        },
-        { interval: 10, timeout: 5000 },
-      );
+    if (mode === 'reverse') order.reverse();
+    if (mode !== 'concurrent') {
+      for (const section of order.slice(1)) expect(run.branch(section, 'paused')).toBe(true);
+      for (const [index, section] of order.entries()) {
+        if (index) expect(run.branch(section, 'active')).toBe(true);
+        await vi.waitFor(
+          () => {
+            const completed = run
+              .inspect()
+              .history.filter(
+                (row) =>
+                  row.section === section &&
+                  row.role !== 'recheck' &&
+                  (row.state === 'equal' || row.state === 'different'),
+              );
+            expect(completed).toHaveLength(9);
+          },
+          { interval: 10, timeout: 5000 },
+        );
+      }
     }
     await run.done;
     const status = run.inspect();
-    expect(status.history.filter((r) => r.role === 'source').map((r) => r.section)).toEqual(order);
+    if (mode !== 'concurrent')
+      expect(status.history.filter((r) => r.role === 'source').map((r) => r.section)).toEqual(
+        order,
+      );
     const attempts = sections * 9 + Math.min(count, sections);
     const uncovered = groups.flat().filter((id) => !expected.includes(id));
     expect(status).toMatchObject({
@@ -438,7 +449,9 @@ it.each(
       attempts,
       observations: attempts * 5,
     });
-    expect(status.checked.slice().sort()).toEqual(expected.slice().sort());
+    expect(status.checked.slice().sort(compareCodeUnits)).toEqual(
+      expected.slice().sort(compareCodeUnits),
+    );
     const members = plan.sections.flatMap((section) =>
       [section.source, ...section.comparisons].flatMap((row) =>
         row.originals.flatMap(({ member }) =>
