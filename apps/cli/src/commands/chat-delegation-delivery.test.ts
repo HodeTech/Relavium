@@ -270,6 +270,67 @@ async function openChat(
   };
 }
 
+it.each(
+  [true, false].flatMap((inline) => [899_999_999, 900_000_000].map((spent) => ({ inline, spent }))),
+)(
+  'counts durable nested spend of $spent at root launch before repaint · inline $inline',
+  async ({ inline, spent }) => {
+    const sent = vi.fn();
+    const { delegation, built, persister, close } = await openChat(
+      scriptedResolver([], 'openai'),
+      false,
+      false,
+      {
+        inline,
+        spending: 1_000_000_000,
+        children: scriptedResolver([textTurn('ok')], 'openai', sent),
+      },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const usage = built.delegatedUsage;
+      const lead = usage?.bindChild?.({ workerId: 'work-lead', childRunId: 'lead' });
+      if (!lead || !usage) throw Error('Missing lead owner');
+      const nested = usage.bindChild?.({
+        workerId: 'work-reader',
+        childRunId: 'reader',
+        parent: lead,
+      });
+      if (!nested) throw Error('Missing nested owner');
+      const draft = { model: built.agent.model, nodeId: 'worker', round: 0, chainAttempt: 1 };
+      for (const [owner, costMicrocents] of [
+        [lead, 450_000_000],
+        [nested, spent - 450_000_000],
+      ] as const) {
+        const invocation = await usage.begin(draft, { owner, assignment: 1 });
+        await usage.record({
+          nodeId: draft.nodeId,
+          model: draft.model,
+          invocation,
+          attemptNumber: 1,
+          inputTokens: 10,
+          outputTokens: 5,
+          costMicrocents,
+          priced: true,
+        });
+      }
+      expect(store.loadSessionCostBreakdown(built.sessionId).totalCostMicrocents).toBe(spent);
+      expect(built.governor?.realizedCostMicrocents).toBe(spent);
+      const launch = await delegation.delegates.delegateTask({ name: 'reader', task: 'inspect' });
+      if (spent === 900_000_000) {
+        expect(launch).toMatchObject({
+          status: 'refused',
+          reason: 'The chat budget is nearly spent; delegated work cannot start now.',
+        });
+        expect(sent).not.toHaveBeenCalled();
+      } else expect(launch.status).toBe('accepted');
+    } finally {
+      await close();
+    }
+  },
+);
+
 describe('delegated result delivery into the parent chat', () => {
   it('leaves a standalone dependency wait without suppressing delivery', async () => {
     const children = scriptedResolver([textTurn('Settled after leaving')], 'openai');

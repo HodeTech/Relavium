@@ -3750,7 +3750,13 @@ export function createChatLineHandler(
           ...(wiring.delegation.childMaxTotalTokens === undefined
             ? {}
             : { childMaxTotalTokens: wiring.delegation.childMaxTotalTokens }),
-          parentCostMicrocents: () => store.getSnapshot().state.cumulativeCostMicrocents,
+          // A delegated charge reaches the root governor before the next
+          // coalesced repaint. Both totals include the same paid work.
+          parentCostMicrocents: () =>
+            Math.max(
+              built.delegatedUsage?.governor?.realizedCostMicrocents ?? 0,
+              store.getSnapshot().state.cumulativeCostMicrocents,
+            ),
           parentIncludesWorkers: built.delegatedUsage !== undefined,
           mode: () => store.getSnapshot().mode,
           route: () => ({ provider: built.agent.provider, model: built.agent.model }),
