@@ -3,19 +3,23 @@ import { expect, it } from 'vitest';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { highlightedRow } from '../popups/popup-reducer.js';
+import { releaseRow } from '../popups/release-session.js';
 import { mountHostedChat, mountStandaloneChat } from '../render/tui/surface-matrix/chat-host.js';
 import { KEYS } from '../render/tui/surface-matrix/home-host.js';
+import { liveTerminal } from '../render/tui/surface-matrix/live-terminal.js';
 import { FRAME_MS } from '../render/tui/tui-constants.js';
 import { ReleaseHost } from './release-host.js';
 import { cleanups, rig } from './release-run.test-support.js';
 
 const cases = [2, 10, 20].flatMap((sections) =>
-  (['home-chat', 'standalone-chat'] as const).map((surface) => ({ sections, surface })),
+  (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+    (['inline', 'alt'] as const).map((renderer) => ({ sections, surface, renderer })),
+  ),
 );
 
 it.each(cases)(
-  'acknowledges Stop before releasing active readers in $surface with $sections sections',
-  async ({ sections, surface }) => {
+  'acknowledges Stop before releasing active readers in $surface $renderer with $sections sections',
+  async ({ sections, surface, renderer }) => {
     const { context, input, requests, tree, policy } = await rig(sections);
     let unlock = () => {};
     const blocked = new Promise<void>((resolve) => {
@@ -51,8 +55,9 @@ it.each(cases)(
       stop: () => false,
       result: operator.result,
     });
-    const setup = { reports: { surface, activity } };
-    const variant = { renderer: 'inline' as const, color: false, size: { cols: 80, rows: 24 } };
+    const terminal = liveTerminal(80, 24);
+    const setup = { reports: { surface, activity }, hosted: { home: terminal.setup } };
+    const variant = { renderer, color: false, size: { cols: 80, rows: 24 } };
     const options = { maxFps: Math.max(1, Math.round(1000 / FRAME_MS)) };
     const m =
       surface === 'home-chat'
@@ -108,12 +113,54 @@ it.each(cases)(
       await expect.poll(() => waiting).toBe(readers);
       expect(tree.active).toBe(waiting);
       expect(run.inspect()).toMatchObject({ reason: 'stopped', busy: true, running: waiting });
+      if (sections === 20) {
+        // The physical join is still blocked. The first Stop must not
+        // hide a later reconciliation failure or enable another reader.
+        run.stop('uncertain');
+        await visible('Check /cost before retrying');
+        await visible('unknown exposure');
+        await stopped(readers);
+        expect(run.inspect().unknownExposure).toBe(true);
+        terminal.resize(m, { cols: 56, rows: 16 });
+        await visible('Enlarge to 80x24');
+        press(KEYS.ctrlY);
+        await m.settle();
+        terminal.resize(m, variant.size);
+        await stopped(readers);
+        await visible('unknown exposure');
+        expect(run.repair()).toBeUndefined();
+        expect(run.inspect().running).toBe(waiting);
+      } else if (sections === 10) {
+        // Expiry must close the view even if a provider never joins.
+        // Retain the existing owner until settlement actually finishes.
+        run.stop('uncertain');
+        policy.time = 300000;
+        await expect.poll(() => m.popupFrame()?.spec.id).not.toBe('release-review');
+        expect(release.current).toBe(run);
+        expect(release.review()).toBeUndefined();
+        expect(releaseRow(release)).toMatchObject({
+          label: 'Release review · cost uncertain',
+          detail: 'Closing readers · check /cost',
+        });
+      }
       unlock();
       await run.done;
-      await stopped(0);
+      if (sections === 10) {
+        await expect.poll(() => release.current).toBeUndefined();
+        expect(releaseRow(release).detail).toContain('provider usage');
+      } else await stopped(0);
+      if (sections === 20) {
+        await visible('unknown exposure');
+        expect(releaseRow(release).label).toContain('cost uncertain');
+        expect(run.inspect().unknownExposure).toBe(true);
+      }
       expect(waiting).toBe(0);
       expect(tree.active).toBe(0);
-      expect(run.inspect()).toMatchObject({ reason: 'stopped', busy: false, running: 0 });
+      expect(run.inspect()).toMatchObject({
+        reason: sections === 10 ? 'expired' : 'stopped',
+        busy: false,
+        running: 0,
+      });
       expect(requests).toHaveLength(1);
       expect(m.submitted).toEqual([]);
     } finally {

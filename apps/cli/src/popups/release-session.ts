@@ -28,15 +28,24 @@ const storageAdvice = 'Check Saved reviews for gaps and /cost for charges.';
 
 export function releaseRow(owner: ReleaseHost): PopupListRow {
   const status = owner.current?.inspect();
+  const uncertain = status?.unknownExposure ?? owner.lastCostUncertain;
   return {
     id: 'release',
-    label: owner.storageFailed ? 'Release review · storage failed' : 'Release review',
+    label: owner.storageFailed
+      ? 'Release review · storage failed'
+      : uncertain
+        ? 'Release review · cost uncertain'
+        : 'Release review',
     enterVerb: 'open',
     detail: owner.storageFailed
       ? storageAdvice
-      : status
-        ? progress(status)
-        : (owner.expired ?? 'Check original readings without saving results'),
+      : status && !status.remainingMs && status.busy
+        ? 'Closing readers · check /cost'
+        : !status && uncertain
+          ? 'Check /cost and provider usage before retrying'
+          : status
+            ? progress(status)
+            : (owner.expired ?? 'Check original readings without saving results'),
   };
 }
 const testLines = (tests: TestAddition['tests']) =>
@@ -161,14 +170,20 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
   const rows: PopupListRow[] = [
     {
       id: 'summary',
-      label: s.storageFailed
-        ? 'Review storage failed'
-        : s.complete
-          ? 'Verified release'
-          : s.partialAccepted
-            ? 'Partial answer accepted'
-            : (s.reason ?? view.next),
-      detail: String(s.observations) + ' observations · ' + formatUsdExact(s.microcents),
+      label: s.unknownExposure
+        ? (s.reason ?? 'stopped') + ' · ' + view.next
+        : s.storageFailed
+          ? 'Review storage failed'
+          : s.complete
+            ? 'Verified release'
+            : s.partialAccepted
+              ? 'Partial answer accepted'
+              : (s.reason ?? view.next),
+      detail: s.unknownExposure
+        ? s.storageFailed
+          ? 'Storage failed · check saved reviews'
+          : 'Sent requests can still incur charges'
+        : String(s.observations) + ' observations · ' + formatUsdExact(s.microcents),
     },
     ...view.summary,
   ];

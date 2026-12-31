@@ -2306,3 +2306,22 @@ files passed 115 cases before the last change. All seven affected
 peer cases passed after it, plus scoped TypeScript and lint checks.
 D and J are measured with no promotion. L, both O comparisons and
 nine overlapping exit checks remain.
+
+### 2026-12-31 · 8 · Installed work and changed examples
+
+- Codex used `255332523` on development. Follow the [step plan](implementation-plan.md#8--whole-jobs-installed-hosts-and-operator-access).
+  [Balanced trials](qualification-results.md#o--balanced-flash-readers-on-200-checks)
+  do not justify more workers. The [installed pilot](qualification-results.md#o--two-installed-drivers-on-flash)
+  stopped at twenty. Preserve the Home failure and [financial limits](qualification-results.md#o--incremental-cost-reconciliation).
+- Updated [Activity](../../../reference/cli/chat-session.md#release-review-in-an-enabled-pilot)
+  to flag uncertain charges after Stop and while closing, without
+  releasing capacity early. [Mounted controls](qualification-results.md#l--charges-during-delayed-cleanup)
+  cover resize and expiry. No new authorization or ADR. Human
+  participation and root cause of the live join remain open.
+- Added [fresh counts](qualification-results.md#o--source-identity-on-changed-counts)
+  for both saved paths and a separate model graph. A label or value
+  error can leave direction unchanged. Keep the first failures.
+- Passed 185 focused cases across release execution, visible Stop,
+  measured progress, procedure flow and paired readings with one
+  worker. Eight changed TypeScript files passed targeted compiler
+  diagnostics, ESLint and formatting. Integrated checks remain separate.

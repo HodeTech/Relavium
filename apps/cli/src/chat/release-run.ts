@@ -682,6 +682,9 @@ export class ReleaseRun {
     }
     if (this.#stopped) {
       this.#book.stop(reason);
+      // The operator can stop first and a charge can become uncertain
+      // during teardown. Refresh the visible list before the last join.
+      if (reason === 'uncertain') this.#changed();
       return;
     }
     this.#stopped = true;

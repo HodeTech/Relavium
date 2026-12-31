@@ -4677,3 +4677,219 @@ readers received no message. Keep independent review. These 72
 requests cost 351,480 microcents, taking the step total to 312 priced
 requests and USD 0.01731915. Including both full calibration holds
 gives USD 0.09731915. This is local accounting.
+
+### O · Balanced Flash readers on 200 checks
+
+At `255332523` use the [fixed schedules](implementation-plan.md#8--operating-limits-and-paired-execution)
+on macOS arm64, Node 22.23.1, Flash with reasoning off. The
+[local workflow](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+uses `suppliedTrial(17)`. Zero-based row i contains i, 27+i and
+the observed integer. Change only 24, 82, 126, 127 and 128, adding
+one to even rows and subtracting one from odd rows. Partition into
+equal contiguous groups, reverse the order of groups on trials 1
+and 3 (zero-based). Start a fresh tool-free AgentSession with
+no memory and at most 128 output tokens per assignment. Supply
+space-separated integers, one line per row, with this instruction.
+
+> Each line contains row ID, expected integer and observed integer. Compare every pair exactly. Output only a JSON array containing the numeric IDs of ALL differing pairs, or [] if none.
+
+Reject duplicate or foreign IDs and malformed answers. Compare
+membership against the original set for every single ID. Independently
+recomputed all 50 scores from the returned sets, including the exact
+remaining IDs at the first quarter. No malformed response, handoff,
+fallback, correction, operator wait or model close. No requirement
+for independent review in this task. The two single-reader schedules
+both peaked at one. The other schedules reached their specified
+width. Four serial trials could progress together on separate jobs.
+The fifth ran alone. A service cache can carry over. The timing
+columns are medians in milliseconds from local submission to the
+first correct row, at least 50 correct rows with the remainder
+listed, first correct difference and completion. The final time
+column is the maximum over all five, including failures.
+
+| Readers | Width | Exact jobs | Misses | False alarms | First | 50 | Difference | End | Max | Microcents for five |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 5 | 0 | 0 | 571 | 571 | 571 | 571 | 782 | 21,275 |
+| 1 | 4 | 5 | 0 | 0 | 546 | 546 | 546 | 546 | 1,153 | 36,088 |
+| 4 | 1 | 5 | 0 | 0 | 486 | 486 | 789 | 2,166 | 2,660 | 81,734 |
+| 4 | 4 | 5 | 0 | 0 | 480 | 480 | 491 | 708 | 1,347 | 68,560 |
+| 20 | 1 | 5 | 0 | 0 | 553 | 2,488 | 1,562 | 9,942 | 10,256 | 159,120 |
+| 20 | 4 | 5 | 0 | 0 | 480 | 973 | 530 | 2,706 | 2,808 | 159,120 |
+| 100 | 1 | 3 | 2 | 0 | 461 | 12,955 | 7,194 | 51,086 | 51,284 | 422,820 |
+| 100 | 4 | 1 | 4 | 0 | 435 | 3,393 | 2,137 | 12,864 | 13,074 | 422,580 |
+| 200 | 1 | 2 | 3 | 0 | 524 | 25,375 | 14,045 | 110,294 | 113,079 | 752,640 |
+| 200 | 4 | 2 | 2 | 1 | 433 | 6,607 | 3,546 | 25,647 | 26,328 | 752,880 |
+
+Replay the failures by removing one expected ID or adding one
+unexpected ID in the indicated trial. At 100 serial, trials 3
+and 4 missed 82. At 100 overlapping, trials 0–3 missed 82, 128,
+82 and 128 respectively. At 200 serial, trials 2–4 missed 126.
+At 200 overlapping, trial 0 added 110 and trials 2 and 4 missed
+126. All other answers were exact. Across 3,250 calls and
+2,876,817 microcents, 9,988/10,000 rows were correct. With 11
+misses among 250 planted differences, 38/50 jobs were exact.
+Both first and final `pass^5` were 6/10. No trial exceeded 600 s.
+All jobs reached each local progress checkpoint.
+
+A fresh WorkflowEngine and sandbox per job verified the same 200
+directions ten times at no model cost. Times including setup were
+42, 7, 7, 6, 7 and 6, 6, 6, 7, 6 ms. The single transform has no
+overlap and returns all results together. Prefer local comparison
+here. Even four readers cost more than one with no accuracy gain.
+This experiment measures local verification. The installed release
+pilot, visible progress and unseen routing tests are separate.
+
+### O · Two installed drivers on Flash
+
+Follow the [installed control](implementation-plan.md#packaged-driver-control)
+at `255332523` with macOS arm64, Node 22.23.1, and the complete
+source-bound native set. The package-test SHA-256 is
+`f0af75d3c3199e737b35f2ca03130852d633ae96596a4d0beb7d35d56a64707e`.
+The first two consumer attempts failed. An enclosing scratch
+`package.json` declaring ESM made Node misinterpret the extensionless
+CommonJS process fixture. An independent report root with no such
+ancestor passed unchanged. All 423 installed files matched the
+receipt and clean source before each cell. One fork per cell.
+No distribution approval.
+
+The [scripted controls](../../../../apps/cli/src/chat/release-installed.test.ts)
+passed four comparison and twelve release cells including both
+inspections. Times for clean standalone, clean Home, replacement
+standalone and replacement Home, rounded up in ms, were 2,774,
+3,879, 2,893, 3,953 at 20, then 13,567, 18,769, 13,697, 18,828
+at 100, then 27,955, 37,009, 27,585, 38,274 at 200. The
+[authoring control](../../../../apps/cli/src/authoring/procedure-installed.test.ts)
+also passed. The four [rollback controls](../../../../apps/cli/src/chat/release-rollback-installed.test.ts)
+passed with a separate filter per action and host. Allow quotes
+around the action string in the filter, for example
+`from .*stop.* home=true$`. The first filters selected zero cases.
+
+For the paid test, use only the installed owner and its native
+provider resolver, with a read-only connection to the approved
+official Flash route, reasoning off. The custom host uses the same
+local pilot injection, training project, roster, storage admission
+and two-reader or four-reader limit. The host supplies consent and
+inspects status through the operator port. No renderer or full
+terminal. Each Home opening was scripted. An initial Home fixture
+without capability flags failed before any paid work. The first
+attempt to reserve from a temporary home could not confirm the
+connection and refused before launch. Use the original OS account
+for the synchronous credential and reservation checks. No copied
+secret, model reply or real project data in the record.
+
+For the six rows use the [existing values](../../../../apps/cli/src/chat/comparison.test-support.ts).
+In the two fault arms substitute only the initial reports of members
+3 and 5 and delay the missing report for 1.2 s. Inspect member 0
+twice and wake the run ten times. Decide on member 3 before launch.
+The replacement and the additional exact root check used Flash.
+No parent compaction in this variant. Include only actual model
+requests and costs in this table. Each scripted turn accounts for
+another 450 synthetic microcents in the local ledger.
+
+| Host | Input | Supported / starts | Root check | Actual calls | Microcents | ms through check |
+|---|---|---|---|---:|---:|---:|
+| Standalone | Complete | 6/6 | Unverified | 7 | 22,260 | 4,528 |
+| Home | Complete | 6/6 | Agrees | 7 | 22,020 | 4,149 |
+| Standalone | Decline | 5/6 | Agrees on the gap | 5 | 18,030 | 4,135 |
+| Home | Decline | 5/6 | Agrees on the gap | 5 | 18,405 | 4,422 |
+| Standalone | Approve | 6/7 | Agrees | 6 | 20,325 | 4,679 |
+| Home | Approve | 6/7 | Agrees | 6 | 20,205 | 5,363 |
+
+The first standalone check failed exact agreement despite correct
+readings. No credit for that check. The reason for the mismatch
+was not retained. The two required repair decisions passed on
+both hosts under controlled missing input. All six ledger checks
+matched on reopening. These single cases cannot establish reliability.
+
+At twenty try the [fixed release procedure](../../../../apps/cli/src/chat/release-reader.ts)
+with two sections. Each reader has five seconds and two calls.
+Standalone completed in 22,976 ms, with 20 distinct sessions,
+100 verified observations in 100 reads and 40 priced requests
+at 592,072 microcents. Both inspections after reopening matched
+the expected targets, attempts and revisions. Home stopped during
+the second group of readers. Eight children started. Ten known
+reader calls cost 128,182 microcents. Four additional calls have
+unknown usage and the ledger retains 737,284 conservative
+microcents. At 309 s one physical join was still unconfirmed.
+Terminated only that isolated driver. No further paid release
+attempts. Two independent read-only opens both returned 4 supported
+positions with 20 observations, 3 uncertain, position 11 pending
+and 12 unstarted. Neither could close the job. The known subtotal
+excludes 450 synthetic microcents for the greeting.
+
+The timeout cause inside the original pending child remains
+unattributed. Do not assume that child released or retry it. The
+Home failure blocks live replacement, further repetitions and
+wider admission. The independent 200-row experiment cannot satisfy
+this requirement. Keep this profile disabled.
+
+### L · Charges during delayed cleanup
+
+Exercise [both mounted hosts](../../../../apps/cli/src/chat/release-stop-feedback.test.ts)
+with inline and alternate rendering at 20, 100 and 200 positions.
+Stop after one scripted request. All twelve cases displayed Stop
+while the active readers were still retained. At 100, expire live
+evidence while the last join is blocked. Keep the row and refuse
+new admission. After cleanup preserve the cost warning without
+preserving source data. At 200, introduce uncertain usage after
+Stop. Keep the warning visible in the open report, shrink to
+56 × 16, send Ctrl+Y below the floor, restore 80 × 24 and verify
+the same stop and zero extra requests. The first test mistakenly
+expected the outer Activity label inside the restored detail.
+Check each view separately. This delayed-join control exercises
+the operator consequence of a stall. It cannot attribute the
+live failure or replace the [participant study](operator-study.md).
+
+### O · Source identity on changed counts
+
+The [two saved paths](#m--from-a-finished-chat-to-two-new-files)
+now run the exact reopened artifact through WorkflowEngine on the
+[seven fresh cases](../../../../apps/cli/src/authoring/reading-pairs.test-support.ts).
+Check six labelled sources in order, all three directions and
+the absence of model events and charges on both paths. An edited
+join and false expectation must still fail. Only the predeclared
+narrowing to supplied counts is eligible.
+
+Separately use the [authored graph](../../../../apps/cli/src/authoring/reading-pairs.test.ts)
+with the [trial limits](implementation-plan.md#8--first-failures-and-follow-up-controls).
+On a clean example directory per execution, write and reopen the
+exact graph. Begin at case (3 × trial) modulo 7 and wrap. First
+run the public pairs graph, then the new six-reader graph with
+the same inputs. A complete job requires eleven distinct steps,
+six priced calls from six nodes on the model path and the exact
+ordered answer. Include the sandbox and engine in elapsed time.
+No manual interventions or repairs. The private runner used the
+same local official provider as the isolated team experiment.
+Neither graph uses the interrupted release or its data.
+
+| Version | Correct jobs | All five | Calls | Microcents | Median / max ms |
+|---|---:|---:|---:|---:|---:|
+| Deterministic per version | 35/35 | 7/7 | 0 | 0 | 9 / 31 |
+| Initial model readers | 15/35 | 0/7 | 210 | 333,870 | 1,030 / 1,363 |
+| Checked model readers | 35/35 | 7/7 | 210 | 313,170 | 1,072 / 1,314 |
+
+The initial model counts by case were 2, 1, 3, 2, 2, 3 and 2
+correct out of five. The first mismatch retained only the overall
+failure. In the other 19 failures the direction was right and the
+label or value was wrong. Send one labelled JSON record instead of
+a space-separated pair and check every position against its input
+before publishing a direction. Both a planted wrong label and a
+different value giving the same direction now yield only
+`unverified`. Both changes were measured together. Keep the local
+graph for these integers. The model graphs are separate test inputs,
+outside the portable rehearsal profile. No claim of a model
+conversion, approval or restart follows.
+
+### O · Incremental cost reconciliation
+
+For Steps 7 and 8 the local Flash ledger contains 6,102,671
+microcents including twelve scripted turns of 450 each. Known
+external charges are 6,097,271 microcents (USD 0.06097271).
+Count the two earlier uncertain reservations of 4,000,000 each
+and the full 16,400,000 for the Home release, replacing its known
+subtotal. The resulting internal exposure is USD 0.30369089
+against USD 20. This bound is for the incremental trials only.
+Keep the [prior study](#o--deepseek-usage-reconciliation) separate.
+No retry of uncertain requests or secondary account use. These
+figures come from local pricing and usage receipts. Exact external
+billing remains unconfirmed.

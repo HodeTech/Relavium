@@ -24,29 +24,31 @@ export function releaseProgress(s: ReleaseStatus) {
   const needed = spare + 1;
   const failedReads = first?.settlement?.missing ?? [];
   const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
-  const next = s.storageFailed
-    ? 'Inspect committed results'
-    : s.reason
-      ? s.running
-        ? 'Wait for settlement'
-        : 'Inspect the stopped work'
-      : s.repairExpired
-        ? 'Too late for a replacement'
-        : s.canRepair && !s.busy
-          ? 'Review one replacement'
-          : first
-            ? 'Inspect the gap'
-            : s.complete
-              ? 'Inspect the verified release'
-              : s.partialAccepted
-                ? 'Inspect accepted omissions'
-                : s.spendingHeld || s.startsHeld
-                  ? 'Review holds'
-                  : s.uncovered.length && !s.busy
-                    ? 'Review a partial answer'
-                    : critical
-                      ? 'Inspect a checked difference'
-                      : 'Inspect progress';
+  const next = s.unknownExposure
+    ? 'Check /cost before retrying'
+    : s.storageFailed
+      ? 'Inspect committed results'
+      : s.reason
+        ? s.running
+          ? 'Wait for settlement'
+          : 'Inspect the stopped work'
+        : s.repairExpired
+          ? 'Too late for a replacement'
+          : s.canRepair && !s.busy
+            ? 'Review one replacement'
+            : first
+              ? 'Inspect the gap'
+              : s.complete
+                ? 'Inspect the verified release'
+                : s.partialAccepted
+                  ? 'Inspect accepted omissions'
+                  : s.spendingHeld || s.startsHeld
+                    ? 'Review holds'
+                    : s.uncovered.length && !s.busy
+                      ? 'Review a partial answer'
+                      : critical
+                        ? 'Inspect a checked difference'
+                        : 'Inspect progress';
   const lead =
     s.verified +
     '/' +
@@ -103,6 +105,12 @@ export function releaseProgress(s: ReleaseStatus) {
     'Review ' + s.operation + ' · revision ' + s.revision,
     lead,
     next,
+    ...(s.unknownExposure
+      ? [
+          'The total may increase. Check provider usage for unresolved calls.',
+          'Do not repeat a request until you know its outcome.',
+        ]
+      : []),
     'Original plan · ' +
       (s.primary - (s.testsAdded ? 2 : 0)) +
       ' fixed and up to ' +

@@ -1616,3 +1616,27 @@ Separate what the installed editor can save from a separately authored
 graph. Record any unsupported conversion, preserve the original and
 withhold equivalence. Include failed controls even if no expense
 resulted. Use a fresh session and a clean destination for each repeat.
+
+### 8 · First failures and follow-up controls
+
+Keep the original installed results at `255332523`. In a separate
+synthetic Home at twenty the ledger recorded unresolved usage. Stop
+expansion, keep the reservation in full and do not repeat those
+actions. Check a delayed teardown and a terminal unknown charge in
+the actual foreground views. Both renderers must make the hold
+understandable without assuming that a missing price means zero.
+Shrink below the 80 × 24 floor and restore it. A stale key must not
+restart work or accept a decision. Require no unrelated parent input.
+
+For both saved paths use the exact existing comparison with fresh
+counts (13, 13, 18, 12, 4, 7). Independently change the six inputs to
+11, 10, 12, 23, 8 and 4 respectively, one per trial. Use five repeats
+of each and compare labels, values, direction and order. Reject a
+swapped producer and faulty condition before crediting any result.
+For the separately authored reader graph bind one model to each
+individual value, with no tools, history or fallback, and compute
+the same comparison locally. Use four permits, 30 seconds, one
+attempt per input and USD 0.024 per graph. Reject this graph as a
+portable example workflow. Do not widen the converter. Check the
+same saved files after evaluation. A live run on this authored graph
+cannot qualify automatic conversion to a model-backed graph.

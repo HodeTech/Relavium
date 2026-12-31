@@ -9,7 +9,14 @@ import {
   reviewProcedure,
   suppliedExamples,
 } from '@relavium/authoring';
-import { parseWorkflow } from '@relavium/core';
+import {
+  createExpressionSandbox,
+  createInMemoryHost,
+  createStandardNodeExecutor,
+  parseWorkflow,
+  WorkflowEngine,
+} from '@relavium/core';
+import { readingCases } from './reading-pairs.test-support.js';
 import type { RunEvent } from '@relavium/shared';
 import { draftFromParsed, draftDestination, saveDraft } from './draft.js';
 import { openProcedure, planCaseSave } from './procedure-store.js';
@@ -123,6 +130,31 @@ export async function reopenPortableComparison(
   const pair = openProcedure(fresh, slug, true);
   expect(pair.current()).toBe(true);
   if (!pair.cases) throw Error('Missing comparison');
+  // Neither producer gets to rely on a rehearsal answer. Run the
+  // reopened, unchanged artifact on values absent from its examples.
+  const sandbox = await createExpressionSandbox();
+  for (const { values, direction } of readingCases) {
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: createStandardNodeExecutor({ sandbox }),
+    });
+    const handle = engine.start({ workflow: parseWorkflow(pair.source), inputs: values });
+    const events: RunEvent[] = [];
+    for await (const event of handle.events) events.push(event);
+    expect(await handle.depart()).toMatchObject({ kind: 'closed' });
+    expect(events.some((event) => event.type.startsWith('agent:'))).toBe(false);
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:completed',
+      totalCostMicrocents: 0,
+      outputs: {
+        answer: {
+          unit: 'count',
+          direction,
+          sources: Object.entries(values).map(([label, value]) => ({ label, value })),
+        },
+      },
+    });
+  }
   const original = await rehearseProcedure(pair.source, pair.cases, signal);
   expect(original.complete).toBe(true);
   expect(original.results).toHaveLength(14);

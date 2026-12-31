@@ -21,6 +21,10 @@ export class ReleaseHost {
   #active: ReleaseRun | undefined;
   #expired: string | undefined;
   #storageFailed = false;
+  #lastCostUncertain = false;
+  get lastCostUncertain() {
+    return this.#lastCostUncertain;
+  }
   get storageFailed() {
     return this.#active?.storageFailed ?? this.#storageFailed;
   }
@@ -164,6 +168,7 @@ export class ReleaseHost {
         this.#earlyFrames = 8;
         this.#expired = undefined;
         this.#storageFailed = false;
+        this.#lastCostUncertain = false;
         this.#watch = setInterval(() => {
           if (active !== this.#active) return;
           const status = active.inspect();
@@ -190,11 +195,15 @@ export class ReleaseHost {
   async dismiss(active: ReleaseRun) {
     if (active !== this.#active) return false;
     clearInterval(this.#watch);
+    // The last physical join can outlive the evidence. Refresh Activity
+    // now while retaining ownership and refusing another launch.
+    this.#publish();
     await active.close();
     if (this.#active !== active) return false;
     // Keep a content-free reminder after live authorization and the
     // storage writer are gone. Only a new confirmed review replaces it.
     this.#storageFailed = active.storageFailed;
+    this.#lastCostUncertain = active.inspect().unknownExposure;
     this.#active = undefined;
     this.#publish();
     return true;

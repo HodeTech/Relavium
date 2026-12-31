@@ -1946,6 +1946,12 @@ key event labels have only a short repeat guard.
   leaves the gap open and the existing limit in place.
   Review a partial answer to see the exact omissions.
   Accepting those omissions ends this review with gaps.
+- If Activity reports **cost uncertain**, the amount shown covers
+  known charges only. Check `/cost` and the provider's usage records
+  before trying again. Stopping work cannot retract a sent request.
+  The warning can appear while readers close. If live inspection
+  expires during cleanup, wait for those readers to close before
+  starting another review. Check saved history for any pending work.
 
 **Local history.** Choose **Release review** to keep readings
 only for the live review. If available, **Release review with
