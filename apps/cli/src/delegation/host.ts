@@ -308,7 +308,7 @@ type TurnDisposition =
 
 interface PendingQuestion {
   /** A second indistinguishable question retires existing display matches. */
-  binding: object;
+  binding: AbortController;
   readonly expires: number | undefined;
   readonly request: AskUserRequest;
   readonly resolve: (answer: AskUserAnswer) => void;
@@ -725,7 +725,7 @@ export class DelegationHost {
             [...snapshot.keys()].every((id) => observed(id) !== undefined),
         });
       },
-      questionOwner: (request, recipient) => {
+      questionOwner: (request, recipient, watch) => {
         if (this.#closed || recipient !== this.#recipientSessionId) return;
         // A repeated question is ambiguous. Never let the model pick the
         // recipient after the person supplied the answer.
@@ -733,6 +733,11 @@ export class DelegationHost {
           const pending = this.#pendingQuestion(worker);
           return pending && isDeepStrictEqual(pending.request, request);
         });
+        // Observe all matches even when no individual owner can be chosen.
+        // The card becomes obsolete on the first change to this set.
+        for (const match of matches) {
+          if (match.question) watch?.(match.question.binding.signal);
+        }
         const [worker] = matches;
         if (!worker || matches.length !== 1) return;
         const { question, id, questionRevision: revision } = worker;
@@ -1566,7 +1571,7 @@ export class DelegationHost {
           : {}),
         status: worker.settling ? 'collecting' : status,
         context: this.#contextDescription(worker, done),
-        ...(worker.question ? { questionRevision: worker.questionRevision } : {}),
+        ...(this.#pendingQuestion(worker) ? { questionRevision: worker.questionRevision } : {}),
         eligible: done && !reason,
         ...(reason ? { reason } : {}),
         reports,
@@ -1603,7 +1608,7 @@ export class DelegationHost {
       if (worker.settledOnce && (worker.status === 'failed' || worker.status === 'stopped'))
         return { ...key, state: worker.status };
       if (!this.#visible(worker, inspectRoutes(check))) return { ...key, state: 'withdrawn' };
-      if (worker.question)
+      if (this.#pendingQuestion(worker))
         return { ...key, state: 'question', questionRevision: worker.questionRevision };
       if (!worker.settledOnce) return { ...key, state: 'running' };
       const now = this.#options.now();
@@ -1823,7 +1828,7 @@ export class DelegationHost {
       return refusal(
         'This independent review cannot receive follow-ups. Submit a fresh, clean brief.',
       );
-    if (worker.question !== undefined)
+    if (this.#pendingQuestion(worker))
       return refusal(
         'This worker is waiting on an answer. Use delegation_control with action "answer" first.',
       );
@@ -2865,7 +2870,7 @@ export class DelegationHost {
         resolve({ kind: 'skipped' });
         return;
       }
-      if (this.#options.onQuestion === undefined || worker.question !== undefined) {
+      if (this.#options.onQuestion === undefined || this.#pendingQuestion(worker) !== undefined) {
         resolve({ kind: 'skipped' });
         return;
       }
@@ -2914,12 +2919,8 @@ export class DelegationHost {
         if (timer !== undefined) clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
       };
-      for (const other of this.#workers.values()) {
-        const waiting = other.question;
-        if (waiting && isDeepStrictEqual(waiting.request, request)) waiting.binding = {};
-      }
       worker.question = {
-        binding: {},
+        binding: new AbortController(),
         expires,
         request,
         resolve,
@@ -2945,7 +2946,25 @@ export class DelegationHost {
           return;
         }
         worker.currentDelivery = question;
+        // Only a second admitted relay retires a displayed match. Do
+        // this before the callback can synchronously withdraw a worker.
+        let duplicate = false;
+        for (const other of this.#workers.values()) {
+          if (other === worker) continue;
+          const waiting = this.#pendingQuestion(other);
+          if (waiting && isDeepStrictEqual(waiting.request, request)) {
+            duplicate = true;
+            const previous = waiting.binding;
+            waiting.binding = new AbortController();
+            previous.abort();
+          }
+        }
+        if (worker.currentDelivery !== question) return;
         this.#options.onQuestion(question);
+        if (duplicate)
+          this.#options.onProgress(
+            'Several workers asked the same question. Check /activity. When only one remains, ask the chat for a fresh card.',
+          );
         if (worker.currentDelivery !== question) return;
         this.#appendTranscript(worker, {
           role: 'question',
@@ -2983,6 +3002,7 @@ export class DelegationHost {
     if (worker.currentDelivery) this.#tree.retention.take(worker.currentDelivery);
     delete worker.currentDelivery;
     pending.cleanup();
+    pending.binding.abort();
     this.#updateActivity(worker);
     if (disposition === 'answered') {
       this.#appendTranscript(worker, {
@@ -3979,6 +3999,7 @@ export class DelegationHost {
 
   #read(worker: Worker, forModel = false, read?: PendingToolRead): DelegationResult {
     read?.contributing?.(worker.id, worker.revision);
+    this.#pendingQuestion(worker);
     const snapshot = forModel ? this.#snapshot(worker) : this.#activitySnapshot(worker);
     if (snapshot.questionRevision !== undefined)
       read?.question?.(worker.id, snapshot.questionRevision);

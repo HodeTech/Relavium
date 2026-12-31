@@ -74,6 +74,7 @@ export interface DelegationDelegates {
   readonly questionOwner?: (
     request: AskUserRequest,
     recipientSessionId: string,
+    watch?: (retired: AbortSignal) => void,
   ) => QuestionOwner | undefined;
   readonly invokeAgent: (
     nodeId: string,
@@ -151,9 +152,9 @@ export function createDelegationPort(): DelegationPort {
           all: () => bound === generation && snapshot?.all?.() === true,
         });
       },
-      questionOwner: (request, recipient) => {
+      questionOwner: (request, recipient, watch) => {
         const bound = generation;
-        const match = host?.delegates.questionOwner?.(request, recipient);
+        const match = host?.delegates.questionOwner?.(request, recipient, watch);
         if (!match) return;
         const current = () => generation === bound && match.current();
         return {
