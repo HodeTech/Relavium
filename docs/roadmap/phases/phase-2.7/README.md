@@ -24,49 +24,37 @@ routing, automatic recovery or release is approved here.
 | 6 · O | [Qualification and rollback](implementation-log.md#2026-12-30--o--controlled-qualification) | [Installed drivers](qualification-results.md#o--installed-release-drivers) used scripted providers. [Claim decisions](qualification-results.md#o--which-results-apply) name the next evidence owners |
 
 The [follow-up plan](implementation-plan.md#remaining-work-on-development--2026-12-31)
-tracks development after the six original steps. Focused checks now
-cover mixed routes, changed review obligations, [section priority](../../../decisions/0294-reorder-ready-sections-within-a-release-rotation.md),
-[interruption](qualification-results.md#il--priority-and-interruption),
-[delayed consumers](qualification-results.md#delivery-correction-and-independent-readers)
-and [private rechecks](qualification-results.md#b-d-and-h--observations-and-private-rechecks).
-See the [review record](implementation-log.md#2026-12-31--source-observations-and-private-rechecks)
-for revisions and corrections. Integrated verification remains open.
+began with 65 unchecked workstream criteria. The [log](implementation-log.md#2026-12-31--remaining-group-1--from-permission-to-final-use)
+records the implementation, corrections and separate reviews. Use
+the following evidence when deciding whether a result can be reused.
+
+| Operator question | What was verified |
+|---|---|
+| Why did an eligible job start on the last seat? | [Mixed routes](qualification-results.md#mixed-route-capacity-under-question-pressure) reserve it for independent work when that work can start. Only an actual grant advances the rotation. |
+| What changed if the graph and inputs are identical? | An [independence change](qualification-results.md#m--changed-obligations-and-historical-evidence) in either direction names both producers and downstream checks. The earlier result needs review. A fresh rehearsal still runs the full graph. |
+| Which results survive interruption? | [Stored observations](qualification-results.md#d-and-g--investigator-context-and-delayed-local-inspection) have their own access checks. See [interrupted storage](qualification-results.md#k--interrupted-storage-and-simultaneous-chats) and [rollback in each installed host](qualification-results.md#l-and-o--parent-interruption-and-rollback). Inspection cannot send, resume or renew permission. |
+| Can the operator change an active review? | [Priority](qualification-results.md#il--priority-and-interruption), [additional test readings](qualification-results.md#l--test-measurements-and-a-blind-review) and [final spending controls](qualification-results.md#l--spending-during-final-verification) require current authority. Storage and additional test readings are separate profiles. |
+| Can a saved procedure run again? | [Creation from chat](qualification-results.md#m--from-a-finished-chat-to-two-new-files), [installed examples](qualification-results.md#m--saved-examples-on-a-clean-installation), [gate recovery](qualification-results.md#m--parked-decisions-on-two-connections) and [child bindings](qualification-results.md#m--two-calls-to-one-project-workflow) use distinct checks. An example does not authorize a launch. |
 
 ### What remains before acceptance
 
-- Repeat the [dock feedback measurement](qualification-results.md#o--passive-activity-sampling)
-  on actual terminals. After a 111 ms launch p95, the next two sets
-  of 60 controlled jobs reached 34 ms and 33 ms. Check cold Activity
-  access separately. Repeat the [stop feedback and cleanup trial](qualification-results.md#o--visible-stop-and-active-readers)
-  with actual terminals and provider cancellation.
-- Keep the group, directed delivery and code integration controls in
-  their reviewed profiles. Promotion needs complete end-to-end trials
-  across capture, guidance, grant changes, pressure, withdrawal,
-  interruption, eligible recovery and cleanup. Local inspection cannot
-  reinstate permission or resume an interrupted operation.
-- Review workflow conversion and launch at each supported producer.
-  Rehearsal cannot prove real approvals, composition, changed external
-  grants or model-backed outcomes. Retain separate verification for
-  these [workflow cases](../phase-2.7-agent-workflow-coordination.md#p27-m).
+See the [independent installed replay](qualification-results.md#o--independent-installed-replay)
+for the exact controlled profile. Five workstream checks and nine
+[exit checks](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+remain. Keep the following evidence separate.
 
-- Compare the complete mandatory matrix on qualified model profiles,
-  including unseen examples, live time and cost, the two large sizes,
-  both packaged hosts and independent scoring. The local result rules
-  out promoting the tested wording. The maintainer authorized the
-  configured DeepSeek and SubQ accounts. In [live trials](qualification-results.md#o--live-limit-readings-on-2026-12-31)
-  only five of 20 DeepSeek pairs met every requirement. The packaged
-  workflow found no available SubQ connection. An [unreported cancellation](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
-  stopped the revised DeepSeek trial. Keep the unknown charge visible.
-- Verify the [operator study](operator-study.md) on actual terminals
-  with new and experienced users, including assistive technology.
-  Key handling and rendering checks alone cannot establish comprehension.
-- Verify applicable platform and required CI results for the reviewed
-  revision. Preserve each [compatibility boundary](dependency-matrix.md).
-  Keep the published CLI and release approval separate.
-- Follow every unchecked [acceptance case](../phase-2.7-agent-workflow-coordination.md#workstreams)
-  at its original scope. A partial control leaves its full case open.
-  Use the [diagnostic procedure](qualification-results.md#o--diagnose-a-reported-gap)
-  to inspect missing or withdrawn evidence before repeating any work.
+| Owner | Evidence still required |
+|---|---|
+| D · Guidance | Compare mandatory content, an independently chosen method and automatic selection for both roles on unseen tasks. The [selection controls](qualification-results.md#d--nested-sources-and-optional-methods) and [investigator requests](qualification-results.md#d-and-g--investigator-context-and-delayed-local-inspection) can verify what was supplied. A scripted answer cannot measure the method's benefit. |
+| J · Cooperation | Compare each [exchange policy](../phase-2.7-agent-workflow-coordination.md#p27-j) against disabled exchange on matched tasks. Keep the [scoring examples](qualification-results.md#j--named-readers-and-independent-evidence) and [physical correction trials](qualification-results.md#j--physical-peer-corrections) separate from evidence of model improvement. |
+| L · Operator experience | Run the [operator study](operator-study.md) with at least eight people and real terminals, including inline screen readers. Repeat [cold Activity access](qualification-results.md#o--passive-activity-sampling), [stop and cleanup](qualification-results.md#o--visible-stop-and-active-readers) on those hosts. Preserve failures by renderer. |
+| O · Quality and cost | Compare team sizes, progress, repeated whole jobs and both workflow journeys on qualified models. Keep each host, size, language, route and workload distinct. The [live readings](qualification-results.md#o--live-limit-readings-on-2026-12-31) and [unreported usage](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals) explain the current stop. No larger live group is qualified. |
+| Integrated verification | Check the final revision in GitHub Actions, including applicable platform, import, coverage and packaging checks. Verify in Sonar that the six ordering findings are resolved. The [earlier checks](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification) cover a different revision. |
+
+Use the [claim decisions](qualification-results.md#o--which-results-apply),
+[diagnostic procedure](qualification-results.md#o--diagnose-a-reported-gap)
+and [compatibility boundaries](dependency-matrix.md) before repeating
+work. Retain the last supported configuration where evidence is absent.
 
 ## Where to record information
 

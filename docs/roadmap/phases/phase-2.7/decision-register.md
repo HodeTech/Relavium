@@ -1,6 +1,6 @@
 # Phase 2.7 decision register
 
-> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Phase decision questions](../phase-2.7-agent-workflow-coordination.md#decisions-before-implementation) · [ADR index](../../../decisions/README.md)
+> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Phase decision questions](../phase-2.7-agent-workflow-coordination.md#decisions-before-implementation) · [ADR index](../../../decisions/README.md)
 
 Use this file to track the effect of a decision on implementation. Keep
 the decision itself in its [canonical record](../../../standards/documentation-style.md#7-adrs-english-madr).

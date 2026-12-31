@@ -1,6 +1,6 @@
 # Phase 2.7 implementation log
 
-> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Implementation plan](implementation-plan.md) · [Review standard](../../../standards/code-review.md)
+> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Implementation plan](implementation-plan.md) · [Review standard](../../../standards/code-review.md)
 
 Append a dated entry for each meaningful implementation checkpoint.
 Describe the actual change and preserve failed attempts. Link later
@@ -2105,3 +2105,62 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
 - A fresh second round and D64 review found no outstanding issue.
   Six workstream checks and nine exit checks remain. Held-out skill
   selection and live return authority are separate from these controls.
+
+### 2026-12-31 · Independent installed replay
+
+- [Plan](implementation-plan.md#independent-installed-replay--2026-12-31)
+  at `1a5e1c4cd`. The first change at `92abbabcf` matched the live
+  multiset and selected dependencies. Nine workspace checks passed.
+- First round and separate D64. Swapping the stored attempt numbers
+  of a replacement and its recheck escaped detection. Reproduced
+  the failure before `a4a7a5dc3`. Match the observed history before
+  repair, require both new attempts in causal order, verify the
+  displayed ordinal and log elapsed time before grading. All nine
+  controls passed again. A filter that omitted the quotes around
+  the host name selected no cases. With the correct filter both
+  mounted cases passed.
+- Fresh second round and separate D64. Swapping two equal primary
+  attempts also escaped detection. Reproduced before `1209a3121`.
+  Check each installed position against its actual live attempt on
+  both inspections. Preserve the original lookup count in the
+  mounted measurement. All three recovery cases, scoped TypeScript
+  diagnostics and ESLint passed. The cumulative review found no
+  blocker, high or medium issue.
+- [Independent results](qualification-results.md#o--independent-installed-replay)
+  document the matched local package and elapsed times. The initial
+  isolated Git preflight did not see the checkout's usual ignore
+  rules and stopped before any test. Use the normal Git view for
+  clean-tree verification and a separate home for each test.
+  All 16 cases passed. Close the controlled reproduction criterion.
+
+### 2026-12-31 · Review checkpoint on development
+
+The [pool regression](qualification-results.md#mixed-route-capacity-under-question-pressure)
+and [obligation regression](qualification-results.md#m--changed-obligations-and-historical-evidence)
+passed in a targeted repeat on `92abbabcf`. One worker ran the
+pool (29), procedure comparison (9), procedure flow (5) and evidence
+grants (3). All 46 passed. This replaces the earlier count for that
+selection. Do not add overlapping runs.
+
+Five workstream criteria and nine exit criteria remain.
+See the [evidence and remaining work](README.md#what-remains-before-acceptance).
+The [earlier integrated checks](#2026-12-31--o--integrated-checks-on-pr-118)
+apply to their original revisions only. No new push, pull request,
+CI run, full suite or Sonar analysis at this checkpoint.
+
+### Review instructions for the integrated change
+
+```text
+Review development from b58297aca through the Phase 2.7 checkpoint.
+For the work after the earlier CI result also inspect 35c1636eb..1209a3121.
+Use the decision register, ADR-0278 through ADR-0297 and the recorded
+predecessors. Trace CLI, core, authoring, shared, DB and LLM changes.
+Check the CLI handling of MCP results, live route availability, the
+exact audience and question lifetime, charges at final dispatch,
+recovery after withdrawal, the blind pair and both workflow entry
+paths. Check that obligation changes
+invalidate earlier evidence without narrowing actual rehearsal.
+Separate controlled, installed, real-model and human evidence.
+Report the first divergent transition, its impact and a focused test.
+Keep review local. Do not change accounts, run live calls or publish.
+```

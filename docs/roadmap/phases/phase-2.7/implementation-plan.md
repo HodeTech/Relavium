@@ -1,6 +1,6 @@
 # Phase 2.7 implementation plan
 
-> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Workstreams](../phase-2.7-agent-workflow-coordination.md#workstreams) · [Milestones](../phase-2.7-agent-workflow-coordination.md#milestones)
+> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Workstreams](../phase-2.7-agent-workflow-coordination.md#workstreams) · [Milestones](../phase-2.7-agent-workflow-coordination.md#milestones)
 
 The maintainer scheduled the full phase on 2026-12-30. Copy the section below for each package.
 Keep observed outcomes in the [implementation log](implementation-log.md).

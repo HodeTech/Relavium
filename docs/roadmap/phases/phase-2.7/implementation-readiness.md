@@ -1,6 +1,6 @@
 # Phase 2.7 implementation readiness
 
-> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Phase ownership](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership)
+> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Phase ownership](../phase-2.7-agent-workflow-coordination.md#dependencies-and-phase-ownership)
 
 Record what the implementing agent can establish on the inspected revision.
 Separate observed behavior from design intent and prior qualification.
@@ -42,3 +42,22 @@ predate this checkout. Reproduce them before relying on their counts.
 Recheck on a reader, policy, limit, host or storage change. The isolated
 baseline can proceed now. See [dependencies](dependency-matrix.md) and
 [decisions](decision-register.md) before enabling a new operation.
+
+## Reviewed implementation · 2026-12-31
+
+Start with the [review checkpoint](README.md#review-checkpoint) for
+the current evidence and the [decision register](decision-register.md)
+for authority. The inspection above records the starting point.
+
+- The controlled team checks validate the declared jobs through the
+  [installed drivers](qualification-results.md#o--independent-installed-replay).
+  Their injected transports cannot establish commercial model limits.
+  Reopening returns eligible evidence only.
+- [Portable examples](qualification-results.md#m--saved-examples-on-a-clean-installation)
+  have separate creation and rehearsal controls. [Recorded decisions](qualification-results.md#m--parked-decisions-on-two-connections)
+  and [effective workflow references](qualification-results.md#m--external-grants-and-durable-stream-gaps)
+  require their own history checks. Keep the [model-backed comparison](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
+  open.
+- [Remaining qualification](README.md#what-remains-before-acceptance)
+  determines whether these profiles can expand. Preserve the explicit
+  operator choices and the documented rollback path.

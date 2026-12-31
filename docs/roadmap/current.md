@@ -18,20 +18,19 @@ Production signing, publishing and a website switch remain pending.
 
 **Agent and workflow coordination · Under review on `development` · 2026-12-31.**
 [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
-[six-step implementation record](phases/phase-2.7/README.md#review-checkpoint).
-The [controlled trials](phases/phase-2.7/qualification-results.md#o--scope-of-the-six-claims)
-cover bounded teams, review and recovery in both CLI hosts. Keep larger
-jobs, directed sharing and editing in their tested profiles. Local
-workflow examples, rehearsal and comparison require operator opt-in.
-The [follow-up reviews](phases/phase-2.7/README.md#review-checkpoint)
-cover mixed routes, changed review obligations, operator priority,
-interruption and source withdrawal. [Live measurements](phases/phase-2.7/qualification-results.md#o--live-limit-readings-on-2026-12-31)
-do not support promotion. One [cancellation](phases/phase-2.7/qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
-lacks reported usage.
-The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
-remains open for full acceptance cases, qualified models, performance,
-human trials, platform results and CI. Preserve ordinary execution and
-the published 0.2.0 baseline. Phase 3 entry conditions are unchanged.
+[six-step implementation record and follow-up reviews](phases/phase-2.7/README.md#review-checkpoint).
+The [installed replay](phases/phase-2.7/qualification-results.md#o--independent-installed-replay)
+covers both CLI hosts with scripted readers. Keep larger reviews,
+directed exchange and editing in their tested profiles. Workflow
+examples, rehearsal and comparison require operator opt-in.
+
+[Live readings](phases/phase-2.7/qualification-results.md#o--live-limit-readings-on-2026-12-31)
+did not qualify a model. One [cancelled reading](phases/phase-2.7/qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals)
+lacks usage. [Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)
+includes held-out comparisons, human accessibility trials and integrated
+verification on the final revision. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
+remains open. Preserve ordinary execution, the published 0.2.0 baseline
+and the existing Phase 3 entry conditions.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)

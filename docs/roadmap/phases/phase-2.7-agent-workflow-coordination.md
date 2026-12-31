@@ -2564,7 +2564,11 @@ owners. **Requires** — [2.7.M](#p27-m) and [2.7.N](#p27-n). Follow the
 
 **Acceptance**
 
-- [ ] Reproduce the qualifying workload from the recorded instructions.
+See the [independent installed replay](phase-2.7/qualification-results.md#o--independent-installed-replay)
+for the controlled workload. [Model qualification](phase-2.7/README.md#what-remains-before-acceptance)
+remains open.
+
+- [x] Reproduce the qualifying workload from the recorded instructions.
   An independent run obtains the same required sets and dispositions.
   Performance variation is reported against the declared tolerance.
 - [x] Demonstrate each disable path on a partially occupied system.

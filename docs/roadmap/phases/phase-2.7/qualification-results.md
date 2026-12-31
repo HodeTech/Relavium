@@ -1,6 +1,6 @@
 # Phase 2.7 qualification results
 
-> Review checkpoint · 2026-12-30 · [Workspace](README.md) · [Qualification matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Promotion criteria](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
+> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Qualification matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Promotion criteria](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
 
 Use one entry per claim and tested configuration. Keep controlled,
 real-model and packaged evidence distinguishable. Record the evaluation
@@ -2514,8 +2514,9 @@ an old application.
 ### O · Scope of the six claims
 
 Use the [claim definitions](../phase-2.7-agent-workflow-coordination.md#qualification-by-claim)
-before selecting a profile. No holdout, remote account, automated
-promotion or new public limit. The controlled measurements here use
+before selecting a profile. This initial assessment predates the
+[live trials](#o--live-limit-readings-on-2026-12-31). No holdout,
+automated promotion or new public limit. The controlled measurements here use
 the local Mac, the installed driver fixtures or the matching workspace
 as identified below. Count a whole assignment set once. Repeating the
 same inventory cannot supply independent evidence about other jobs.
@@ -3768,7 +3769,8 @@ Each arm per role reported 120 input and 60 output tokens at the
 fixture rates ($1 and $5 per million), 42,000 synthetic microcents.
 There were no paid requests. Responses were fixed in advance. These
 results cannot establish whether a method improves model decisions.
-Keep the live held-out and position comparisons open.
+See the later [position comparison](#d-and-g--investigator-context-and-delayed-local-inspection).
+The held-out model comparison remains open.
 
 ### L · Same comparison fails at three points
 
@@ -4148,3 +4150,81 @@ remains available at 86,399,999 ms. At 24 hours even the earlier
 view refuses access. This interval permits local inspection only.
 See [delivery windows](#g--delivery-windows-and-retained-reports)
 for the separate model-use boundary.
+
+### O · Independent installed replay
+
+An independent reviewer followed the [replay plan](implementation-plan.md#independent-installed-replay--2026-12-31)
+with a clean `1209a3121` package-test installation on macOS arm64,
+Node 22.23.1. Archive SHA-256
+`f78d1f115e89a2876da0a02766be050077c21d9b8b53da7f035066eb3a13d1f6`.
+Check all 423 installed files and the matching workspace before
+each case. Use the [installed driver test](../../../../apps/cli/src/chat/release-installed.test.ts)
+with one selected case per fork, one worker, no file parallelism
+and no external account. Require a passing case including the
+ledger check. A timing line on its own cannot establish success.
+
+The four [six-reader outcomes](#o--installed-six-reader-decisions)
+matched exactly. With the wrong repair target only five positions
+were supported in six starts. With the matching target all six were
+supported in seven starts. Home included one extra ordinary turn
+per case. Total across the four cases was 48 scripted requests,
+26 child sessions and 20,600 synthetic microcents.
+
+For the [release workload](#o--installed-release-drivers), time from
+confirmation through final inspection of the live status. This
+includes checking the pre-repair history in the fault arm. Exclude
+both subsequent local inspections. Compare milliseconds rounded
+up with the [previous installed package](#o--installed-package-after-both-reviews).
+Flag any increase over 25% and fail a result beyond 60,000 ms.
+
+| Driver | Positions | Arm | Previous ms | Current ms | Change |
+|---|---:|---|---:|---:|---:|
+| Standalone | 20 | Clean | 2,685 | 2,660 | -0.9% |
+| Home | 20 | Clean | 3,459 | 3,645 | +5.4% |
+| Standalone | 20 | Repair | 2,747 | 2,835 | +3.2% |
+| Home | 20 | Repair | 3,628 | 3,802 | +4.8% |
+| Standalone | 100 | Clean | 12,735 | 12,922 | +1.5% |
+| Home | 100 | Clean | 16,763 | 17,872 | +6.6% |
+| Standalone | 100 | Repair | 12,900 | 12,962 | +0.5% |
+| Home | 100 | Repair | 17,120 | 17,924 | +4.7% |
+| Standalone | 200 | Clean | 26,078 | 26,415 | +1.3% |
+| Home | 200 | Clean | 33,861 | 36,947 | +9.1% |
+| Standalone | 200 | Repair | 25,964 | 26,148 | +0.7% |
+| Home | 200 | Repair | 33,354 | 36,384 | +9.1% |
+
+The twelve cells matched the original non-time columns exactly.
+All 1,286 child sessions settled. Of 6,424 successful reads, 6,400
+observations supported the final positions. The other 24 were from
+the six incomplete attempts. The 2,572 reader requests and six Home
+openings account for 902,300 synthetic microcents. Both inspections
+of each job returned the expected attempt and generation, target,
+dependency revisions, disposition and five original observations
+for every current position. Storage order of independent checks
+may vary. Inspection started no new reader.
+
+All twelve release cells met the absolute limit. The largest
+increase was 9.1%, below the 25% diagnostic threshold. Each cell
+is a single scripted run in a fresh process.
+This reproduces the declared controlled workload. It cannot establish
+a speed advantage, repeated success, application usability or
+real-model qualification. The workspace test drives the installed
+owners and reopens their data through the matching workspace reader.
+
+### O · Follow-up observations
+
+In two mounted 20-position controls at `a4a7a5dc3`, the first
+standalone Activity key took 232 ms and the next Home key took 5 ms.
+Launch took 13 and 9 ms respectively. Include the slower key when
+investigating [cold Activity access](#o--passive-activity-sampling).
+This sample checks the display after the assertion changes. It
+does not replace the earlier 60-case measurement or establish
+performance on a real terminal.
+
+For [SubQ](#o--live-limit-readings-on-2026-12-31), local inspection
+confirmed an enabled, reviewed route with a recorded key binding.
+The saved model and profile matched the bundled workflow declaration.
+An offline comparison does not establish runtime permission or account
+availability. The exact reason for the packaged refusal is still
+unknown. No new provider request, approval or configuration change.
+Keep [the partial usage record](#m--checked-source-fields-and-recorded-gate-intervals)
+for DeepSeek. No failed or uncertain operation was repeated.
