@@ -286,3 +286,38 @@ it('renews the outstanding pair atomically and only for the original owner and p
   repair?.release();
   expect(root.exposureMicrocents).toBe(2 * unit);
 });
+
+it.each([false, true])(
+  'admits one final affordable send behind a shared barrier, reverse %s',
+  async (reverse) => {
+    const unit = await price();
+    const root = governor(unit);
+    root.registerLegacyMediaJob('older');
+    const sends: string[] = [];
+    const send = async (id: string) => {
+      const charge = await root.checkPreEgress(request());
+      if (!charge) throw Error('No monetary reservation');
+      sends.push(id);
+      return charge;
+    };
+    const owners = ['parent', 'worker'];
+    if (reverse) owners.reverse();
+    const claims = Promise.allSettled(owners.map(send));
+    expect(sends).toEqual([]);
+    root.clearLegacyMediaJob('older');
+    const outcomes = await claims;
+    expect(sends).toHaveLength(1);
+    expect(outcomes.map((entry) => entry.status)).toContain('rejected');
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') expect(outcome.reason).toBeInstanceOf(BudgetExceededError);
+      else {
+        expect(outcome.value.reservedMicrocents).toBe(unit);
+        outcome.value.settle(unit);
+        outcome.value.settle(unit);
+      }
+    }
+    await expect(send('late')).rejects.toThrow(BudgetExceededError);
+    expect(sends).toHaveLength(1);
+    expect(root.exposureMicrocents).toBe(unit);
+  },
+);
