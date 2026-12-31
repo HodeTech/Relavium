@@ -121,7 +121,7 @@ function activityDetail(status: Status) {
   if (check?.state === 'waiting')
     return (check.held ? 'Paused ' : 'Check ') + cutoff(check.until, true);
   if (status.checkUsage?.busy) return 'Stopping model check';
-  if (check?.state === 'refused') return 'No send · review again';
+  if (check?.state === 'refused') return 'No send · inspect';
   if (status.checkUsage?.unconfirmed !== undefined) return 'Inspect check result';
   return (
     status.reason ?? (status.finished ? 'View results before expiry' : 'Inspect, pause or stop')
@@ -203,7 +203,7 @@ function checkAction(status: Status): PopupListRow | undefined {
     case 'refused':
       return {
         id: 'check',
-        label: 'No send · review again',
+        label: 'No send · check options',
         detail: 'Check time, route and available budget.',
       };
     case 'waiting':

@@ -1570,7 +1570,7 @@ it.each(
             expect(run.hold('spending', false)).toBe(false);
             await visible('Stopping model check');
             release();
-            await visible('No send · review again');
+            await visible('No send · inspect');
             expect(execute).not.toHaveBeenCalled();
             expect(run.inspect().spent).toBe(101 * total);
             await press(KEYS.escape);
