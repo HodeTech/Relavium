@@ -586,8 +586,14 @@ it.each([
     const gates = trace.filter((e) => e.type === 'human_gate:resumed');
     expect(gates).toHaveLength(expected === 'review' && !locale ? 1 : 0);
     if (expected === 'failed') {
-      expect(trace.at(-1)?.type).toBe('run:failed');
-      expect(trace.some((e) => e.type === 'node:failed' && e.nodeId === 'actual')).toBe(true);
+      const error = { code: 'validation', retryable: false };
+      expect(trace.at(-1)).toMatchObject({
+        type: 'run:failed',
+        error: { ...error, nodeId: 'actual' },
+      });
+      expect(trace.filter((e) => e.type === 'node:failed')).toMatchObject([
+        { nodeId: 'actual', error },
+      ]);
       return;
     }
     const terminal = trace.at(-1);
@@ -744,8 +750,11 @@ it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
     let resume: string | undefined;
     const events: RunEvent[] = [];
     let join: number | undefined;
+    const completed = new Map<string, number>();
     handle.subscribe((e) => {
       if (e.type === 'human_gate:paused') resume = e.gateId;
+      if (e.type === 'node:completed' || e.type === 'human_gate:resumed')
+        completed.set(e.nodeId, tick);
       if (e.type === 'node:started') admitted.set(e.nodeId, tick);
       if (e.type === 'node:started' && e.nodeId === 'collect') join = tick;
     });
@@ -771,12 +780,26 @@ it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
     expect(join).toBe(mode === 'serial' ? 13 : mode === 'throttled' ? 10 : gated ? 12 : 8);
     // Completion makes the successor eligible. A node slot and the
     // provider permit can each admit it later.
-    expect(ends.get('short')).toBe(2);
-    const eligible = gated ? 9 : 2;
+    const plan = buildRunPlan(definition);
+    const eligibleAt = (id: string) => {
+      const vertex = plan.vertices.get(id);
+      if (!vertex?.dependencies.length) throw Error('Expected a predecessor');
+      return Math.max(
+        ...vertex.dependencies.map((dep) => {
+          const at = completed.get(dep);
+          if (at === undefined) throw Error('Missing predecessor completion');
+          return at;
+        }),
+      );
+    };
+    for (const id of ['short', 'next', 'long']) expect(completed.get(id)).toBe(ends.get(id));
+    expect(completed.get('short')).toBe(2);
+    const eligible = eligibleAt('next');
+    expect(eligible).toBe(gated ? 9 : 2);
     const admittedAt = mode === 'serial' ? 10 : eligible;
     expect(admitted.get('next')).toBe(admittedAt);
     expect(starts.get('next')).toBe(mode === 'throttled' ? 7 : admittedAt);
-    expect(admitted.get('collect')).toBe(Math.max(ends.get('next') ?? -1, ends.get('long') ?? -1));
+    expect(admitted.get('collect')).toBe(eligibleAt('collect'));
     expect(events.filter((e) => e.type === 'cost:attempt_settled')).toHaveLength(3);
     if (mode !== 'serial') {
       expect(starts.get('short')).toBe(0);
