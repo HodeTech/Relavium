@@ -271,6 +271,29 @@ it.each(['root', 'review-worker'] as const)(
   },
 );
 
+it.each(['root', 'review-worker'] as const)(
+  'requires a changed premise before projecting a %s recheck',
+  (audience) => {
+    const { host, selected, debit } = setup(audience);
+    const retry = { ...host, recheck: 'rule' };
+    const capture = () => captureReviewContext(retry, [selected]);
+    expect(capture().state).toBe('held');
+    host.record.changed('guide', 'v1');
+    expect(capture().state).toBe('held');
+    host.record.changed('guide', 'v2');
+    const approved = capture();
+    if (approved.state !== 'ready') throw Error(approved.reason);
+    expect(approved.project(host.reader)).toBeDefined();
+    retry.recheck = 'unrelated';
+    expect(approved.project(host.reader)).toBeUndefined();
+    expect(capture().state).toBe('held');
+    retry.recheck = 'rule';
+    expect(approved.project(host.reader)).toBeUndefined();
+    debit(8);
+    expect(capture().state).toBe('held');
+  },
+);
+
 it('holds incomplete active companions and excludes a nested local instruction', () => {
   const { host, body, selected, active } = setup();
   const projection = projectIncludes(

@@ -30,6 +30,8 @@ export interface ReviewGuidance {
   readonly audience: Audience;
   readonly targets: readonly string[];
   readonly record: ReviewRecord;
+  /** A retry of a previous fact requires a check reopened by its source owner. */
+  readonly recheck?: string;
   readonly active: Pick<ChatSkills, 'projection'>;
   readonly enabled: () => boolean;
   readonly instructions: () => boolean;
@@ -58,7 +60,7 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
 }
 
 function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection[]) {
-  const { reader, audience, windowTokens, reservedTokens } = host;
+  const { reader, audience, windowTokens, reservedTokens, record: ownerRecord, recheck } = host;
   const scope = JSON.stringify(host.targets);
   if (!host.enabled() || !host.memory() || !host.current()) return hold('unavailable');
   if (
@@ -72,13 +74,14 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
     new Set(host.targets).size !== host.targets.length
   )
     return hold('space');
-  const view = host.record.view(reader);
-  if (!view || view.remaining < 1) return hold('missing');
+  const view = ownerRecord.view(reader);
+  if (!view || view.remaining < 1 || (recheck !== undefined && !view.outstanding.includes(recheck)))
+    return hold('missing');
   // The capture describes the opening allowance. A live debit is
   // expected, while a new source revision requires a new capture.
   const recordVersion = JSON.stringify({ ...view, remaining: undefined });
   const recordCurrent = () => {
-    const next = host.record.view(reader);
+    const next = ownerRecord.view(reader);
     return (
       !!next &&
       next.remaining > 0 &&
@@ -202,6 +205,8 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
         host.memory() &&
         host.current() &&
         host.reader === reader &&
+        host.record === ownerRecord &&
+        host.recheck === recheck &&
         host.audience === audience &&
         host.windowTokens === windowTokens &&
         host.reservedTokens === reservedTokens &&
