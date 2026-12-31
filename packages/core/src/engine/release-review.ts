@@ -139,6 +139,7 @@ export class ReleaseBook {
   readonly #order: string[] = [];
   readonly #queue = new Map<string, Work[]>();
   #cursor = 0;
+  #moved = false;
   #running = 0;
   #requests = 0;
   #unknownExposure = false;
@@ -265,20 +266,51 @@ export class ReleaseBook {
       (!work.after || supported(this.#current.get(work.after)?.state))
     );
   }
+  #next(section: string, due: readonly Allocation[]): Work | undefined {
+    if (this.#sections.get(section) !== 'active') return;
+    for (const work of this.#queue.get(section) ?? []) if (this.#eligible(work)) return work;
+    const target = due.find((t) => t.section === section);
+    const base = target && this.#base.get(target.member);
+    if (base && target) return { row: base.row, section, role: 'recheck', target };
+    return;
+  }
   #ready(due = this.#allocations.inspect().due): Work | undefined {
     if (this.#replacement && this.#sections.get(this.#replacement.section) === 'active')
       return this.#replacement;
     for (let i = 0; i < this.#order.length; i++) {
       const section = this.#order[(this.#cursor + i) % this.#order.length];
-      if (!section || this.#sections.get(section) !== 'active') continue;
-      for (const work of this.#queue.get(section) ?? []) {
-        if (this.#eligible(work)) return work;
-      }
-      const target = due.find((t) => t.section === section);
-      const base = target && this.#base.get(target.member);
-      if (base && target) return { row: base.row, section, role: 'recheck', target };
+      const next = section && this.#next(section, due);
+      if (next) return next;
     }
     return;
+  }
+  // Only the unserved suffix can move. Never sort the selector's
+  // inventory, change a running lease, or give a section a second turn.
+  #remaining(due: readonly Allocation[]) {
+    if (
+      this.#stop ||
+      this.#accepted ||
+      !this.#hold ||
+      this.#running ||
+      this.#replacement ||
+      this.#history.length >= this.#ceiling
+    )
+      return [];
+    return this.#order.slice(this.#cursor).flatMap((section) => {
+      const next = this.#next(section, due);
+      return next ? [{ section, subject: next.row.id, role: next.role }] : [];
+    });
+  }
+  prioritize(section: string, revision: number, now: number) {
+    if (!this.#advance(now) || this.#revision !== revision || this.#moved) return false;
+    const ready = this.#remaining(this.#allocations.inspect().due);
+    if (!ready.slice(1).some((row) => row.section === section)) return false;
+    const index = this.#order.indexOf(section, this.#cursor);
+    this.#order.splice(index, 1);
+    this.#order.splice(this.#cursor, 0, section);
+    this.#moved = true;
+    this.#change();
+    return true;
   }
   claim(now: number) {
     if (
@@ -314,7 +346,10 @@ export class ReleaseBook {
       revision: (this.#current.get(key(work))?.revision ?? 0) + 1,
     };
     // A full batch consumes no extra service credit.
-    this.#cursor = (this.#order.indexOf(work.section) + 1) % this.#order.length;
+    const served = this.#order.indexOf(work.section);
+    const next = (served + 1) % this.#order.length;
+    if (served < this.#cursor || next === 0) this.#moved = false;
+    this.#cursor = next;
     this.#running++;
     this.#replacement = undefined;
     this.#current.set(key(work), entry);
@@ -550,6 +585,8 @@ export class ReleaseBook {
       requests: this.#requests,
       unknownExposure: this.#unknownExposure,
       running: this.#running,
+      service: this.#remaining(selection.due),
+      moved: visible && this.#moved,
       sections: visible
         ? [...this.#sections].map(([section, state]) => ({
             section,

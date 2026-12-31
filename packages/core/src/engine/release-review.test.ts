@@ -530,3 +530,65 @@ it.each(['current', 'expired', 'withdrawn'] as const)(
     }
   },
 );
+
+it('moves only an unserved eligible section and preserves allocation and physical costs', () => {
+  const book = new ReleaseBook(inventory(4), { ...limits, attempts: 40 });
+  const first = book.claim(1);
+  if (!first) throw Error('No initial lease');
+  expect(book.prioritize('s3', book.inspect(1).revision, 1)).toBe(false);
+  book.hold(true);
+  expect(book.inspect(1).service).toEqual([]);
+  expect(book.settle(first, receipt(first), 1)).toBe(true);
+  const prior = book.inspect(1);
+  expect(prior.service.map((row) => row.section)).toEqual(['s1', 's2', 's3']);
+  expect(book.prioritize('s0', prior.revision, 1)).toBe(false);
+  expect(book.prioritize('s1', prior.revision, 1)).toBe(false);
+  expect(book.branch('s2', 'paused', 1)).toBe(true);
+  expect(book.prioritize('s3', prior.revision, 1)).toBe(false);
+  expect(book.prioritize('s2', book.inspect(1).revision, 1)).toBe(false);
+  expect(book.branch('s2', 'active', 1)).toBe(true);
+  expect(book.prioritize('s3', book.inspect(1).revision, 1)).toBe(true);
+  expect(book.prioritize('s2', book.inspect(1).revision, 1)).toBe(false);
+  expect(book.inspect(1)).toMatchObject({
+    held: true,
+    attempts: 1,
+    verified: 1,
+    microcents: 7,
+    generation: 1,
+    moved: true,
+  });
+  expect(book.claim(1)).toBeUndefined();
+  book.hold(false);
+  const all = [first, ...drain(book, undefined, true)];
+  for (let i = 0; i < 40; i += 4)
+    expect(all.slice(i, i + 4).map((lease) => lease.section)).toEqual(['s0', 's3', 's1', 's2']);
+  expect(book.inspect(1)).toMatchObject({
+    complete: true,
+    attempts: 40,
+    requests: 80,
+    reads: 200,
+    microcents: 280,
+    selected: ['s0-c1', 's1-c2', 's2-c3', 's3-c4'],
+  });
+});
+
+it('renews a move only after a successful wrap past a held tail', () => {
+  const book = new ReleaseBook(inventory(4), { ...limits, attempts: 40 });
+  book.hold(true);
+  book.branch('s3', 'paused', 1);
+  expect(book.prioritize('s2', book.inspect(1).revision, 1)).toBe(true);
+  for (const section of ['s2', 's0', 's1', 's2']) {
+    book.hold(false);
+    const lease = book.claim(1);
+    if (!lease) throw Error('Missing lease');
+    expect(lease.section).toBe(section);
+    book.hold(true);
+    expect(book.settle(lease, receipt(lease), 1)).toBe(true);
+    if (lease.assignment < 4) expect(book.inspect(1).moved).toBe(true);
+  }
+  expect(book.inspect(1).moved).toBe(false);
+  expect(book.prioritize('s1', book.inspect(1).revision, 1)).toBe(true);
+  const revision = book.inspect(1).revision;
+  expect(book.prioritize('s0', revision, limits.expires)).toBe(false);
+  expect(book.inspect(limits.expires).service).toEqual([]);
+});
