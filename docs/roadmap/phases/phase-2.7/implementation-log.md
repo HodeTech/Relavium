@@ -2507,3 +2507,15 @@ The offline replay reproduced the edit matrix, both complete workflow
 runs, the missing-input refusal and the live ledger totals. Keep the
 [observed limits](experiments/results.md#product-decisions) in force.
 No broad local suite, CI, Sonar, PR or production activation.
+
+### 2026-12-31 · O · Matched coordination series
+
+[Freeze](experiments/series.md) at `7544bb40e` preceded 29 fresh
+interactive chats and 32 CLI workflow invocations. The built product
+owned delegation, cost accounting and graph scheduling. The
+[receipts and results](experiments/series-results.md) cover 38 child
+sessions and 359 priced calls including the checked readers. All 253
+distinct [focused checks](experiments/series-replay.md#focused-controls)
+passed. The [action plan](experiments/action-plan.md) prioritizes
+blocked review, partial answers and visible launch evidence. Keep the
+earlier driver and opening pass separate. No defaults changed.

@@ -51,7 +51,9 @@ and [routing trials](flash-scope.jsonl). An accurate final decision
 can still conceal a missed service issue.
 
 The [six product experiments](experiments/README.md) exercise Relavium
-through chat, host controls and the workflow engine. The operator
+through chat, host controls and the workflow engine. The
+[matched series](experiments/series-results.md) informs the
+[coordination action plan](experiments/action-plan.md). The operator
 stopped the [earlier adapter diagnostic](flash-diagnostic/README.md).
 It contributes no product observations.
 

@@ -1,6 +1,16 @@
 # Phase 2.7 product experiments
 
-**First pass · 2026-12-31** · [Workspace](../README.md) · [Scope of each claim](../../phase-2.7-agent-workflow-coordination.md#qualification-by-claim) · [Glossary](../../../../glossary.md)
+**2026-12-31** · [Workspace](../README.md) · [Scope of each claim](../../phase-2.7-agent-workflow-coordination.md#qualification-by-claim) · [Glossary](../../../../glossary.md)
+
+## Matched series
+
+Read the [results](series-results.md) and [action plan](action-plan.md).
+The [design](series.md) and [inputs](series-inputs.json) were frozen
+before the first message. The [replay](series-replay.md) explains how
+to check the [chat receipts](series-chats.jsonl) and
+[workflow receipts](series-workflows.jsonl) offline.
+
+## Opening pass
 
 Can an operator see who worked, which evidence reached the decision,
 what remains unverified and what another attempt will cost? Start with
@@ -23,5 +33,3 @@ separate. The previous 370-job schedule is retired. No provider
 comparison, default change, acceptance claim or release follows here.
 The [Home receipt hold](../qualification-results.md#home-receipt-reconciliation)
 and [operator study](../operator-study.md) retain their own gates.
-
-See the [matched product series](series.md) for the next six experiments.
