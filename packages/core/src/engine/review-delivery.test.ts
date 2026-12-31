@@ -606,3 +606,62 @@ it('keeps only the original gap when authority ends in the middle of a repair', 
     complete: false,
   });
 });
+
+it.each(['verify', 'reconcile', 'ancestor'] as const)(
+  'rejects an overtaken %s without retiring later siblings',
+  (mode) => {
+    const { delivery, take, evidence, owner, reader } = group(6, 1, 5000, undefined, {
+      p5: ['p0', 'p1'],
+    });
+    let advance = false;
+    for (let n = 0; n < 6; n++) {
+      const lease = take();
+      const { report, expected } = evidence(lease);
+      const current = () => {
+        if (advance && lease.position === 'p0') {
+          advance = false;
+          delivery.verify(reader, 31);
+        }
+        return true;
+      };
+      expect(delivery.capture(lease, { ...owner(lease), current }, expected, report, 1)).toBe(
+        report.verdict,
+      );
+    }
+    advance = true;
+    if (mode === 'verify') expect(delivery.verify(reader, 30).supported).toEqual([]);
+    if (mode === 'reconcile')
+      expect(delivery.reconcile(0, reader, 30)?.items.map(({ state }) => state)).toEqual(
+        Array.from({ length: 6 }, () => 'blocked'),
+      );
+    if (mode === 'ancestor') expect(delivery.select('p5', reader, 30)).toBeUndefined();
+    expect(advance).toBe(false);
+    expect(delivery.verify(reader, 31).supported).toEqual(['p0', 'p1', 'p2', 'p3', 'p4', 'p5']);
+  },
+);
+
+it.each(['reader', 'references'])('does not retire a gap on an unrelated repair %s', (mismatch) => {
+  const { pool, delivery, evidence, owner, take, window } = group();
+  for (let n = 0; n < 6; n++) {
+    const lease = take();
+    const { expected, report } = evidence(lease);
+    const missing = lease.position === 'p3';
+    expect(
+      delivery.capture(
+        lease,
+        owner(lease),
+        expected,
+        missing ? { observations: [], verdict: 'incomplete' } : report,
+        1,
+      ),
+    ).toBe(missing ? 'missing' : report.verdict);
+  }
+  const repair = pool.repair({ ...window, now: 20 });
+  if (!repair) throw Error('Missing repair lease');
+  const { expected, report } = evidence(repair);
+  const other = mismatch === 'reader' ? { ...owner(repair), reader: {} } : owner(repair);
+  const refs =
+    mismatch === 'references' ? expected.map((row) => ({ ...row, baseline: 30 })) : expected;
+  expect(delivery.capture(repair, other, refs, report, 0)).toBeUndefined();
+  expect(delivery.capture(repair, owner(repair), expected, report, 21)).toBe('equal');
+});

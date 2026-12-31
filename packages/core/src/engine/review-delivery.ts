@@ -63,6 +63,10 @@ export interface ReviewOrigin {
   readonly expires: number;
   readonly current: (boundary: Boundary) => boolean;
 }
+interface CheckTime {
+  readonly now: number;
+  readonly order: number;
+}
 interface Receipt {
   readonly lease: ReviewLease;
   readonly job: ReviewPosition;
@@ -71,7 +75,7 @@ interface Receipt {
   readonly data: Report | undefined;
   readonly disposition: Disposition;
   readonly handle: object;
-  checkedThrough: number;
+  checkedThrough: CheckTime;
   withdrawn: boolean;
   used: boolean;
 }
@@ -120,15 +124,19 @@ function pin(origin: ReviewOrigin, deadline: number): ReviewOrigin {
 // Recheck the time after the last owner callback as well. A nested
 // inspection may have advanced this receipt while we were waiting.
 function timely(entry: Receipt, now: number) {
-  return !entry.withdrawn && entry.checkedThrough === now;
+  return !entry.withdrawn && entry.checkedThrough.now === now;
 }
-function available(entry: Receipt, now: number, boundary: Boundary) {
+function available(entry: Receipt, check: CheckTime, boundary: Boundary) {
+  const { now } = check;
+  // An owner may check the whole group again while an outer pass is
+  // still running. A superseded pass cannot retire the later receipts.
+  if (entry.checkedThrough.order > check.order && entry.checkedThrough.now > now) return false;
   if (entry.withdrawn) return false;
-  if (!Number.isSafeInteger(now) || now < entry.checkedThrough || now >= entry.origin.expires) {
+  if (!Number.isSafeInteger(now) || now < entry.checkedThrough.now || now >= entry.origin.expires) {
     entry.withdrawn = true;
     return false;
   }
-  entry.checkedThrough = now;
+  if (check.order > entry.checkedThrough.order) entry.checkedThrough = check;
   try {
     if (!entry.origin.current(boundary)) entry.withdrawn = true;
   } catch {
@@ -147,6 +155,7 @@ export class ReviewDelivery {
   readonly #journal: Receipt[] = [];
   readonly #selected = new Map<object, Receipt>();
   #closed = false;
+  #order = 0;
 
   constructor(private readonly pool: ReviewPool) {
     const plan = pool.plan;
@@ -160,7 +169,13 @@ export class ReviewDelivery {
   // lease only proves that its prerequisites once settled. Authenticate
   // them again for this reader and boundary. Share the traversal within
   // one synchronous read only, including diamonds and cross-page edges.
-  #dependencies(reader: object, now: number, boundary: Boundary, jobs: readonly ReviewPosition[]) {
+  #dependencies(
+    reader: object,
+    tick: CheckTime,
+    boundary: Boundary,
+    jobs: readonly ReviewPosition[],
+  ) {
+    const { now } = tick;
     const parents = new Map<string, Receipt>();
     const visit = (job: ReviewPosition) => {
       for (const id of job.after) {
@@ -172,7 +187,7 @@ export class ReviewDelivery {
           (prior.disposition !== 'equal' && prior.disposition !== 'different')
         )
           continue;
-        available(prior, now, boundary);
+        available(prior, tick, boundary);
         visit(prior.job);
         parents.set(id, prior);
       }
@@ -207,6 +222,7 @@ export class ReviewDelivery {
     raw: unknown,
     now: number,
   ) {
+    const tick = { now, order: ++this.#order };
     const reservation = this.pool.reservation(lease);
     if (!reservation) return;
     const cap = reservation.evidenceBytes;
@@ -252,9 +268,9 @@ export class ReviewDelivery {
       return;
     if (
       prior &&
-      (!available(prior, now, 'verify') ||
-        origin.reader !== prior.origin.reader ||
-        JSON.stringify(references) !== JSON.stringify(prior.references))
+      (origin.reader !== prior.origin.reader ||
+        JSON.stringify(references) !== JSON.stringify(prior.references) ||
+        !available(prior, tick, 'verify'))
     )
       return;
     const size = serialisedByteLength(raw);
@@ -274,14 +290,14 @@ export class ReviewDelivery {
       data,
       disposition,
       handle: Object.freeze({}),
-      checkedThrough: 0,
+      checkedThrough: tick,
       withdrawn: false,
       used: false,
     };
     if (
       (data && (serialisedByteLength(projection(plan, entry)) ?? Infinity) > cap) ||
-      !available(entry, now, 'verify') ||
-      !this.#dependencies(origin.reader, now, 'verify', [job])(job) ||
+      !available(entry, tick, 'verify') ||
+      !this.#dependencies(origin.reader, tick, 'verify', [job])(job) ||
       !timely(entry, now) ||
       (prior && !timely(prior, now)) ||
       this.#closed ||
@@ -322,6 +338,7 @@ export class ReviewDelivery {
   /** Read one bounded page without consuming any model-use right. The
    * foreground owner keeps its own cursor. A page needs no notification. */
   reconcile(cursor: number, reader: object, now: number) {
+    const tick = { now, order: ++this.#order };
     const page = this.page(cursor, 32);
     if (!page || !Number.isSafeInteger(now) || now < 0) return;
     const items = [];
@@ -330,11 +347,11 @@ export class ReviewDelivery {
       if (
         entry.origin.reader === reader &&
         this.#current.get(entry.job.id) === entry &&
-        available(entry, now, 'verify')
+        available(entry, tick, 'verify')
       )
         jobs.push(entry.job);
     }
-    const supported = this.#dependencies(reader, now, 'verify', jobs);
+    const supported = this.#dependencies(reader, tick, 'verify', jobs);
     for (const [offset, { position, attempt }] of page.items.entries()) {
       const entry = this.#journal[cursor + offset];
       if (!entry || this.#closed) return;
@@ -357,6 +374,7 @@ export class ReviewDelivery {
   }
 
   select(position: string, reader: object, now: number) {
+    const tick = { now, order: ++this.#order };
     const entry = this.#current.get(position);
     const boundary = this.#plan.purpose === 'inspect' ? 'inspect' : 'project';
     if (
@@ -365,8 +383,8 @@ export class ReviewDelivery {
       !entry.data ||
       entry.used ||
       (entry.disposition !== 'equal' && entry.disposition !== 'different') ||
-      !available(entry, now, boundary) ||
-      !this.#dependencies(reader, now, boundary, [entry.job])(entry.job) ||
+      !available(entry, tick, boundary) ||
+      !this.#dependencies(reader, tick, boundary, [entry.job])(entry.job) ||
       !timely(entry, now) ||
       entry.used ||
       this.#current.get(position) !== entry
@@ -378,6 +396,7 @@ export class ReviewDelivery {
 
   /** The host supplies the part from the actual outgoing request. */
   consumed(handle: object, reader: object, actual: unknown, now: number) {
+    const tick = { now, order: ++this.#order };
     const entry = this.#selected.get(handle);
     if (!entry || entry.origin.reader !== reader || !entry.data || entry.used) return false;
     const bytes = serialisedByteLength(actual);
@@ -386,8 +405,8 @@ export class ReviewDelivery {
     if (
       !parsed.success ||
       JSON.stringify(parsed.data) !== JSON.stringify(projection(this.#plan, entry)) ||
-      !available(entry, now, 'use') ||
-      !this.#dependencies(reader, now, 'use', [entry.job])(entry.job) ||
+      !available(entry, tick, 'use') ||
+      !this.#dependencies(reader, tick, 'use', [entry.job])(entry.job) ||
       !timely(entry, now) ||
       !this.#selected.delete(handle)
     )
@@ -397,6 +416,7 @@ export class ReviewDelivery {
   }
 
   verify(reader: object, now: number) {
+    const tick = { now, order: ++this.#order };
     const checkpoint = this.#journal.length;
     const contributors = new Set<object>();
     let verified = 0,
@@ -407,8 +427,8 @@ export class ReviewDelivery {
       disputes: string[] = [],
       unused: string[] = [];
     for (const entry of this.#current.values()) {
-      if (entry.origin.reader !== reader || !available(entry, now, 'verify')) continue;
-      if (this.#plan.purpose === 'inspect') available(entry, now, 'inspect');
+      if (entry.origin.reader !== reader || !available(entry, tick, 'verify')) continue;
+      if (this.#plan.purpose === 'inspect') available(entry, tick, 'inspect');
     }
     const valid = new Set<string>();
     for (const job of this.#plan.positions) {

@@ -289,21 +289,22 @@ it.each([199, 200, 201, 256, 257])(
 );
 
 it.each([
-  [6000, 0, 300000],
-  [6000, 6000, 306000],
-  [7000, 0, 350000],
-  [6000, 90000, 390000],
-  [18000, 0, 900000],
+  [6000, 0, 300000, 2],
+  [6000, 6000, 306000, 2],
+  [7000, 0, 350000, 2],
+  [6000, 90000, 390000, 2],
+  [18000, 0, 900000, 6],
 ] as const)(
   'requires evidence through close before promising four-wide waves of %i ms and %i ms of delay',
-  (durationMs, delay, parallelEnd) => {
+  (durationMs, delay, parallelEnd, calls) => {
     const members = Array.from({ length: 200 }, (_, n) => 'row-' + n);
     const positions = members.map(job);
     // The host has no proof of overlapping waves. Its serial upper bound
     // also covers the one mathematically feasible four-wide schedule.
     const serialEnd = durationMs * positions.length + delay;
-    const cost = { ...estimate, questions: 0, durationMs };
-    const admit = (validThrough: number) =>
+    const cost = { ...estimate, questions: 0, durationMs, requests: calls };
+    const physicalRequests = 200 * calls + 2;
+    const admit = (validThrough: number, requests = physicalRequests) =>
       assessReview(
         { ...plan, positions, purpose: 'synthesize' },
         {
@@ -312,13 +313,13 @@ it.each([
           allowance: {
             attempts: 200,
             residents: 4,
-            requests: 402,
+            requests,
             questions: 0,
             evidenceBytes: 20100,
             microcents: 2015,
             deadline: serialEnd + 2,
           },
-          close: { ...cost, durationMs: delay },
+          close: { ...cost, requests: 2, durationMs: delay },
           quote: () => ({ permission, scope: 'chat', estimate: cost, validThrough }),
         },
       );
@@ -328,10 +329,14 @@ it.each([
     for (const expiry of [durationMs + 60000, firstExpiry, serialEnd]) {
       expect(admit(expiry)).toEqual({ state: 'held', reason: 'deadline' });
     }
+    expect(admit(serialEnd + 1, physicalRequests - 1)).toEqual({
+      state: 'held',
+      reason: 'capacity',
+    });
     expect(admit(serialEnd + 1)).toMatchObject({
       state: 'eligible',
       expires: serialEnd + 1,
-      summary: { durationMs: serialEnd, residents: 4, attempts: 200 },
+      summary: { durationMs: serialEnd, residents: 4, attempts: 200, physicalRequests },
     });
   },
 );
