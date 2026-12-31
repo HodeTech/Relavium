@@ -118,9 +118,11 @@ export function costControls(reading: CostReading): readonly PopupControl[] {
 }
 
 export function receiptReportLines(reading: CostReading): readonly string[] {
-  return receiptReviewLines({ ...reading.presentation, ...reading.governor }).flatMap((line) =>
-    wrapPopupText(scrubPopupText(line)),
-  );
+  return receiptReviewLines({
+    ...reading.presentation,
+    ...reading.governor,
+    ...(reading.coverage ? { coverage: reading.coverage } : {}),
+  }).flatMap((line) => wrapPopupText(scrubPopupText(line)));
 }
 
 /** The `costParts` of a reading, as the notice computes them (the same call, the same options). */

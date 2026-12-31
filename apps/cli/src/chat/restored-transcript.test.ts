@@ -357,6 +357,34 @@ describe('safe initial archive display', () => {
   );
 
   it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(
+    'includes partial notices in the restored prefix budget (%s)',
+    (transcriptBound) => {
+      const messages = Array.from({ length: 300 }, (_, i) => [
+        row(i * 2, 'user', 'user'),
+        row(i * 2 + 1, 'assistant', 'partial'),
+      ]).flat();
+      const entries = restoreSessionTranscript({
+        messages,
+        memory: undefined,
+        transcriptBound,
+        readDisplay: (sequences, finish) => {
+          const users = new Map<number, string>();
+          for (const n of sequences)
+            if (n % 2 === 0) users.set(n, 'user');
+            else finish?.(n, 'length');
+          return users;
+        },
+      });
+      expect(entries.length).toBeLessThanOrEqual(
+        transcriptBound === INLINE_TRANSCRIPT_BOUND ? 200 : 500,
+      );
+      expect(entries.at(-1)).toMatchObject({
+        role: 'notice',
+        text: expect.stringContaining('Incomplete answer'),
+      });
+    },
+  );
+  it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(
     'bounds a 5,000-turn restored prefix to whole exchanges, including every notice (%s)',
     (transcriptBound) => {
       const messages = Array.from({ length: 5000 }, (_, i) => [

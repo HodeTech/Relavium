@@ -451,6 +451,7 @@ export interface SessionDeps {
   readonly onTurnFailure?: TurnFailureObserver;
   /** Live parent binding shared with private persistence and delegated tools (ADR-0245). */
   readonly liveEvidence?: LiveEvidence;
+  readonly usageStop?: import('./money-durability.js').UsageStopPort;
   readonly money?: import('./money-durability.js').TurnMoneyPort;
   readonly retainWork?: import('@relavium/llm').FallbackChainOptions['retainWork'];
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
@@ -2429,9 +2430,6 @@ export class AgentSession {
           requiresVerifiedPricing: true,
         },
         money: {
-          ...(this.#deps.money?.usageStopped
-            ? { usageStopped: this.#deps.money.usageStopped }
-            : {}),
           beginUsageInvocation: (draft) => observe(() => money.beginUsageInvocation(draft)),
           claimUsage: money.claimUsage.bind(money),
           usageDisposition: money.usageDisposition.bind(money),
@@ -2624,6 +2622,7 @@ export class AgentSession {
       messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
       planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
       chainCapabilities: capabilities,
+      ...(this.#deps.usageStop ? { usageStop: this.#deps.usageStop } : {}),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
@@ -2752,6 +2751,7 @@ export class AgentSession {
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
       scopedSpendOwner: this.#scopedSpendOwner(),
+      ...(this.#deps.usageStop ? { usageStop: this.#deps.usageStop } : {}),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
@@ -3049,6 +3049,7 @@ export class AgentSession {
   /** The next exact construction drives after-turn compaction; billed/cache/tool-round usage does not. */
   async #maybeAutoCompact(context: RequestContextCapture | undefined): Promise<void> {
     if (
+      this.#deps.usageStop?.stopped() ||
       !this.automaticCompactionAllowed ||
       this.#deps.afterTurnCompaction === false ||
       this.#status !== 'idle'
@@ -3088,7 +3089,12 @@ export class AgentSession {
         });
       return;
     }
-    if (result.kind === 'failed' && this.#deps.maxMessages !== undefined && this.#status === 'idle')
+    if (
+      result.kind === 'failed' &&
+      !this.#deps.usageStop?.stopped() &&
+      this.#deps.maxMessages !== undefined &&
+      this.#status === 'idle'
+    )
       this.trimHistory(this.#deps.maxMessages, 'auto-fallback');
   }
 
@@ -3338,6 +3344,7 @@ export class AgentSession {
             ? { chatTurn: true as const }
             : {}),
       },
+      ...(this.#deps.usageStop ? { usageStop: this.#deps.usageStop } : {}),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),

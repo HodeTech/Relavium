@@ -33,3 +33,4 @@ development. Track actual outcomes below and in the log.
 - Planning recorded against `f0fe86a6c` on development. Preserve the supplied
   UAT corpus and its two pending index changes separately.
 - 1 · Spending and completion · Implemented [ADR-0298](../../../decisions/0298-stop-chat-spending-on-unknown-usage.md) and [manual recovery](../../../reference/cli/chat-session.md#incomplete-answers-and-unconfirmed-usage).
+- 1 · Review one · Corrected dispatch and presentation gaps found by two independent reviewers.

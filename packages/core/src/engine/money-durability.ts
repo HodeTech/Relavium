@@ -100,13 +100,17 @@ export interface MoneyDurabilityOptions {
   readonly flushConservative?: () => Promise<void>;
 }
 
+/** ADR-0298. Independent of a particular writer or transferred receipt scope. */
+export interface UsageStopPort {
+  readonly stopped: () => boolean;
+  readonly hold: () => void;
+}
+
 /**
  * The port `agent-turn.ts` sees. Narrower than the class on purpose: the turn core may START a write and JOIN
  * the barrier, and has no business inspecting or clearing durability state.
  */
 export interface TurnMoneyPort {
-  /** Shared root stop. Recheck after asynchronous admission and before dispatch. */
-  readonly usageStopped?: () => boolean;
   /** Retain late accounting failure independently of an already published terminal. */
   readonly accountingFailure?: (error: unknown) => void;
   readonly emitCost?: (

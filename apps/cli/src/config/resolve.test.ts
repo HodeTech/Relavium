@@ -7,12 +7,16 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { DelegationTree } from '../delegation/host.js';
-import { describeLiveWorkers, resolveConfig } from './resolve.js';
+import { chatDriverPreferenceFields, describeLiveWorkers, resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
   it('only the operator can stop the chat on unknown usage', () => {
     const global = GlobalConfigSchema.parse({ preferences: { stop_on_unknown_usage: true } });
     expect(resolveConfig({ global }).chat.stopOnUnknownUsage).toBe(true);
+    const off = resolveConfig({}).chat,
+      on = resolveConfig({ global }).chat;
+    expect(chatDriverPreferenceFields(on, off).stopOnUnknownUsage).toBe(true);
+    expect(chatDriverPreferenceFields(off, on).stopOnUnknownUsage).toBe(false);
     expect(resolveConfig({}).chat.stopOnUnknownUsage).toBeUndefined();
     expect(ProjectConfigSchema.safeParse({ chat: { stop_on_unknown_usage: false } }).success).toBe(
       false,

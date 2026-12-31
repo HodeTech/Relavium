@@ -303,6 +303,8 @@ export type ChainCapabilities = Pick<
 
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  readonly usageStop?: import('./money-durability.js').UsageStopPort;
+
   /** Keep pre-send authorization separate from observing the exact invocation. */
   readonly reviewedInput?: {
     readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
@@ -2656,7 +2658,6 @@ function observeTurnMoney(
 ): TurnMoneyPort {
   const { beginUsageInvocation, claimUsage, usageDisposition, accountingFailure, emitCost } = money;
   return {
-    ...(money.usageStopped ? { usageStopped: money.usageStopped.bind(money) } : {}),
     ...(beginUsageInvocation === undefined
       ? {}
       : { beginUsageInvocation: beginUsageInvocation.bind(money) }),
@@ -3213,6 +3214,7 @@ async function driveAgentTurn(
         }
         return;
       }
+      if (disposition?.kind === 'incomplete') params.usageStop?.hold();
       if (disposition !== undefined)
         params.money?.usageDisposition?.({
           nodeId: params.nodeId,
@@ -3433,7 +3435,7 @@ async function driveAgentTurn(
     if (verification) await verifySources(verification);
   };
   const checkUsage = () => {
-    if (params.money?.usageStopped?.())
+    if (params.usageStop?.stopped())
       refuseAdmission(
         'Spending stopped because usage is unresolved. Review /cost and the provider account before continuing.',
       );
@@ -3475,7 +3477,7 @@ async function driveAgentTurn(
         }),
     ...(catalogDraft === undefined &&
     !params.reviewedInput &&
-    !params.money?.usageStopped &&
+    !params.usageStop &&
     !params.admitProviderRequest &&
     !params.adaptiveAttempt &&
     !params.dispatchContext.adaptive &&

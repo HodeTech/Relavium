@@ -624,6 +624,7 @@ export {
   // because it is the one fault that propagates (ADR-0074, ADR-0158 section 7).
   isLedgerDurabilityError,
   type TurnMoneyPort,
+  type UsageStopPort,
   type SettledAttemptDraft,
   type PendingUsageDraft,
   type UsageDispositionDraft,

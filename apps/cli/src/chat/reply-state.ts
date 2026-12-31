@@ -10,6 +10,11 @@ export function replyNotice(reason: string, visible: boolean, tools: boolean): s
       (visible ? 'Incomplete answer.' : 'No reply text.') +
       ' The provider applied a content filter.'
     );
+  if (reason === 'error' || reason === 'tool_use')
+    return (
+      (visible ? 'Incomplete answer.' : 'No reply text.') +
+      ' The model did not finish its reply. Check /details and /cost before continuing.'
+    );
   if (reason !== 'stop' || visible) return undefined;
   return tools
     ? 'No final reply after tools. Check /details and /cost before asking for a short summary from available evidence.'

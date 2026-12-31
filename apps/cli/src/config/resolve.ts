@@ -500,6 +500,7 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection =
     defaultProvider: selection.defaultProvider,
     defaultDeployment: selection.defaultDeployment,
     defaultModelSource: selection.defaultModelSource,
+    stopOnUnknownUsage: chat.stopOnUnknownUsage === true,
     maxCostMicrocents: chat.maxCostMicrocents,
     maxTotalTokens: chat.maxTotalTokens,
     delegationMaxActive: chat.delegationMaxActive,

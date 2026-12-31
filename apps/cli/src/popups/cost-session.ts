@@ -54,6 +54,7 @@ import {
 } from './cost-popup.js';
 import { copyReport } from './popup-copy.js';
 import { faultCode, macrotask, popupFailure, startPopupWork } from './popup-work.js';
+import { USAGE_HOLD } from '../render/usage-summary.js';
 import { budgetLines, budgetReading } from './budget-pause.js';
 import type { CostPort, CostReading, ReportOpenRequest } from './report-port.js';
 
@@ -80,7 +81,10 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
     return host.openForUser(
       {
         id: 'cost',
-        title: 'Chat token budget',
+        title:
+          current.kind === 'hold' && current.message === USAGE_HOLD
+            ? 'Chat spending'
+            : 'Chat token budget',
         origin: request.origin,
         steps: [
           {

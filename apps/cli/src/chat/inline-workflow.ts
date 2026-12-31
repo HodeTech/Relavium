@@ -38,7 +38,7 @@ export interface InlineWorkflowInput {
   readonly homeDir: string;
   readonly nativeProcesses?: NativeProcessController | undefined;
   readonly parentCapMicrocents?: number | undefined;
-  readonly usageStopped?: () => boolean;
+  readonly usageStop?: import('@relavium/core').UsageStopPort;
   readonly parentPreEgress?: PreEgressHook | undefined;
   readonly resolvePrice?: PricingOverlay | undefined;
   readonly maxTokensEstimate?: number | undefined;
@@ -276,7 +276,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     engine = await buildEngine({
       ...(input.adaptive ? { adaptive: input.adaptive } : {}),
       providers: retainModelPlans(input.providers),
-      ...(input.usageStopped ? { usageStopped: input.usageStopped } : {}),
+      ...(input.usageStop ? { usageStop: input.usageStop } : {}),
       ...(input.parentPreEgress === undefined ? {} : { parentPreEgress: input.parentPreEgress }),
       ...(input.resolvePrice === undefined ? {} : { resolvePrice: input.resolvePrice }),
       ...(input.maxTokensEstimate === undefined

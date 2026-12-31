@@ -95,23 +95,25 @@ export interface CostPresentation {
  * never claimed to be a provider invoice number. */
 export function receiptReviewLines(options: CostPresentation = {}): readonly string[] {
   const receipts = options.receipts ?? [];
-  if (
-    receipts.length === 0 &&
+  const unresolved =
     options.coverage &&
     (options.coverage.unverified ||
       options.coverage.unknownCalls > 0 ||
-      options.coverage.pendingInvocations > 0)
-  )
-    return [
-      'Usage unresolved. Check pending requests and possible charges with the provider before sending again.',
-    ];
-  if (receipts.length === 0)
-    return [
-      (options.routeHeldMicrocents ?? 0) > 0
-        ? 'A live hold remains. Wait for the session to finish accounting and check /cost again.'
-        : 'No open USD receipts for this conversation.',
-    ];
+      options.coverage.pendingInvocations > 0);
+  const warnings = unresolved
+    ? [
+        'Usage unresolved. Check pending requests and possible charges with the provider before sending again.',
+      ]
+    : [];
+  if (receipts.length === 0) {
+    if ((options.routeHeldMicrocents ?? 0) > 0)
+      warnings.push(
+        'A live hold remains. Wait for the session to finish accounting and check /cost again.',
+      );
+    return warnings.length ? warnings : ['No open USD receipts for this conversation.'];
+  }
   return [
+    ...warnings,
     'Compare the UTC time, route, model and amount with the original provider account’s billing history.',
     'An estimate is not a confirmed charge. If the result is unclear, contact the provider before sending again.',
     'These local references are read-only. /cost --release cannot clear provider receipts.',

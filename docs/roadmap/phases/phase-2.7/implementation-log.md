@@ -2562,3 +2562,20 @@ misleading receipt output. Seven targeted files passed 355 tests,
 the plain and receipt selection passed 19 and the session store
 passed 73. Built shared, DB and core. CLI type checking passed.
 No live billing test or change to the two unconfirmed UAT calls.
+
+### 2026-12-31 · O · Campaign corrections · 1 · Review one
+
+The first review of `c22f9e60d` found a transferred money port
+bypassing the inline guard. Reproduced both budget paths. A shared
+stop now follows the agent independently of receipt ownership and
+latches at the accepted disposition, including title generation.
+Refresh both Home preference transitions. A blocked summary leaves
+history intact. A saved delivery with an interrupted answer stays
+sent. An empty worker reply cannot authorize further synthesis.
+Report provider error finishes, recheck spending at the popup, and
+count partial notices within both restore limits. The 299/749 row
+reproductions now fit 200/500. Ten targeted files passed 499 tests,
+17 delivery and compaction cases passed and CLI type checking passed.
+The 6/8/12-row cases use scripted evidence-only continuations.
+They establish separate first and recovery records and charges.
+Prompt obedience remains model dependent.

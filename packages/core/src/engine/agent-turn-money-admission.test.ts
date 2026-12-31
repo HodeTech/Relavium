@@ -126,9 +126,10 @@ describe('B1 joins the shared ledger before the next provider admission (ADR-007
           limits: DEFAULT_AGENT_TURN_LIMITS,
           maxTokens: 10,
           resolvePrice: PRICES,
-          money: {
-            ...money.turnPort(() => 2),
-            usageStopped: () =>
+          money: money.turnPort(() => 2),
+          usageStop: {
+            hold: () => {},
+            stopped: () =>
               decision === 'early-stop' || (decision === 'late-stop' && calls.credentials > 0),
           },
           ...(budgeted

@@ -1361,6 +1361,7 @@ it.each([
   ['length', '', 'output limit'],
   ['content_filter', 'Partial observation', 'content filter'],
   ['error', 'Partial reply', 'provider error'],
+  ['stop', '   ', 'without a final reply'],
 ] as const)(
   'keeps an incomplete worker reply out of reviewed results (%s, "%s")',
   async (stopReason, text, cause) => {
@@ -1393,25 +1394,25 @@ it.each([
       await vi.waitFor(() => expect(tree.delivery?.(id, 1)).toContain('frame saved'), {
         timeout: 3000,
       });
-      const status = { status: 'failed', resultAvailable: !!text };
+      const status = { status: 'failed', resultAvailable: !!text.trim() };
       expect(tree.worker(id)).toMatchObject(status);
       expect(tree.worker(id)?.error).toContain(cause);
       const report = tree.result(id);
       if (report.status !== 'ok') throw new Error('missing result');
-      expect(report.result).toBe(text || undefined);
+      expect(report.result).toBe(text.trim() ? text : undefined);
       expect(report.truncated).not.toBe(true);
       const preview = tree.attachment.preview(id, 1);
       expect('reason' in preview && preview.reason).toContain('completed');
       const earlier = loadSessionActivity(client.db, built.sessionId);
       expect(earlier.workers).toMatchObject([status]);
       expect(earlier.workers[0]?.error).toContain(cause);
-      expect(earlier.workerResults.get(id)).toBe(text || undefined);
+      expect(earlier.workerResults.get(id)).toBe(text.trim() ? text : undefined);
       expect(requests).toHaveLength(2);
       const sent = JSON.stringify(requests[1]?.messages);
       expect(sent).toContain('Status: failed');
       expect(sent).toContain(cause);
       expect(sent).toContain('The worker did not complete');
-      if (text) expect(sent).toContain(text);
+      if (text.trim()) expect(sent).toContain(text);
     } finally {
       await close();
     }

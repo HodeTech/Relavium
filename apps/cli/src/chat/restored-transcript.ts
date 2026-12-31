@@ -251,8 +251,21 @@ export function restoreSessionTranscript(options: {
     if (unit === undefined) continue;
     const region = regionOf(unit);
     const missing = !automatic(unit.user) && display.get(unit.user.sequenceNumber) === undefined;
+    const reason = unit.terminal && finishes.get(unit.terminal.sequenceNumber);
+    const extra =
+      unit.terminal &&
+      !unit.interruption &&
+      reason &&
+      replyNotice(reason, true, false) &&
+      stripTerminalControls(recordedAnswer(unit.terminal)).trim()
+        ? 1
+        : 0;
     const next =
-      budget + size(unit) + (region === leadingRegion ? 0 : 1) + (missing && !legacy ? 1 : 0);
+      budget +
+      size(unit) +
+      extra +
+      (region === leadingRegion ? 0 : 1) +
+      (missing && !legacy ? 1 : 0);
     if (next > cap) break;
     budget = next;
     selectedStart = index;

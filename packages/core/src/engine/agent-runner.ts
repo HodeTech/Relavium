@@ -148,6 +148,8 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
  * `CostTracker` and `onAttempt`→event are the turn core's, never the host's (ADR-0038).
  */
 export interface AgentRunnerDeps {
+  readonly usageStop?: import('./money-durability.js').UsageStopPort;
+
   /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
   readonly onTurnFailure?: TurnFailureObserver;
   readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
@@ -723,6 +725,7 @@ async function prepareDispatch(
             ...(execution.onToolStart === undefined ? {} : { onToolStart: execution.onToolStart }),
             ...(deps.adaptiveAttempt ? { adaptiveAttempt: deps.adaptiveAttempt } : {}),
             ...(preEgress === undefined ? {} : { preEgress }),
+            ...(deps.usageStop ? { usageStop: deps.usageStop } : {}),
             ...(money === undefined ? {} : { money }),
             ...(deps.resolvePrice === undefined ? {} : { resolvePrice: deps.resolvePrice }),
           }),
@@ -1101,7 +1104,7 @@ async function executeGenerativeMedia(
       );
     }
 
-    if (ctx.money?.usageStopped?.()) {
+    if (deps.usageStop?.stopped()) {
       disposition = { kind: 'not_invoked', reason: 'admission_refused' };
       return failed('validation', 'Spending stopped because usage is unresolved.', false);
     }
@@ -1215,13 +1218,15 @@ async function executeGenerativeMedia(
           invocation,
           disposition.kind === 'incomplete' ? 'retired' : 'released',
         )
-      )
+      ) {
+        if (disposition.kind === 'incomplete') deps.usageStop?.hold();
         ctx.money.usageDisposition?.({
           nodeId: node.id,
           model: primary.model,
           invocation,
           disposition,
         });
+      }
     }
   }
 }

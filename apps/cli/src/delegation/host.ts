@@ -3259,7 +3259,7 @@ export class DelegationHost {
       return true;
     }
     this.#applyTurn(worker);
-    return true;
+    return isCompleted(worker);
   }
 
   #appendTranscript(worker: Worker, entry: DelegationTranscriptEntry): DelegationTranscriptEntry {
@@ -3350,7 +3350,9 @@ export class DelegationHost {
           if (event.deliveryUncertain) worker.childAttempt.uncertain = true;
           worker.childAttempt.cancelled = event.error?.code === 'cancelled';
           worker.childAttempt.response =
-            event.stopReason === 'stop' && !event.error ? 'finished' : 'interrupted';
+            event.stopReason === 'stop' && !event.error && displayText(worker.assistantText).trim()
+              ? 'finished'
+              : 'interrupted';
         }
         worker.turnTokens.input += event.tokensUsed.input;
         worker.turnTokens.output += event.tokensUsed.output;
@@ -3373,7 +3375,12 @@ export class DelegationHost {
         // A timeout or operator stop already settled the worker; a completion the cancellation raced with must not
         // turn a recorded failure or stop into a success.
         if (isTerminated(worker)) return;
-        const error = event.error?.message ?? incompleteReply[event.stopReason];
+        const error =
+          event.error?.message ??
+          incompleteReply[event.stopReason] ??
+          (event.stopReason === 'stop' && !displayText(worker.assistantText).trim()
+            ? 'The worker ended without a final reply. Review any effects in Activity.'
+            : undefined);
         if (error !== undefined) {
           worker.lastTurn = { status: 'failed', error };
           this.#appendTranscript(worker, { role: 'error', text: error });
@@ -3437,7 +3444,7 @@ export class DelegationHost {
     }
     if (turn.status === 'failed') {
       this.#fail(worker, turn.error);
-      if (worker.assistantText.length > 0) {
+      if (displayText(worker.assistantText).trim()) {
         const bounded = boundedResult(worker.assistantText);
         worker.result = bounded.result;
         worker.truncated = bounded.truncated;

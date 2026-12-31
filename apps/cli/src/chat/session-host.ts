@@ -1977,17 +1977,9 @@ function buildSessionRuntime(
     ...(skills === undefined
       ? {}
       : { skills, requiresRequestContext: () => skills.required() !== undefined }),
+    ...(usageStop ? { usageStop } : {}),
     money: {
       ...moneyPort,
-      ...(usageStop
-        ? {
-            usageStopped: usageStop.stopped,
-            usageDisposition: (draft: UsageDispositionDraft) => {
-              if (draft.disposition.kind === 'incomplete') usageStop.hold();
-              moneyPort.usageDisposition?.(draft);
-            },
-          }
-        : {}),
       join: joinMoney,
       accountingFailure: (cause) => {
         rememberAccountingFailure(cause);
@@ -2997,7 +2989,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
-      ...(inlineUsageStop ? { usageStopped: inlineUsageStop.stopped } : {}),
+      ...(inlineUsageStop ? { usageStop: inlineUsageStop } : {}),
       resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
@@ -3896,7 +3888,7 @@ export async function buildResumedChatSession(
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
-      ...(inlineUsageStop ? { usageStopped: inlineUsageStop.stopped } : {}),
+      ...(inlineUsageStop ? { usageStop: inlineUsageStop } : {}),
       resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,

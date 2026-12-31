@@ -7,7 +7,7 @@ import { liveTitles } from '../chat/title-live.js';
 import { runWorkerCommand } from '../delegation/operator-command.js';
 import { workerCommand, renameArgument, isSlashCommandLine } from './slash-line.js';
 import { editChatName, liveRenamePopup } from '../chat/rename.js';
-import { readChatBudget, seedMeter } from '../render/usage-summary.js';
+import { readChatBudget, seedMeter, USAGE_HOLD } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
 import { startDisplay } from '../render/surface-display.js';
 import { transcriptBoundFor } from '../chat/terminal-state.js';
@@ -3431,6 +3431,8 @@ export function createChatLineHandler(
   let delegatedDeliveryTimer: ReturnType<typeof setTimeout> | undefined;
   let delegatedDeliveryFailures = 0;
   let deliveryPaused = false;
+  // Pausing the next batch does not change evidence of delivery for the current one.
+  let replyIncomplete = false;
   const titleControl =
     interactive && wiring.startingModes
       ? titleOperator(opened.db, wiring.startingModes.configPath, () => built.titleRecipient?.())
@@ -3459,6 +3461,7 @@ export function createChatLineHandler(
               !inbox.size &&
               delegatedDeliveryTimer === undefined &&
               !deliveryPaused &&
+              !replyIncomplete &&
               !stop &&
               !cancelled &&
               !store.isSealed() &&
@@ -3510,6 +3513,7 @@ export function createChatLineHandler(
       localCommandOpen ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
+      replyIncomplete ||
       built.delegatedUsage?.usageStop?.stopped() ||
       delegatedDeliveryFailures >= 3 ||
       delegatedDeliveryTimer !== undefined ||
@@ -3610,6 +3614,7 @@ export function createChatLineHandler(
       turnInFlight ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
+      replyIncomplete ||
       built.delegatedUsage?.usageStop?.stopped() ||
       delegatedDeliveryFailures >= 3 ||
       inbox.size === 0
@@ -4621,8 +4626,7 @@ export function createChatLineHandler(
       if (kind === 'user') {
         if (built.delegatedUsage?.usageStop?.stopped()) {
           modeControl.beforeTurn();
-          const message =
-            'Spending stopped because usage is unresolved. Check /cost and provider usage before reopening.';
+          const message = USAGE_HOLD;
           if (admit) admit.refuse(message);
           else if (onPause) onPause({ kind: 'hold', message });
           else emitOutput(message);
@@ -4955,22 +4959,21 @@ export function createChatLineHandler(
             !built.delegatedUsage?.usageStop?.stopped();
           if (attempt)
             attempt.response =
-              event.stopReason === 'stop' && event.error === undefined ? 'finished' : 'interrupted';
-          if (
-            event.deliveryUncertain === true ||
-            event.stopReason === 'length' ||
-            event.stopReason === 'content_filter' ||
-            (event.stopReason === 'stop' && !finalText) ||
-            built.delegatedUsage?.usageStop?.stopped()
-          )
-            deliveryPaused = true;
+              finalText && event.stopReason === 'stop' && event.error === undefined
+                ? 'finished'
+                : 'interrupted';
+          if (event.deliveryUncertain === true) deliveryPaused = true;
+          else if (!event.error && replyNotice(event.stopReason, finalText, false))
+            replyIncomplete = true;
           else if (
             kind === 'user' &&
             admit === undefined &&
             event.stopReason === 'stop' &&
             event.error === undefined
-          )
+          ) {
             deliveryPaused = false;
+            replyIncomplete = false;
+          }
         });
         const finishInstruction = prepareInstruction?.();
         const workKind = () => {
@@ -6140,7 +6143,9 @@ export function createChatLineHandler(
           },
           cost: {
             checkBudget: (intent) => {
-              const budget = checkBudget(undefined, intent === 'submit');
+              const budget = built.delegatedUsage?.usageStop?.stopped()
+                ? { kind: 'hold' as const, message: USAGE_HOLD }
+                : checkBudget(undefined, intent === 'submit');
               // The composer can pause before processLine. Reflect any
               // withdrawal here, including on a subsequent Check again.
               modeControl.beforeTurn();

@@ -797,6 +797,20 @@ describe('session-view-model', () => {
     }
   });
 
+  it.each(['', 'preliminary'])(
+    'reports a provider error finish without an exception (%s)',
+    (text) => {
+      const e = events();
+      const state = reduceAll([
+        e.started(),
+        e.turnStarted(),
+        e.token(text),
+        e.turnCompleted({ stopReason: 'error' }),
+      ]);
+      expect(transcriptDocument(state.transcript)).toContain('did not finish');
+    },
+  );
+
   it('labels partial text and keeps an empty final after a tool visible', () => {
     const e = events();
     const state = reduceAll([

@@ -13,6 +13,7 @@ import {
   COST_STEP,
   costControls,
   costReportLines,
+  receiptReportLines,
   costReportContent,
   costSpec,
   heldMicrocents,
@@ -144,6 +145,22 @@ describe('the report preserves the notice’s usage, coverage and estimates', ()
           notice.includes('different rates'),
         );
       }
+    },
+  );
+
+  it.each([{ unknownCalls: 1 }, { pendingInvocations: 1 }, { unverified: true }])(
+    'shows missing usage coverage and a live hold in receipt review %o',
+    (state) => {
+      const reading = costReading();
+      const body = receiptReportLines({
+        ...reading,
+        coverage: { ...COMPLETE, ...state },
+        presentation: { ...reading.presentation, receipts: [] },
+        governor: { microcents: 7, durabilityBroken: false, routeHeldMicrocents: 7 },
+      }).join(' ');
+      expect(body).toContain('Usage unresolved');
+      expect(body).toContain('live hold');
+      expect(body).not.toContain('No open USD');
     },
   );
 

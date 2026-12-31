@@ -1,4 +1,4 @@
-import { budgetStatusLine } from '../render/usage-summary.js';
+import { budgetStatusLine, USAGE_HOLD } from '../render/usage-summary.js';
 import type { BudgetPause, ChatBudget, CostPort, ParsedReportLine } from './report-port.js';
 
 /** A check on a draft, before handing it to the send path. The authoritative
@@ -28,6 +28,8 @@ export function budgetReading(check: () => ChatBudget): ChatBudget {
 }
 
 export function budgetLines(status: ChatBudget) {
+  if (status.kind === 'hold' && status.message === USAGE_HOLD)
+    return [USAGE_HOLD, 'Your message has not been sent.'];
   return [
     budgetStatusLine(status),
     'Your message has not been sent.',

@@ -390,6 +390,59 @@ describe('createSessionPersister', () => {
     }
   });
 
+  it.each([6, 8, 12])(
+    'retains the %i-row first pass separately from a deliberate short recovery',
+    async (size) => {
+      const rows = Array.from({ length: size }, (_, i) => 'item-' + String(i + 1));
+      const cut = size === 6 ? 0 : size === 8 ? size / 2 : size;
+      const initial = ['Checks', ...rows.slice(0, cut)].join('\n');
+      const recovered = [...rows.slice(cut), 'Decision held'].join('\n');
+      const sent = vi.fn();
+      const { built, persister, store } = await setup(
+        scriptedResolver(
+          [
+            [
+              { type: 'text_delta', text: initial },
+              {
+                type: 'stop',
+                stopReason: 'length',
+                usage: { kind: 'complete', usage: { inputTokens: 12, outputTokens: 9 } },
+              },
+            ],
+            textTurn(recovered),
+          ],
+          'anthropic',
+          sent,
+        ),
+      );
+      try {
+        persister.start();
+        built.session.start();
+        for (const line of [
+          'review',
+          'Only missing items and verdict from existing evidence without tools',
+        ]) {
+          persister.beginUserTurn(line);
+          await built.session.sendMessage(line);
+          expect(sent).toHaveBeenCalledTimes(line === 'review' ? 1 : 2);
+        }
+        const messages = store.loadMessages(built.sessionId);
+        expect(
+          messages.filter((row) => row.role === 'assistant').map((row) => textOf(row.content)),
+        ).toEqual([initial, recovered]);
+        expect(messages.some((row) => row.role === 'tool')).toBe(false);
+        const finishes: string[] = [];
+        store.loadUserDisplayTexts(built.sessionId, [1, 3], (_, reason) => finishes.push(reason));
+        expect(finishes).toEqual(['length', 'stop']);
+        expect(store.loadSessionCosts(built.sessionId)).toMatchObject([{ callCount: 2 }]);
+      } finally {
+        built.session.cancel();
+        await built.whenHostSafeToClose();
+        persister.close();
+      }
+    },
+  );
+
   it('stops on unknown usage and preserves the partial reply', async () => {
     const { built, persister, store } = await setup(
       scriptedResolver([
