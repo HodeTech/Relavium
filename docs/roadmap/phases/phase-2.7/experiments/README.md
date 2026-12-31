@@ -11,7 +11,7 @@ within each paired comparison except for the factors named in the plan.
 
 | Order and protocol | Main comparison | Effort | Groups | Jobs | State |
 |---|---|---|---:|---:|---|
-| [1 · Low effort challenge](01-low-effort-challenge/README.md) | Incident response with five organizations | Low only | 5 | 25 | Planned |
+| [1 · Low effort challenge](01-low-effort-challenge/README.md) | Incident response with five organizations | Low only | 5 | 25 | Ready |
 | [2 · Software engineering](02-software-engineering/README.md) | One engineer diagnosing and repairing a service | Low, high, max | 3 | 15 | Planned |
 | [3 · Multi-agent engineering](03-multi-agent-engineering/README.md) | Four team structures building the same feature | Low, high, max | 12 | 60 | Planned |
 | [4 · Context and reasoning](04-context-and-reasoning/README.md) | Five context strategies and three evidence locations | Low, high, max | 45 | 225 | Planned |
