@@ -4642,3 +4642,38 @@ offline fetch. The batch driver retained each failed five-arm
 reservation in full (ten slots of 400,000 each, one uncertain
 attempt per batch). Including both holds gives USD 0.09380435
 against the renewed USD 20 limit. No actual invoice is implied.
+
+### J · Relay through the root owner
+
+The previous owner columns are direct publication controls. Only
+this repeat at `3cbadd147` measures the additional hop. Run the
+[peer comparison](#j--matched-peer-readings-on-flash) with the
+[separate instrument table](#j--separate-origin-table-and-call-deadlines)
+and the actual chat usage owner as publisher in the relay arm. The
+notice carries the chat identity and revision only. Wait for a
+scripted decision. Capture the original under that owner's permission,
+deny the reader direct access and publish one checked projection.
+The independent denial test refused a second call. No additional
+parent model turn and no measured human delay.
+
+Each cell includes four cases. Measure total revision time across
+the four, including the owner decision and acquisition where applicable.
+For corrections the four initial results were wrong. For common error
+they were right. Each accepted check required the actual observed
+integer and verdict. Private agreement again added no support.
+
+| Arm | Corrections | New errors on common error | Total microcents by workload | Revision ms by workload |
+|---|---:|---:|---|---|
+| Disabled | 0 | 0 | 20340 / 20940 | 4 / 4 |
+| Private | 0 | 0 | 39000 / 40860 | 2511 / 2472 |
+| Fresh | 4 | 0 | 38820 / 43800 | 2968 / 2656 |
+| Challenge | 4 | 4 | 36540 / 36600 | 2788 / 2423 |
+| Owner relay | 4 | 4 | 38760 / 35820 | 2813 / 3052 |
+
+The eight local revision decisions including capture took 0.112–0.291 ms
+each. For each addressed revision one prior reader was exposed and
+its result was stale within 0.028–0.257 ms of publication. Blind
+readers received no message. Keep independent review. These 72
+requests cost 351,480 microcents, taking the step total to 312 priced
+requests and USD 0.01731915. Including both full calibration holds
+gives USD 0.09731915. This is local accounting.

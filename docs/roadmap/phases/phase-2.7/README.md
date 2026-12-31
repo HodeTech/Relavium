@@ -36,17 +36,20 @@ the following evidence when deciding whether a result can be reused.
 | Can the operator change an active review? | [Priority](qualification-results.md#il--priority-and-interruption), [additional test readings](qualification-results.md#l--test-measurements-and-a-blind-review) and [final spending controls](qualification-results.md#l--spending-during-final-verification) require current authority. Storage and additional test readings are separate profiles. |
 | Can a saved procedure run again? | [Creation from chat](qualification-results.md#m--from-a-finished-chat-to-two-new-files), [installed examples](qualification-results.md#m--saved-examples-on-a-clean-installation), [gate recovery](qualification-results.md#m--parked-decisions-on-two-connections) and [child bindings](qualification-results.md#m--two-calls-to-one-project-workflow) use distinct checks. An example does not authorize a launch. |
 
+The [admitted method comparison](qualification-results.md#d--admitted-worker-on-new-measurements)
+found no gain from optional text. The [peer trials](qualification-results.md#j--relay-through-the-root-owner)
+show why to retain blind review after a common error. These decisions
+cover only the measured workloads.
+
 ### What remains before acceptance
 
 See the [independent installed replay](qualification-results.md#o--independent-installed-replay)
-for the exact controlled profile. Five workstream checks and nine
+for the exact controlled profile. Three workstream checks and nine
 [exit checks](../phase-2.7-agent-workflow-coordination.md#exit-gate)
 remain. Keep the following evidence separate.
 
 | Owner | Evidence still required |
 |---|---|
-| D · Guidance | Compare mandatory content, an independently chosen method and automatic selection for both roles on unseen tasks. The [selection controls](qualification-results.md#d--nested-sources-and-optional-methods) and [investigator requests](qualification-results.md#d-and-g--investigator-context-and-delayed-local-inspection) verify what was supplied. [Live synthetic questions](qualification-results.md#d--deepseek-questions-after-local-selection) showed no gain on simple probes. They did not exercise real role delivery. |
-| J · Cooperation | Compare each [exchange policy](../phase-2.7-agent-workflow-coordination.md#p27-j) against disabled exchange on matched tasks. Keep the [physical correction trials](qualification-results.md#j--physical-peer-corrections) separate from [live questions with contrary copies](qualification-results.md#j--deepseek-corrections-and-contrary-copies). Recheck origins before delivery. |
 | L · Operator experience | Run the [operator study](operator-study.md) with at least eight people and real terminals, including inline screen readers. Repeat [cold Activity access](qualification-results.md#o--passive-activity-sampling), [stop and cleanup](qualification-results.md#o--visible-stop-and-active-readers) on those hosts. Preserve failures by renderer. |
 | O · Quality and cost | Compare team sizes, progress, repeated whole jobs and both workflow journeys on qualified models. Keep each host, size, language, route and workload distinct. The [worked example](qualification-results.md#o--deepseek-worked-limits-on-2026-12-31) passed five trials per known case with computed decisions. Keep the [charge reconciliation](qualification-results.md#o--deepseek-usage-reconciliation) and earlier missing usage visible. No larger live group is qualified. |
 | Integrated verification | Check the final revision in GitHub Actions, including applicable platform, import, coverage and packaging checks. Verify in Sonar that the six ordering findings are resolved. The [earlier checks](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification) cover a different revision. |

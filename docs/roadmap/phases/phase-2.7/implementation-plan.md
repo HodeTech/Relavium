@@ -1582,3 +1582,37 @@ attempts at the full reserved amount and investigate before continuing.
 No other external provider, retry of an uncertain action or automatic
 model substitution. Use the secondary route only with a separate
 estimate. Do not reopen the earlier closed study.
+
+### 8 · Operating limits and paired execution
+
+Use the [installed controls](#packaged-driver-control) as the local
+baseline. Verify the same complete native inventory against the
+candidate source and the installed files against the producer receipt.
+For a real provider retain the installed adapter's native methods and
+the live catalog and credential checks. Use a fresh training home and
+only synthetic measurements. Inspect completion, confirmation and
+history against the original roster. Use a local test host for pilot
+injection only. A substituted response, including a planted missing
+answer, is controlled evidence. Never label a mixed path fully live.
+Do not qualify a wider release on a smaller failed admission.
+
+Use the [balanced inventory](#divisible-assignments) for the
+independent team-size experiment. It has no child tool or release
+authority. This is an isolated schedule of fresh fixed-scope readers.
+Before each job reserve one call per batch, no correction or fallback.
+Give all arms the same USD 0.80 maximum, at most four requests at once
+and 600 seconds including local verification. Grade reported differences
+by exact ID against the fixed five, preserving missing answers. Mark
+a batch with malformed output or a foreign or duplicate ID incomplete.
+Use the same inventory for five repeats per schedule. Record first
+verified result, the first 50 rows with remaining gaps listed and
+the first verified planted difference. No model coordinator or model
+close. Charge every attempt. Keep these measurements separate from
+the packaged operator's visible warning and stop timers.
+
+For both workflow journeys bind fresh examples to their exact graph.
+Use the same paired cases and independently verified expected values.
+Separate what the installed editor can save from a separately authored
+graph. Record any unsupported conversion, preserve the original and
+withhold equivalence. Include failed controls even if no expense
+resulted. Use a fresh session and a clean destination for each repeat.

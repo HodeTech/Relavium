@@ -2293,3 +2293,16 @@ shipping change or unapproved authority. See `2d2d6ffe8` and the
 and [repeated peer checks](qualification-results.md#j--separate-origin-table-and-call-deadlines).
 Nine targeted checks passed, with changed-file diagnostics, ESLint
 and Prettier. Both original calibration failures remain recorded.
+
+### 2026-12-31 · 7 · Second review and security
+
+Two new reviewers examined `b149d5136..e3d189753`. Both accepted
+the corrected eligibility controls. The owner column still measured
+direct publication and the phase index was stale. At `3cbadd147`
+added parent mediation and a refusal test. The [new comparison](qualification-results.md#j--relay-through-the-root-owner)
+uses a scripted owner decision and actual model readers. A separate
+cumulative security review found no material issue. The three focused
+files passed 115 cases before the last change. All seven affected
+peer cases passed after it, plus scoped TypeScript and lint checks.
+D and J are measured with no promotion. L, both O comparisons and
+nine overlapping exit checks remain.
