@@ -6178,3 +6178,123 @@ it('uses the earliest worker question deadline through a later lead card', async
     await host.close();
   }
 });
+
+it('keeps an overflow notice local when a retired relay has no remaining frames', async () => {
+  const { host, children, built } = rig({
+    hang: true,
+    maxDepth: 2,
+    maxActive: 12,
+    onQuestion: () => {},
+  });
+  try {
+    const launch = await host.delegateTask({ name: 'Lead', task: 'Review' });
+    const nested = built[0]?.options.delegation;
+    const lead = children[0];
+    if (launch.status !== 'accepted' || !nested || !lead) throw Error('Missing lead');
+    const start = async (index: number) => {
+      const worker = await nested.delegateTask({
+        name: 'Reader ' + String(index),
+        task: 'Inspect',
+      });
+      if (worker.status !== 'accepted') throw Error(worker.reason);
+      return worker.worker.id;
+    };
+    const first = await start(1);
+    const ask = (index: number) => {
+      const delegate = built[index]?.options.askUser;
+      if (!delegate) throw Error('Missing question relay');
+      return delegate;
+    };
+    const questions = [ask(1)(repeatedQuestion)];
+    const delivery = vi.spyOn(lead.session, 'sendMessage');
+    let interrupt = () => {};
+    delivery.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          interrupt = () => {
+            lead.liveEvidence.questionInterrupted();
+            lead.emit({
+              ...base('session:turn_completed', lead.sessionId),
+              stopReason: 'error',
+              error: { code: 'cancelled', message: 'Card retired', retryable: false },
+              tokensUsed: { input: 12, output: 3 },
+            });
+            resolve();
+          };
+        }),
+    );
+    lead.release();
+    await vi.waitFor(() => expect(delivery).toHaveBeenCalledOnce());
+    const queued: string[] = [];
+    for (let i = 2; i <= 9; i++) {
+      queued.push(await start(i));
+      questions.push(
+        ask(i)({
+          questions: repeatedQuestion.questions.map((q) => ({ ...q, header: 'Path ' + String(i) })),
+        }),
+      );
+    }
+    const last = await start(10);
+    children[10]?.release();
+    await vi.waitFor(() => expect(host.operator.worker(last)?.status).toBe('completed'));
+    for (const id of [...queued, first]) await nested.delegationControl({ id, action: 'stop' });
+    expect(await Promise.all(questions)).toEqual(
+      Array.from({ length: 9 }, () => ({ kind: 'skipped' })),
+    );
+    interrupt();
+    await host.status([launch.worker.id], 500);
+    expect(delivery).toHaveBeenCalledOnce();
+    expect(host.operator.worker(launch.worker.id)?.status).toBe('failed');
+    expect(host.transcript(launch.worker.id).at(-1)?.text).toContain('could not be delivered');
+  } finally {
+    await host.close();
+  }
+});
+
+it('does not retire a worker question for an unavailable catalog duplicate', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'relavium-catalog-question-'));
+  const projectConfigDir = join(root, '.relavium');
+  const { host, port, built, children } = rig({
+    projectConfigDir,
+    cwd: root,
+    hang: true,
+    maxActive: 2,
+    onQuestion: (frame) => inbox.enqueue(frame),
+  });
+  const inbox: WorkerInbox = new WorkerInbox(
+    (frame, check) => host.isDeliveryPending(frame, check),
+    (frame) => host.recordDelivery(frame, { state: 'dropped' }),
+  );
+  try {
+    mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+    writeFileSync(
+      join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+      [
+        'id: reader',
+        'model: gpt-5.4',
+        'provider: openai',
+        'system_prompt: Review the notes.',
+        'tools: [ask_user]',
+      ].join('\n'),
+    );
+    const a = await host.delegateTask({ name: 'First', task: 'Inspect' });
+    const b = await host.invokeCatalog('reader', { task: 'Read' });
+    if (a.status !== 'accepted' || b.status !== 'accepted') throw Error('Expected workers');
+    await vi.waitFor(() => expect(built[1]?.options.askUser).toBeDefined());
+    const child = children[1];
+    if (!child) throw Error('Missing worker');
+    const first = built[0]?.options.askUser?.(repeatedQuestion);
+    const match = port.delegates.questionOwner?.(repeatedQuestion, 'owner-session');
+    expect(match?.current()).toBe(true);
+    vi.spyOn(child.session, 'canContinueRecipient').mockReturnValue(false);
+    const duplicate = built[1]?.options.askUser?.(structuredClone(repeatedQuestion));
+    expect(inbox.size).toBe(1);
+    expect(match?.current()).toBe(true);
+    await expect(duplicate).resolves.toEqual({ kind: 'skipped' });
+    match?.skip?.();
+    await expect(first).resolves.toEqual({ kind: 'skipped' });
+  } finally {
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

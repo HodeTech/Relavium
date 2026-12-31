@@ -3584,7 +3584,10 @@ export function createChatLineHandler(
   }
 
   function enqueueDelegatedQuestion(question: DelegatedQuestion): void {
-    if (stop || cancelled) return;
+    if (stop || cancelled) {
+      delegationHost?.recordDelivery(question, { state: 'dropped' });
+      return;
+    }
     inbox.enqueue(question);
     scheduleDelegatedDelivery();
   }

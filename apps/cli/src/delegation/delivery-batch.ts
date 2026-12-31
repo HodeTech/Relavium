@@ -163,7 +163,12 @@ export class WorkerInbox {
   enqueue(item: WorkerDelivery): void {
     const check = {};
     this.#pending = this.#pending.filter((other) => other !== item && this.#current(other, check));
-    if (!this.#current(item, check)) return;
+    if (!this.#current(item, check)) {
+      // The host must know a rejected duplicate never entered the
+      // recipient queue before it can retire a displayed question.
+      if ('request' in item) this.#dropped(item);
+      return;
+    }
     this.#pending.push(item);
     this.#bound();
   }

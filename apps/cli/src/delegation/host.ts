@@ -3063,7 +3063,10 @@ export class DelegationHost {
   #postChildFrame(worker: Worker, delivery: DelegatedOutcome | DelegatedQuestion): void {
     const nested = worker.nested;
     const check = {};
-    if (!nested?.isDeliveryPending(delivery, check)) return;
+    if (!nested?.isDeliveryPending(delivery, check)) {
+      if ('request' in delivery) throw new Error('Worker question unavailable.');
+      return;
+    }
     // A consumed result or answered question must not evict an unread sibling.
     worker.childFrames = worker.childFrames.filter((frame) =>
       nested.isDeliveryPending(frame.delivery, check),
@@ -3143,7 +3146,16 @@ export class DelegationHost {
         (frame) => workerData(frame.delivery, true),
         this.#childLossNotice(dropped).join('\n'),
       );
-      if (frames.length === 0 && dropped === 0) continue;
+      if (frames.length === 0) {
+        if (!dropped) continue;
+        if (worker.lastTurn?.status === 'failed') {
+          this.#appendTranscript(worker, {
+            role: 'notice',
+            text: this.#childLossNotice(dropped).join('\n'),
+          });
+          continue;
+        }
+      }
       worker.childFrames.splice(0, frames.length);
       const ok = await this.#sendChildTurn(worker, text, nested, frames);
       if (!ok) return;
