@@ -424,7 +424,7 @@ export function deliveryBaseline(
                     {
                       position,
                       captured: captured.has(id),
-                      queued: queued.has(id),
+                      enqueueCalled: queued.has(id),
                       state: receipts.findLast((entry) => entry.id === id)?.state ?? 'unobserved',
                     },
                   ]
