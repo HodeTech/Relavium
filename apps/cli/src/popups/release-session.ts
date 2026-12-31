@@ -103,6 +103,18 @@ function terms(view: ReleaseView) {
   }
   return lines;
 }
+// A large release may have less than a minute of slack. Include seconds.
+const deadline = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
+function heldReaders(s: Status) {
+  const running = new Set(
+    s.history.filter((row) => row.state === 'running').map((row) => row.section),
+  );
+  return s.sections.flatMap((row, i) =>
+    row.state === 'paused' && running.has(row.section)
+      ? ['Resume ' + sectionName(i, row.section)]
+      : [],
+  );
+}
 function dashboard(s: Status, preserveChoice = false, selected?: string): PopupContent {
   const view = releaseProgress(s);
   const rows: PopupListRow[] = [
@@ -146,12 +158,19 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
         id: 'rotation',
         label: next ? 'Next ready section · ' + next.section : 'Section priority',
         detail: s.running
-          ? 'Wait for active readers to finish'
+          ? s.spendingHeld || heldReaders(s).length
+            ? 'Holds can block active readers · inspect'
+            : 'Wait for active readers to finish'
           : s.moved
             ? 'Order updated · one move per rotation'
             : canMove
               ? 'Choose a later ready section to move first'
               : 'No later ready section in this rotation',
+      });
+      rows.push({
+        id: 'time',
+        label: 'Resume before ' + deadline(s.resumeBefore),
+        detail: 'Current cutoff to leave time for all readers',
       });
       if (canMove)
         for (const { section, subject } of s.service.slice(1)) {
@@ -350,9 +369,21 @@ export function openRelease(
       const id = row.id;
       const state = run.inspect();
       reportMode = id === 'summary' || id === 'cost' ? id : undefined;
-      if (id === 'rotation')
+      if (id === 'rotation' || id === 'time')
         return show(child, detail, [
+          'Resume before ' +
+            deadline(state.resumeBefore) +
+            ' to leave time for the remaining work.',
           'One move per rotation. Pause new readers and let active readers finish.',
+          ...(state.running && (state.spendingHeld || heldReaders(state).length)
+            ? [
+                'Holds can block active readers. Resuming can incur charges.',
+                ...(state.spendingHeld ? ['Resume requests'] : []),
+                ...heldReaders(state),
+                'Keep new readers paused to change priority.',
+                'Choose Stop remaining work to cancel.',
+              ]
+            : []),
           'Only ready sections still awaiting their turn can move. Resume starts separately.',
         ]);
       if (id === 'summary') return show(child, detail, statusLines(state));
@@ -396,11 +427,13 @@ export function openRelease(
           ...view.before,
           'Proposed order',
           ...view.after,
-          'Keep this order in later rotations. One turn per eligible section.',
+          'In later rotations, sections already served keep their places ahead of this group. One turn per eligible section.',
           'Keep all ' +
             state.verified +
             ' verified results. No added or retired work. Recheck selection stays in inventory order.',
-          'Same recipient · ' +
+          'Results for ' +
+            view.recipient +
+            ' · model route · ' +
             state.provider +
             ' / ' +
             state.model +
@@ -410,8 +443,9 @@ export function openRelease(
           'No extra allowance. Up to ' +
             formatUsdExact(state.remainingExposure) +
             ' remaining. Timing change unknown.',
-          'Deadline ' +
-            formatTimestamp(view.until) +
+          'Resume before ' + deadline(view.resumeBefore) + ' to leave time for all readers.',
+          'Live inspection ends ' +
+            deadline(view.until) +
             '. All pauses stay in force. Resume starts separately.',
         ]);
       }
@@ -579,6 +613,8 @@ export function openRelease(
           ? 'Storage failed. ' + storageAdvice
           : 'The live evidence is no longer available.',
       );
+    if (action && 'before' in action && !run.priorityCurrent(action))
+      return child.close('Priority changed or expired. No move applied. Check Activity.');
     // Updating a hidden step would restart the visible confirmation's
     // dwell. Refresh progress on return instead.
     if (draw && child.stepIndex() === live)

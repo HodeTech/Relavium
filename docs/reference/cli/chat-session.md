@@ -1893,9 +1893,14 @@ key event labels have only a short repeat guard.
 - To move a section up, choose **Pause new readers** and wait for
   active readers to finish. Choose **Prioritize** beside a later
   ready section. Review the old and proposed order and the remaining
-  allowance. Confirm with Ctrl+Y or cancel with Esc. One move per
+  allowance. After reading all pages press Enter, then Ctrl+Y to
+  confirm. Esc cancels. Resume before the displayed cutoff. It leaves
+  time for the remaining readers and can precede the live inspection
+  deadline. A spending or section pause can block active readers.
+  Check those holds before waiting. Resuming can incur charges.
+  Use **Stop remaining work** to cancel. One move per
   rotation is available. Sections already served wait for the next
-  rotation. The new order continues in later rotations. Choose
+  rotation. Sections already served keep their earlier places. Choose
   **Resume starts** separately. A spending pause still applies.
   Moving a section cannot change which findings need a recheck.
 - Pause or stop a single section to leave its siblings working.

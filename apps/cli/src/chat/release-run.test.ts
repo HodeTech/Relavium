@@ -1881,3 +1881,79 @@ it('reopens 186 committed readers by original position after a priority move', a
   expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(cost);
   expect(requests).toHaveLength(372);
 }, 60000);
+
+it.each(['home', 'chat'] as const)(
+  'explains holds and retires a stale priority page before inspection expires · %s',
+  async (origin) => {
+    const { context, input, policy, requests } = await rig(20);
+    const host = new ReleaseHost(context, () => input);
+    const r = reportRig();
+    const show = () => {
+      r.show();
+      r.clock.advance(2300);
+    };
+    const choose = (id: string) => {
+      show();
+      r.press('', { home: true });
+      for (let i = 0; i < 24; i++) {
+        const frame = r.host.getSnapshot().frame;
+        if (frame && highlightedRow(frame)?.id === id) {
+          show();
+          r.press('', { return: true });
+          show();
+          return;
+        }
+        r.press('', { downArrow: true });
+      }
+      throw Error('Unavailable row ' + id);
+    };
+    try {
+      const offer = host.review();
+      const run = offer && host.confirm(offer);
+      if (!run) throw Error('No review');
+      policy.onSend = () => {
+        if (requests.length !== 1) return;
+        run.hold('spending', true);
+        run.hold('starts', true);
+        run.branch('s0', 'paused');
+      };
+      await vi.waitFor(() => expect(requests).toHaveLength(1));
+      const parent = r.host.openForUser({
+        id: 'activity',
+        title: 'Activity',
+        origin,
+        steps: [{ name: 'Release', content: { kind: 'list', rows: [releaseRow(host)] } }],
+      });
+      if (!parent.opened) throw Error('Missing Activity');
+      show();
+      openRelease(parent.context, origin, host, () => true);
+      show();
+      expect(r.words()).toContain('Holds can block active readers');
+      choose('rotation');
+      expect(r.words()).toContain('Resume requests');
+      expect(r.words()).toContain('Resume #1');
+      expect(r.words()).toContain('can incur charges');
+      expect(r.words()).toContain('Stop remaining work');
+      expect(requests).toHaveLength(1);
+      r.press('', { escape: true });
+      run.hold('spending', false);
+      run.branch('s0', 'active');
+      await vi.waitFor(() => expect(run.inspect().running).toBe(0));
+      await vi.waitFor(() => expect(r.words()).toContain('Prioritize'));
+      choose('priority/s6');
+      expect(r.words()).toContain('Resume before');
+      expect(r.words()).toContain('Live inspection ends');
+      const status = run.inspect();
+      expect(status.remainingMs).toBeGreaterThan(260000);
+      policy.time += 35000;
+      await run.done;
+      expect(run.inspect()).toMatchObject({ reason: 'stopped', moved: false });
+      await vi.waitFor(() => expect(r.words()).not.toContain('Move s6'));
+      expect(requests).toHaveLength(8);
+    } finally {
+      r.host.dispose();
+      await host.close();
+    }
+  },
+  10000,
+);

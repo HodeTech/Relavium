@@ -53,6 +53,8 @@ export interface ReleasePriority {
   readonly revision: number;
   readonly generation: number;
   readonly until: number;
+  readonly resumeBefore: number;
+  readonly recipient: string;
   readonly before: readonly string[];
   readonly after: readonly string[];
 }
@@ -64,7 +66,8 @@ interface Port {
   readonly source: ReleaseInput;
   readonly tree: DelegationTree;
   readonly current: () => boolean;
-  readonly fitsTime: (count: number) => boolean;
+  readonly resumeBefore: (count: number) => number;
+  readonly recipient: string;
   readonly reserve: (assignments: number, renewal: object, reviewed: Balance) => Funds | undefined;
   readonly price: ReturnType<typeof priceModel>;
   readonly perRequest: number;
@@ -276,7 +279,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         agent,
         source,
         current: active,
-        fitsTime: (count) => host.now() + duration(count) < expires,
+        resumeBefore: (count) => expires - duration(count),
+        recipient: plan.recipient,
         balance,
         reserve: (count, renewal, reviewed) => quote(count, expires, reviewed, renewal),
         price,
@@ -431,6 +435,7 @@ export class ReleaseRun {
       captured: this.#port.storage?.count(),
       spendingHeld: this.#spending,
       startsHeld: this.#pause,
+      resumeBefore: this.#port.resumeBefore(status.running + status.ceiling - status.attempts),
     };
   }
   #orderable() {
@@ -440,7 +445,7 @@ export class ReleaseRun {
     if (
       state.moved ||
       state.service.length < 2 ||
-      !this.#port.fitsTime(state.ceiling - state.attempts)
+      !(this.#now() < this.#port.resumeBefore(state.ceiling - state.attempts))
     )
       return;
     return state;
@@ -457,6 +462,8 @@ export class ReleaseRun {
       revision: state.revision,
       generation: state.generation,
       until: this.#port.deadline,
+      resumeBefore: this.#port.resumeBefore(state.ceiling - state.attempts),
+      recipient: this.#port.recipient,
       before: Object.freeze(state.service.map(describe)),
       after: Object.freeze(
         [selected, ...state.service.filter((item) => item !== selected)].map(describe),
@@ -468,6 +475,15 @@ export class ReleaseRun {
   cancelPriority(view: ReleasePriority) {
     if (this.#priority?.view === view) this.#priority = undefined;
   }
+  priorityCurrent(view: ReleasePriority) {
+    const pending = this.#priority;
+    return (
+      pending?.view === view &&
+      this.#now() < view.resumeBefore &&
+      isDeepStrictEqual(this.#port.balance(), pending.reviewed) &&
+      pending === this.#priority
+    );
+  }
   prioritize(view: ReleasePriority) {
     const pending = this.#priority;
     if (!pending || pending.view !== view) return false;
@@ -476,7 +492,7 @@ export class ReleaseRun {
       !state ||
       this.#priority !== pending ||
       state.generation !== view.generation ||
-      !isDeepStrictEqual(this.#port.balance(), pending.reviewed)
+      !this.priorityCurrent(view)
     ) {
       this.cancelPriority(view);
       return false;
@@ -594,7 +610,9 @@ export class ReleaseRun {
         // A hold fences new work. It cannot keep unused conditional
         // reservations alive once every required result is verified.
         if (this.#finished(state)) break;
-        if (!this.#port.fitsTime(state.running + state.ceiling - state.attempts)) {
+        if (
+          !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))
+        ) {
           this.stop('stopped');
           break;
         }
@@ -717,7 +735,9 @@ export class ReleaseRun {
         dispatchable: () => {
           if (!this.#visible(lease)) return false;
           const state = this.#book.inspect(this.#now());
-          if (!this.#port.fitsTime(state.running + state.ceiling - state.attempts)) {
+          if (
+            !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))
+          ) {
             this.stop();
             return false;
           }
