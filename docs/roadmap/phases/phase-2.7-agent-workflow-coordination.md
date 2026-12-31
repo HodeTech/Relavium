@@ -2017,7 +2017,7 @@ Reject a stale confirmation and refresh the difference.
   with `--no-alt-screen` in Home and standalone chat. Verify narrow output,
   trusted status against hostile display text and old machine consumers. A user
   can find a missing position without opening 200 agent conversations.
-- [ ] Pause documentation, prioritize a package, add tests to scope and
+- [x] Pause documentation, prioritize a package, add tests to scope and
   request a blind review. Cancel one proposal and accept another while
   deliveries arrive. Compare the preview, committed revision and actual
   requests. The user's draft, prior result and cumulative cost survive.

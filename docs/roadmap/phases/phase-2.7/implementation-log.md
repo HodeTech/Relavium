@@ -2067,3 +2067,25 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   saved response. Four workspace and four installed cases passed,
   along with scoped diagnostics and lint. Independent cumulative
   recheck clear. Nine workstream and nine exit checks remain.
+
+### 2026-12-31 · Additional test measurements
+
+- Two independent readings of the decision clarified blind roles,
+  confirmation during delivery and closure before [ADR-0297](../../../decisions/0297-review-additional-tests-with-a-blind-reader.md)
+  at `5459d80d9`. [Plan](implementation-plan.md#adding-test-measurements--2026-12-31)
+  at `45f3ad811` and [results](qualification-results.md#l--test-measurements-and-a-blind-review).
+- At `5af4f9e20` and `8cb24c18b` the scheduler passed 50 cases
+  and CLI passed 27 focused cases.
+- First round and separate D64. Reproduced seven failures for
+  exhausted work under a hold, pressure and expiry. At `4e18c13a5`
+  and `647a5b889` also retired a stale balance, aligned the operation
+  name and held actual readers during preview. 49 selected checks
+  and an overlapping 98 across four files passed.
+- Fresh second round and D64. At `46381e65b` keep a completed
+  section closed while tests are paused. At `da625e66f` explain
+  the live-only profile at the history choice. 56 scheduler and
+  20 CLI checks passed. Scoped TypeScript and lint passed.
+- Independent cumulative recheck through `da625e66f` found no
+  blocker, high or medium issue. Matched the reference and both
+  manuals to the current menu at `92ea67850`. The generated manual
+  check passed. Eight workstream and nine exit checks remain.

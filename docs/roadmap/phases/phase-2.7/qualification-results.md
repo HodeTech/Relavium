@@ -4040,3 +4040,62 @@ Never open a live home for a downgrade.
 
 These checks cover the implemented local controls. They confer no live
 model, resumption or downgrade approval.
+
+### L · Test measurements and a blind review
+
+Use [the additional measurements](../../../../apps/cli/src/chat/release-tests.test.ts)
+and [the scheduler](../../../../packages/core/src/engine/release-review.test.ts).
+Run the two files serially. For the two rendered cases use the
+Home chat in the alternate screen and standalone chat inline at
+94 × 28. Both use a controlled transport, real child sessions and a
+temporary root ledger. No external calls or saved review.
+
+Supply three sections in order. Hold five additional measurements,
+5 through 9 ms at build-7. Initial authority covers 27 fixed readers
+and three conditional checks. Of 32 reserved positions, two need
+another decision. Start with an unsent Turkish draft. Pause docs.
+Let runtime and package start, pause starts at first dispatch and
+block their physical reads. Open the addition while both readers
+are active. Reading every page and pressing Enter cannot arm it.
+Delivery removes the proposal and the stale decision fails.
+
+Keep both results and their 14,000 synthetic microcents. Pause
+requests, put package first, then cancel the test proposal. The
+revision, four requests and first receipt stay fixed. Review the
+exact five versions and values and confirm a fresh proposal. The
+revision advances once. Generation two retains both holds, the docs
+pause, the prior receipt and the full remaining reservation. The
+next eligible sections are package, runtime and tests. No further
+call until resume. The draft is intact.
+
+Each host completed 32 distinct sessions and 64 requests. The
+provider saw the same brief and paths for both test readers, only
+`read_file` and the same messages on the tool return. Each observed
+all five values. Two verified readings confirmed a difference.
+The three original targets stayed s0-c1, s1-c2 and s2-c3. The
+ledger matched 160 observations, 640 input and 320 output tokens
+and 224,000 synthetic microcents per host. No unknown call or
+remaining reader. The isolation check does not measure model
+accuracy or independence of errors.
+
+At one and 19 original sections the extra pair leaves selection
+unchanged. A stopped pair, contradictory verdict or missing read
+prevents a complete answer. One missing reading permits one separately
+reviewed replacement. In the three-section repair the 33 attempts
+produced 164 reads, 160 supported observations and two independent
+results after recovery. Declining spent only the 30 original starts.
+The unexpanded profile and stored review have no new authority.
+
+When the last primary cannot run, retirement returns the two unused
+tickets even under a hold. A recoverable pause keeps them. Unknown
+pressure and a reset at the latest start both refuse the addition.
+An earlier reset can fit. A temporarily changed balance invalidates
+the displayed decision even if the sibling later releases its hold.
+At expiry a missing or stopped pair adds one unresolved section.
+
+A paused test pair cannot make another section eligible for a
+conditional check. With two differences in the first section and
+the last comparison missing in the second, only the tests still
+have actionable work. Repairing the comparison then selects the
+second difference. Both targets verify after 23 total starts.
+This also protects the replacement from a stop on a finished section.

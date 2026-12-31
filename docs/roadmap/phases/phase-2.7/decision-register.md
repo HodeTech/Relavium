@@ -138,3 +138,8 @@ the automatic delivery, preserve independent work and forbid replay.
 [ADR-0296](../../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md)
 requires a checked durable predecessor for every comparison gap.
 Keep transient activity out of local history.
+
+[ADR-0297](../../../decisions/0297-review-additional-tests-with-a-blind-reader.md)
+permits one predeclared pair of independent test readings in a separately
+enabled live review. Reserve capacity at launch and require a fresh
+decision to use it. Keep targeted checks and stored reviews separate.
