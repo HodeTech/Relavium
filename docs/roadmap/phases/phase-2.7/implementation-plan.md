@@ -945,3 +945,23 @@ in isolation. Keep the existing admission, pool and physical window.
   ordinary provider traffic or permissions.
 - Run the affected files serially. Use two independent review rounds
   and a separate boundary review. No new decision or dependency.
+
+### Physical attempts and pressure · 2026-12-31
+
+For [F](../phase-2.7-agent-workflow-coordination.md#p27-f) retain the
+fixed production windows and release reader. Exercise the existing
+release book and budget tickets under an isolated root with a temporary
+usage ledger. Send two scripted calls per admitted assignment through
+the real fallback chain. Withhold the fifth reading once, approve the
+repair only after the shortfall and verify all 1,000 facts. In the
+second arm review one extra physical call for a positively rejected,
+zero-usage opening. Match invocation identities and observed price
+independently of count. Keep late and cancelled usage, the final
+affordable send and a token overshoot as separate controls.
+
+Replay the same slow service and verified reset with one, two and four
+permits. Replace the exploratory eight-completion candidate in the
+isolated pressure driver with three clean ten-tick intervals, backlog
+and return capacity before each increase. No speculative recovery,
+production retry change, transport, live account or adaptive promotion.
+Run focused checks and two fresh review rounds with D64.
