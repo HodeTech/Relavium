@@ -82,7 +82,7 @@ export async function executeRootCheck(
     return { kind: 'refused' };
   const pending = new HostWorkRegistry(sessionId);
   let released = false;
-  let credentialRefusal = false;
+  let notInvoked = false;
   const disposition = money.usageDisposition.bind(money);
   let requested = false,
     paid = false,
@@ -111,8 +111,7 @@ export async function executeRootCheck(
       claimUsage: money.claimUsage.bind(money),
       usageDisposition(draft) {
         disposition(draft);
-        credentialRefusal =
-          draft.disposition.kind === 'not_invoked' && draft.disposition.reason === 'credentials';
+        notInvoked = draft.disposition.kind === 'not_invoked';
       },
       record(draft) {
         money.record(draft);
@@ -180,7 +179,7 @@ export async function executeRootCheck(
   await flush?.();
   if (failed) throw failed;
   if (outcome.kind !== 'succeeded' && outcome.failureOrigin === 'observer') throw outcome.error;
-  if (!handed && (!paid || (credentialRefusal && released && cost === undefined)))
+  if (!handed && (!paid || (notInvoked && released && cost === undefined)))
     return { kind: 'refused' };
   if (
     !confirmed ||

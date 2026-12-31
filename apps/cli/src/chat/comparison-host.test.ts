@@ -9,7 +9,13 @@ import {
   createSessionUsageStore,
   runMigrations,
 } from '@relavium/db';
-import { makeLlmError, priceModel, type LlmProvider, type LlmRequest } from '@relavium/llm';
+import {
+  makeLlmError,
+  prepareOutputCapPlan,
+  priceModel,
+  type LlmProvider,
+  type LlmRequest,
+} from '@relavium/llm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createSessionPersister } from './persister.js';
 import { buildChatSession } from './session-host.js';
@@ -982,7 +988,7 @@ it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
   },
 );
 
-it.each(['resume', 'stop', 'withdraw', 'timeout'] as const)(
+it.each(['resume', 'stop', 'withdraw', 'timeout', 'overrun'] as const)(
   'fences a closing request during route lookup through %s',
   async (mode) => {
     let closing = false;
@@ -1002,6 +1008,23 @@ it.each(['resume', 'stop', 'withdraw', 'timeout'] as const)(
     expect(requests).toHaveLength(1);
     const view = run.check?.preview();
     if (!run.check || !view || typeof view === 'string') throw Error('No review');
+    const identity = {
+      provider: 'anthropic',
+      model: view.model,
+      maxTokens: 32,
+      providerOptions: undefined,
+      endpoint: 'official',
+    } as const;
+    const earlier =
+      mode === 'overrun'
+        ? await root.governor?.preEgress({
+            ...identity,
+            route: 'text',
+            inputTokensEstimate: 0,
+            maxTokensEstimate: undefined,
+            outputCapPlan: prepareOutputCapPlan(identity),
+          })
+        : undefined;
     hold = () => run.hold('spending', true);
     closing = true;
     expect(run.check.confirm(view)).toBe(true);
@@ -1011,7 +1034,11 @@ it.each(['resume', 'stop', 'withdraw', 'timeout'] as const)(
     expect(requests).toHaveLength(1);
     expect(run.hold('starts', false)).toBe(false);
     expect(run.hold('spending', true)).toBe(false);
-    if (mode === 'stop') run.check.stop();
+    if (mode === 'overrun') {
+      if (!earlier) throw Error('Missing outstanding reservation');
+      earlier.settle(policy.cap - run.inspect().spent);
+      expect(run.hold('spending', false)).toBe(false);
+    } else if (mode === 'stop') run.check.stop();
     else if (mode === 'withdraw') {
       policy.connection = false;
       expect(run.hold('spending', false)).toBe(false);
@@ -1024,6 +1051,13 @@ it.each(['resume', 'stop', 'withdraw', 'timeout'] as const)(
     expect(run.check.confirm(view)).toBe(false);
     expect(run.hold('spending', false)).toBe(false);
     if (mode === 'resume') expect(run.inspect().check).toMatchObject({ state: 'agrees' });
+    else if (mode === 'stop' || mode === 'timeout' || mode === 'overrun') {
+      expect(run.inspect().check).toEqual({ state: 'refused' });
+      const next = run.check.preview();
+      if (typeof next === 'string') throw Error('Missing fresh review');
+      expect(next.id).not.toBe(view.id);
+      expect(run.check.confirm(view)).toBe(false);
+    }
     const usage = store.loadSessionCostBreakdown(root.sessionId);
     expect(usage.coverage.pendingInvocations).toBe(0);
     expect(usage.totalCostMicrocents).toBe(run.inspect().spent + (mode === 'resume' ? 13000 : 0));

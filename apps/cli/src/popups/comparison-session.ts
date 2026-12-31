@@ -110,15 +110,30 @@ function choices(local: Local): PopupContent {
     { id: 'close', label: 'Keep local only' },
   ]);
 }
+function cutoff(ms: number, timeOnly = false) {
+  const date = new Date(ms);
+  if (!Number.isFinite(date.getTime())) return 'unknown';
+  const iso = date.toISOString();
+  return iso.slice(timeOnly ? iso.indexOf('T') + 1 : 0, -1).replace('T', ' ') + ' UTC';
+}
+function activityDetail(status: Status) {
+  const check = status.check;
+  if (check?.state === 'waiting')
+    return (check.held ? 'Paused to ' : 'Check to ') + cutoff(check.until, true);
+  if (status.checkUsage?.busy) return 'Stopping model check';
+  if (check?.state === 'refused') return 'No send · review again';
+  if (status.checkUsage?.unconfirmed !== undefined) return 'Inspect check result';
+  return (
+    status.reason ?? (status.finished ? 'View results before expiry' : 'Inspect, pause or stop')
+  );
+}
 export function comparisonRow(owner: Owner): PopupListRow {
   const status = owner.current?.inspect();
   return status
     ? {
         id: 'comparison',
         label: 'Independent readings · ' + counts(status),
-        detail:
-          status.reason ??
-          (status.finished ? 'View results before expiry' : 'Inspect, pause or stop'),
+        detail: activityDetail(status),
         enterVerb: 'inspect',
       }
     : {
@@ -148,8 +163,7 @@ function checkLines(view: CheckPreview) {
       String(view.output) +
       ' output tokens at most · 30 seconds.',
     'Approve before ' +
-      new Date(view.deadline - view.timeout).toISOString().slice(0, 19).replace('T', ' ') +
-      ' UTC' +
+      cutoff(view.deadline - view.timeout) +
       '. Local inspection stays available if you decline.',
     ...view.exceptions.map((row) => 'Unresolved · ' + row),
     'Fixed instruction',
@@ -197,7 +211,7 @@ function checkAction(status: Status): PopupListRow | undefined {
         id: 'cancelCheck',
         label: 'Stop model check',
         detail: check.held
-          ? 'Spending paused · sent calls can still settle'
+          ? 'Paused · sent calls can still settle'
           : 'One check in progress · charges may apply',
       };
     case 'settling':
@@ -261,9 +275,7 @@ function progress(status: Status): PopupContent {
       id: held ? 'resume-check' : 'hold-check',
       deliberateEnter: true,
       label: held ? 'Resume model check spending' : 'Pause model check spending',
-      detail: held
-        ? 'Paused before any new send. Time still runs.'
-        : 'Sent calls can still settle.',
+      detail: 'Unsent only · ' + cutoff(status.check.until, true),
     });
   }
   if (!status.finished && !status.stopped) {
@@ -314,7 +326,16 @@ function progress(status: Status): PopupContent {
 function overview(status: Status) {
   const check = checkAction(status);
   return report([
-    ...(check ? [check.label, check.detail ?? '', 'Independent readings'] : []),
+    ...(check
+      ? [
+          check.label,
+          check.detail ?? '',
+          ...(status.check?.state === 'waiting'
+            ? ['Check ends by ' + cutoff(status.check.until) + ', including pauses.']
+            : []),
+          'Independent readings',
+        ]
+      : []),
     counts(status) +
       ' · ' +
       String(status.active) +

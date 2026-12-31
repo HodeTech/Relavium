@@ -45,12 +45,13 @@ type Result = {
 type CheckState =
   | Result
   | { readonly state: 'available' | 'settling' }
-  | { readonly state: 'waiting'; readonly held: boolean };
+  | { readonly state: 'waiting'; readonly held: boolean; readonly until: number };
 const timeout = 30000;
 
 /** Authorize a complete packet. Never consume individual local receipts. */
 export class ComparisonCheck {
   #until = 0;
+  #canRelease: (() => boolean) | undefined;
   #pending: CheckPreview | undefined;
   #control: AbortController | undefined;
   #result: Result | undefined;
@@ -80,7 +81,7 @@ export class ComparisonCheck {
     if (this.#control)
       return this.#control.signal.aborted
         ? { state: 'settling' }
-        : { state: 'waiting', held: !!this.#pause };
+        : { state: 'waiting', held: !!this.#pause, until: this.#until };
     const claim = this.#claim;
     if (claim && this.select(claim.id)?.user !== claim.user) {
       this.close();
@@ -156,7 +157,7 @@ export class ComparisonCheck {
       value === !!this.#pause
     )
       return false;
-    if (!(this.host.now() < this.#until)) {
+    if (!(this.host.now() < this.#until) || (!value && this.#canRelease?.() === false)) {
       this.stop();
       return false;
     }
@@ -250,11 +251,14 @@ export class ComparisonCheck {
     try {
       funds = host.reserve({ provider, model, perAttempt: ceiling, attempts: 0, close: ceiling });
       const reservation = funds?.close?.reservation;
-      if (!reservation || !live() || !(now() < until)) return refuse();
+      if (!funds || !reservation) return refuse();
+      const active = funds;
+      const current = () => !!live() && active.current() && window.current(permit) && now() < until;
+      this.#canRelease = current;
       // An approval can be paused before the session is even entered.
       // Once inside, every physical handoff consults the same hold.
       while (this.#pause) await this.#pause.wait;
-      if (!live() || !(now() < until) || !window.current(permit)) return refuse();
+      if (!current()) return refuse();
       outcome = 'uncertain';
       const result = await root.execute({
         user,
@@ -266,7 +270,7 @@ export class ComparisonCheck {
         inputBound,
         reservation,
         ...(root.effort ? { reasoningEffort: root.effort } : {}),
-        current: () => !!live() && now() < until && window.current(permit),
+        current,
         pressure: () => window.throttle(now()),
       });
       if (result.kind === 'refused') {
@@ -294,6 +298,7 @@ export class ComparisonCheck {
       outcome = 'success';
       this.#settled({ state: agrees ? 'agrees' : 'unverified', cost });
     } finally {
+      this.#canRelease = undefined;
       funds?.release();
       window.release(permit, outcome);
     }

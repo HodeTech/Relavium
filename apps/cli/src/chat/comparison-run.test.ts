@@ -1397,7 +1397,7 @@ it('returns to the authorized reading after the optional check disappears', asyn
   }
 });
 
-const closeOutcomes = ['complete', 'disputed', 'stopped', 'failed', 'partial'] as const;
+const closeOutcomes = ['complete', 'disputed', 'stopped', 'failed', 'partial', 'expired'] as const;
 it.each(
   (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
     closeOutcomes.map((outcome) => ({ surface, outcome })),
@@ -1408,6 +1408,8 @@ it.each(
     vi.useRealTimers();
     const member = 'release-check-for-slow-responses';
     const partial = outcome === 'partial';
+    const held = outcome === 'complete' || outcome === 'expired';
+    let shift = 0;
     const disputed = outcome === 'disputed';
     const stopped = outcome === 'stopped';
     const execute = vi.fn<RootCheckPort['execute']>((input) => {
@@ -1422,11 +1424,24 @@ it.each(
         reply: outcome === 'failed' ? 'wrong' : [id, ...rows].join('\n'),
       });
     });
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const probe = setup({
-      check: consumer(execute),
+      check: {
+        ...consumer(execute),
+        retain: async (work) => {
+          if (held) await wait;
+          await work();
+        },
+      },
       ...(partial ? { gap: member } : disputed ? { bad: member } : {}),
     });
-    const run = ComparisonRun.start(probe.host, table.replace('m3', member));
+    const run = ComparisonRun.start(
+      { ...probe.host, now: () => Date.now() + shift },
+      table.replace('m3', member),
+    );
     if (!run) throw Error('Missing group');
     if (stopped) run.hold('starts', true);
     else await run.done;
@@ -1518,6 +1533,11 @@ it.each(
           report += m.text();
         }
         expect(report).toContain('Exact data');
+        const cutoff = new Date(probe.host.deadline - 30000)
+          .toISOString()
+          .slice(0, -1)
+          .replace('T', ' ');
+        expect(report).toContain('Approve before ' + cutoff + ' UTC');
         if (partial) expect(report).toContain('Unresolved · ' + member + ' · missing');
         expect(report.replaceAll(/\s/gu, '')).toContain(member);
         expect(execute).not.toHaveBeenCalled();
@@ -1525,6 +1545,35 @@ it.each(
         await visible('Send all 6 rows with ' + supported + ' supported?');
         expect(execute).not.toHaveBeenCalled();
         await press(KEYS.ctrlY);
+        if (held) {
+          await visible('Pause model check spending');
+          await select('hold-check');
+          const state = run.inspect().check;
+          if (state?.state !== 'waiting' || !state.held) throw Error('Missing check hold');
+          const until = new Date(state.until).toISOString().slice(11, -1) + ' UTC';
+          await visible('Unsent only · ' + until);
+          await visible('Paused · sent calls can still settle');
+          await press(KEYS.escape);
+          await visible('Paused to ' + until);
+          expect(execute).not.toHaveBeenCalled();
+          if (outcome === 'expired') {
+            shift = 30000;
+            expect(run.hold('spending', false)).toBe(false);
+            await visible('Stopping model check');
+            release();
+            await visible('No send · review again');
+            expect(execute).not.toHaveBeenCalled();
+            expect(run.inspect().spent).toBe(606);
+            await press(KEYS.escape);
+            await visible(draft);
+            expect(m.submitted).toEqual([]);
+            return;
+          }
+          release();
+          await select('comparison');
+          await visible('Resume model check spending');
+          await select('resume-check');
+        }
         await visible(outcome === 'failed' ? 'Sent · reply unverified' : 'Model agrees · ' + count);
         expect(execute).toHaveBeenCalledOnce();
         const expectedNotice = 'Model check finished. Inspect the result.';
@@ -1557,6 +1606,7 @@ it.each(
       await visible(draft);
       expect(m.submitted).toEqual([]);
     } finally {
+      release();
       run.close();
       await run.done;
       m.unmount();
@@ -1688,13 +1738,13 @@ it.each(['chat', 'home'] as const)(
     }
     try {
       press('hold-check');
-      expect(run.inspect().check).toEqual({ state: 'waiting', held: true });
+      expect(run.inspect().check).toEqual({ state: 'waiting', held: true, until: 31200 });
       r.clock.advance(300);
       r.press('', { return: true });
       r.press('', { return: true, eventType: 'repeat' });
       await vi.advanceTimersByTimeAsync(100);
       expect(execute).not.toHaveBeenCalled();
-      expect(run.inspect().check).toEqual({ state: 'waiting', held: true });
+      expect(run.inspect().check).toEqual({ state: 'waiting', held: true, until: 31200 });
       expect(r.words()).toContain('Resume model check spending');
       press('resume-check');
       expect(run.hold('spending', true)).toBe(true);
