@@ -769,3 +769,31 @@ tests offline, sequential and restricted to these controls. Use two
 independent review rounds before updating the acceptance matrix. No
 platform, participant, production or live-provider inference from a
 fixture.
+
+### Delivery, correction and independent readers · 2026-12-31
+
+One group across E, G, H and J. Use controlled requests only.
+
+1. Pair the actual four-permit window with twenty occupied residents
+   under question pressure. Count every pending job, release every
+   request after use, progress without a parent answer and count stopped
+   residents until physical release. Repeat at one seat. Use the separate
+   parent-stream control to distinguish silence from occupancy.
+2. Let a foreground comparison lose only the final notification or both
+   worker notifications. Observe reconciled identities before inspection,
+   with new starts on hold. Cover both deadline and access loss. Require
+   one local disposition per eligible receipt within one second plus
+   one queued turn, then a harmless late wake. Keep the 200-item cursor
+   and blocked recipient controls.
+3. Recheck a complete selection while its last authorization callback
+   invalidates a shared premise. Keep the unaffected rows, prohibit stale
+   or repeated acceptance and account for all dispatched work. Verify
+   the selective and six-position repairs with their separate approvals.
+4. Keep a root session inside its stream while the controlled peer pilot
+   handles two addressed reads, an independent opinion and a targeted
+   recheck. Compare the actual requests and durable charges. No peer
+   verdict may enter another prompt. Check withdrawal after completion.
+
+Retain the two review rounds for the combined change. Keep direct
+worker delivery and group evidence separate. This exercise cannot
+promote automatic exchange or authorize live work.
