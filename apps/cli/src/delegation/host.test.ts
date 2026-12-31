@@ -1978,6 +1978,75 @@ describe('the delegation host (2.6.N)', () => {
     }
   });
 
+  it('stops only one blocked lead at the shared return limit and reuses its pins', async () => {
+    const tree = new DelegationTree(4);
+    const { host, built, outcomes, deliveries, children } = rig({
+      tree,
+      maxDepth: 2,
+      hangFirstOnly: true,
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Coordinate' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      const leaves = [];
+      for (let n = 0; n < 8; n++) {
+        const child = await nested.delegateTask({ name: 'Leaf', task: 'Inspect' });
+        if (child.status !== 'accepted') throw Error('Missing leaf');
+        const id = child.worker.id;
+        leaves.push(id);
+        await vi.waitFor(
+          () => expect(host.operator.delivery?.(id, 1)).toBe('Ready for immediate parent'),
+          { interval: 1 },
+        );
+      }
+      const direct = async () => {
+        const worker = await host.delegateTask({ name: 'Sibling', task: 'Inspect' });
+        if (worker.status !== 'accepted') throw Error('Missing sibling');
+        await host.status([worker.worker.id], 1000);
+        const frame = outcomes.at(-1);
+        if (frame?.worker.id !== worker.worker.id) throw Error('Missing receipt');
+        expect(host.isDeliveryPending(frame)).toBe(true);
+        return frame;
+      };
+      const live = [];
+      for (let i = 0; i < 24; i++) live.push(await direct());
+      expect(tree.retention.usage.held).toBe(32);
+      expect(tree.retention.hold({}, 1, () => {})).toBe(false);
+      expect(host.stop(lead.worker.id)).toBe(true);
+      await vi.waitFor(() => expect(tree.retention.usage.held).toBe(24));
+      for (const id of leaves) {
+        expect(host.operator.delivery?.(id, 1)).toBe('Delivery dropped');
+        expect(
+          deliveries.mock.calls.flatMap(([entry]) =>
+            entry.id === id && entry.state !== 'ready' ? [entry.state] : [],
+          ),
+        ).toEqual(['dropped']);
+      }
+      for (let i = 0; i < 8; i++) live.push(await direct());
+      expect(tree.retention.usage.held).toBe(32);
+      for (const item of live) {
+        expect(host.isDeliveryPending(item)).toBe(true);
+        host.beginDelivery(item);
+        host.recordDelivery(item, { state: 'sent' });
+        expect(host.delivery(item.worker.id, 1)?.state).toBe('sent');
+      }
+      await vi.waitFor(() => expect(tree.retention.usage.heldBytes).toBe(0));
+    } finally {
+      await host.close();
+    }
+    expect(tree.active).toBe(0);
+    // Disposal stays charged until the detached child-resource joins settle.
+    await vi.waitFor(() =>
+      expect(tree.retention.usage).toEqual({ idle: 0, held: 0, idleBytes: 0, heldBytes: 0 }),
+    );
+    expect(tree.cleanupFull).toBe(false);
+    for (const child of children) {
+      expect(child.closeOutputStore).toHaveBeenCalledOnce();
+      expect(child.closeMcp).toHaveBeenCalledOnce();
+    }
+  });
+
   it('keeps in-flight delivery uncertain when the recipient closes before acknowledgement', async () => {
     const { host, outcomes, deliveries } = rig();
     const launch = await host.delegateTask({ name: 'reader', task: 'inspect' });

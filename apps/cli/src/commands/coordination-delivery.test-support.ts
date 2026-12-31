@@ -340,6 +340,7 @@ export function deliveryBaseline(
         (q) => requests.push(q),
       );
       const captured = new Map<string, number>();
+      let captureCount = 0;
       const receipts: activity.WorkerDeliveryUpdate[] = [];
       const createJournal = activity.createActivityJournal;
       const observer = vi.spyOn(activity, 'createActivityJournal').mockImplementation((...args) => {
@@ -347,6 +348,7 @@ export function deliveryBaseline(
         return {
           ...journal,
           worker: (settlement) => {
+            captureCount++;
             captured.set(settlement.worker.id, reports.indexOf(settlement.result ?? ''));
             journal.worker(settlement);
           },
@@ -415,6 +417,7 @@ export function deliveryBaseline(
           );
         }
         expect(new Set(terminal().map((entry) => entry.id))).toEqual(admitted);
+        expect(captureCount).toBe(size);
         expect(new Set(captured.keys())).toEqual(admitted);
         expect(matchesLaunch(assigned, captured)).toBe(true);
         expect(sorted([...captured.values()])).toEqual(ids);
@@ -634,9 +637,24 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
       const terminals = () => started.map((id) => host.delivery(id, 1));
       const members = (q: LlmRequest | undefined) => {
         if (!q) throw Error('Missing request');
-        const wire = JSON.stringify(q.messages);
-        return reports.flatMap((text, i) => (wire.includes(text) ? [i] : []));
+        const wire = JSON.stringify(q);
+        const observed = frameMembers(q.messages, captured, reports, true);
+        const matches = (pattern: RegExp) =>
+          sorted([...wire.matchAll(pattern)].map((m) => Number(m[1])));
+        expect(matches(/report-(\d+)-begin/gu)).toEqual(observed);
+        expect(matches(/-end-(\d+)/gu)).toEqual(observed);
+        expect(matches(/\[file-(\d+)-(\d+)\]/gu)).toEqual(
+          observed.flatMap((i) => range(5).map(() => i)),
+        );
+        return observed;
       };
+      const replies = () =>
+        sorted(
+          [...JSON.stringify(requests.at(-1)).matchAll(/REPLY_(\d+)_END/gu)].map((m) =>
+            Number(m[1]),
+          ),
+        );
+      const captured = new Map<string, number>();
       try {
         persister.start();
         built.session.start();
@@ -656,6 +674,11 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
                 .map((v) => v?.state),
             ).toEqual(range(width).map(() => 'ready')),
           );
+          for (const id of started.slice(-width)) {
+            const local = host.result(id);
+            if (local.status !== 'ok') throw Error('Missing captured result');
+            captured.set(id, reports.indexOf(local.result ?? ''));
+          }
           if (!n) {
             const before = terminals();
             await closeResult(handler, inline);
@@ -674,14 +697,9 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
           expect(members(requests.at(-1))).toEqual(ids.slice(0, 2 * width));
         }
         await handler.processLine('Show current evidence');
-        const summary = 'REPLY_6_END';
-        const prior = JSON.stringify(requests.at(-1)?.messages);
         expect(requests).toHaveLength(compact ? 8 : 7);
-        if (!compact || batch === 2) expect(prior).toContain('REPLY_' + (2 * batch + 1) + '_END');
-        if (compact) {
-          expect(JSON.stringify(requests.at(-1)?.messages)).toContain(summary);
-          expect(members(requests.at(-1))).toEqual(ids.slice(2 * width));
-        } else expect(members(requests.at(-1))).toEqual(ids);
+        expect(replies()).toEqual(compact ? [5, 6] : range(6));
+        expect(members(requests.at(-1))).toEqual(compact ? ids.slice(2 * width) : ids);
         denied = started[batch * width + 1];
         if (!denied) throw Error('Missing source');
         const local = host.result(denied);
@@ -697,10 +715,7 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
               : ids.slice(2 * width)
             : ids.filter((i) => Math.floor(i / width) !== batch),
         );
-        const wire = JSON.stringify(current?.messages);
-        if (compact) expect(wire.includes(summary)).toBe(batch === 2);
-        expect(wire).not.toContain('REPLY_' + (2 * batch + 1) + '_END');
-        expect(wire).not.toContain(compact ? 'REPLY_7_END' : 'REPLY_6_END');
+        expect(replies()).toEqual(compact ? (batch === 2 ? [6] : []) : range(2 * batch + 1));
         expect(terminals().every((v) => v?.state === 'sent')).toBe(true);
       } finally {
         for (const gate of gates) gate.resolve();

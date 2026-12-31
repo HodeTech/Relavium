@@ -418,7 +418,7 @@ it.each([false, true])(
   },
 );
 
-it('releases one stopped reader at capacity without acknowledging or evicting the other', () => {
+it('accounts for manual release from one of two readers sharing the last pin', () => {
   const ledger = new AgentRetention();
   const pins = new Map<WorkerDelivery, number>();
   const settled = new Set<WorkerDelivery>();
@@ -468,7 +468,7 @@ it('releases one stopped reader at capacity without acknowledging or evicting th
   expect(stopped.inbox.take().frames).toEqual([]);
   expect(live.inbox.size).toBe(16);
   expect(live.start(32)).toBe(true);
-  expect(settled.size).toBe(0);
+  expect(live.inbox.size).toBe(17);
   while (live.inbox.size) {
     const { frames } = live.inbox.take();
     expect(frames.length).toBeGreaterThan(0);
