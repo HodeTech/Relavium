@@ -1,6 +1,9 @@
 /** Fixed inputs for the optional method comparison. The caller owns
  * transport. Tests never acquire a connection or a credential here. */
+import { isDeepStrictEqual } from 'node:util';
 import {
+  assessReview,
+  ReviewPool,
   AgentSession,
   ReviewRecord,
   createAbortController,
@@ -42,6 +45,34 @@ export const tasks = [
     expected: [true, true, false],
     selection: 'no-match',
   },
+  {
+    subject: 'latency',
+    clause: 'latency must not exceed 114 ms',
+    probes: '113,114,115',
+    expected: [true, true, false],
+    selection: 'suggested',
+  },
+  {
+    subject: 'capacity',
+    clause: 'capacity must exceed 68 seats',
+    probes: '67,68,69',
+    expected: [false, false, true],
+    selection: 'no-match',
+  },
+  {
+    subject: 'margin',
+    clause: 'margin must be at least 37 points',
+    probes: '36,37,38',
+    expected: [false, true, true],
+    selection: 'conflict',
+  },
+  {
+    subject: 'duration',
+    clause: 'duration must be below 92 days',
+    probes: '91,92,93',
+    expected: [true, false, false],
+    selection: 'no-match',
+  },
 ] as const;
 export const variants = ['mandatory', 'explicit', 'automatic', 'extra'] as const;
 const triple = z.tuple([z.boolean(), z.boolean(), z.boolean()]);
@@ -67,11 +98,99 @@ interface Trial {
   keyFor: () => string;
 }
 export async function runMethodTrial({ task, variant, audience, provider, keyFor }: Trial) {
-  const reader = {};
+  const admission = admitMethodReader(task, audience);
+  let verified = false;
+  try {
+    const result = await exercise({ task, variant, audience, provider, keyFor }, admission);
+    verified = result.settled && result.complete && result.correct === 3;
+    return result;
+  } finally {
+    admission.close(verified);
+  }
+}
+
+// Dedicated review workers have a task-scoped seat. Neither their
+// projection nor their identity can be borrowed by the root.
+function admitMethodReader(task: Trial['task'], audience: Trial['audience']) {
+  const root = {};
+  let live = true;
+  if (audience === 'root')
+    return {
+      reader: root,
+      excluded: {},
+      current: () => live,
+      close: () => {
+        live = false;
+      },
+    };
+  const now = Date.now(),
+    deadline = now + 60000;
+  const plan = {
+    operation: 'bounds',
+    generation: 1,
+    objective: task.subject,
+    source: 'supplied',
+    recipient: 'operator',
+    purpose: 'inspect',
+    positions: [
+      {
+        id: 'bounds',
+        subject: task.subject,
+        predicate: 'compare',
+        occurrence: 1,
+        members: ['guide'],
+        role: 'review-worker',
+        method: 'independent',
+        choice: { key: 'inherit' },
+        after: [],
+      },
+    ],
+  };
+  const bytes = Buffer.byteLength(task.clause);
+  const estimate = {
+    requests: 1,
+    questions: 0,
+    evidenceBytes: 1024,
+    microcents: 400000,
+    durationMs: 30000,
+  };
+  const accepted = assessReview(plan, {
+    inventory: { id: 'supplied', members: ['guide'], bytes, sizes: [bytes], current: () => live },
+    now,
+    preparationMicrocents: 0,
+    reviewed: (candidate) => isDeepStrictEqual(plan, candidate),
+    quote: () => ({ permission: root, scope: 'task', estimate, validThrough: deadline }),
+    close: { ...estimate, requests: 0, microcents: 0, durationMs: 100 },
+    allowance: { ...estimate, attempts: 1, residents: 1, deadline, evidenceBytes: 2048 },
+  });
+  if (accepted.state !== 'eligible') throw Error('Worker plan unavailable');
+  const route = 'deepseek-flash';
+  const pool = new ReviewPool(accepted, [{ id: 'bounds', branch: 'guide', mayAsk: false, route }]);
+  const lease = pool.claim({ now: Date.now(), authorized: live, routes: new Set([route]) });
+  if (!lease) throw Error('Worker grant unavailable');
+  return {
+    reader: lease,
+    excluded: root,
+    current: () => live && !!pool.reservation(lease, Date.now()),
+    close: (verified: boolean) => {
+      live = false;
+      if (
+        !pool.settle(lease, verified ? 'equal' : 'missing', Date.now()) ||
+        pool.inspect(Date.now()).residents !== 0
+      )
+        throw Error('Reader did not settle');
+    },
+  };
+}
+async function exercise(
+  { task, variant, audience, provider, keyFor }: Trial,
+  admission: ReturnType<typeof admitMethodReader>,
+) {
+  const { reader, current } = admission;
   const record = new ReviewRecord({
     reader,
     objective: 'Review the three measurements.',
-    current: () => true,
+    current,
     supported: () => true,
     resolve: () => false,
     remaining: () => 1,
@@ -113,11 +232,11 @@ export async function runMethodTrial({ task, variant, audience, provider, keyFor
     skills: () => true,
     instructions: () => true,
     memory: () => true,
-    current: () => true,
+    current,
     tools: [],
     windowTokens: 8192,
     reservedTokens: 1024,
-    authorized: (_, owner) => owner === reader,
+    authorized: (_, owner) => current() && owner === reader,
     method: (body) => ({
       body,
       audience,
@@ -150,14 +269,28 @@ export async function runMethodTrial({ task, variant, audience, provider, keyFor
     (explicit || (variant === 'automatic' && task.selection === 'suggested'));
   let sends = 0;
   const inspect = (request: LlmRequest) => {
+    if (provider.id !== 'deepseek') throw Error('Wrong trial route');
     const user = JSON.stringify(request.messages.filter((m) => m.role === 'user'));
     const wire = JSON.stringify(request);
+    const message = request.messages.at(-1);
+    const tail = message?.role === 'user' ? message.content.at(-1) : undefined;
+    const versions = [
+      rule,
+      ...(variant === 'extra' ? [note] : []),
+      ...(withMethod ? [chosen] : []),
+    ].map((body) => body.sha256);
     if (
       ++sends !== 1 ||
       request.tools?.length ||
       request.model !== 'deepseek-flash' ||
       request.reasoningEffort !== 'off' ||
       request.maxTokens !== 96 ||
+      tail?.type !== 'text' ||
+      tail.text !== 'Measurements: ' + task.probes ||
+      !isDeepStrictEqual(
+        view.sources.map((source) => source.version),
+        versions,
+      ) ||
       !user.includes(rule.text) ||
       user.includes(chosen.text) !== withMethod ||
       user.includes(note.text) !== (variant === 'extra') ||
@@ -165,9 +298,14 @@ export async function runMethodTrial({ task, variant, audience, provider, keyFor
       request.system !== agent.system_prompt ||
       suggestion.state !== task.selection ||
       view.audience !== audience ||
-      view.omitted.length !== Number(explicit && task.subject === 'duration') ||
+      !isDeepStrictEqual(
+        view.omitted,
+        explicit && task.subject === 'duration'
+          ? [{ kind: 'skill', index: 1, reason: 'missing' }]
+          : [],
+      ) ||
       !view.current() ||
-      view.project({}) !== undefined
+      view.project(admission.excluded) !== undefined
     )
       throw Error('Unexpected method request');
   };
@@ -223,6 +361,7 @@ export async function runMethodTrial({ task, variant, audience, provider, keyFor
     const charges = events.filter((e) => e.type === 'cost:updated');
     const charge = charges[0];
     const settled =
+      view.current() &&
       sends === 1 &&
       charges.length === 1 &&
       charge?.priced === true &&

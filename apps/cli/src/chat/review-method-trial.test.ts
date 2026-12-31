@@ -12,13 +12,23 @@ it.each(['root', 'review-worker'] as const)(
   async (audience) => {
     for (const task of tasks)
       for (const variant of variants) {
+        const questions: string[] = [];
         const result = await runMethodTrial({
           task,
           variant,
           audience,
-          provider: scriptedProvider([textTurn(JSON.stringify(task.expected))], 'deepseek'),
+          provider: scriptedProvider(
+            [textTurn(JSON.stringify(task.expected))],
+            'deepseek',
+            (request) => {
+              const message = request.messages.at(-1);
+              const part = message?.role === 'user' ? message.content.at(-1) : undefined;
+              if (part?.type === 'text') questions.push(part.text);
+            },
+          ),
           keyFor: () => 'fixture',
         });
+        expect(questions).toEqual(['Measurements: ' + task.probes]);
         expect(result).toMatchObject({
           settled: true,
           calls: 1,

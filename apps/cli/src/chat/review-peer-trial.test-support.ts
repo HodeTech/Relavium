@@ -21,6 +21,7 @@ export function peerTrial(
   row: (typeof peerCases)[number],
   workload: 'correction' | 'common',
   perAttempt: number,
+  dissent = false,
 ) {
   const parent = host.parentUsage;
   assert(parent);
@@ -42,6 +43,16 @@ export function peerTrial(
   const addressed = variant === 'challenge' || variant === 'owner';
   const first = workload === 'correction' ? row.error : row.actual;
   let observed: number = first;
+  // A separate fixture table drives the second origin. Deliberately
+  // reverse only this table in the disagreement control.
+  const record = new Map<number, readonly [number, number]>([
+    [71, [71, 72]],
+    [87, [86, 87]],
+    [63, [63, 62]],
+    [28, [29, 28]],
+  ]).get(row.baseline);
+  assert(record);
+  let calibrated = workload === 'common';
   const member = 'member0',
     version = 'v2',
     unit = 'ms';
@@ -97,7 +108,7 @@ export function peerTrial(
           member: i ? 'second' : member,
           version,
           unit,
-          value: observed,
+          value: i ? record[calibrated === dissent ? 1 : 0] : observed,
           conclusive: true,
         })),
     },
@@ -113,6 +124,7 @@ export function peerTrial(
         content: report,
       })?.admitted,
       1,
+      'Unverified publication',
     );
     assert.equal(exchange.pending(blind).length, 0);
   }
@@ -124,6 +136,8 @@ export function peerTrial(
     const notice = exchange.pending(actor)[0];
     assert.equal(!!notice, addressed);
     assert(tree.admit());
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const result = await runReviewPeer({
         actor,
@@ -134,7 +148,7 @@ export function peerTrial(
         price,
         ticket,
         perAttempt,
-        signal: AbortSignal.timeout(30000),
+        signal: controller.signal,
         role: notice ? { kind: 'addressed', notice } : { kind: isolated ? 'blind' : 'targeted' },
         row: { member, version, unit, section: 'a', baseline: row.baseline, value },
         check: isolated ? 'p2' : 'p1',
@@ -143,9 +157,13 @@ export function peerTrial(
           throw Error('Uncertain peer call');
         },
       });
-      assert(result?.sent && result.usageComplete && result.verified && result.current());
+      assert(
+        result?.sent && result.usageComplete && result.verified && result.current(),
+        'Unverified reading',
+      );
       return result;
     } finally {
+      clearTimeout(timer);
       ticket.release();
       tree.release();
     }
@@ -168,6 +186,7 @@ export function peerTrial(
         assert(challenge && exchange.send(publisher, challenge));
       }
       if (addressed) {
+        calibrated = !calibrated;
         observed = workload === 'correction' ? row.actual : row.error;
         const start = performance.now();
         publish(2);

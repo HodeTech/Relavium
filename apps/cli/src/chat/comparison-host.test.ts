@@ -1477,3 +1477,53 @@ it.each(['common', 'correction'] as const)(
     }
   },
 );
+
+it.each(['72 different', '71 different', 'missing'])(
+  'refuses a settled peer answer with %s',
+  async (answer) => {
+    const arm = await fixture(
+      undefined,
+      undefined,
+      scriptedProvider([textTurn('member0 v2 ms ' + answer)]),
+    );
+    const trial = peerTrial(
+      arm.peerHost,
+      arm.tree,
+      'claude-haiku-4-5',
+      'owner',
+      peerCases[0],
+      'common',
+      10_000_000,
+    );
+    try {
+      await expect(trial.seal()).rejects.toThrow('Unverified reading');
+      expect(arm.store.loadSessionCostBreakdown(arm.root.sessionId)).toMatchObject({
+        totalCostMicrocents: 3500,
+        coverage: { pendingInvocations: 0, unknownCalls: 0, unverified: false },
+      });
+    } finally {
+      trial.close();
+    }
+  },
+);
+
+it('blocks the first peer send on a dissenting second instrument', async () => {
+  const arm = await fixture(undefined, undefined, scriptedProvider([]));
+  const trial = peerTrial(
+    arm.peerHost,
+    arm.tree,
+    'claude-haiku-4-5',
+    'owner',
+    peerCases[0],
+    'common',
+    10_000_000,
+    true,
+  );
+  try {
+    await expect(trial.seal()).rejects.toThrow('Unverified publication');
+    expect(arm.store.loadSessionCostBreakdown(arm.root.sessionId).rows).toEqual([]);
+    expect(arm.tree.active).toBe(0);
+  } finally {
+    trial.close();
+  }
+});
