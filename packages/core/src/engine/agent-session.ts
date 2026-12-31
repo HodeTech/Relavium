@@ -2429,6 +2429,9 @@ export class AgentSession {
           requiresVerifiedPricing: true,
         },
         money: {
+          ...(this.#deps.money?.usageStopped
+            ? { usageStopped: this.#deps.money.usageStopped }
+            : {}),
           beginUsageInvocation: (draft) => observe(() => money.beginUsageInvocation(draft)),
           claimUsage: money.claimUsage.bind(money),
           usageDisposition: money.usageDisposition.bind(money),

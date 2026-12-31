@@ -1101,6 +1101,10 @@ async function executeGenerativeMedia(
       );
     }
 
+    if (ctx.money?.usageStopped?.()) {
+      disposition = { kind: 'not_invoked', reason: 'admission_refused' };
+      return failed('validation', 'Spending stopped because usage is unresolved.', false);
+    }
     let result: MediaGenResult;
     // **The submission gets the same hard race a chain attempt gets (`CR-21b`).** ADR-0082 §10 named this
     // gap rather than absorbing it: this call is not a poll, so ADR-0045's job deadline does not cover it,

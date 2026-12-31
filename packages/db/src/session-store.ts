@@ -5,6 +5,7 @@ import {
   canonicalJson,
   SessionMessageSchema,
   SessionMessageMetaSchema,
+  StopReasonSchema,
   type AgentSessionRecord,
   type LocalChatName,
   type UsageCoverage,
@@ -664,6 +665,7 @@ export interface SessionStore extends ReturnType<typeof createSessionExportStore
   loadUserDisplayTexts: (
     sessionId: string,
     sequenceNumbers: readonly number[],
+    onFinish?: (sequence: number, reason: string) => void,
   ) => ReadonlyMap<number, string>;
   /** Load a session and its ordered transcript — the resume entry point (`undefined` if the session is absent). */
   loadFull: (
@@ -792,6 +794,7 @@ export function createSessionStore(db: Db): SessionStore {
   const loadUserDisplayTexts = (
     sessionId: string,
     sequenceNumbers: readonly number[],
+    onFinish?: (sequence: number, reason: string) => void,
   ): ReadonlyMap<number, string> => {
     if (!validDisplaySelection(sequenceNumbers))
       throw new SessionMessageBoundaryError('metadata_invalid');
@@ -801,6 +804,7 @@ export function createSessionStore(db: Db): SessionStore {
         sequenceNumber: sessionMessages.sequenceNumber,
         role: sessionMessages.role,
         text: sessionMessages.userDisplayText,
+        finish: sessionMessages.finishReason,
       })
       .from(sessionMessages)
       .innerJoin(agentSessions, eq(agentSessions.id, sessionMessages.sessionId))
@@ -814,6 +818,12 @@ export function createSessionStore(db: Db): SessionStore {
       .all();
     const display = new Map<number, string>();
     for (const row of rows) {
+      if (onFinish && row.finish !== null) {
+        const reason = StopReasonSchema.safeParse(row.finish);
+        if (row.role !== 'assistant' || !reason.success)
+          throw new SessionMessageBoundaryError('metadata_invalid');
+        onFinish(row.sequenceNumber, reason.data);
+      }
       if (row.text === null) continue;
       if (row.role !== 'user' || typeof row.text !== 'string')
         throw new SessionMessageBoundaryError('metadata_invalid');

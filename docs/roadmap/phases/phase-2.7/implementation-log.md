@@ -2547,3 +2547,18 @@ planned inputs and approved edits. All 32 workflow invocations
 fell between c6 and m1auto. No chat sessions overlapped.
 The [actions](experiments/action-plan.md) remain proposals. No
 additional paid request, full suite, CI, Sonar or PR.
+
+### 2026-12-31 · O · Campaign corrections · 1 · Spending and completion
+
+One root owns an opt-in stop at admission and dispatch. Preserve
+in-flight settlements, prior uncertainty and separate receipt states.
+Interactive and plain chat identify partial answers and distinguish
+a tool result from a final reply. Store the finish reason separately
+from model context. Preserve old transcripts without guessing a cause.
+Recovery is a deliberate new request under the existing policy.
+
+The initial regressions reproduced missing stops, warnings and
+misleading receipt output. Seven targeted files passed 355 tests,
+the plain and receipt selection passed 19 and the session store
+passed 73. Built shared, DB and core. CLI type checking passed.
+No live billing test or change to the two unconfirmed UAT calls.

@@ -1,3 +1,4 @@
+import { replyNotice } from '../../chat/reply-state.js';
 import { dropOrphanPrefix } from './screen-text.js';
 import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { SessionToolNameSchema } from '@relavium/shared';
@@ -1168,31 +1169,20 @@ function reduceTurnCompleted(
   // silently lose its head the instant the turn completes. The durable session record (via the persister, from the
   // raw events) always keeps the FULL text; the marker says "this echo was shortened; see the record".
   const text = base.turnTextTruncated ? `…${rawText}` : rawText;
-  // This is a live host notice only. An empty completion is neither an assistant
-  // message to restore nor a reason to resend. Tool-only turns have their own rows.
-  const blankReply =
-    !event.error &&
-    (event.stopReason === 'stop' ||
-      event.stopReason === 'length' ||
-      event.stopReason === 'content_filter') &&
-    !summary.toolsRan &&
-    !base.turnTextTruncated &&
-    rawText.trim().length === 0;
-  const blankReplyText = () => {
-    if (event.stopReason === 'length') return 'No reply text. The output limit was reached.';
-    return event.stopReason === 'content_filter'
-      ? 'No reply text. The provider applied a content filter.'
-      : 'The model finished without reply text.';
-  };
+  const warning = event.error
+    ? undefined
+    : replyNotice(
+        event.stopReason,
+        base.turnTextTruncated || !!rawText.trim(),
+        summary.toolsRan === true,
+      );
   const completedTranscript = () => {
-    if (blankReply)
-      return appendTranscript(base.transcript, {
-        role: 'notice',
-        text: blankReplyText(),
-        turn: summary,
-      });
-    if (rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted')
-      return appendTranscript(base.transcript, { role: 'assistant', text, summary });
+    if (warning && !rawText.trim() && !base.turnTextTruncated)
+      return appendTranscript(base.transcript, { role: 'notice', text: warning, turn: summary });
+    if (rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted') {
+      const answered = appendTranscript(base.transcript, { role: 'assistant', text, summary });
+      return warning ? appendTranscript(answered, { role: 'notice', text: warning }) : answered;
+    }
     return base.transcript;
   };
   const transcript = completedTranscript();

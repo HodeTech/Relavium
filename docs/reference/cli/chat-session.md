@@ -470,6 +470,30 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 
 An unrecognized `/…` command — or an **undeclared argument** on a known one (`/exit now`) — prints a one-line, secret-free notice and the prompt returns. A command may accept flags (`/doctor --deep`) or a single positional value (`/mode plan`); the `/` palette runs the bare form, so a flag/value is opt-in by typing it. The idle footer surfaces `/ for commands` at an empty prompt (2.5.C S6). In a TTY, **Ctrl+C** is the interrupt keymap's, not `/cancel`'s: the `ink` REPL runs in raw mode, so the kernel does not raise SIGINT and the REPL handles the key itself — the first press interrupts, clears or arms, and only a second press inside the arming window ends the session ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
 
+### Incomplete answers and unconfirmed usage
+
+A length stop can leave a plausible but unfinished answer. A tool can
+finish without a final reply. Interactive chat retains the warning on
+resume when the saved turn includes a finish reason. A blank answer
+does not establish a cause. Check `/activity` for returned work and
+`/details` for effects. Check `/cost` before continuing. Automatic
+worker delivery pauses on an incomplete reply. A fresh successful
+user turn with reply text can resume it.
+
+You can ask “Give only the missing rows from available evidence,
+without tools.” This is a new paid request. A prompt cannot enforce
+permissions. Review the active tools and sharing scope first. If
+evidence is missing, review a separate read of just the affected
+source. Keep any independent check outstanding until it returns.
+
+Set `stop_on_unknown_usage = true` in global `[preferences]` before
+opening chat to stop further model starts when usage is uncertain
+([ADR-0298](../../decisions/0298-stop-chat-spending-on-unknown-usage.md)).
+Already dispatched calls can settle. Inspect `/cost --receipts` and
+the provider account. Reopening checks saved usage again, including
+unsettled invocations. An estimate release cannot confirm usage.
+The default is off. Standalone workflows have separate accounting.
+
 ### Start or steer a worker
 
 Open a conversation in Home or interactive `relavium chat`. With the

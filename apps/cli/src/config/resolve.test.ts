@@ -10,6 +10,14 @@ import { DelegationTree } from '../delegation/host.js';
 import { describeLiveWorkers, resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
+  it('only the operator can stop the chat on unknown usage', () => {
+    const global = GlobalConfigSchema.parse({ preferences: { stop_on_unknown_usage: true } });
+    expect(resolveConfig({ global }).chat.stopOnUnknownUsage).toBe(true);
+    expect(resolveConfig({}).chat.stopOnUnknownUsage).toBeUndefined();
+    expect(ProjectConfigSchema.safeParse({ chat: { stop_on_unknown_usage: false } }).success).toBe(
+      false,
+    );
+  });
   // Same inputs as the 2.7.A baseline plus workspace-only and high explicit ceilings.
   it.each([
     [undefined, undefined, undefined, 20],

@@ -2665,7 +2665,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             messages: loaded.messages,
             memory: loaded.session.agentSnapshot.memory,
             transcriptBound: transcriptBoundFor(altScreenActive),
-            readDisplay: (sequences) => opened.store.loadUserDisplayTexts(sessionId, sequences),
+            readDisplay: (sequences, finish) =>
+              opened.store.loadUserDisplayTexts(sessionId, sequences, finish),
             assertAdmitting: assertHomeAdmitting,
             retry: () => retryRestoredHistory(flow),
           });

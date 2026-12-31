@@ -95,6 +95,16 @@ export interface CostPresentation {
  * never claimed to be a provider invoice number. */
 export function receiptReviewLines(options: CostPresentation = {}): readonly string[] {
   const receipts = options.receipts ?? [];
+  if (
+    receipts.length === 0 &&
+    options.coverage &&
+    (options.coverage.unverified ||
+      options.coverage.unknownCalls > 0 ||
+      options.coverage.pendingInvocations > 0)
+  )
+    return [
+      'Usage unresolved. Check pending requests and possible charges with the provider before sending again.',
+    ];
   if (receipts.length === 0)
     return [
       (options.routeHeldMicrocents ?? 0) > 0
@@ -383,9 +393,15 @@ export function costParts(
       routeHeld === 0 &&
       opts.receipts?.length === 0 &&
       !opts.durabilityBroken &&
-      (usage.unknown > 0 || opts.coverage?.unverified || (opts.coverage?.unknownCalls ?? 0) > 0)
+      (usage.unknown > 0 ||
+        opts.coverage?.unverified ||
+        (opts.coverage?.pendingInvocations ?? 0) > 0 ||
+        (opts.coverage?.unknownCalls ?? 0) > 0)
     ) {
-      for (const head of receiptReviewLines(opts)) notes.push({ head, tail: '' });
+      notes.push({
+        head: 'Usage unresolved. A missing receipt does not exclude further charges. Check /cost --receipts and provider billing.',
+        tail: '',
+      });
     }
     if (opts.released !== undefined && opts.released > 0) {
       notes.push({

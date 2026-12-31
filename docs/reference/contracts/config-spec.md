@@ -233,6 +233,7 @@ max_tool_corrections = 3           # consecutive no-progress rounds a turn toler
 # web_page_reads_per_turn = 5      # Independent optional page cap, off when omitted.
 # Delegation and budgets (ADR-0202). These are operator defaults/ceilings; a project or workspace
 # [chat] value may only lower them, and a repository 0 never erases a positive cap here.
+stop_on_unknown_usage = false       # optional global chat spending stop (ADR-0298)
 chat_max_cost_microcents = 0        # 0 = off; >0 = whole-chat pre-egress cost cap (project/workspace override: max_cost_microcents)
 chat_max_total_tokens = 0           # 0 = off; >0 = whole-chat token cap checked before each USER turn
 delegation_max_active = 20          # live workers across the whole tree; 0 = unlimited
@@ -551,6 +552,7 @@ budgets operator controls. The canonical counts and behavior are in
 |---|---|---|---|
 | `delegation_max_active` | Live workers across the whole tree; `0` = unlimited | 20 | 0 to 256 |
 | `delegation_max_depth` | 1 = direct workers only (a worker cannot delegate); 3 = three worker levels (the contract maximum) | 3 | 1 to 3 |
+| `stop_on_unknown_usage` | Global preferences only. Freeze new provider starts in the affected chat, workers and inline runs on lost usage confirmation. Reopen after checking settlement. See [chat recovery](../cli/chat-session.md#incomplete-answers-and-unconfirmed-usage) | false | boolean |
 | `chat_max_cost_microcents` / `[chat].max_cost_microcents` | Whole-chat pre-egress cost cap; `0` = off | 0 | ≥ 0 integer |
 | `chat_max_total_tokens` / `[chat].max_total_tokens` | Whole-chat token cap, checked before each user turn; `0` = off | 0 | ≥ 0 integer |
 | `delegation_child_max_cost_microcents` | Per-worker cost cap; `0` = no separate slice | 0 | ≥ 0 integer |

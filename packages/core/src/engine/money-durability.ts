@@ -105,6 +105,8 @@ export interface MoneyDurabilityOptions {
  * the barrier, and has no business inspecting or clearing durability state.
  */
 export interface TurnMoneyPort {
+  /** Shared root stop. Recheck after asynchronous admission and before dispatch. */
+  readonly usageStopped?: () => boolean;
   /** Retain late accounting failure independently of an already published terminal. */
   readonly accountingFailure?: (error: unknown) => void;
   readonly emitCost?: (

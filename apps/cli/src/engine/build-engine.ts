@@ -52,6 +52,7 @@ interface BuildEngineBaseOptions {
   /** ADR-0139 keeps the original NDJSON emission contract on shell commands. */
   readonly includeAttemptEvidence?: boolean;
   /** A blocking inline workflow spends against the live parent chat as well as its own budget. */
+  readonly usageStopped?: () => boolean;
   readonly parentPreEgress?: PreEgressHook;
   /**
    * The tool-host profile the run uses. `workflow-read-write` is the author-trusted shell/Home run; a model-authored
@@ -323,14 +324,22 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
     // A workflow supplies its own dispatch-scoped hook, which takes precedence over the agent
     // default. Compose at the dispatch boundary to keep the run's own cap and liveness checks.
     executor:
-      parent === undefined
+      parent === undefined && !options.usageStopped
         ? executor
         : {
             ...executor,
             execute: (context) =>
               executor.execute({
                 ...context,
-                preEgress: (info) => admitNestedAttempt(parent, context.preEgress, info),
+                ...(options.usageStopped && context.money
+                  ? { money: { ...context.money, usageStopped: options.usageStopped } }
+                  : {}),
+                ...(parent
+                  ? {
+                      preEgress: (info: Parameters<PreEgressHook>[0]) =>
+                        admitNestedAttempt(parent, context.preEgress, info),
+                    }
+                  : {}),
               }),
           },
     ...(options.checkPrivateContinuation === undefined

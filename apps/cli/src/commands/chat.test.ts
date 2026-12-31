@@ -5747,6 +5747,24 @@ describe('makePlainPrinter', () => {
     expect(out()).not.toContain('root:x:0:0');
   });
 
+  it('keeps partial text and warns on a missing answer after tools in plain chat', () => {
+    const { io, out, err } = captureIo();
+    const print = makePlainPrinter(io);
+    const done = {
+      type: 'session:turn_completed',
+      ...STAMP,
+      tokensUsed: { input: 5, output: 6 },
+    } as const;
+    print(token('Partial table'));
+    print({ ...done, stopReason: 'length' });
+    print(toolCall('read_file', {}));
+    print(token('  '));
+    print({ ...done, stopReason: 'stop' });
+    expect(out()).toContain('Partial table');
+    expect(err()).toContain('output limit');
+    expect(err()).toContain('No final reply after tools');
+  });
+
   it('sanitizes terminal control sequences out of the streamed model tokens', () => {
     const { io, out } = captureIo();
     makePlainPrinter(io)(token('\x1b]0;pwned\x07hi'));

@@ -2656,6 +2656,7 @@ function observeTurnMoney(
 ): TurnMoneyPort {
   const { beginUsageInvocation, claimUsage, usageDisposition, accountingFailure, emitCost } = money;
   return {
+    ...(money.usageStopped ? { usageStopped: money.usageStopped.bind(money) } : {}),
     ...(beginUsageInvocation === undefined
       ? {}
       : { beginUsageInvocation: beginUsageInvocation.bind(money) }),
@@ -3431,6 +3432,12 @@ async function driveAgentTurn(
     const verification = params.evidence?.verifySources?.(params.signal);
     if (verification) await verifySources(verification);
   };
+  const checkUsage = () => {
+    if (params.money?.usageStopped?.())
+      refuseAdmission(
+        'Spending stopped because usage is unresolved. Review /cost and the provider account before continuing.',
+      );
+  };
   const chainOptions: FallbackChainOptions = {
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
@@ -3468,6 +3475,7 @@ async function driveAgentTurn(
         }),
     ...(catalogDraft === undefined &&
     !params.reviewedInput &&
+    !params.money?.usageStopped &&
     !params.admitProviderRequest &&
     !params.adaptiveAttempt &&
     !params.dispatchContext.adaptive &&
@@ -3477,6 +3485,7 @@ async function driveAgentTurn(
       ? {}
       : {
           admitRequest: (request: LlmRequest, provider: ProviderId) => {
+            checkUsage();
             const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
             if (guard && !guard.current()) refuseAdmission(WORKFLOW_UNAVAILABLE);
             if (catalogDraft !== undefined) {
@@ -3609,6 +3618,7 @@ async function driveAgentTurn(
               // call. Pending-write success/failure/cancellation controls pin B1 independently of B2/B3 in
               // agent-turn-money-admission.test.ts, including turns with no budget hook.
               await params.money?.join();
+              checkUsage();
               settleUnreportedAttemptAdmission();
               const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
               if (guard?.ready) await guard.ready();

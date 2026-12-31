@@ -1,3 +1,4 @@
+import { replyNotice } from './reply-state.js';
 import { interruptionPhrase, reconstructSessionState } from '@relavium/core';
 import {
   projectSessionHistory,
@@ -149,7 +150,10 @@ export function restoreSessionTranscript(options: {
   readonly messages: readonly SessionMessage[];
   readonly memory: Readonly<Memory> | undefined;
   readonly transcriptBound: TranscriptBound;
-  readonly readDisplay: (sequences: readonly number[]) => ReadonlyMap<number, string>;
+  readonly readDisplay: (
+    sequences: readonly number[],
+    onFinish?: (sequence: number, reason: string) => void,
+  ) => ReadonlyMap<number, string>;
 }): readonly TranscriptEntry[] {
   const projection = projectSessionHistory(options.messages, false);
   const withheld = options.record
@@ -199,10 +203,13 @@ export function restoreSessionTranscript(options: {
       ? [unit.user.sequenceNumber]
       : [unit.user.sequenceNumber, unit.terminal.sequenceNumber],
   );
+  const finishes = new Map<number, string>();
   const display = new Map<number, string>();
   if (sequences.length > 0) {
     try {
-      const result = options.readDisplay(sequences);
+      const result = options.readDisplay(sequences, (sequence, reason) =>
+        finishes.set(sequence, reason),
+      );
       const users = new Set(candidates.map((unit) => unit.user.sequenceNumber));
       for (const sequence of sequences) {
         const value = result.get(sequence);
@@ -377,11 +384,14 @@ export function restoreSessionTranscript(options: {
           },
         ),
       );
-    else if (unit.terminal !== undefined)
-      entries.push({
-        role: 'assistant',
-        text: stripTerminalControls(recordedAnswer(unit.terminal)),
-      });
+    else if (unit.terminal !== undefined) {
+      const text = stripTerminalControls(recordedAnswer(unit.terminal));
+      const reason = finishes.get(unit.terminal.sequenceNumber);
+      const status =
+        reason && replyNotice(reason, !!text.trim(), !!(unit.tools?.length || unit.omittedCalls));
+      if (!status || text.trim()) entries.push({ role: 'assistant', text });
+      if (status) entries.push(notice(status));
+    }
   }
   return entries;
 }

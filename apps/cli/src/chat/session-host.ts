@@ -93,6 +93,7 @@ import {
   type InlineWorkflowActivity,
   type InlineWorkflowDefinition,
 } from './inline-activity.js';
+import { UsageStop } from './usage-stop.js';
 import { inlineReceiptId } from './inline-usage.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
 import {
@@ -456,6 +457,7 @@ export interface SessionUsageWriter {
 }
 
 export interface DelegatedUsageWriter {
+  readonly usageStop?: UsageStop;
   readonly bindChild?: (
     input: Parameters<RegisterChild>[0],
   ) => ReturnType<RegisterChild> | undefined;
@@ -1583,6 +1585,11 @@ function buildSessionRuntime(
 
   let usageWriter: SessionUsageWriter | undefined;
   let usageCoverage: UsageCoverageFold | undefined;
+  const usageStop =
+    opts.delegationParent?.usageStop ??
+    (opts.chat.stopOnUnknownUsage
+      ? new UsageStop(() => usageWriter?.initialCoverage()?.coverage)
+      : undefined);
   const requiredUsageWriter = (): SessionUsageWriter => {
     if (usageWriter === undefined) throw new Error('session usage durability is not attached');
     if (usageCoverage === undefined) {
@@ -1645,6 +1652,11 @@ function buildSessionRuntime(
   };
   const refreshAccounting = (forwarded = false): void => {
     accountingSnapshot = usageWriter?.readSnapshot?.(forwarded);
+    if (
+      accountingSnapshot?.usageCoverage.unknownCalls ||
+      accountingSnapshot?.usageCoverage.unverified
+    )
+      usageStop?.hold();
     // The durable total also covers late charges that no longer have a live admission to settle.
     // updateCost is a monotonic floor, so already settled worker and inline attempts count only once.
     if (accountingSnapshot !== undefined)
@@ -1741,6 +1753,7 @@ function buildSessionRuntime(
   const maximum = bindingChatCost(opts.chat);
   const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
+    ...(usageStop ? { usageStop } : {}),
     bindChild: (input) => requiredUsageWriter().registerChild?.(input),
     sessionId,
     rootChatDeployment: parent === undefined ? opts.rootChatDeployment : parent.rootChatDeployment,
@@ -1766,6 +1779,7 @@ function buildSessionRuntime(
       return observeAccounting(() => begin(pending));
     },
     disposition: async (draft) => {
+      if (draft.disposition.kind === 'incomplete') usageStop?.hold();
       if (
         moneyPort.claimUsage?.(
           draft.invocation,
@@ -1836,6 +1850,7 @@ function buildSessionRuntime(
     disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
   ): Promise<void> => {
     const nodeKey = `inline:${disposition.nodeId}`;
+    if (disposition.disposition.kind === 'incomplete') usageStop?.hold();
     const parent = inlineUsageReceipts.get(inlineReceiptId(disposition.invocation));
     if (parent === undefined) return;
     // A pending receipt may still be settled by a late `cost:attempt_settled` carrying the same attempt. Keep the
@@ -1964,6 +1979,15 @@ function buildSessionRuntime(
       : { skills, requiresRequestContext: () => skills.required() !== undefined }),
     money: {
       ...moneyPort,
+      ...(usageStop
+        ? {
+            usageStopped: usageStop.stopped,
+            usageDisposition: (draft: UsageDispositionDraft) => {
+              if (draft.disposition.kind === 'incomplete') usageStop.hold();
+              moneyPort.usageDisposition?.(draft);
+            },
+          }
+        : {}),
       join: joinMoney,
       accountingFailure: (cause) => {
         rememberAccountingFailure(cause);
@@ -2942,6 +2966,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
+  let inlineUsageStop: UsageStop | undefined;
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
@@ -2972,6 +2997,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
+      ...(inlineUsageStop ? { usageStopped: inlineUsageStop.stopped } : {}),
       resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
@@ -3072,6 +3098,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       agent.memory?.type === 'none',
       outputStore,
     );
+    inlineUsageStop = runtime.delegatedUsage.usageStop;
     workflowGovernor = runtime.governor;
     recordInlineCost = runtime.recordInlineCost;
     recordInlineUsagePending = runtime.recordInlineUsagePending;
@@ -3838,6 +3865,7 @@ export async function buildResumedChatSession(
   let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
+  let inlineUsageStop: UsageStop | undefined;
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
@@ -3868,6 +3896,7 @@ export async function buildResumedChatSession(
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
+      ...(inlineUsageStop ? { usageStopped: inlineUsageStop.stopped } : {}),
       resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
@@ -4014,6 +4043,7 @@ export async function buildResumedChatSession(
     );
     if (opts.delegation && agent.memory?.type !== 'none') liveEvidence.restoreNetwork(messages);
     workflowGovernor = governor;
+    inlineUsageStop = delegatedUsage.usageStop;
     recordInlineCost = recordInlineCostFn;
     recordInlineUsagePending = recordInlineUsagePendingFn;
     recordInlineUsageDisposition = recordInlineUsageDispositionFn;

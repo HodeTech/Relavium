@@ -88,6 +88,7 @@ describe('createSessionPersister', () => {
     providers: ProviderResolver,
     initialSequenceNumber?: number,
     mode: 'fresh' | 'adopt' = 'fresh',
+    stopOnUnknownUsage = false,
   ) {
     let tick = Date.parse('2026-06-25T00:00:00.000Z');
     const now = () => tick++;
@@ -95,7 +96,7 @@ describe('createSessionPersister', () => {
     const built = await buildChatSession({
       requestContext: 'none',
       instructions: noInstructions,
-      chat: EMPTY_CHAT,
+      chat: { ...EMPTY_CHAT, stopOnUnknownUsage },
       agentRef: undefined,
       cwd: '/workspace',
       projectConfigDir: undefined,
@@ -389,6 +390,105 @@ describe('createSessionPersister', () => {
     }
   });
 
+  it('stops on unknown usage and preserves the partial reply', async () => {
+    const { built, persister, store } = await setup(
+      scriptedResolver([
+        [
+          { type: 'text_delta', text: 'partial' },
+          {
+            type: 'stop',
+            stopReason: 'length',
+            usage: { kind: 'missing', reason: 'not_reported' },
+          },
+        ],
+        textTurn('never'),
+      ]),
+      undefined,
+      'fresh',
+      true,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      for (const line of ['first', 'second']) {
+        persister.beginUserTurn(line);
+        await built.session.sendMessage(line);
+      }
+      expect(store.loadSessionCostBreakdown(built.sessionId).coverage.unknownCalls).toBe(1);
+      expect(store.loadSessionCosts(built.sessionId)).toHaveLength(0);
+      expect(store.loadMessages(built.sessionId)).toHaveLength(2);
+      const reasons: string[] = [];
+      store.loadUserDisplayTexts(built.sessionId, [0, 1], (_, reason) => reasons.push(reason));
+      expect(reasons).toEqual(['length']);
+    } finally {
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      persister.close();
+    }
+  });
+
+  it.each([true, false])(
+    'shares worker uncertainty with the root under operator stop %s',
+    async (enabled) => {
+      const { built, persister, store } = await setup(
+        scriptedResolver([textTurn('answer')]),
+        undefined,
+        'fresh',
+        enabled,
+      );
+      try {
+        persister.start();
+        built.session.start();
+        const usage = built.delegatedUsage;
+        const owner = usage?.bindChild?.({ workerId: 'one', childRunId: 'worker-1' });
+        if (!usage || !owner) throw Error('missing owner');
+        const start = (model: string) =>
+          usage.begin(
+            { model, nodeId: 'reader', round: 0, chainAttempt: 1 },
+            { owner, assignment: 1 },
+          );
+        const pending = await start('first');
+        const sibling = await start('second');
+        expect(usage.usageStop?.stopped() ?? false).toBe(false);
+        await usage.disposition({
+          nodeId: 'reader',
+          model: 'first',
+          invocation: pending,
+          disposition: {
+            kind: 'incomplete',
+            evidence: { kind: 'missing', reason: 'not_reported' },
+          },
+        });
+        await usage.record({
+          nodeId: 'reader',
+          model: 'second',
+          invocation: sibling,
+          attemptNumber: 1,
+          inputTokens: 1,
+          outputTokens: 2,
+          costMicrocents: 17,
+          priced: true,
+        });
+        expect(usage.usageStop?.stopped() ?? false).toBe(enabled);
+        persister.beginUserTurn('next');
+        await built.session.sendMessage('next');
+        for (let n = 0; n < 2; n++) {
+          const ledger = store.loadSessionCostBreakdown(built.sessionId);
+          expect(ledger.coverage).toEqual({
+            unverified: false,
+            pendingInvocations: 0,
+            unknownCalls: 1,
+          });
+          expect(store.loadMessages(built.sessionId)).toHaveLength(enabled ? 0 : 2);
+          expect(ledger.totalCostMicrocents).toBeGreaterThanOrEqual(17);
+        }
+      } finally {
+        built.session.cancel();
+        await built.whenHostSafeToClose();
+        persister.close();
+      }
+    },
+  );
   it('publishes typed session usage events only after their native SQLite coverage ACK', async () => {
     const { built, persister } = await setup(
       scriptedResolver([

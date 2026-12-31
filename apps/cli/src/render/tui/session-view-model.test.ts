@@ -797,6 +797,18 @@ describe('session-view-model', () => {
     }
   });
 
+  it('labels partial text and keeps an empty final after a tool visible', () => {
+    const e = events();
+    const state = reduceAll([
+      e.started(),
+      e.turnStarted(),
+      e.token('table'),
+      e.turnCompleted({ stopReason: 'length' }),
+    ]);
+    expect(transcriptDocument(state.transcript)).toContain('Incomplete answer');
+    expect(transcriptDocument(state.transcript)).toContain('table');
+  });
+
   it('keeps tool-only completion distinct from a blank text reply', () => {
     const e = events();
     const state = reduceAll([
@@ -805,7 +817,7 @@ describe('session-view-model', () => {
       e.toolCall('read_file'),
       e.turnCompleted(),
     ]);
-    expect(state.transcript).toHaveLength(0);
+    expect(transcriptDocument(state.transcript)).toContain('No final reply after tools');
     expect(state.turnCount).toBe(1);
   });
 

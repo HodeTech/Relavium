@@ -164,6 +164,7 @@ import {
   type SettingsPort,
   type ModelChoice,
 } from '../popups/settings-port.js';
+import { replyNotice } from '../chat/reply-state.js';
 import { releaseHeldEstimates } from '../chat/cost-release.js';
 import {
   announcesEffect,
@@ -1985,8 +1986,8 @@ async function chatResumeCommandBody(
           messages: loaded.messages,
           memory: savedAgent.memory,
           transcriptBound: historyBound,
-          readDisplay: (sequences) =>
-            opened.store.loadUserDisplayTexts(selectedSessionId, sequences),
+          readDisplay: (sequences, finish) =>
+            opened.store.loadUserDisplayTexts(selectedSessionId, sequences, finish),
           assertAdmitting: assertResumeAdmitting,
           retry: async () => {
             if (ownership === undefined)
@@ -3509,6 +3510,7 @@ export function createChatLineHandler(
       localCommandOpen ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
+      built.delegatedUsage?.usageStop?.stopped() ||
       delegatedDeliveryFailures >= 3 ||
       delegatedDeliveryTimer !== undefined ||
       inbox.size === 0
@@ -3608,6 +3610,7 @@ export function createChatLineHandler(
       turnInFlight ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
+      built.delegatedUsage?.usageStop?.stopped() ||
       delegatedDeliveryFailures >= 3 ||
       inbox.size === 0
     )
@@ -4168,6 +4171,7 @@ export function createChatLineHandler(
           emitOutput(
             receiptReviewLines({
               ...costPresentation(),
+              coverage: readAccounting(true).coverage,
               ...built.governor?.conservativeState(),
             }).join('\n'),
           );
@@ -4615,6 +4619,15 @@ export function createChatLineHandler(
       // is the authority, so a resumed chat carries what it already spent. It gates the PERSON's turns only; a
       // delegated result the host already produced must still reach the model, or the work would be stranded.
       if (kind === 'user') {
+        if (built.delegatedUsage?.usageStop?.stopped()) {
+          modeControl.beforeTurn();
+          const message =
+            'Spending stopped because usage is unresolved. Check /cost and provider usage before reopening.';
+          if (admit) admit.refuse(message);
+          else if (onPause) onPause({ kind: 'hold', message });
+          else emitOutput(message);
+          return false;
+        }
         const checked = checkBudget(undefined, true);
         if (checked.kind === 'hold' || checked.kind === 'reached') {
           // Even a paused submit must withdraw Auto if its acceptance is gone or unreadable.
@@ -4925,17 +4938,32 @@ export function createChatLineHandler(
               workflowSharing.supplied(source?.text ?? line);
           }
         };
+        let finalText = false;
         const observeDelivery = built.handle.subscribe((event) => {
+          if (event.type === 'agent:tool_call') finalText = false;
+          if (event.type === 'agent:token' && stripTerminalControls(event.token).trim())
+            finalText = true;
           recordWorkflowNames();
           if (event.type === 'session:compaction_failed' && event.deliveryUncertain === true)
             deliveryPaused = true;
           if (event.type !== 'session:turn_completed') return;
           completedForLaunch =
-            event.stopReason === 'stop' && event.error === undefined && !event.deliveryUncertain;
+            finalText &&
+            event.stopReason === 'stop' &&
+            event.error === undefined &&
+            !event.deliveryUncertain &&
+            !built.delegatedUsage?.usageStop?.stopped();
           if (attempt)
             attempt.response =
               event.stopReason === 'stop' && event.error === undefined ? 'finished' : 'interrupted';
-          if (event.deliveryUncertain === true) deliveryPaused = true;
+          if (
+            event.deliveryUncertain === true ||
+            event.stopReason === 'length' ||
+            event.stopReason === 'content_filter' ||
+            (event.stopReason === 'stop' && !finalText) ||
+            built.delegatedUsage?.usageStop?.stopped()
+          )
+            deliveryPaused = true;
           else if (
             kind === 'user' &&
             admit === undefined &&
@@ -8594,17 +8622,21 @@ export function makePlainPrinter(
   memoryPolicy?: Memory,
 ): (event: SessionStreamHandleEvent) => void {
   let toolsRan = false;
+  let visible = false;
   return (event) => {
     switch (event.type) {
       case 'session:turn_started':
         toolsRan = false;
+        visible = false;
         return;
       case 'agent:token':
         // Sanitize the model's tokens before they reach the terminal (no ANSI/OSC/control injection).
+        visible ||= !!stripTerminalControls(event.token).trim();
         io.writeOut(stripTerminalControls(event.token));
         return;
       case 'agent:tool_call': {
         toolsRan = true;
+        visible = false;
         const annotation = formatToolCall({
           id: `tc-${event.sequenceNumber}`,
           toolId: event.toolId,
@@ -8677,6 +8709,8 @@ export function makePlainPrinter(
           return;
         }
         if (event.error === undefined) {
+          const notice = recoveryHints && replyNotice(event.stopReason, visible, toolsRan);
+          if (notice) io.writeErr(notice + '\n');
           io.writeOut('\n');
           return;
         }

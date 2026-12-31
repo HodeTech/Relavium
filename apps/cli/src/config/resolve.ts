@@ -141,6 +141,7 @@ export interface ResolvedChatConfig {
   readonly onExceed: ChatConfig['on_exceed'];
   /** `[chat] strict_cost_cap` (ADR-0071 §K7) — refuse a turn on a model we cannot price. Default false. */
   readonly strictCostCap: boolean;
+  readonly stopOnUnknownUsage?: boolean;
   /** `[chat].allowed_commands` — the `!`-shell exact-match allowlist (→ engine `allowedCommands`; ADR-0061).
    *  Absent/empty ⇒ nothing is pre-approved (ADR-0118 §1: a command then asks, or is refused where no one can answer). */
   readonly allowedCommands: ChatConfig['allowed_commands'];
@@ -644,6 +645,7 @@ function resolveChat(
       .value,
     maxTokens: p?.max_tokens ?? w?.max_tokens,
     onExceed: p?.on_exceed ?? w?.on_exceed,
+    ...(global?.preferences?.stop_on_unknown_usage ? { stopOnUnknownUsage: true } : {}),
     strictCostCap: (p?.strict_cost_cap ?? w?.strict_cost_cap) === true,
     allowedCommands: projectSetsAllowlist ? p?.allowed_commands : w?.allowed_commands,
     allowedCommandGlobs: projectSetsAllowlist ? p?.allowed_command_globs : w?.allowed_command_globs,

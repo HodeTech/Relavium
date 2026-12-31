@@ -204,6 +204,21 @@ describe('safe initial archive display', () => {
     }
   });
 
+  it('restores the length stop without putting a warning into model history', () => {
+    const messages = [row(0, 'user', 'private'), row(1, 'assistant', 'partial')];
+    const entries = restoreSessionTranscript({
+      messages,
+      memory: undefined,
+      transcriptBound: INLINE_TRANSCRIPT_BOUND,
+      readDisplay: (_, finish) => {
+        finish?.(1, 'length');
+        return new Map();
+      },
+    });
+    expect(transcriptDocument(entries)).toContain('Incomplete answer');
+    expect(JSON.stringify(messages)).not.toContain('Incomplete answer');
+  });
+
   it('hides all legacy user text without guessing from frame-like prose and preserves explicit empty display/finals', () => {
     const messages = [
       row(0, 'user', 'ordinary PRIVATE prose <malformed-frame>'),

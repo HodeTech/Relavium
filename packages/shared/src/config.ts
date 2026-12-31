@@ -428,6 +428,7 @@ export const GlobalConfigSchema = z
         max_tool_corrections: chatLimit('max_tool_corrections').optional(),
         // Operator ceilings for the chat and its delegated workers (Phase 2.6.N). A repository may only lower
         // them; `0` is the documented "no cap" value and never raises a positive operator ceiling.
+        stop_on_unknown_usage: z.boolean().optional(),
         chat_max_cost_microcents: nonNegativeInt.optional(),
         chat_max_total_tokens: nonNegativeInt.optional(),
         delegation_max_active: nonNegativeInt.max(256).optional(),
