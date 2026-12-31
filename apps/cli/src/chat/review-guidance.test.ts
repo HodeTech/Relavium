@@ -153,7 +153,7 @@ it.each(['root', 'review-worker'] as const)(
     const relevant = 'Test 9, 10 and 11 before deciding.';
     const irrelevant = 'Check heading capitalization.';
     for (const index of [0, 1, 2, 'none', 'relevant', 'irrelevant'] as const) {
-      const { host, selected, active } = setup(audience);
+      const { host, selected, active, body: defaultMethod } = setup(audience);
       const clause = 'local duration < 10 s';
       const lines = ['First example', 'Last example'];
       if (typeof index === 'number') lines.splice(index, 0, clause);
@@ -234,8 +234,12 @@ it.each(['root', 'review-worker'] as const)(
           const request = requests[n];
           const messages = JSON.stringify(request?.messages);
           expect(messages).toContain(clause);
-          expect(messages.includes(relevant)).toBe(index === 'relevant');
-          expect(messages.includes(irrelevant)).toBe(index === 'irrelevant');
+          const wire = JSON.stringify(request);
+          expect(wire).not.toContain(defaultMethod.text);
+          expect(wire.includes(relevant)).toBe(index === 'relevant');
+          expect(wire.includes(irrelevant)).toBe(index === 'irrelevant');
+          if (index === 'relevant') expect(messages).toContain(relevant);
+          if (index === 'irrelevant') expect(messages).toContain(irrelevant);
           expect(JSON.stringify(request?.messages)).toContain('PRIVATE_BOUNDARY');
           expect(JSON.stringify(request)).not.toContain('EXCLUDED_SKILL');
           expect(request?.system).not.toContain('PRIVATE_BOUNDARY');
