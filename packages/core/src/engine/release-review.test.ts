@@ -740,6 +740,39 @@ describe('additional test measurements (ADR-0297)', () => {
       expect(book.partial(1)?.missing).toEqual(stop ? ['tests', 'blind-tests'] : ['blind-tests']);
     }
   });
+  it.each(['verified', 'missing', 'stopped'])(
+    'counts the extra section at expiry when %s',
+    (outcome) => {
+      const book = new ReleaseBook(inventory(1), grant);
+      add(book);
+      if (outcome === 'stopped') book.branch('tests', 'stopped', 1);
+      drain(book, outcome === 'missing' ? 'blind-tests/blind' : undefined);
+      expect(book.progress(limits.expires)).toMatchObject({
+        history: [],
+        testDifference: false,
+        expiredSummary: { unresolvedSections: Number(outcome !== 'verified') },
+      });
+    },
+  );
+  it.each(['stopped', 'failed'] as const)(
+    'closes an unused offer even under a hold when the last source is %s',
+    (kind) => {
+      const book = new ReleaseBook(inventory(1), grant);
+      if (kind === 'stopped') {
+        book.hold(true);
+        book.branch('s0', 'paused', 1);
+        expect(book.inspect(1).testOffer).toEqual(tests);
+        book.branch('s0', 'stopped', 1);
+      } else {
+        const lease = book.claim(0);
+        if (!lease) throw Error('No source');
+        book.hold(true);
+        book.settle(lease, receipt(lease, true), 1);
+      }
+      expect(book.inspect(1).testOffer).toBeUndefined();
+      expect(book.addTests(book.inspect(1).revision, 1)).toBe(false);
+    },
+  );
   it('requires both independent readings even for equal values with no selected recheck', () => {
     const book = new ReleaseBook(
       inventory(1, () => false),

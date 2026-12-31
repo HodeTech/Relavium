@@ -245,6 +245,7 @@ export class ReleaseBook {
     if (state !== 'active' && !this.#pending(this.#allocations.inspect()).has(section))
       return false;
     this.#sections.set(section, state);
+    if (state === 'stopped') this.#endOfferIfIdle();
     if (state === 'stopped' && this.#replacement?.section === section)
       this.#replacement = undefined;
     this.#change();
@@ -326,6 +327,19 @@ export class ReleaseBook {
     this.#moved = true;
     this.#change();
     return true;
+  }
+  // A global hold suppresses ready(), even after every remaining
+  // original is blocked. Section pauses can still be lifted.
+  #endOfferIfIdle() {
+    if (!this.#offered || this.#running) return;
+    for (const work of this.#base.values()) if (this.#eligible(work)) return;
+    if (
+      this.#allocations
+        .inspect()
+        .due.some((target) => this.#sections.get(target.section) !== 'stopped')
+    )
+      return;
+    this.#offered = undefined;
   }
   /** Release the unaccepted supplement without changing the old inventory. */
   retireTests() {
@@ -477,6 +491,7 @@ export class ReleaseBook {
         this.#ceiling = this.#base.size + selection.targets.length + Number(this.#repaired);
       }
     }
+    this.#endOfferIfIdle();
     return true;
   }
   /** The host must display the entire change and reserve the remaining
@@ -673,7 +688,13 @@ export class ReleaseBook {
       expiredSummary:
         this.#stop === 'expired'
           ? {
-              unresolvedSections: selection.waiting.length,
+              unresolvedSections:
+                selection.waiting.length +
+                Number(
+                  this.#added &&
+                    (!supported(this.#current.get('tests')?.state) ||
+                      !supported(this.#current.get('blind-tests')?.state)),
+                ),
               undecided: selection.settled ? 0 : selection.unassigned,
               missing: missing.length,
               unchecked: selection.uncovered.length,
