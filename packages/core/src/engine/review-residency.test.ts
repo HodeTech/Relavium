@@ -93,60 +93,69 @@ it.each([
   },
 );
 
-it.each([1, 2, 4])(
-  'rotates ten sections of ten on one request window with %i resident slots',
-  (seats) => {
-    const resident = seats > 1;
-    const { pool, admitted } = control(Number(resident), 100, seats, resident ? 2 : 1).start();
-    const window = new ReviewWindow(1);
-    const physical = () => {
-      const permit = window.acquire({
-        now: 1,
-        deadline: 2000,
-        held: false,
-        current: true,
-        priced: true,
-      });
-      if (permit.state !== 'ready') throw Error('Missing permit');
-      expect(window.release(permit.permit, 'success')).toBe(true);
-    };
-    const lead = resident ? take(pool) : undefined;
-    if (lead) {
-      expect(lead.parent).toBeUndefined();
-      expect(pool.claim(open)).toBeUndefined();
-      expect(pool.settle(lead, 'equal', 1)).toBe(false);
-      physical();
-      expect(pool.join(lead, 1)).toBe(true);
-      expect(pool.join(lead, 1)).toBe(false);
-      expect(pool.reservation(lead)).toBeUndefined();
-    }
-    expect(admitted.summary).toMatchObject({
-      positions: 100 + Number(resident),
-      attempts: 100 + Number(resident),
-      physicalRequests: 101 + Number(resident),
-      residents: 1 + Number(resident),
-    });
-    for (let i = 0; i < 100; i++) {
-      const leaf = take(pool);
-      expect(leaf.parent).toBe(lead?.position);
-      expect(leaf.position).toBe('p' + (10 * (i % 10) + Math.floor(i / 10)));
-      expect(pool.join(leaf, 1)).toBe(false);
-      expect(pool.claim(open)).toBeUndefined();
-      physical();
-      expect(pool.settle(leaf, 'equal', 1)).toBe(true);
-    }
-    if (lead) {
-      expect(pool.reservation(lead)).toBeDefined();
-      expect(pool.settle(lead, 'equal', 1)).toBe(true);
-    }
+it.each(
+  [1, 2, 4].flatMap((seats) =>
+    (['silent', 'success', 'cancelled'] as const).map((root) => ({ seats, root })),
+  ),
+)('rotates ten sections of ten with $seats slots and a $root root', ({ seats, root }) => {
+  const resident = seats > 1;
+  const { pool, admitted } = control(Number(resident), 100, seats, resident ? 2 : 1).start();
+  const window = new ReviewWindow(1);
+  const send = { now: 1, deadline: 2000, held: false, current: true, priced: true };
+  const physical = () => {
+    const permit = window.acquire(send);
+    if (permit.state !== 'ready') throw Error('Missing permit');
+    expect(window.release(permit.permit, 'success')).toBe(true);
+  };
+  const lead = resident ? take(pool) : undefined;
+  if (lead) {
+    expect(lead.parent).toBeUndefined();
+    expect(pool.claim(open)).toBeUndefined();
+    expect(pool.settle(lead, 'equal', 1)).toBe(false);
     physical();
-    expect(pool.inspect(1)).toMatchObject({
-      residents: 0,
-      ready: 0,
-      supported: 100 + Number(resident),
+    expect(pool.join(lead, 1)).toBe(true);
+    expect(pool.join(lead, 1)).toBe(false);
+    expect(pool.reservation(lead)).toBeUndefined();
+  }
+  if (root !== 'silent') {
+    const stream = window.acquire(send);
+    if (stream.state !== 'ready') throw Error('Missing root permit');
+    const routes = () => new Set(window.inspect(send).state === 'ready' ? ['a'] : []);
+    expect(pool.claim({ ...open, routes: routes() })).toBeUndefined();
+    expect(pool.inspect(1, routes())).toMatchObject({
+      ready: 100,
+      residents: Number(resident),
+      wait: { cause: 'routes', until: 2000 },
     });
-  },
-);
+    expect(window.release(stream.permit, root)).toBe(true);
+    expect(pool.inspect(1, routes()).wait).toBeUndefined();
+  }
+  expect(admitted.summary).toMatchObject({
+    positions: 100 + Number(resident),
+    attempts: 100 + Number(resident),
+    physicalRequests: 101 + Number(resident),
+    residents: 1 + Number(resident),
+  });
+  for (let i = 0; i < 100; i++) {
+    const leaf = take(pool);
+    expect(leaf.parent).toBe(lead?.position);
+    expect(leaf.position).toBe('p' + (10 * (i % 10) + Math.floor(i / 10)));
+    expect(pool.join(leaf, 1)).toBe(false);
+    expect(pool.claim(open)).toBeUndefined();
+    physical();
+    expect(pool.settle(leaf, 'equal', 1)).toBe(true);
+  }
+  if (lead) {
+    expect(pool.reservation(lead)).toBeDefined();
+    expect(pool.settle(lead, 'equal', 1)).toBe(true);
+  }
+  physical();
+  expect(pool.inspect(1)).toMatchObject({
+    residents: 0,
+    ready: 0,
+    supported: 100 + Number(resident),
+  });
+});
 
 it('retains the immutable return chain during a cyclic revision and reverse completion', () => {
   const { host, plan, start, prefix, lanes } = control(2, 1, 3);
@@ -247,5 +256,43 @@ it.each([true, false])(
       expect(pool.inspect(2000)).toMatchObject({ residents: 1 - i, supported: 0 });
     }
     expect(pool.expire(2000)).toEqual([]);
+  },
+);
+
+it.each(['seat', 'funds', 'depth', 'capture', 'path', 'close', 'final check'] as const)(
+  'rejects a changed %s during preflight',
+  (change) => {
+    const { plan, host } = control(1, 1, 2);
+    const allowance = { ...host.allowance };
+    const residency = { leads: ['lead0'], captures: 2, maxDepth: 3 };
+    const close = { ...host.close };
+    let checks = 0;
+    expect(
+      assessReview(plan, {
+        ...host,
+        allowance,
+        residency,
+        close,
+        reviewed: () => {
+          if (change === 'seat') allowance.residents = 1;
+          return true;
+        },
+        quote: (job, repair) => {
+          if (change === 'funds') allowance.microcents = 0;
+          if (change === 'depth') residency.maxDepth = 1;
+          if (change === 'path') residency.leads[0] = 'p0';
+          if (change === 'capture') residency.captures = 1;
+          if (change === 'close') close.durationMs = 2001;
+          return host.quote(job, repair);
+        },
+        inventory: {
+          ...host.inventory,
+          current: () => {
+            if (++checks === 2 && change === 'final check') allowance.deadline = 1;
+            return true;
+          },
+        },
+      }).state,
+    ).toBe('held');
   },
 );

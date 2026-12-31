@@ -203,7 +203,8 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   const result = ReviewPlanSchema.safeParse(value);
   if (!result.success) return hold('proposal');
   const plan = freezePlan(result.data);
-  const { inventory, now, close, preparationMicrocents } = host;
+  const { inventory, now, preparationMicrocents } = host;
+  const close = { ...host.close };
   const allowance = { ...host.allowance };
   if (!inventory.current()) return hold('inventory');
   const graph = order(plan, inventory);
@@ -277,6 +278,31 @@ export function assessReview(value: unknown, host: ReviewCapacity) {
   // Deliberately conservative until the host can prove overlap.
   if (now + durationMs >= expires) return hold('deadline');
   if (!inventory.current()) return hold('inventory');
+  // Review, quote and even the final inventory check can refresh
+  // the host limits synchronously. Never issue a stale reservation.
+  const current = host.allowance;
+  const closing = host.close;
+  const path = host.residency;
+  if (
+    current.attempts !== allowance.attempts ||
+    current.residents !== allowance.residents ||
+    current.requests !== allowance.requests ||
+    current.questions !== allowance.questions ||
+    current.evidenceBytes !== allowance.evidenceBytes ||
+    current.microcents !== allowance.microcents ||
+    current.deadline !== allowance.deadline ||
+    host.preparationMicrocents !== preparationMicrocents ||
+    closing.durationMs !== close.durationMs ||
+    closing.questions !== close.questions ||
+    closing.requests !== close.requests ||
+    closing.microcents !== close.microcents ||
+    closing.evidenceBytes !== close.evidenceBytes ||
+    path?.captures !== residency?.captures ||
+    path?.maxDepth !== residency?.maxDepth ||
+    path?.leads.length !== residency?.leads.length ||
+    residency?.leads.some((id, index) => path?.leads[index] !== id)
+  )
+    return hold('capacity');
   if (!jobs.length) return { state: 'empty', plan } as const;
   return {
     state: 'eligible',
