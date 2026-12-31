@@ -7,6 +7,8 @@ export function group(
   facts = 1,
   deadline = 5000,
   lanes?: { seats: number; route: (index: number) => string },
+  dependencies: Readonly<Record<string, string[]>> = {},
+  purpose: 'synthesize' | 'inspect' = 'synthesize',
 ) {
   const positions = Array.from({ length: size }, (_, i) => ({
     id: 'p' + i,
@@ -16,7 +18,7 @@ export function group(
     role: 'reader',
     method: 'independent',
     choice: { key: 'inherit' },
-    after: [],
+    after: dependencies['p' + i] ?? [],
     members: Array.from({ length: facts }, (_, n) => 'm' + i + '-' + n),
   }));
   const members = positions.flatMap((job) => job.members);
@@ -34,7 +36,7 @@ export function group(
       source: 'v1',
       recipient: 'root',
       generation: 1,
-      purpose: 'synthesize',
+      purpose,
       replacement: 'p3',
       positions,
     },

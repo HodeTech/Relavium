@@ -263,18 +263,44 @@ export class ReviewPool {
       if (node.state === 'ready' || node.state === 'pending') node.state = 'cancelled';
     return stop;
   }
-  inspect(now: number) {
+  /** A snapshot never advances the clock, rotates a section, or releases
+   * an expired question. The host supplies the same routes as for claim. */
+  inspect(now: number, routes?: ReadonlySet<string>) {
+    let ready = 0,
+      routable = 0,
+      stopping = 0;
     let supported = 0,
       oldestReadyMs = 0;
     const gaps: string[] = [],
       positions: { id: string; state: State }[] = [];
     for (const [id, node] of this.#nodes) {
       if (verified(node.state)) supported++;
-      if (node.state === 'ready') oldestReadyMs = Math.max(oldestReadyMs, now - node.since);
+      if (node.state === 'stopping') stopping++;
+      if (node.state === 'ready') {
+        ready++;
+        if (routes?.has(node.lane.route)) routable++;
+        oldestReadyMs = Math.max(oldestReadyMs, now - node.since);
+      }
       if (node.state === 'missing' || node.state === 'disputed') gaps.push(id);
       positions.push({ id, state: node.state });
     }
+    const full = this.#live.size >= this.#admitted.summary.residents;
+    const wait = () => {
+      if (this.#stopped || (!ready && !this.#waiting.size)) return;
+      const until = this.expires;
+      if (!Number.isSafeInteger(now) || now < this.#time || now >= until)
+        return { cause: 'clock', until } as const;
+      if (this.#holding) return { cause: 'hold', until } as const;
+      if (this.#waiting.size && (full || !ready) && this.#waiting.size === this.#live.size)
+        return { cause: 'questions', until: Math.min(until, ...this.#waiting.values()) } as const;
+      if (full) return { cause: stopping ? 'teardown' : 'residents', until } as const;
+      if (ready && routes && !routable) return { cause: 'routes', until } as const;
+      return;
+    };
     return {
+      ready,
+      stopping,
+      wait: wait(),
       positions,
       supported,
       gaps,

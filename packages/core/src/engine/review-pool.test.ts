@@ -445,3 +445,49 @@ it.each(['success', 'cancelled'] as const)(
     expect(pool.inspect(51)).toMatchObject({ residents: 0, attempts: 4, supported: 4 });
   },
 );
+
+it('explains a saturated relay until actual teardown without using the inspection as a wake', () => {
+  const pool = create(200, 20, undefined, false, 200, true);
+  const leases = Array.from({ length: 20 }, () => take(pool));
+  for (const [i, lease] of leases.entries()) expect(pool.question(lease, 1, 10 + i)).toBe(true);
+  for (const at of [2, 10])
+    expect(pool.inspect(at, open.routes)).toMatchObject({
+      ready: 180,
+      residents: 20,
+      waiting: 20,
+      wait: { cause: 'questions', until: 10 },
+    });
+  const [first] = leases;
+  if (!first) throw Error('Missing lease');
+  expect(pool.answer(first, 10)).toBe(false);
+  expect(pool.expire(10)).toEqual([first]);
+  expect(pool.inspect(10, open.routes)).toMatchObject({
+    stopping: 1,
+    residents: 20,
+    waiting: 19,
+    wait: { cause: 'teardown', until: 5000 },
+  });
+  expect(pool.claim({ ...open, now: 10 })).toBeUndefined();
+  expect(pool.settle(first, 'cancelled', 11)).toBe(false);
+  expect(pool.inspect(11, open.routes).wait).toBeUndefined();
+  expect(take(pool, 11).attempt).toBe(21);
+});
+
+it('shows a route wait only when no ready assignment can run in the supplied window', () => {
+  const pool = create(2, 1, 'p0', false, 1);
+  const aOnly = new Set(['a']);
+  expect(pool.inspect(1, new Set()).wait).toEqual({ cause: 'routes', until: 5000 });
+  expect(pool.inspect(1, aOnly).wait).toBeUndefined();
+  const lease = pool.claim({ ...open, routes: aOnly });
+  if (!lease) throw Error('Missing lease');
+  expect(lease.position).toBe('p0');
+  expect(pool.inspect(1, aOnly).wait?.cause).toBe('residents');
+  expect(pool.settle(lease, 'equal', 2)).toBe(true);
+  expect(pool.inspect(2, aOnly).wait?.cause).toBe('routes');
+  pool.hold(true);
+  expect(pool.inspect(2, open.routes).wait?.cause).toBe('hold');
+  pool.hold(false);
+  expect(pool.inspect(5000, open.routes).wait?.cause).toBe('clock');
+  expect(pool.expire(5000)).toEqual([]);
+  expect(pool.inspect(5000, open.routes).wait).toBeUndefined();
+});

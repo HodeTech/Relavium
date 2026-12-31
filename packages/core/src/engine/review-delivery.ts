@@ -149,6 +149,35 @@ export class ReviewDelivery {
     for (const job of plan.positions) this.#jobs.set(job.id, job);
   }
 
+  // Admission guarantees a finite, topologically ordered graph. A ready
+  // lease only proves that its prerequisites once settled. Authenticate
+  // them again for this reader and boundary. Share the traversal within
+  // one synchronous read only, including diamonds and cross-page edges.
+  #dependencies(reader: object, now: number, boundary: Boundary) {
+    const checked = new Map<Receipt, boolean>();
+    const supported = (job: ReviewPosition): boolean =>
+      job.after.every((id) => {
+        const prior = this.#current.get(id);
+        if (
+          !prior ||
+          prior.origin.reader !== reader ||
+          prior.withdrawn ||
+          (prior.disposition !== 'equal' && prior.disposition !== 'different')
+        )
+          return false;
+        const cached = checked.get(prior);
+        if (cached !== undefined) return cached;
+        const ok =
+          available(prior, now, boundary) &&
+          supported(prior.job) &&
+          !prior.withdrawn &&
+          this.#current.get(id) === prior;
+        checked.set(prior, ok);
+        return ok;
+      });
+    return supported;
+  }
+
   /** Called by the physical owner once with its own live attempt. */
   capture(
     lease: ReviewLease,
@@ -230,6 +259,7 @@ export class ReviewDelivery {
     if (
       (data && (serialisedByteLength(projection(plan, entry)) ?? Infinity) > cap) ||
       !available(entry, now, 'verify') ||
+      !this.#dependencies(origin.reader, now, 'verify')(job) ||
       this.#closed ||
       this.#attempts.has(lease.attempt) ||
       this.#current.get(job.id) !== prior
@@ -271,6 +301,7 @@ export class ReviewDelivery {
     const page = this.page(cursor, 32);
     if (!page || !Number.isSafeInteger(now) || now < 0) return;
     const items = [];
+    const supported = this.#dependencies(reader, now, 'verify');
     for (const [offset, { position, attempt }] of page.items.entries()) {
       const entry = this.#journal[cursor + offset];
       if (!entry || this.#closed) return;
@@ -283,7 +314,9 @@ export class ReviewDelivery {
               ? now >= entry.origin.expires
                 ? 'expired'
                 : 'withdrawn'
-              : entry.disposition;
+              : supported(entry.job)
+                ? entry.disposition
+                : 'blocked';
       if (this.#closed) return;
       items.push({ position, attempt, state });
     }
@@ -292,17 +325,21 @@ export class ReviewDelivery {
 
   select(position: string, reader: object, now: number) {
     const entry = this.#current.get(position);
+    const boundary = this.#plan.purpose === 'inspect' ? 'inspect' : 'project';
     if (
       !entry ||
       entry.origin.reader !== reader ||
       !entry.data ||
       entry.used ||
       (entry.disposition !== 'equal' && entry.disposition !== 'different') ||
-      !available(entry, now, 'project') ||
+      !available(entry, now, boundary) ||
+      !this.#dependencies(reader, now, boundary)(entry.job) ||
+      entry.withdrawn ||
+      entry.used ||
       this.#current.get(position) !== entry
     )
       return;
-    this.#selected.set(entry.handle, entry);
+    if (this.#plan.purpose === 'synthesize') this.#selected.set(entry.handle, entry);
     return { handle: entry.handle, report: projection(this.#plan, entry) };
   }
 
@@ -317,6 +354,8 @@ export class ReviewDelivery {
       !parsed.success ||
       JSON.stringify(parsed.data) !== JSON.stringify(projection(this.#plan, entry)) ||
       !available(entry, now, 'use') ||
+      !this.#dependencies(reader, now, 'use')(entry.job) ||
+      entry.withdrawn ||
       !this.#selected.delete(handle)
     )
       return false;
@@ -334,10 +373,16 @@ export class ReviewDelivery {
       gaps: string[] = [],
       disputes: string[] = [],
       unused: string[] = [];
+    const valid = new Set<string>();
     for (const job of this.#plan.positions) {
       required += job.members.length;
       const entry = this.#current.get(job.id);
-      if (!entry || entry.origin.reader !== reader || !available(entry, now, 'verify')) {
+      if (
+        !entry ||
+        entry.origin.reader !== reader ||
+        !available(entry, now, 'verify') ||
+        !job.after.every((id) => valid.has(id))
+      ) {
         gaps.push(job.id);
         continue;
       }
@@ -348,6 +393,7 @@ export class ReviewDelivery {
       else if (decision === 'disputed') disputes.push(job.id);
       else {
         supported.push(job.id);
+        valid.add(job.id);
         if (decision === 'different') differences.push(job.id);
         if (this.#plan.purpose === 'synthesize' && !entry.used) unused.push(job.id);
       }

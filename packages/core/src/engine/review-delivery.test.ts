@@ -241,3 +241,84 @@ it.each(['silent', 'last', 'blocked', 'expired'] as const)(
     expect(pool.inspect(at)).toMatchObject({ attempts: 200, residents: 0 });
   },
 );
+
+const dependencies = { p1: ['p0'], p2: ['p0'], p4: ['p1', 'p2'], p5: ['p4'] };
+
+it.each(['withdrawal', 'expiry', 'exception'] as const)(
+  'withholds exactly the transitive dependants after %s, including a prior selection',
+  (mode) => {
+    const { reader, delivery, evidence, take, owner, revoked } = group(
+      6,
+      1,
+      5000,
+      undefined,
+      dependencies,
+    );
+    for (let i = 0; i < 6; i++) {
+      const lease = take();
+      const { expected, report } = evidence(lease);
+      const origin = owner(lease);
+      const current = () => {
+        if (mode === 'exception' && !origin.current()) throw new Error('Reader unavailable');
+        return origin.current();
+      };
+      const expires = mode === 'expiry' && lease.position === 'p1' ? 2 : 1000;
+      expect(delivery.capture(lease, { ...origin, expires, current }, expected, report, 1)).toBe(
+        report.verdict,
+      );
+    }
+    const selected = delivery.select('p5', reader, 1);
+    if (!selected) throw Error('Missing selection');
+    if (mode !== 'expiry') revoked.add('p1');
+    expect(delivery.consumed(selected.handle, reader, selected.report, 2)).toBe(false);
+    revoked.clear();
+    expect(delivery.select('p4', reader, 2)).toBeUndefined();
+    expect(delivery.verify(reader, 2)).toMatchObject({
+      gaps: ['p1', 'p4', 'p5'],
+      supported: ['p0', 'p2', 'p3'],
+      differences: [],
+      observations: { verified: 3, required: 6 },
+      complete: false,
+    });
+    const rows = delivery.reconcile(0, reader, 2)?.items;
+    expect(rows?.find((r) => r.position === 'p4')?.state).toBe('blocked');
+    expect(rows?.find((r) => r.position === 'p1')?.state).toBe(
+      mode === 'expiry' ? 'expired' : 'withdrawn',
+    );
+    expect(delivery.select('p2', reader, 2)).toBeDefined();
+  },
+);
+
+it('does not accept a new derivative after its prerequisite was withdrawn during work', () => {
+  const { delivery, evidence, take, owner, revoked, pool, reader } = group(
+    6,
+    1,
+    5000,
+    undefined,
+    dependencies,
+  );
+  const first = take();
+  const captured = evidence(first);
+  expect(delivery.capture(first, owner(first), captured.expected, captured.report, 1)).toBe(
+    'equal',
+  );
+  const child = take();
+  expect(child.position).toBe('p2');
+  const { expected, report } = evidence(child);
+  revoked.add(first.position);
+  expect(delivery.capture(child, owner(child), expected, report, 1)).toBeUndefined();
+  expect(pool.settle(child, 'cancelled', 1)).toBe(true);
+  expect(delivery.page(0, 32)?.items).toHaveLength(1);
+  expect(delivery.verify(reader, 1).supported).toEqual([]);
+});
+
+it('never counts an inspection as model use', () => {
+  const { delivery, evidence, take, owner, reader } = group(6, 1, 5000, undefined, {}, 'inspect');
+  const lease = take();
+  const { expected, report } = evidence(lease);
+  expect(delivery.capture(lease, owner(lease), expected, report, 1)).toBe('equal');
+  const selected = delivery.select(lease.position, reader, 1);
+  if (!selected) throw Error('Missing inspection');
+  expect(delivery.consumed(selected.handle, reader, selected.report, 1)).toBe(false);
+  expect(delivery.select(lease.position, reader, 1)?.report).toEqual(selected.report);
+});
