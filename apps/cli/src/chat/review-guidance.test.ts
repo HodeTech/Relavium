@@ -538,3 +538,42 @@ it('keeps unreadable guidance out of the opening projection', () => {
     omitted: [{ reason: 'missing' }],
   });
 });
+
+it('holds only mandatory material when the remaining context fits the record alone', () => {
+  const { host, selected } = setup();
+  const record = captureReviewContext(host, []);
+  if (record.state !== 'ready' || !record.recordTokens) throw Error('Missing record');
+  const restricted = {
+    ...host,
+    reservedTokens: host.windowTokens - record.toolTokens - record.recordTokens - 8,
+  };
+  expect(captureReviewContext(restricted, []).state).toBe('ready');
+  expect(captureReviewContext(restricted, [selected])).toMatchObject({
+    state: 'held',
+    reason: 'space',
+  });
+  const optional = captureReviewContext(restricted, [{ ...selected, mandatory: false }]);
+  expect(optional).toMatchObject({ state: 'ready', sources: [], omitted: [{ reason: 'space' }] });
+});
+
+it.each([1, 2])(
+  'checks a selected method once per boundary and handles a failing lookup at %i',
+  (failure) => {
+    const { host, selected } = setup();
+    let calls = 0;
+    const result = captureReviewContext(
+      {
+        ...host,
+        method: (body) => {
+          if (++calls === failure) throw Error('Unavailable');
+          return host.method(body);
+        },
+      },
+      [{ ...selected, mandatory: false }],
+    );
+    expect(calls).toBe(failure);
+    if (failure === 1)
+      expect(result).toMatchObject({ state: 'ready', omitted: [{ reason: 'missing' }] });
+    else expect(result).toEqual({ state: 'held', reason: 'changed' });
+  },
+);

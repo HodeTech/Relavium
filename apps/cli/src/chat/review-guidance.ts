@@ -116,27 +116,37 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
     reason: 'space' | 'missing' | 'tools';
   }[] = [];
   const accepted = new Map<ActiveBody, { frame: string; estimate: number; version: string }>();
-  const version = (body: ActiveBody) =>
+  const version = (body: ActiveBody, requiredTools?: readonly string[]) =>
     JSON.stringify([
       body.rootKey,
       body.relPath,
       body.sha256,
       body.realDigest,
-      body.kind === 'skill' ? reviewedMethod(host, body)?.requiredTools : undefined,
+      requiredTools,
       body.included.map((item) => [item.sha256, item.realDigest]),
     ]);
   const sources = new Set<ActiveBody>();
   const targets = new Set(host.targets);
   let procedure = false;
-  const eligible = (body: ActiveBody) =>
-    host.instructions() &&
-    (body.kind !== 'skill' || host.skills()) &&
-    host.active.projection().includes(body) &&
-    completeReviewBody(body) &&
-    !untrustedSecretMaskRanges(body.text).length &&
-    body.included.every((part) => !untrustedSecretMaskRanges(part.text).length) &&
-    (body.kind !== 'skill' || !!reviewedMethod(host, body)) &&
-    host.authorized(body, reader);
+  function eligibleVersion(body: ActiveBody) {
+    try {
+      if (
+        !host.instructions() ||
+        (body.kind === 'skill' && !host.skills()) ||
+        !host.active.projection().includes(body) ||
+        !completeReviewBody(body) ||
+        untrustedSecretMaskRanges(body.text).length ||
+        body.included.some((part) => untrustedSecretMaskRanges(part.text).length)
+      )
+        return;
+      const method = body.kind === 'skill' ? reviewedMethod(host, body) : undefined;
+      if ((body.kind === 'skill' && !method) || !host.authorized(body, reader)) return;
+      return version(body, method?.requiredTools);
+    } catch {
+      // Omit an optional method only before it joins the pinned projection.
+      return;
+    }
+  }
   for (const selection of selected) {
     const { body } = selection;
     if (sources.has(body) || (body.kind === 'skill' && procedure)) return hold('conflict');
@@ -153,8 +163,8 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
   for (const selection of [...selected].sort((a, b) => Number(b.mandatory) - Number(a.mandatory))) {
     const { body, mandatory, requiredTools } = selection;
     const missingTool = requiredTools.some((name) => !names.has(name));
-    const available = reviewGrant();
-    if (!available(() => eligible(body)) || missingTool) {
+    const signature = eligibleVersion(body);
+    if (signature === undefined || missingTool) {
       if (mandatory) return hold(missingTool ? 'tools' : 'missing');
       omitted.push({
         kind: body.kind,
@@ -170,7 +180,7 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
       omitted.push({ kind: body.kind, index: selected.indexOf(selection), reason: 'space' });
       continue;
     }
-    accepted.set(body, { frame, estimate, version: version(body) });
+    accepted.set(body, { frame, estimate, version: signature });
     tokens += estimate;
   }
   // Fit mandatory items first but retain the instruction owner's ordering.
@@ -205,9 +215,7 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
         included.every((body) => {
           const pin = accepted.get(body);
           return (
-            eligible(body) &&
-            pin?.version === version(body) &&
-            pin.frame === frameActive(nonce, body)
+            !!pin && pin.version === eligibleVersion(body) && pin.frame === frameActive(nonce, body)
           );
         }),
     );
