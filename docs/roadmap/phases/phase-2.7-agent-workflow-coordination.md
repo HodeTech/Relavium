@@ -1381,7 +1381,7 @@ separately. Treat these as illustrative minimums, never production limits.
   attachments and adaptive work use Ask at most. Keep Plan in Plan and
   ignore standing grants on protected turns. Check the next ordinary user
   turn separately. A report cannot supply a new approval.
-- [ ] Feed a chat-only Web or MCP receipt into a derived brief, scratchpad,
+- [x] Feed a chat-only Web or MCP receipt into a derived brief, scratchpad,
   peer message and workflow proposal. Include local stdio errors, range
   references, compaction and reopened memory. A worker choice or a summary
   cannot widen the audience. Verify permitted chat use and a clean
@@ -1524,7 +1524,7 @@ journey at the authorized 100-position pilot.
   Remove one ID on a page and repeat another on a different page. With
   1,000 entries require 999 distinct expected observations, 199 fully
   supported positions and the exact gap. Reject a foreign position too.
-- [ ] Run every [selective repair](#selective-repair-trial) choice.
+- [x] Run every [selective repair](#selective-repair-trial) choice.
   Repeated inspection, duplicate reports and a denied repair leave the
   required set intact. Require zero restarts of unaffected positions
   (96 in the stable case, 95 initially supported after invalidation).

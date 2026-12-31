@@ -1808,3 +1808,21 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   targeted stop test, changed-file diagnostics and ESLint passed.
   Four controlled checks closed. The separate long-lived approval
   is still synthetic. 31 workstream and nine exit checks remain.
+
+### 2026-12-31 · Recipient restrictions and repair
+
+- [Plan](implementation-plan.md#recipient-restrictions-and-repair--2026-12-31)
+  and [observations](qualification-results.md#g-and-h--local-tool-outcomes-and-repair-inputs).
+  A returned MCP failure was recorded as successful. Fixed before
+  spill at `664e8c58e` and `90a88792c`. Verified repair membership
+  and repeated callbacks at `26c0e4154` and `d08d4ecb3`. Passed 18
+  focused tests and an overlapping 62 in three files.
+- First review and D64. Reproduced two diagnostics for one call.
+  At `73ec8e2d7` and `e507f1d2f` retain one observed diagnostic,
+  verify preview identity and inspect the compaction request.
+  Passed 21 focused cases including repeats, core build, purity,
+  changed-file diagnostics and ESLint.
+- Two new reviewers and a separate D64 recheck found no further
+  runtime changes. Clarified the network distinction, incomplete
+  offer and link to the small repair comparison. Closed one G and
+  one H check. 29 workstream and nine exit checks remain.

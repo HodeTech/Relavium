@@ -3424,3 +3424,45 @@ and MCP close callback had run once. The 16 MiB limit covers the ledger, includi
 the fixed session charge and transfer copies. It does not measure
 process memory. The [clock control](#delivery-correction-and-independent-readers)
 still uses a synthetic longer approval.
+
+### G and H · Local tool outcomes and repair inputs
+
+The [SQLite session](../../../../apps/cli/src/chat/session-structure.e2e.test.ts)
+uses the MCP manager with a scripted local connection. Success,
+returned error and an independent input yield the same summary.
+The original chat receives the result including a returned diagnostic.
+Initially the error case recorded `ok`. The registry now checks the
+local MCP flag before bounding. A returned error settles the effect
+once, carries an error flag to the model and writes `error` in the
+session. Preserve [prior records](../../../reference/contracts/delegation-io.md#status-and-control).
+The [range test](../../../../apps/cli/src/chat/session-host.test.ts)
+keeps the same protection when a 62,000-byte read itself spills and
+a second read uses the new reference.
+
+Compact, then reopen from the original rows including the call before
+the fold. Both local outcomes restricted turns and summaries to the
+primary in these interactive hosts with delegation. The compaction
+request contained the structural success or failure receipt without
+the server body. No new worker or follow-up reached its delegate, including
+a call naming a model choice. The clean control reached the refusing
+delegate three times. No external worker started.
+The [isolated owners](../../../../apps/cli/src/chat/review-origin.test-support.ts)
+use the live audience rule when admitting a private working fact and
+a peer observation. Only the independent case admitted the fact
+and a notice. Neither path sent a peer request. The workflow check
+tests disclosure before validating a proposal or writing anything.
+These ports remain isolated from interactive dispatch.
+
+In the [repair comparison](../../../../packages/core/src/engine/review-coverage.test.ts)
+duplicate callbacks for the first 100 assignments could not change
+the supported rows, cost or requirements. The incomplete answer
+required explicit partial acceptance. The fixture retained 100
+starts at 5,050 synthetic microcents. Replacing
+the visible offer retired the old acceptance identity.
+The [six-row control](../../../../apps/cli/src/chat/comparison-host.test.ts)
+compares actual initial inputs against the expected set. The extra
+request repeated only member3. Its approval ticket identified
+the same preview, row and upper price. Without permission the same member
+remained a gap after inspection. The
+[selective repair results](#delivery-correction-and-independent-readers)
+still apply.
