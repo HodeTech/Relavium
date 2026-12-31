@@ -278,7 +278,10 @@ it('retains unstarted definitions but refuses a terminal borrowed from a differe
 it('keeps a retry distinct from a contradictory failed-attempt status', async () => {
   await seed(first);
   await seed(second, original, 'retry');
-  expect(compareHistory({ home, cwd }, first, second)).toContain('completed, 2 starts');
+  const report = compareHistory({ home, cwd }, first, second);
+  expect(report).toContain('completed, 2 starts');
+  expect(report).toContain('Recorded execution changed - read');
+  expect(report?.match(/Stream gaps with verified durable predecessors - 0/gu)).toHaveLength(2);
   client.sqlite
     .prepare("UPDATE step_executions SET status='running' WHERE run_id=? AND attempt_number=1")
     .run(second);

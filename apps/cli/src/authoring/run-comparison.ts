@@ -291,7 +291,7 @@ function summary(h: History) {
       ' - ' +
       (header.durationMs === undefined ? 'duration unknown' : header.durationMs + ' ms'),
     h.nodes.size + ' declared steps',
-    ...(h.jumps ? ['Stream gaps with verified durable predecessors - ' + h.jumps] : []),
+    'Stream gaps with verified durable predecessors - ' + h.jumps,
     ...h.pauses,
   ];
 }

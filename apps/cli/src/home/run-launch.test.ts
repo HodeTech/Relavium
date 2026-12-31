@@ -2880,3 +2880,85 @@ it('reloads a fixed project snapshot and requires a fresh launch with current ac
   expect(sent).toHaveBeenCalledTimes(3);
   expect(runStatuses().filter((s) => s === 'completed')).toHaveLength(1);
 }, 15000);
+
+it('rechecks an external grant before confirmation and binds it through the Home start', async () => {
+  const { scriptedResolver, textTurn } = await import('../chat/test-support.js');
+  const yaml = `schema_version: '1.0'
+workflow:
+  id: ref-check
+  inputs:
+    - { name: n, type: number }
+  agents:
+    - { $ref: ../agents/reader.agent.yaml }
+  nodes:
+    - { id: start, type: input }
+    - { id: read, type: agent, agent_ref: reader, prompt_template: 'Check {{inputs.n}}' }
+    - { id: answer, type: output }
+  edges:
+    - { from: start, to: read }
+    - { from: read, to: answer }
+`;
+  writeWorkflow('ref-check.relavium.yaml', yaml);
+  const directory = join(root, '.relavium', 'agents');
+  mkdirSync(directory);
+  const grant = (allowed: boolean) =>
+    writeFileSync(
+      join(directory, 'reader.agent.yaml'),
+      JSON.stringify({
+        id: 'reader',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        system_prompt: 'PRIVATE_READER',
+        tools: allowed ? ['read_file'] : [],
+      }),
+    );
+  grant(true);
+  const requests: import('@relavium/llm').LlmRequest[] = [];
+  const r = rig({
+    providers: scriptedResolver([textTurn('pass')], 'anthropic', (request) =>
+      requests.push(request),
+    ),
+  });
+  const key = keys(r);
+  const pick = async () => {
+    await shows(r, 'select', 'Run which workflow?');
+    key.enter();
+    await shows(r, 'text', 'Input 1 of 1: n');
+    key.type('42');
+  };
+  const first = r.launch.open();
+  await pick();
+  grant(false);
+  key.enter();
+  expect((await lastStep(r)).message).toContain('changed');
+  expect(await first).toBe('');
+  expect(r.startCalls).toHaveLength(0);
+  grant(true);
+  const second = r.launch.open();
+  await pick();
+  key.enter();
+  await shows(r, 'chord', 'Run ');
+  grant(false);
+  key.ctrlY();
+  expect((await lastStep(r)).message).toContain('A referenced agent changed');
+  expect(await second).toBe('');
+  expect(r.startCalls).toHaveLength(1);
+  expect(r.startCalls[0]?.request.expectedReferenceDigest).toBeDefined();
+  expect(runCount()).toBe(0);
+  expect(requests).toHaveLength(0);
+  const fresh = r.launch.open();
+  await pick();
+  key.enter();
+  await shows(r, 'chord', 'Run ');
+  key.ctrlY();
+  expect(await fresh).toMatch(/^Started ref-check/u);
+  await idle(r);
+  const before = r.startCalls[0]?.request;
+  const after = r.startCalls[1]?.request;
+  expect(after?.expectedSourceDigest).toBe(before?.expectedSourceDigest);
+  expect(after?.expectedReferenceDigest).toBeDefined();
+  expect(after?.expectedReferenceDigest).not.toBe(before?.expectedReferenceDigest);
+  expect(runStatuses()).toEqual(['completed']);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.tools ?? []).toEqual([]);
+}, 15000);
