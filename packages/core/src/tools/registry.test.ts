@@ -1787,6 +1787,34 @@ describe('ToolRegistry — os and orchestration tools', () => {
     expect(out.output).toEqual({ delivered: true });
   });
 
+  it.each([
+    { chat: true, flag: true, failed: true },
+    { chat: true, flag: false, failed: false },
+    { chat: true, flag: 'true', failed: false },
+    { chat: false, flag: true, failed: false },
+  ])(
+    'keeps a returned MCP failure distinct from an effect failure ($chat, $flag)',
+    async ({ chat, flag, failed }) => {
+      const result = { isError: flag, content: [{ type: 'text', text: 'diagnostic' }] };
+      const invoke = vi.fn(() => Promise.resolve(result));
+      const host = stubHost({ mcp: { call: invoke } });
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host });
+      const context = ctx({ sessionMcp: chat });
+      const settle = vi.fn(context.effects.settle);
+      const out = await registry.dispatch(call('mcp_call', { server: 's', tool: 't' }), {
+        ...context,
+        effects: { ...context.effects, settle },
+      });
+      expect(settle).toHaveBeenCalledOnce();
+      expect(settle.mock.calls[0]?.[2]).toBe('committed');
+      expect(invoke).toHaveBeenCalledOnce();
+      expect(out.events.result.success).toBe(!failed);
+      if (failed) expect(out.events.result.outputSummary).toBe('MCP tool returned an error.');
+      expect(unwrapUntrusted(out.toolResult).isError).toBe(failed ? true : undefined);
+      expect(out.output).toEqual(result);
+    },
+  );
+
   it('mcp_call dispatches through the mcp capability', async () => {
     const out = await registry().dispatch(
       call('mcp_call', { server: 's', tool: 't', args: { a: 1 } }),

@@ -757,6 +757,10 @@ async function dispatch(
   const adaptive =
     ctx.adaptive !== undefined && def.source === 'builtin' && def.id === 'run_workflow';
   const network = def.policy.egress === undefined ? undefined : ctx.reviewNetwork;
+  const localSessionMcp =
+    ctx.sessionMcp &&
+    network === undefined &&
+    (def.source === 'mcp' || (def.source === 'builtin' && def.id === 'mcp_call'));
   const workflowWrite = def.source === 'builtin' && def.id === 'author_workflow';
   if (
     def.source === 'builtin' &&
@@ -1089,6 +1093,15 @@ async function dispatch(
               { recoverable: false, retryable: false },
             );
           output = dispatched.value;
+          // A local MCP server can return diagnostic data with a tool error.
+          // Classify the original envelope before a mapping or spill hides it.
+          // Network receipts have their own classifier. Session effects never replay.
+          if (
+            localSessionMcp &&
+            isRecord(output) &&
+            Object.getOwnPropertyDescriptor(output, 'isError')?.value === true
+          )
+            failedResponse = true;
           // A workflow can settle normally with failed nodes. Classify the host
           // result before mapping or bounding can hide its status or reason.
           // A host refusal is a handled call, but no worker action
@@ -1193,6 +1206,8 @@ async function dispatch(
               ? 'Delegation response truncated.'
               : 'Delegation response returned.',
           };
+        if (localSessionMcp && failedResponse)
+          bounded = { ...bounded, summary: 'MCP tool returned an error.' };
         if (saveSummary !== undefined) bounded = { ...bounded, summary: saveSummary };
         if (def.source === 'builtin' && def.id === 'list_workflows')
           bounded = {

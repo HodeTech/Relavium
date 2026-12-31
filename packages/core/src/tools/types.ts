@@ -1061,6 +1061,8 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   ) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
+  /** The chat host records returned MCP tool errors separately from transport success. */
+  readonly sessionMcp?: boolean;
   /** Revalidate the model plan before reporting a local Web limit. */
   readonly networkRecipientsCurrent?: () => boolean;
   /** Content-free host receipt. Only explicit sent=false rules out a send. Display only, never journal authority. */
