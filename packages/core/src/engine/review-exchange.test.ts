@@ -135,6 +135,70 @@ it('requires two independent originals and blocks a change of pinned input', () 
   expect(exchange.publish(actor(0), { ...fact(2), version: 'v2' })).toBeUndefined();
   expect(exchange.pending(actor(1))).toEqual([]);
 });
+
+// Phase 2.7.J. Each copied measurement flipped a previously correct
+// decision in the one-shot trial. No such copy can support delivery.
+it.each([
+  [10, 10, 11],
+  [20, 21, 20],
+  [30, 29, 31],
+  [40, 42, 40],
+] as const)('rechecks a contrary copy at the %i ms limit before sending', (limit, value, copy) => {
+  expect(copy <= limit).not.toBe(value <= limit);
+  const { plan, owner, actor, operator } = setup();
+  let evidence: 'meter' | 'conflict' | 'duplicate' = 'meter';
+  const exchange = new ReviewExchange(plan, {
+    ...owner,
+    originals: () => {
+      const table = {
+        member: 'm0',
+        version: 'v1',
+        unit: 'ms',
+        value,
+        origin: 'table',
+        conclusive: true,
+      };
+      const meter = { ...table, member: 'meter', origin: 'meter' };
+      const duplicate = { ...table, member: 'copy' };
+      if (evidence === 'duplicate') return [table, duplicate];
+      // Keep both corroborating measurements to isolate the effect of dissent.
+      if (evidence === 'conflict') return [table, meter, { ...duplicate, value: copy }];
+      return [table, meter];
+    },
+  });
+  const publish = (revision: number) =>
+    exchange.publish(actor(0), { ...fact(revision), unit: 'ms', value });
+  expect(publish(1)).toEqual({ admitted: 2, blocked: 0 });
+  const [applied] = exchange.pending(actor(1));
+  const [queued] = exchange.pending(actor(2));
+  if (!applied || !queued) throw Error('Missing original reading');
+  expect(exchange.send(actor(1), applied)).toMatchObject({ value, unit: 'ms' });
+  expect(exchange.use(actor(1), applied, ['1-limit'])).toBe(true);
+  expect(exchange.preview(actor(2), queued)).toMatchObject({ value });
+  evidence = 'conflict';
+  expect(exchange.send(actor(2), queued)).toBeUndefined();
+  expect(exchange.inspect(operator)).toMatchObject({
+    exposures: 1,
+    pending: 0,
+    stale: ['1-limit'],
+  });
+  evidence = 'meter';
+  expect(exchange.retained(actor(1), applied, '1-limit')).toBe(false);
+  expect(exchange.send(actor(2), queued)).toBeUndefined();
+  evidence = 'duplicate';
+  expect(publish(2)).toEqual({ admitted: 0, blocked: 2 });
+  evidence = 'meter';
+  expect(publish(3)).toEqual({ admitted: 2, blocked: 0 });
+  const [replacement] = exchange.pending(actor(1));
+  if (!replacement) throw Error('Missing independently verified reading');
+  expect(exchange.send(actor(1), replacement)).toMatchObject({ value });
+  expect(exchange.inspect(operator)?.stale).toEqual(['1-limit']);
+  expect(exchange.use(actor(1), replacement, ['1-limit'])).toBe(true);
+  expect(exchange.inspect(operator)).toMatchObject({ exposures: 2, stale: [] });
+  expect(exchange.pending(actor(3))).toEqual([]);
+  exchange.close();
+});
+
 it('binds replies to the reviewed direction, question and original revisions', () => {
   const { exchange, actor, take, operator, policy } = setup();
   exchange.publish(actor(0), fact());
