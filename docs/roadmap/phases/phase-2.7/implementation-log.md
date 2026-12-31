@@ -1871,3 +1871,26 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   jumps. The affected Home test, diagnostics and ESLint passed.
   Distinguished host admissions from picker confirmations. Three
   M controls closed. 23 workstream and nine exit checks remain.
+
+### 2026-12-31 · Portable entry and clean rehearsal
+
+- [Plan](implementation-plan.md#portable-entry-and-clean-rehearsal--2026-12-31)
+  and [observations](qualification-results.md#m--from-a-finished-chat-to-two-new-files).
+  A direct serializer call accepted a one-use choice. At
+  `867b2d77c` and `8c1d90909` the host and serializer both refuse it.
+  Passed 37 authoring checks, 24 CLI controls, 14 focused export,
+  rehearsal and launch cases, scoped diagnostics, build and ESLint.
+- First review and D64. Reproduced a file-only grant on a directory.
+  Share the live input check at `08c48ad0d`. Require a complete
+  synthesis at `c2890d3d4`. At `eb92efa14` open the actual menu,
+  retain private parent context outside the procedure, test the
+  written pair from each path and explain the unavailable save in
+  Activity. Passed 68 scoped core and authoring cases, twelve CLI
+  cases, both affected package builds, diagnostics and ESLint.
+- Second review by fresh readers and D64 recheck. Two failures
+  confirmed when an idle copy expired with a report pinned. At
+  `018bef620` keep an expiry reason without retaining the file.
+  Also cover the chat create popup. Passed eight memory and popup
+  checks, four authoring flow cases, diagnostics and ESLint.
+  Closed the two conversion and entry controls. Keep the clean
+  installation separate. 21 workstream and nine exit checks remain.

@@ -2405,10 +2405,10 @@ node, imports a past grant or turns a new execution into a resume.
   the changed effective plan before a fresh launch. Compare with resume
   under the original snapshot. The authored transform control cannot
   qualify the [marked private profile](../../decisions/0196-qualify-marked-workflow-admission-by-run-profile.md).
-- [ ] Refuse misleading conversion of an adaptive choice, an ineligible node
+- [x] Refuse misleading conversion of an adaptive choice, an ineligible node
   or a newly required recipient. Old YAML and existing failure behavior
   remain compatible. An unauthorized excerpt cannot reappear in a scaffold.
-- [ ] Complete [both entry paths](#a-workflow-that-survives-the-next-release).
+- [x] Complete [both entry paths](#a-workflow-that-survives-the-next-release).
   Reject a conversion that depends on an ambient instruction, live role,
   peer negotiation or prior selection. Confirm exact branch identities
   independent of index. Check the actual saved bytes, cases and all outbound

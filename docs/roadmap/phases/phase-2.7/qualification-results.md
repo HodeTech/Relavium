@@ -3566,3 +3566,42 @@ pair expanded the review to all thirteen current steps. No observed
 change fell outside the prediction. The six unchanged original
 producers were among the extras. All controls used test inputs.
 These observations confer no launch permission or quality claim.
+
+### M · From a finished chat to two new files
+
+Start [both authoring paths](../../../../apps/cli/src/authoring/procedure-flow.test.ts)
+at the native Home authoring menu and chat `/create` popup.
+For chat, first send one private parent message
+and receive a private response. Give a fresh foreground release
+review one synthetic section. In twenty recorded requests verify
+one user assignment with its exact five source paths each time.
+Ten assignments made two requests each. Only the read tool was
+offered. Excluded source, project instructions and private markers
+were absent. No extra parent or reader sends during authoring.
+The narrower question names the six fresh counts. It requires
+no optional context. Declining kept the result available.
+Withdrawal on the choice prevented draft creation.
+
+Both paths produced the exact public template and companion.
+[Copy only those two files](../../../../apps/cli/src/authoring/portable-procedure.test-support.ts)
+to a new project with an empty operator home. The fourteen cases
+passed on both paths and after reversing the node, edge and input
+declarations. All six omission cases started zero nodes. Ordered
+branch membership stayed fixed. A destructive merge, a new agent
+with no substitute and a false expectation failed admission.
+Both files remained identical and the new home stayed empty.
+This checks fresh state in the workspace test runtime. It does
+not certify a new installation.
+
+The separate [fixed project file](../../../../packages/authoring/src/adaptive-workflow.test.ts)
+accepts a complete review with eligible directory tools and respects
+the explicit order of dependencies. A selected connection, different
+effort, continuation, optional branch, narrower file, repeated tool,
+directory with only a file reader, missing or duplicate dependency,
+or incomplete synthesis prevents that conversion. Check
+[Activity](../../../../apps/cli/src/popups/attachment-review.test.ts)
+for a local explanation without choosing a recipient. A pinned
+report can outlast the idle copy. Activity identifies this case
+without restoring the save action. Conversation
+[export](../../../../packages/core/src/export/serializer.test.ts)
+still excludes the automatic exchange and refuses restricted origins.

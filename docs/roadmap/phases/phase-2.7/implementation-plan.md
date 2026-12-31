@@ -1082,3 +1082,26 @@ selection. Separate source controls from installation evidence.
 Use a clean installed bundle for the latter when the candidate
 is ready. Keep production, full CI and quality gates separate.
 Use focused cases, two fresh review rounds and D64.
+
+### Authored limits and attempt accounting · 2026-12-31
+
+For the [model-backed control](../phase-2.7-agent-workflow-coordination.md#model-backed-workflow-control)
+use the reviewed [checked limits](../../../../packages/core/test-support/checked-limits.ts)
+and [schedules](../phase-2.7-agent-workflow-coordination.md#m4-launch-and-observe).
+Freeze the oracle before sending. Start a slow documented reader
+beside a fast observed one, then reverse the slow side. Require its
+sibling to finish validation before release, followed by the ordered
+join and the applicable answer. Keep both supported rules visible.
+Add a plausible wrong threshold backed by a genuine span on each
+side. Require an evidence gap. Keep malformed output on the node
+failure path.
+
+Separate one safe pre-content provider retry from node redispatch.
+Compare serialized inputs, planned dependencies and physical attempts
+with the ordered durable ledger. Check [coverage](../../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md)
+and known charges separately. A missing price stays unpriced.
+For a separate graph offer a single read and have policy refuse
+it before effects. No provider feedback or dependent verdict.
+Use only short scripted streams and the existing five virtual
+schedules. Hand the exact limits to O without live extrapolation.
+Two review rounds and a separate D64 check.
