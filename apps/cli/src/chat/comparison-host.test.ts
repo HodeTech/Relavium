@@ -639,6 +639,42 @@ function holdStream() {
   return { pending, release };
 }
 
+function peerPlan(chat: string, actors: readonly object[], questions = false) {
+  const model = 'claude-haiku-4-5';
+  const plan = {
+    project: 'local',
+    chat,
+    operation: 'pilot',
+    generation: 1,
+    expires: 50000,
+    peers: actors.map((_, i) => ({
+      position: 'p' + i,
+      role: 'reader',
+      execution: 'run' + i,
+      occurrence: 1,
+      attempt: 1,
+      assignment: 1,
+      destination: model,
+      method: 'independent',
+      blind: i === 3,
+      after: [],
+    })),
+    channels: [1, 2].map((i) => ({
+      publisher: 'p0',
+      reader: 'p' + i,
+      purpose: 'inspect',
+      source: 'member0',
+      version: 'v2',
+      evidence: 'local-evidence',
+      fields: 'member-version-unit-value',
+      ask: questions,
+      reply: false,
+      expires: 50000,
+    })),
+  };
+  return { model, plan };
+}
+
 it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as const)(
   'delivers only the reviewed peer original on the physical route · %s',
   async (mode) => {
@@ -678,38 +714,7 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
     const producer = actors[0];
     if (!producer) throw Error('Missing source.');
     const operator = {};
-    const model = 'claude-haiku-4-5';
-    const plan = {
-      project: 'local',
-      chat: root.sessionId,
-      operation: 'pilot',
-      generation: 1,
-      expires: 50000,
-      peers: actors.map((_, i) => ({
-        position: 'p' + i,
-        role: 'reader',
-        execution: 'run' + i,
-        occurrence: 1,
-        attempt: 1,
-        assignment: 1,
-        destination: model,
-        method: 'independent',
-        blind: i === 3,
-        after: [],
-      })),
-      channels: [1, 2].map((i) => ({
-        publisher: 'p0',
-        reader: 'p' + i,
-        purpose: 'inspect',
-        source: 'member0',
-        version: 'v2',
-        evidence: 'local-evidence',
-        fields: 'member-version-unit-value',
-        ask: false,
-        reply: false,
-        expires: 50000,
-      })),
-    };
+    const { model, plan } = peerPlan(root.sessionId, actors);
     const base = { member: 'member0', version: 'v2', unit: 'ms', value: 4 };
     const first = { ...base, origin: 'file', conclusive: true };
     let retired = '';
@@ -1117,5 +1122,252 @@ it.each(['hold', 'cutoff', 'current'] as const)(
     expect(run.inspect().check?.state).toBe(mode === 'current' ? 'unverified' : 'refused');
     expect(run.check.confirm(view)).toBe(false);
     expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(0);
+  },
+);
+
+it.each(['before', 'at', 'disable'] as const)(
+  'retires an addressed result during correction · %s',
+  async (boundary) => {
+    const sends = boundary === 'before' ? 4 : 3;
+    const requests: LlmRequest[] = [];
+    const transport = scriptedProvider(
+      [
+        ...['4 different', '7 equal', '4 different', '4 different']
+          .slice(0, sends)
+          .map((answer) => textTurn('member0 v2 ms ' + answer)),
+        textTurn('Ordinary response'),
+      ],
+      'anthropic',
+      (r) => requests.push(structuredClone(r)),
+    );
+    let onLookup: (() => void) | undefined;
+    const here = await fixture(undefined, undefined, transport, () => onLookup?.());
+    const other = await fixture();
+    const actors = [{}, {}, {}, {}];
+    const actor = (i: number) => {
+      const ref = actors[i];
+      if (!ref) throw Error('Missing peer');
+      return ref;
+    };
+    const operator = {};
+    const { model, plan } = peerPlan(here.root.sessionId, actors, true);
+    const fact = (report: number) => ({
+      member: 'member0',
+      version: 'v2',
+      unit: 'ms',
+      value: report === 1 ? 7 : 4,
+      report,
+      content: report,
+    });
+    // The two initial instruments agree on a mistaken reading. The
+    // independent blind measurement stays private and uses its own copy.
+    let observed = 7;
+    let time = 10;
+    let enabled = true;
+    const owner: import('@relavium/core').ExchangeOwner = {
+      operator,
+      profile: 'pilot',
+      now: () => time,
+      receipts: 20,
+      bytes: 16384,
+      questions: 10,
+      qualify: (p) => enabled && p.chat === here.root.sessionId,
+      identity: (p) => actor(Number(p.position.slice(1))),
+      check: (p, id) => p.position === id,
+      allow: () => true,
+      originals: () =>
+        ['sensor', 'record'].map((origin, i) => ({
+          origin,
+          member: i ? 'second' : 'member0',
+          version: 'v2',
+          unit: 'ms',
+          value: observed,
+          conclusive: true,
+        })),
+    };
+    const cyclic = {
+      ...plan,
+      peers: plan.peers.map((p, i) => (i === 0 ? { ...p, after: ['p1'] } : p)),
+    };
+    expect(() => new ReviewExchange(cyclic, owner)).toThrow(/cyclic/u);
+    const exchange = new ReviewExchange(plan, owner);
+    const perAttempt = 10_000_000;
+    const quote = { provider: 'anthropic', model, attempts: 8, perAttempt, close: 0 };
+    const funds = here.root.governor?.reserveReview?.(quote);
+    const foreign = other.root.governor?.reserveReview?.({ ...quote, attempts: 1 });
+    if (!funds || !foreign) throw Error('Missing reviewed funds');
+    const take = (i: number) => {
+      const [notice] = exchange.pending(actor(i));
+      if (!notice) throw Error('Missing notice');
+      return notice;
+    };
+    const read = async (
+      index: number,
+      i: number,
+      value: number,
+      notice?: ReturnType<typeof take>,
+      cross = false,
+    ) => {
+      const { tree, peerHost } = cross ? other : here;
+      const ticket = (cross ? foreign : funds).starts[index];
+      if (!ticket || !tree.admit()) throw Error('Missing seat');
+      try {
+        return await runReviewPeer({
+          actor: actor(i),
+          exchange,
+          project: 'local',
+          host: peerHost,
+          model,
+          price: priceModel(model),
+          ticket,
+          perAttempt,
+          signal: new AbortController().signal,
+          role: notice ? { kind: 'addressed', notice } : { kind: 'blind' },
+          row: { member: 'member0', version: 'v2', unit: 'ms', section: 'a', baseline: 7, value },
+          check: 'p' + i,
+          current: () => true,
+          uncertain: () => {
+            throw Error('Unexpected uncertainty');
+          },
+        });
+      } finally {
+        ticket.release();
+        tree.release();
+      }
+    };
+    const ledger = () => here.store.loadSessionCostBreakdown(here.root.sessionId);
+    try {
+      expect(exchange.publish(actor(0), fact(1))).toEqual({ admitted: 2, blocked: 0 });
+      const blind = await read(0, 3, 4);
+      expect(blind?.current()).toBe(true);
+      const first = take(1);
+      const late = take(2);
+      expect(await read(0, 1, 7, first, true)).toBeUndefined();
+      expect(other.requests).toHaveLength(0);
+      expect(other.store.loadSessionCostBreakdown(other.root.sessionId).totalCostMicrocents).toBe(
+        0,
+      );
+      const before = await read(1, 1, 7, first);
+      expect(before?.current()).toBe(true);
+      expect(await read(2, 1, 7, first)).toBeUndefined();
+      const ask = { source: 'member0', version: 'v2', kind: 'challenge', report: 1 };
+      for (let n = 1; n <= 8; n++) expect(exchange.ask(actor(1), ask)).toBe(n);
+      expect(exchange.ask(actor(1), ask)).toBeUndefined();
+      expect(exchange.pending(actor(0))).toHaveLength(8);
+      expect(exchange.pending(actor(3))).toHaveLength(0);
+      const challenge = take(0);
+      const old = ledger();
+      let stale: readonly string[] | undefined;
+      let correctionAt = 0;
+      let invalidationMs = 0;
+      let admitted = 0;
+      onLookup = () => {
+        onLookup = undefined;
+        correctionAt = performance.now();
+        observed = 4;
+        admitted = exchange.publish(actor(0), fact(2))?.admitted ?? 0;
+        stale = exchange.inspect(operator)?.stale;
+        invalidationMs = performance.now() - correctionAt;
+      };
+      const racing = await read(3, 2, 7, late);
+      expect(racing?.sent).not.toBe(true);
+      expect(admitted).toBe(2);
+      expect(stale).toEqual(['p1']);
+      expect(before?.current()).toBe(false);
+      expect(blind?.current()).toBe(true);
+      expect(exchange.send(actor(0), challenge)).toBeUndefined();
+      expect(exchange.pending(actor(0))).toHaveLength(0);
+      expect(exchange.publish(actor(0), fact(1))).toBeUndefined();
+      expect(exchange.publish(actor(0), fact(2))).toBeUndefined();
+      expect(await read(4, 2, 7, late)).toBeUndefined();
+      expect(exchange.inspect(operator)).toMatchObject({
+        pending: 2,
+        receipts: 12,
+        exposures: 1,
+        unanswered: [1, 2, 3, 4, 5, 6, 7, 8],
+      });
+      expect(requests).toHaveLength(2);
+      const corrected = await read(5, 1, 4, take(1));
+      const elapsedMs = performance.now() - correctionAt;
+      expect(corrected?.current()).toBe(true);
+      expect(before?.current()).toBe(false);
+      expect(exchange.inspect(operator)?.stale).toEqual([]);
+      const second = take(2);
+      time = plan.expires - 1;
+      onLookup = () => {
+        onLookup = undefined;
+        if (boundary === 'at') time = plan.expires;
+        if (boundary === 'disable') enabled = false;
+      };
+      const last = await read(6, 2, 4, second);
+      expect(onLookup).toBeUndefined();
+      expect(last?.sent).toBe(boundary === 'before');
+      if (boundary === 'before') expect(last?.current()).toBe(true);
+      expect(exchange.inspect(operator)).toMatchObject({ exposures: sends - 1, pending: 0 });
+      expect(exchange.pending(actor(3))).toEqual([]);
+      if (boundary === 'before') time = plan.expires;
+      enabled = true;
+      expect([blind, corrected, last].map((result) => result?.current())).toEqual([
+        false,
+        false,
+        false,
+      ]);
+      expect(await read(7, 2, 4, second)).toBeUndefined();
+      expect(exchange.inspect(operator)).toMatchObject({
+        closed: true,
+        stale: boundary === 'before' ? ['p1', 'p2'] : ['p1'],
+      });
+      expect(requests).toHaveLength(sends);
+      for (const [i, request] of requests.entries()) {
+        expect(request.system).toBe(comparisonProcedure);
+        expect(request.tools ?? []).toEqual([]);
+        expect(request.messages).toEqual([
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  member: 'member0',
+                  version: 'v2',
+                  unit: 'ms',
+                  expected: 7,
+                  observed: i === 1 ? 7 : 4,
+                }),
+              },
+            ],
+          },
+        ]);
+      }
+      expect(old.rows).toMatchObject([{ callCount: 2, inputTokens: 20, outputTokens: 10 }]);
+      const final = ledger();
+      expect(final).toMatchObject({
+        totalCostMicrocents: 3500 * sends,
+        rows: [{ callCount: sends, inputTokens: 10 * sends, outputTokens: 5 * sends }],
+        coverage: { pendingInvocations: 0, unknownCalls: 0 },
+      });
+      expect(final.totalCostMicrocents - old.totalCostMicrocents).toBe(3500 * (sends - 2));
+      expect(here.tree.active).toBe(0);
+      expect(other.tree.active).toBe(0);
+      expect(
+        here.client.sqlite.prepare('SELECT count(*) AS n FROM session_messages').get(),
+      ).toEqual({ n: 0 });
+      funds.release();
+      await here.root.session.sendMessage('Ordinary follow-up');
+      expect(requests).toHaveLength(sends + 1);
+      const ordinary = JSON.stringify(requests.at(-1)?.messages);
+      expect(ordinary).toContain('Ordinary follow-up');
+      expect(ordinary).not.toMatch(/member0|local-evidence|4 different|7 equal/u);
+      expect(ledger()).toMatchObject({
+        totalCostMicrocents: final.totalCostMicrocents + 3500,
+        coverage: { pendingInvocations: 0 },
+      });
+      if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1')
+        process.stdout.write(JSON.stringify({ boundary, invalidationMs, elapsedMs }) + '\n');
+    } finally {
+      funds.release();
+      foreign.release();
+      exchange.close();
+    }
   },
 );
