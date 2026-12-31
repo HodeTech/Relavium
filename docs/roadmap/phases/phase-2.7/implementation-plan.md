@@ -965,3 +965,23 @@ isolated pressure driver with three clean ten-tick intervals, backlog
 and return capacity before each increase. No speculative recovery,
 production retry change, transport, live account or adaptive promotion.
 Run focused checks and two fresh review rounds with D64.
+
+### Parent input and retained reports · 2026-12-31
+
+For [G](../phase-2.7-agent-workflow-coordination.md#p27-g) keep the
+ordinary direct inbox as a compatibility control. Replay the existing
+two-host boundaries on the current tree. Add reverse burst and slow
+drain, exact sets, inspection in both orders, opening and closing
+a real result while its delivery is pending and withdrawal before
+and after compaction. Apply an additional denial only at the existing
+worker evidence policy. Verify positive eligibility before changing
+one source in the first, middle or last batch. Check local records
+separately from inseparable messages and summary derivatives.
+
+Exercise the separate promised path using independently addressable
+receipts with no notifications, and a blocked bounded return window.
+Verify exact membership at the existing report and byte limits,
+retirement past 80, expiry, release and independent stop. Never extend
+an ordinary grant. Keep the synthetic longer profile separate from
+the ordinary live path. Two independent review rounds and D64.
+Use a single worker for the focused trials with no remote accounts.
