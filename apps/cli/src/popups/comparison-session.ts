@@ -147,8 +147,9 @@ function checkLines(view: CheckPreview) {
       ' input and ' +
       String(view.output) +
       ' output tokens at most · 30 seconds.',
-    'Expires ' +
-      formatTimestamp(view.deadline) +
+    'Approve before ' +
+      new Date(view.deadline - view.timeout).toISOString().slice(0, 19).replace('T', ' ') +
+      ' UTC' +
       '. Local inspection stays available if you decline.',
     ...view.exceptions.map((row) => 'Unresolved · ' + row),
     'Fixed instruction',
@@ -195,7 +196,9 @@ function checkAction(status: Status): PopupListRow | undefined {
       return {
         id: 'cancelCheck',
         label: 'Stop model check',
-        detail: 'One check in progress · charges may apply',
+        detail: check.held
+          ? 'Spending paused · sent calls can still settle'
+          : 'One check in progress · charges may apply',
       };
     case 'settling':
       return {
@@ -252,6 +255,17 @@ function progress(status: Status): PopupContent {
   if (firstChange) rows.push(position(firstChange));
   const extra = checkAction(status);
   if (extra) rows.push(extra);
+  if (status.check?.state === 'waiting') {
+    const held = status.check.held;
+    rows.push({
+      id: held ? 'resume-check' : 'hold-check',
+      deliberateEnter: true,
+      label: held ? 'Resume model check spending' : 'Pause model check spending',
+      detail: held
+        ? 'Paused before any new send. Time still runs.'
+        : 'Sent calls can still settle.',
+    });
+  }
   if (!status.finished && !status.stopped) {
     rows.push(
       {
@@ -619,11 +633,22 @@ export function openComparison(
           id === 'resume-starts' ||
           id === 'resume-spending'
         ) {
+          if (status.finished) return child.notify('The readers have finished.');
           const mode = id === 'starts' || id === 'resume-starts' ? 'starts' : 'spending';
           const pause = id === mode;
           if ((mode === 'starts' ? status.paused : status.held) === pause)
             return child.notify('The hold changed. Review the current action.');
           if (!run.hold(mode, pause)) child.notify('The comparison has ended.');
+          return;
+        }
+        if (id === 'hold-check' || id === 'resume-check') {
+          const pause = id === 'hold-check';
+          if (
+            status.check?.state !== 'waiting' ||
+            status.check.held === pause ||
+            !run.hold('spending', pause)
+          )
+            child.notify('The model check changed. Inspect the result.');
           return;
         }
         if (id === 'check' && run.check) {

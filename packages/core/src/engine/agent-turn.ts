@@ -305,6 +305,7 @@ export type ChainCapabilities = Pick<
 export interface AgentTurnParams {
   /** Keep pre-send authorization separate from observing the exact invocation. */
   readonly reviewedInput?: {
+    readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
     allows(request: LlmRequest, provider: string): boolean;
     invoked(request: LlmRequest, provider: string): void;
   };
@@ -3434,11 +3435,14 @@ async function driveAgentTurn(
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
-    ...(params.evidence?.dispatchHold || (attemptGuard?.needsRecheck && attemptGuard.ready)
+    ...(params.reviewedInput?.dispatchHold ||
+    params.evidence?.dispatchHold ||
+    (attemptGuard?.needsRecheck && attemptGuard.ready)
       ? {
           dispatchHold: () => {
             throwIfAborted(params.signal);
             const hold =
+              params.reviewedInput?.dispatchHold?.() ??
               params.evidence?.dispatchHold?.() ??
               (attemptGuard?.needsRecheck?.() ? attemptGuard.ready?.() : undefined);
             return hold ? recheckHeldDispatch(hold) : undefined;

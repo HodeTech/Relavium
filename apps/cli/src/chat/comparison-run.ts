@@ -403,7 +403,8 @@ export class ComparisonRun {
     return row && { row, report };
   }
   hold(mode: 'starts' | 'spending', value: boolean) {
-    if (!this.#eligible() || this.#stopped || this.#finished) return false;
+    if (!this.#eligible() || this.#stopped) return false;
+    if (this.#finished) return mode === 'spending' && this.check?.hold(value) === true;
     if (mode === 'starts') this.#paused = value;
     else {
       this.#held = value;

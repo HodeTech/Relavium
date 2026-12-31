@@ -96,6 +96,63 @@ function entry(fake: FakeProvider, model: string, maxAttempts = 1): FallbackPlan
 }
 
 describe('request admission at provider dispatch', () => {
+  it.each(['generate', 'stream'] as const)(
+    'holds a queued %s retry at dispatch until release or cancellation',
+    async (mode) => {
+      for (const stop of [false, true]) {
+        const primary = makeProvider({
+          id: 'openai',
+          generate: (_req, _key, call) =>
+            call === 1 ? rejectsWithRetryAfter('openai', 1000)() : resolves('ok')(),
+          stream: (_req, _key, call) =>
+            streamFrom([call === 1 ? errChunk('openai', 'rate_limit') : STOP_CHUNK]),
+        });
+        const controller = new AbortController();
+        let held = false;
+        let release = () => {};
+        let acknowledge = () => {};
+        const waiting = new Promise<void>((resolve) => {
+          acknowledge = resolve;
+        });
+        const pause = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const chain = new FallbackChain([entry(primary, 'gpt-4o', 2)], {
+          keyFor: () => 'fixture',
+          sleep: () => {
+            held = true;
+            return Promise.resolve();
+          },
+          dispatchHold: () => {
+            if (!held) return;
+            acknowledge();
+            return pause;
+          },
+        });
+        const request = { ...userReq, signal: controller.signal };
+        const done =
+          mode === 'generate'
+            ? chain.generate(request).then(
+                (r) => r.stopReason,
+                (error: unknown) => {
+                  if (!(error instanceof LlmProviderError)) throw error;
+                  return error.llmError.kind;
+                },
+              )
+            : collect(chain.stream(request)).then((chunks) => {
+                const last = chunks.at(-1);
+                return last?.type === 'error' ? last.error.kind : last?.type;
+              });
+        await expect(Promise.race([waiting, done])).resolves.toBeUndefined();
+        expect(primary.calls).toHaveLength(1);
+        if (stop) controller.abort();
+        held = false;
+        release();
+        expect(await done).toBe(stop ? 'cancelled' : 'stop');
+        expect(primary.calls).toHaveLength(stop ? 1 : 2);
+      }
+    },
+  );
   it.each(['generate', 'stream'])(
     'cancels held %s admission and classifies local refusal before dispatch',
     async (kind) => {

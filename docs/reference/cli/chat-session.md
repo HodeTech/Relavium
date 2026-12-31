@@ -1829,6 +1829,11 @@ Closing the view leaves work running.
 A separate final check, when offered, sends the entire reviewed
 table, including gaps, to the chat model. Review the unresolved
 rows by name, the exact input and the extra cost before confirming.
+Approve before the displayed UTC cutoff. From approval the check has
+30 seconds, including route preparation and pauses. **Pause model
+check spending** holds an unsent call. **Resume model check spending**
+rechecks the original permission and time. **Stop model check** cancels
+outstanding work. A request already sent can still settle and cost money.
 An unverified reply leaves the original reader results in place. Declining keeps the local view. Agreement
 on a partial result leaves missing readings unresolved. Expiry,
 closing the chat or discarding the result removes live evidence.

@@ -1270,7 +1270,7 @@ it.each(
   30000,
 );
 
-function openCheck(run: ComparisonRun) {
+function openCheck(run: ComparisonRun, origin: 'chat' | 'home' = 'chat') {
   const r = reportRig();
   const show = () => {
     r.show();
@@ -1279,14 +1279,14 @@ function openCheck(run: ComparisonRun) {
   const parent = r.host.openForUser({
     id: 'activity',
     title: 'Activity',
-    origin: 'chat',
+    origin,
     steps: [{ name: 'Group', content: { kind: 'list', rows: [{ id: 'open', label: 'Open' }] } }],
   });
   if (!parent.opened) throw Error();
   show();
   openComparison(
     parent.context,
-    'chat',
+    origin,
     {
       current: run,
       maxReaders: 6,
@@ -1657,3 +1657,92 @@ it('retires a group stop confirmation when the last readers finish', async () =>
     run.close();
   }
 });
+
+it.each(['chat', 'home'] as const)(
+  'keeps the closing hold on the same check from %s',
+  async (origin) => {
+    let finish = () => {};
+    const drain = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const execute = vi.fn<RootCheckPort['execute']>(async () => {
+      await drain;
+      return { kind: 'used', cost: 10, reply: 'wrong' };
+    });
+    const run = setup({ check: consumer(execute) }).begin();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(run.check?.confirm(preview(run))).toBe(true);
+    const { r, show } = openCheck(run, origin);
+    function press(id: string) {
+      for (let i = 0; i < 15; i++) {
+        const frame = r.host.getSnapshot().frame;
+        if (frame && highlightedRow(frame)?.id === id) {
+          show();
+          r.press('', { return: true });
+          r.show();
+          return;
+        }
+        r.press('', { downArrow: true });
+      }
+      throw Error('Missing ' + id);
+    }
+    try {
+      press('hold-check');
+      expect(run.inspect().check).toEqual({ state: 'waiting', held: true });
+      r.clock.advance(300);
+      r.press('', { return: true });
+      r.press('', { return: true, eventType: 'repeat' });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(execute).not.toHaveBeenCalled();
+      expect(run.inspect().check).toEqual({ state: 'waiting', held: true });
+      expect(r.words()).toContain('Resume model check spending');
+      press('resume-check');
+      expect(run.hold('spending', true)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(execute).not.toHaveBeenCalled();
+      show();
+      press('resume-check');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(execute).toHaveBeenCalledOnce();
+      press('hold-check');
+      finish();
+      await run.check?.done;
+      expect(run.inspect().check).toEqual({ state: 'unverified', cost: 10 });
+      expect(r.words()).not.toContain('Resume model check spending');
+      expect(run.hold('spending', false)).toBe(false);
+    } finally {
+      finish();
+      r.host.dispose();
+      run.close();
+    }
+  },
+);
+
+it.each(['review', 'retain', 'held'] as const)(
+  'keeps the original check cutoff through %s',
+  async (mode) => {
+    const execute = vi.fn<RootCheckPort['execute']>();
+    const rig = setup({
+      check: {
+        ...consumer(execute),
+        retain: async (work) => {
+          if (mode === 'retain') await new Promise((resolve) => setTimeout(resolve, 30000));
+          await work();
+        },
+      },
+    });
+    const run = rig.begin();
+    await vi.advanceTimersByTimeAsync(200);
+    const view = preview(run);
+    if (mode === 'review') vi.setSystemTime(view.deadline - view.timeout);
+    expect(run.check?.confirm(view)).toBe(mode !== 'review');
+    if (mode === 'held') expect(run.hold('spending', true)).toBe(true);
+    await vi.advanceTimersByTimeAsync(30000);
+    await run.check?.done;
+    expect(run.hold('spending', false)).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+    expect(run.check?.confirm(view)).toBe(false);
+    expect(run.check?.busy).toBe(false);
+    run.close();
+  },
+);

@@ -16,6 +16,8 @@ export interface RootComparisonCheck {
   readonly inputBound: number;
   readonly current: () => boolean;
   readonly pressure: () => void;
+  /** Hold only unsent work. The reviewed use and deadline stay fixed. */
+  readonly dispatchHold?: () => Promise<void> | undefined;
 }
 export type RootComparisonResult =
   | { readonly kind: 'refused' }
@@ -132,6 +134,7 @@ export async function executeRootCheck(
       join: () => observe(() => money.join()),
     },
     reviewedInput: {
+      dispatchHold: check.dispatchHold,
       allows: (request, destination) => handed === 0 && matches(request, destination),
       invoked: (request, destination) => {
         handed++;

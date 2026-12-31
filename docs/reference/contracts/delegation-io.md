@@ -773,7 +773,11 @@ against the binding root limit. Exchange the exact one-use reservation
 once inside the original governor, preserving work ownership, publication
 and durability barriers. Retain the entire reviewed ceiling until
 known or conservative settlement. A busy route holds the check without
-a queued send. Expiry, dismissal and stop fence future use. Account
+a queued send. Approve strictly before the original expiry less 30
+seconds. Count the 30 seconds from approval, including host retention,
+route preparation and any spending hold. Honor the live hold before
+session entry and at physical dispatch. Recheck the packet, permit
+and deadline after release. Expiry, dismissal and stop fence future use. Account
 late charges and retain the permit through cleanup. A send or an
 uncertain effect consumes the single opportunity. Require fresh
 review after a proven local refusal.

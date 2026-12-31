@@ -2460,3 +2460,31 @@ it.each(['cost', 'clock'] as const)(
     expect(run.inspect()).toMatchObject({ generation: 1, verified: 8, partialAccepted: false });
   },
 );
+
+it.each(['resume', 'stop'] as const)(
+  'keeps a released section and automatic answer under the wider spending hold until %s',
+  async (action) => {
+    const { preview, policy, requests, root, store } = await rig(2);
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    let paused = false;
+    policy.onSend = () => {
+      if (requests.length === 1) paused = run.branch('s0', 'paused') && run.hold('spending', true);
+    };
+    await vi.waitFor(() => expect(paused).toBe(true));
+    expect(run.branch('s0', 'active')).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(requests).toHaveLength(1);
+    expect(run.inspect()).toMatchObject({ spendingHeld: true, requests: 1 });
+    if (action === 'resume') expect(run.hold('spending', false)).toBe(true);
+    else run.stop();
+    await run.done;
+    expect(requests).toHaveLength(action === 'resume' ? 40 : 1);
+    expect(run.inspect()).toMatchObject({
+      complete: action === 'resume',
+      microcents: store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents,
+    });
+    expect(run.hold('spending', false)).toBe(false);
+  },
+);

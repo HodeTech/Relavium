@@ -42,17 +42,22 @@ type Result = {
   readonly state: 'refused' | 'unconfirmed' | 'agrees' | 'unverified';
   readonly cost?: number;
 };
-type CheckState = Result | { readonly state: 'available' | 'waiting' | 'settling' };
+type CheckState =
+  | Result
+  | { readonly state: 'available' | 'settling' }
+  | { readonly state: 'waiting'; readonly held: boolean };
 const timeout = 30000;
 
 /** Authorize a complete packet. Never consume individual local receipts. */
 export class ComparisonCheck {
+  #until = 0;
   #pending: CheckPreview | undefined;
   #control: AbortController | undefined;
   #result: Result | undefined;
   #charge: { cost?: number; unconfirmed: boolean } | undefined;
   #claim: CheckPreview | undefined;
   #closed = false;
+  #pause: { wait: Promise<void>; release: () => void } | undefined;
   #done: Promise<void> = Promise.resolve();
   constructor(
     private readonly host: ComparisonPort,
@@ -72,7 +77,10 @@ export class ComparisonCheck {
   }
   inspect(): CheckState | undefined {
     if (!this.authorized()) return;
-    if (this.#control) return { state: this.#control.signal.aborted ? 'settling' : 'waiting' };
+    if (this.#control)
+      return this.#control.signal.aborted
+        ? { state: 'settling' }
+        : { state: 'waiting', held: !!this.#pause };
     const claim = this.#claim;
     if (claim && this.select(claim.id)?.user !== claim.user) {
       this.close();
@@ -90,8 +98,8 @@ export class ComparisonCheck {
     this.close();
     return false;
   }
-  #fits() {
-    return this.host.now() + timeout < this.host.deadline;
+  #fits(now = this.host.now()) {
+    return Number.isSafeInteger(now) && now + timeout < this.host.deadline;
   }
   preview(): CheckPreview | string {
     this.discard();
@@ -132,9 +140,40 @@ export class ComparisonCheck {
   discard() {
     this.#pending = undefined;
   }
+  #release() {
+    const pause = this.#pause;
+    this.#pause = undefined;
+    pause?.release();
+  }
+  hold(value: boolean) {
+    const control = this.#control;
+    if (
+      !control ||
+      control.signal.aborted ||
+      !this.authorized() ||
+      this.#control !== control ||
+      control.signal.aborted ||
+      value === !!this.#pause
+    )
+      return false;
+    if (!(this.host.now() < this.#until)) {
+      this.stop();
+      return false;
+    }
+    if (value) {
+      let release = () => {};
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      this.#pause = { wait, release };
+    } else this.#release();
+    this.publish();
+    return true;
+  }
   stop() {
     if (!this.#control || this.#control.signal.aborted) return;
     this.#control.abort();
+    this.#release();
     this.publish();
   }
   close() {
@@ -143,14 +182,20 @@ export class ComparisonCheck {
     this.#result = undefined;
     this.#claim = undefined;
     this.#control?.abort();
+    this.#release();
   }
   confirm(view: CheckPreview) {
     if (!view || view !== this.#pending || this.#closed || this.busy || this.#claim) return false;
     this.discard();
+    const start = this.host.now();
+    if (!this.#fits(start)) return false;
+    this.#until = start + timeout;
     this.#claim = view;
     this.#result = undefined;
     const control = new AbortController();
     this.#control = control;
+    const timer = setTimeout(() => this.stop(), timeout);
+    timer.unref?.();
     // Install the drain before invoking any host callback.
     this.#done = Promise.resolve()
       .then(() => this.root.retain(() => this.#invoke(view, control)))
@@ -158,6 +203,8 @@ export class ComparisonCheck {
         this.#settled({ state: 'unconfirmed' });
       })
       .finally(() => {
+        clearTimeout(timer);
+        this.#release();
         this.#control = undefined;
         this.publish();
       });
@@ -186,7 +233,8 @@ export class ComparisonCheck {
       return fresh && fresh.user === user && !control.signal.aborted ? fresh : undefined;
     };
     const refuse = () => this.#settled({ state: 'refused' });
-    if (!live() || !this.#fits()) return refuse();
+    const until = this.#until;
+    if (!live() || !(now() < until)) return refuse();
     const acquired = window.acquire({
       comparison: true,
       now: now(),
@@ -199,17 +247,18 @@ export class ComparisonCheck {
     const { permit } = acquired;
     let outcome: 'success' | 'uncertain' | 'cancelled' = 'cancelled';
     let funds: ReturnType<ComparisonPort['reserve']>;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       funds = host.reserve({ provider, model, perAttempt: ceiling, attempts: 0, close: ceiling });
       const reservation = funds?.close?.reservation;
-      if (!reservation || !live() || !this.#fits()) return refuse();
-      const until = now() + timeout;
-      timer = setTimeout(() => this.stop(), timeout);
-      timer.unref?.();
+      if (!reservation || !live() || !(now() < until)) return refuse();
+      // An approval can be paused before the session is even entered.
+      // Once inside, every physical handoff consults the same hold.
+      while (this.#pause) await this.#pause.wait;
+      if (!live() || !(now() < until) || !window.current(permit)) return refuse();
       outcome = 'uncertain';
       const result = await root.execute({
         user,
+        dispatchHold: () => this.#pause?.wait,
         model,
         maxOutputTokens: view.output,
         signal: control.signal,
@@ -245,7 +294,6 @@ export class ComparisonCheck {
       outcome = 'success';
       this.#settled({ state: agrees ? 'agrees' : 'unverified', cost });
     } finally {
-      clearTimeout(timer);
       funds?.release();
       window.release(permit, outcome);
     }

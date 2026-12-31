@@ -981,3 +981,51 @@ it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
     }
   },
 );
+
+it.each(['resume', 'stop', 'withdraw', 'timeout'] as const)(
+  'fences a closing request during route lookup through %s',
+  async (mode) => {
+    let closing = false;
+    let hold = () => false;
+    const pause = vi.fn(() => hold());
+    const { host, root, policy, requests, store } = await fixture(
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        if (closing) pause();
+      },
+      512,
+    );
+    const run = start(host, 's member0 v2 ms 7 4');
+    await run.done;
+    expect(requests).toHaveLength(1);
+    const view = run.check?.preview();
+    if (!run.check || !view || typeof view === 'string') throw Error('No review');
+    hold = () => run.hold('spending', true);
+    closing = true;
+    expect(run.check.confirm(view)).toBe(true);
+    await vi.waitFor(() => expect(pause).toHaveReturnedWith(true));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(run.inspect().check).toMatchObject({ state: 'waiting', held: true });
+    expect(requests).toHaveLength(1);
+    expect(run.hold('starts', false)).toBe(false);
+    expect(run.hold('spending', true)).toBe(false);
+    if (mode === 'stop') run.check.stop();
+    else if (mode === 'withdraw') {
+      policy.connection = false;
+      expect(run.hold('spending', false)).toBe(false);
+    } else {
+      if (mode === 'timeout') policy.time += 30000;
+      expect(run.hold('spending', false)).toBe(mode === 'resume');
+    }
+    await run.check.done;
+    expect(requests).toHaveLength(mode === 'resume' ? 2 : 1);
+    expect(run.check.confirm(view)).toBe(false);
+    expect(run.hold('spending', false)).toBe(false);
+    if (mode === 'resume') expect(run.inspect().check).toMatchObject({ state: 'agrees' });
+    const usage = store.loadSessionCostBreakdown(root.sessionId);
+    expect(usage.coverage.pendingInvocations).toBe(0);
+    expect(usage.totalCostMicrocents).toBe(run.inspect().spent + (mode === 'resume' ? 13000 : 0));
+  },
+);
