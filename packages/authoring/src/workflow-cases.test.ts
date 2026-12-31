@@ -166,6 +166,22 @@ function refusal(check: () => unknown) {
   throw Error('Expected a refusal');
 }
 
+it('distinguishes unsupported merge options from an incorrect join', () => {
+  const { definition } = reviewProcedure(workflow, text);
+  const graph = definition.workflow;
+  expect(
+    refusal(() =>
+      reviewProcedure(emit({ ...definition, workflow: { ...graph, metadata: {} } }), text),
+    ),
+  ).toBe('options');
+  const nodes = graph.nodes.map((node) =>
+    node.type === 'merge' ? { ...node, retry: { max: 2, backoff: 'linear' } } : node,
+  );
+  expect(
+    refusal(() => reviewProcedure(emit({ ...definition, workflow: { ...graph, nodes } }), text)),
+  ).toBe('options');
+});
+
 it('distinguishes invalid example bytes from incorrect expected outcomes', () => {
   expect(refusal(() => parse(text.trimEnd()))).toBe('examples');
   const changed = text.replace('"expected":[0,1,0]', '"expected":[0,0,0]');

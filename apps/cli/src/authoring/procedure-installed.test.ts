@@ -43,6 +43,7 @@ async function review(
   entry: Awaited<ReturnType<typeof installedAuthoring>>,
   origin: 'home' | 'chat',
   exercise: (operator: ReturnType<typeof procedureOperator>) => Promise<void>,
+  hooks: Pick<import('./draft.js').DraftHostOptions, 'canSave' | 'onInterruptedSave'> = {},
 ) {
   const operator = procedureOperator(id);
   const launch = vi.fn(),
@@ -52,6 +53,7 @@ async function review(
       cwd: location.cwd,
       home: location.home,
       readOperator: () => ({ preferences: { workflow_examples: true, workflow_rehearsal: true } }),
+      ...hooks,
       launch,
       generate,
     },
@@ -92,6 +94,37 @@ it.skipIf(!installed)(
       const cases = readFileSync(original.examples, 'utf8');
       expect(cases).toBe(suppliedExamples('compare', id));
       expect(source).toBe(procedureDraft(cases, id));
+      const partial = project(root, 'interrupted');
+      const notices: string[] = [];
+      let interrupt: (() => void) | undefined;
+      await review(
+        partial,
+        entry,
+        'chat',
+        async ({ start, confirm, choose, wait, read, channel, press, ctrl }) => {
+          await start('Compare three pairs of supplied counts');
+          await confirm('Review saving workflow', true);
+          await choose('Review saving examples');
+          await read();
+          await wait('chord');
+          expect(readFileSync(partial.workflow, 'utf8')).toBe(source);
+          // Cancel at the host write check inside publication, after approval.
+          interrupt = () => channel.flow.cancel();
+          press(ctrl, 'y');
+        },
+        {
+          canSave: () => {
+            interrupt?.();
+            return true;
+          },
+          onInterruptedSave: (message) => {
+            notices.push(message);
+          },
+        },
+      );
+      expect(notices).toEqual(['Workflow already saved. Check the examples file before retrying.']);
+      expect(readFileSync(partial.workflow, 'utf8')).toBe(source);
+      expect(readdirSync(partial.directory)).toEqual([id + '.relavium.yaml']);
       const copy = project(root, 'clean');
       copyFileSync(original.workflow, copy.workflow);
       copyFileSync(original.examples, copy.examples);
@@ -122,6 +155,14 @@ it.skipIf(!installed)(
       );
       expect(readFileSync(copy.workflow, 'utf8')).toBe(source);
       expect(readFileSync(copy.examples, 'utf8')).toBe(cases);
+      await review(copy, entry, 'chat', async ({ start, choose, wait, press, enter }) => {
+        await start(reopen);
+        writeFileSync(copy.examples, cases.replace('"independent":true', '"independent":false'));
+        expect(readFileSync(copy.examples, 'utf8')).not.toBe(cases);
+        await choose('Rehearse all examples');
+        expect((await wait('select')).message).toContain('historical');
+        press(enter);
+      });
       const { definition } = reviewProcedure(source, cases);
       const missing = withoutSubstitute(definition);
       for (const [name, workflow, examples] of [
@@ -137,7 +178,7 @@ it.skipIf(!installed)(
           await choose(reopen);
           await submitName(id);
           const failure = await wait('select');
-          expect(failure.message).toContain('Cannot rehearse this workflow');
+          expect(failure.message).toContain('Cannot review this workflow with its examples');
           const actions = {
             merge: 'ordered join',
             substitute: 'local checks',

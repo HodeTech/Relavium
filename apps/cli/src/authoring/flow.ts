@@ -2028,7 +2028,9 @@ function procedureAdvice(issue: AuthoringError['procedureIssue']) {
     case 'join':
       return 'Use an ordered join that keeps every result. Check the branch order and merge strategy.';
     case 'external':
-      return 'Use a self-contained workflow. Replace external steps with local checks and remove launch settings.';
+      return 'Use a separate workflow with only local checks. External context, agents and tools are unsupported.';
+    case 'options':
+      return 'Use a separate workflow based on the example template. Check for extra workflow or step settings.';
     case 'expectation':
       return 'Check expected outcomes against the supplied numbers or approval decisions.';
     case 'examples':
@@ -2089,7 +2091,7 @@ export async function runAuthoringFlow(
     if (!signal.aborted) {
       const advice =
         cause instanceof AuthoringError ? procedureAdvice(cause.procedureIssue) : undefined;
-      if (advice) await flow.fail(2, 'Cannot rehearse this workflow.', advice);
+      if (advice) await flow.fail(2, 'Cannot review this workflow with its examples.', advice);
       else
         await flow.fail(
           2,

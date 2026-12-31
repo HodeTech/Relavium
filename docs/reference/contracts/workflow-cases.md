@@ -28,7 +28,7 @@ fields, noncanonical bytes and invalid or unsafe numeric values. Human
 review shows decoded values.
 
 For recognized review refusals, show fixed correction hints for the
-procedure profile, ordered join, external steps, example format or
+procedure profile, extra settings, ordered join, external steps, example format or
 expected outcomes. Do not interpolate file content, exception text or
 paths into these hints. Preserve separate file and write errors.
 

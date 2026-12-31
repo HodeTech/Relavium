@@ -14,7 +14,7 @@ import { validateAuthoredWorkflow } from './validation.js';
 
 function refuse(
   reason: string,
-  procedureIssue: 'profile' | 'join' | 'external' = 'profile',
+  procedureIssue: 'profile' | 'options' | 'join' | 'external' = 'profile',
 ): never {
   throw new AuthoringError('Procedure review · ' + reason, { procedureIssue });
 }
@@ -33,7 +33,7 @@ function admitted(text: string) {
   )
     refuse(
       'Remove external context, triggers, timers and other launch settings for the isolated control.',
-      'external',
+      body.agents || body.context || body.tools ? 'external' : 'options',
     );
   if (body.nodes.length > 45) refuse('Reduce the procedure to at most 45 steps.');
   validateAuthoredWorkflow(parsed.definition);
@@ -87,7 +87,7 @@ function settings(def: WorkflowDefinition, expected: WorkflowDefinition, suite: 
     if (!reference || node.type !== reference.type) return refuse('An unreviewed step is present.');
     const fields = (allowed: string[]) => {
       if (Object.keys(node).some((key) => !['id', 'type', ...allowed].includes(key)))
-        refuse('Remove unsupported options from ' + node.id + '.');
+        refuse('Remove unsupported options from ' + node.id + '.', 'options');
     };
     switch (node.type) {
       case 'transform': {
@@ -123,6 +123,7 @@ function settings(def: WorkflowDefinition, expected: WorkflowDefinition, suite: 
         break;
       case 'merge':
       case 'parallel':
+        fields(node.type === 'merge' ? ['merge_strategy'] : ['parallel_of']);
         if (!same(node, reference)) refuse('Review the complete order and join strategy.', 'join');
         break;
       default:

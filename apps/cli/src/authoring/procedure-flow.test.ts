@@ -336,3 +336,38 @@ it.each(['workflow', 'examples'] as const)(
     }
   },
 );
+
+it('explains invalid examples in review-only mode without echoing the file', async () => {
+  const id = 'review-only';
+  const cwd = join(root, 'project');
+  const directory = join(cwd, '.relavium', 'workflows');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(
+    join(directory, id + '.relavium.yaml'),
+    procedureDraft(suppliedExamples('compare', id), id),
+  );
+  writeFileSync(join(directory, id + '.relavium.cases.json'), 'PRIVATE_RECORD');
+  const { channel, choose, submitName, wait, press, enter } = procedureOperator(id);
+  const port = createAuthoringPort(
+    {
+      cwd,
+      home: root,
+      readOperator: () => ({ preferences: { workflow_examples: true, workflow_rehearsal: false } }),
+    },
+    channel.flow,
+  );
+  const task = runAuthoringFlow(port, 'home', false, 'procedure');
+  try {
+    await choose('Review a workflow with saved examples');
+    await submitName(id);
+    const failure = await wait('select');
+    expect(failure.message).toContain('Cannot review this workflow with its examples');
+    expect(failure.details.join(' ')).toContain('companion format');
+    expect(JSON.stringify(failure)).not.toContain('PRIVATE_RECORD');
+    press(enter);
+    await expect(task).resolves.toEqual({ kind: 'closed' });
+  } finally {
+    channel.flow.cancel();
+    await task;
+  }
+});
