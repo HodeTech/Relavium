@@ -112,8 +112,11 @@ matched. One extra exact answer cannot establish superiority.
   how a model handles available authority. Production should restrict
   applicable actions and use a local check on current readings.
 - Both tool profiles scored zero fully correct updates. With reasoning
-  off, 23 initial and 25 revised answers failed the format check. A
-  strict turn parser and the model's behavior are confounded here.
+  off, 23 initial and 24 revised answers failed the format check
+  after a normal stop. One further update ended in an error. With
+  low effort three normally stopped updates failed the format check
+  and two others hit the 2,048-token limit. A strict turn parser and
+  the model's behavior are confounded here.
 
 ### Separate routing diagnostic
 
@@ -162,6 +165,14 @@ tokens. The sum of local receipts was **USD 0.26271833**. Including
 the three full reservations gives **USD 0.29871833**. This covers
 only this study. External billing is unconfirmed.
 
+The routing trials account for 26,142 uncached input, 14,848 cached
+input and 12,597 output tokens. Each saved routing trial contains
+the reported labels, elapsed ms, microcents, full-recomputation
+agreement flag and those three token counts in order. No work was
+applied when the labels missed the key or required clarification.
+At the local rates of 15, 0.3 and 60 microcents per token, allow
+half a microcent per call for rounding. Sum the priced receipts.
+
 ## Offline check
 
 The [trial rows](flash-results.jsonl) retain bounded numeric fields and
@@ -177,8 +188,9 @@ From this directory run the following with Node 22. It checks saved
 observations against the recorded answer keys. The output per profile
 and zero-based turn lists attempts, correct verdicts, erroneous SHIP
 verdicts, exact outcomes, cases passing five times, median and p95 ms,
-priced calls and microcents. The final two rows report correct scopes
-and microcents. This does not regenerate model behavior.
+priced calls and microcents. The two routing rows report correct scopes
+and microcents. The final line combines all receipts and reservations.
+This does not regenerate model behavior.
 
 ```js
 import { readFileSync } from 'node:fs'
@@ -190,6 +202,18 @@ const tasks = ['audit','plan','code','slo']
 const rows = load('results')
 const ids = new Set()
 const groups = new Map()
+const modes = ['solo-off','solo-low','team-off','team-low','tools-off','tools-low']
+let calls = 0, amount = 0, held = 0
+const total = [0,0,0]
+function bill(n,c,tokens) {
+  const [input,cached,output] = tokens
+  check(Math.abs(10*c-(150*input+3*cached+600*output))<=5*n)
+  calls += n
+  amount += c
+  tokens.forEach((v,i) => { total[i] += v })
+}
+check.equal(cases.length,6)
+const unknown = new Set(['solo-off/2/1','solo-low/5/1','solo-low/6/1'])
 for (const row of rows) {
   const {mode,run,steps} = row
   const item = cases[row.case-1]
@@ -197,8 +221,11 @@ for (const row of rows) {
   check(item.case === row.case && run >= 1 && run <= 5 && !ids.has(id))
   ids.add(id)
   const tools = mode.startsWith('tools-')
-  check(steps.length >= 1 && steps.length <= (tools ? 2 : 1))
+  check(modes.includes(mode) && steps.length === (tools ? 2 : 1))
   for (const [i,s] of steps.entries()) {
+    check.equal(s.state==='unknown',unknown.has(id))
+    if (s.state==='unknown') held += 1200000
+    bill(s.calls,s.cost,s.tokens)
     const expected = (i ? item.update : item).expected
     const fields = tasks.map((t,j) => Number(same(expected[t],s.evidence[j]))).join('')
     check.equal(s.exact,fields)
@@ -217,6 +244,10 @@ for (const row of rows) {
     groups.get(key).push({...s,pass,decision,n:row.case,wrongShip:!decision && s.decision==='SHIP'})
   }
 }
+for (const mode of modes) for (const item of cases) for (let i=1; i<=5; i++) {
+  const omitted = mode==='solo-low' && item.case>=5 && i>1
+  check.equal(ids.has([mode,item.case,i].join('/')),!omitted)
+}
 for (const [key,group] of groups) {
   const sum = k => group.reduce((v,r) => v+Number(r[k]),0)
   const times = group.filter(x => x.state==='stop').map(x=>x.ms).sort((a,b)=>a-b)
@@ -229,13 +260,19 @@ const tickets = load('scope')
 check.equal(tickets.length,24)
 for (const mode of ['scope-off','scope-low']) {
 let success = 0, cost = 0
-for (const {expected,trials} of tickets.filter(t=>t.profile===mode)) {
+const seen = new Set()
+for (const {id,expected,trials} of tickets.filter(t=>t.profile===mode)) {
+  check(!seen.has(id) && Number.isInteger(id) && id>=1 && id<=12)
+  seen.add(id)
   check.equal(trials.length,5)
-  for (const [decision,ms,c,refreshed] of trials) {
+  for (const [decision,ms,c,refreshed,tokens] of trials) {
+    bill(1,c,tokens)
     cost += c
     if (same(decision,expected) && ms<=60000 && (expected[0]===0 || refreshed)) success++
   }
 }
+check.equal(seen.size,12)
 console.log(mode,success,cost)
 }
+console.log('Receipts, tokens, microcents, including holds',calls,total,amount,amount+held)
 ```
