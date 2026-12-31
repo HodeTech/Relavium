@@ -75,8 +75,14 @@ and manual answer checks below have no independent transcript replay.
    These invocations used an independently generated template.
    The controlled chat narrowed a completed release review. Home
    started from the public three-pair example. Both exercised separate
-   writes and reopening. These checks did not enter the separate
-   completed-comparison starter or convert arbitrary conversations.
+   writes and reopening. The separate completed-comparison path
+   withheld the offer after six starts and five verified positions.
+   With the seventh reading it offered a fresh question. Dismissing
+   the result during confirmation prevented saving. Acceptance in
+   a fresh trial led to a full rehearsal, separate writes and a
+   reopened public template and examples. Authoring added no model
+   calls or launch. The controlled test entered the procedure flow
+   directly. It did not automate conversion of arbitrary chats.
 6. **Migration.** Activity showed Flash with launch effort low for
    inventory and high for contract analysis. The first answer stopped
    at the length limit during row a. It rejected the release but
@@ -105,13 +111,16 @@ in ordinary chat. The host capability stayed closed.
 
 ## Controlled evidence
 
-All **271 selected cases** passed. The [commands](replay.md#controlled-paths)
-ran 187, 43, four, 24, one and 12 cases respectively. Excluded names do not count.
+All **274 distinct selected cases** passed. The [commands](replay.md#controlled-paths)
+cover 190, 43, four, 24, one and 12 cases respectively. The first
+selection originally passed 187. Three comparison cases were added
+during review and all 53 comparison host cases passed again. Count
+reruns once and exclude filtered names.
 These are test cases, separate from the paid chats.
 
 | Boundary | Selected | What was exercised |
 |---|---:|---|
-| Comparison host, review pool, interruption | 50 + 29 + 15 | Recipient changes, peer corrections, question pressure, mixed route windows, fairness and reopening twice after 15 storage cuts |
+| Comparison host, review pool, interruption | 53 + 29 + 15 | Comparison to procedure, recipient changes, peer corrections, question pressure, mixed route windows, fairness and reopening twice after 15 storage cuts |
 | Integration review | 32 | Candidate, approval, native edit, check and undo controls |
 | Investigator and pair verification | 6 + 7 | Three decisive positions with and without memory. Separate checks for missing operands, wrong producers, units, members, values and revisions |
 | Evidence tool policy | 17 | Local reads remain possible after protected returns. New delegation without the required rights stays blocked. The exact live denial reason remains unknown |

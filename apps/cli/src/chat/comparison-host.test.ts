@@ -1,7 +1,7 @@
 import { peerTrial, peerCases, peerVariants } from './review-peer-trial.test-support.js';
 import { createAnthropicAdapter } from '@relavium/llm/adapters';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -18,6 +18,11 @@ import {
   type LlmRequest,
 } from '@relavium/llm';
 import { afterEach, expect, it, vi } from 'vitest';
+import { procedureDraft, suppliedExamples } from '@relavium/authoring';
+import { createAuthoringPort, runAuthoringFlow } from '../authoring/flow.js';
+import { procedureOperator } from '../authoring/procedure-operator.test-support.js';
+import { openProcedure } from '../authoring/procedure-store.js';
+import { repeatQuestions } from '../authoring/repeat-question.js';
 import { createSessionPersister } from './persister.js';
 import { buildChatSession } from './session-host.js';
 import { offlineResolution, scriptedProvider, stop, textTurn } from './test-support.js';
@@ -51,9 +56,10 @@ async function fixture(
   onLookup?: () => void,
   authoredOutput?: number,
 ) {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'comparison-chat-')));
-  cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
-  const client = createClient(join(cwd, 'history.db'));
+  const homeDir = realpathSync(mkdtempSync(join(tmpdir(), 'comparison-chat-')));
+  cleanups.push(() => rmSync(homeDir, { recursive: true, force: true }));
+  const cwd = mkdtempSync(join(homeDir, 'project-'));
+  const client = createClient(join(homeDir, 'history.db'));
   cleanups.push(() => {
     client.sqlite.close();
   });
@@ -127,7 +133,7 @@ async function fixture(
   const pricing = new Map([[model, priceModel(model)]]);
   const common = {
     cwd,
-    homeDir: cwd,
+    homeDir,
     now: () => Date.now() + trialStart + policy.time,
     uuid: randomUUID,
     projectConfigDir: undefined,
@@ -155,7 +161,7 @@ async function fixture(
         }
       : {}),
     agentRef: undefined,
-    operatorHomeDir: cwd,
+    operatorHomeDir: homeDir,
     requestContext: 'none',
     instructions: noInstructions,
     resolvePrice: pricing,
@@ -229,6 +235,8 @@ async function fixture(
   persister.start();
   root.session.start();
   return {
+    cwd,
+    homeDir,
     persister,
     root,
     adapter,
@@ -313,6 +321,77 @@ it.each([true, false])(
     expect(host.dismiss('other')).toBe(false);
     expect(host.dismiss(run.operation)).toBe(true);
   },
+);
+
+// ADR-0292. Only a current, complete comparison can offer the question.
+// Neither the observations nor the readers' authority can travel with it.
+it.each(['partial', 'dismissed', 'saved'] as const)(
+  'narrows an attended comparison to a portable procedure · %s',
+  async (outcome) => {
+    const { host, requests, cwd, homeDir } = await fixture();
+    const review = host.review(table, 'member3');
+    if (typeof review === 'string') throw new Error(review);
+    const ticket = host.confirm(review);
+    if (!ticket || ticket instanceof ComparisonRun) throw new Error('Missing repair choice');
+    const repair = outcome !== 'partial';
+    const run = host.decide(ticket, repair);
+    if (!run) throw new Error('Missing comparison');
+    const invitations = () => repeatQuestions(undefined, host);
+    expect(invitations()).toEqual([]);
+    await run.done;
+    expect(run.inspect()).toMatchObject({ complete: repair, supported: repair ? 6 : 5 });
+    const id = 'fresh-counts';
+    const { channel, wait, choose, start, confirm, press, ctrl, enter } = procedureOperator(id);
+    const options = {
+      cwd,
+      home: homeDir,
+      readOperator: () => ({ preferences: { workflow_examples: true, workflow_rehearsal: true } }),
+      repeatQuestions: invitations,
+      launch: vi.fn(),
+    };
+    const folder = join(options.cwd, '.relavium', 'workflows');
+    const port = createAuthoringPort(options, channel.flow);
+    const task = runAuthoringFlow(port, 'chat', false, 'procedure');
+    const label = 'Narrow the completed comparison';
+    try {
+      if (!repair) {
+        const menu = await wait('select');
+        expect(menu.options.map((option) => option.label)).not.toContain(label);
+      } else if (outcome === 'dismissed') {
+        await choose(label);
+        await wait('chord');
+        expect(host.dismiss(run.operation)).toBe(true);
+        press(ctrl, 'y');
+        expect((await wait('select')).message).toContain('no longer available');
+        press(enter);
+      } else {
+        await start(label);
+        await confirm('Rehearse all examples', true);
+        expect((await wait('select')).details.join(' ')).toContain('Full rehearsal passed');
+        await choose('Back');
+        expect(existsSync(folder)).toBe(false);
+        await confirm('Review saving workflow', true);
+        await wait('select');
+        expect(existsSync(join(folder, id + '.relavium.cases.json'))).toBe(false);
+        await confirm('Review saving examples', true);
+        await wait('select');
+        await choose('Close review');
+        await task;
+        const fresh = openProcedure(options, id, true);
+        const cases = suppliedExamples('compare', id);
+        expect(fresh.source).toBe(procedureDraft(cases, id));
+        expect(fresh.cases).toBe(cases);
+        expect(fresh.current()).toBe(true);
+      }
+    } finally {
+      channel.flow.cancel();
+      await task;
+    }
+    if (outcome !== 'saved') expect(existsSync(folder)).toBe(false);
+    expect(requests).toHaveLength(repair ? 7 : 6);
+    expect(options.launch).not.toHaveBeenCalled();
+  },
+  15000,
 );
 
 it.each(['connection', 'cap', 'time', 'enabled'] as const)(

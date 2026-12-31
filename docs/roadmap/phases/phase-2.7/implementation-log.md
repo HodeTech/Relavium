@@ -2467,3 +2467,23 @@ the base decision card after tracing the renderer's exception to the
 ordinary popup gate. One popup test and 12 renderer cases passed,
 bringing the focused selection to 271. The completed-comparison
 starter needs a separate test.
+
+### 2026-12-31 · M and O · Comparison to procedure test plan
+
+Extend the [host fixture](../../../../apps/cli/src/chat/comparison-host.test.ts)
+with the existing keyboard operator and procedure owner. Exercise a
+partial comparison, dismissal while choosing and an authorized seventh
+reading followed by a local rehearsal and two reviewed writes. Reopen
+the files and verify the public question, absence of reader material
+and no additional sends. Use only the controlled provider and a
+temporary project. No changes to the shipping surface or ADR-0292.
+
+### 2026-12-31 · M and O · Comparison to procedure results
+
+The first saved case failed because the comparison fixture used
+one directory for project and home. Give the host a project within
+its temporary home and keep history outside that project. The partial,
+dismissed and saved paths passed. All 53 comparison host cases passed.
+The [first pass](experiments/results.md) now includes 274 distinct
+targeted cases. Per-file TypeScript diagnostics, lint and formatting
+passed. No production change or additional live requests.

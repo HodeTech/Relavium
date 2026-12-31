@@ -90,8 +90,10 @@ and partial observations before giving credit.
 Require a deliberate choice to narrow the job to three pairs of counts.
 Check separate review and writes, no transfer of private context and
 reopen with only the two saved files. In Home start directly with
-the public three-pair example. The distinct completed-comparison
-starter needs its own evidence.
+the public three-pair example. In a separate [comparison host](../../../../../apps/cli/src/chat/comparison-host.test.ts)
+test, offer the question only after the seventh reading repairs the
+gap. Withdraw it during confirmation. On a fresh accepted path,
+rehearse and save the public pair of files without new reader calls.
 Independently exercise the same template via the compiled CLI. Change
 one input to reverse one result, then omit a mandatory input. Check
 actual starts, ordered sources, outputs and zero model cost.

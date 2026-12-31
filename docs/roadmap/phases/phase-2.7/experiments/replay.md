@@ -8,7 +8,9 @@ checkout `8ca03037f` and the local CLI distribution. The last commit
 touching apps or packages was `96fdedc7f`. The SHA-256 of
 `apps/cli/dist/index.js` was
 `a24694ff4453da6614fc35532e79e464dbcc1dbc8154460fe4768f9c2ccc8b52`.
-This identifies the entry file only. There was no clean installed
+This identifies the entry file only. Use the current experiment
+revision for the controlled tests. The comparison-to-procedure
+cases were added after the live chats. There was no clean installed
 package verification in this pass.
 
 ## Prepare local projects
