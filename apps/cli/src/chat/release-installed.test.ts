@@ -215,6 +215,9 @@ it.skipIf(!installed).each(cases)(
         }
         const status = run.inspect();
         const elapsed = performance.now() - start;
+        // Preserve the measured interval even if a later assertion
+        // fails. Only the completed test verifies the reopened ledger.
+        console.log('PACKED_TIMING', JSON.stringify({ home, size, repair, elapsed }));
         assert(elapsed <= 60000);
         const expected = size + Number(repair);
         expect(status).toMatchObject({

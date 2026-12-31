@@ -69,6 +69,7 @@ it.each(
     };
     const sample = { interval: 5, timeout: 4000 };
     const size = sections * 10;
+    const inventory = trialInventory(sections, repair);
     let watch: ReturnType<typeof setInterval> | undefined;
     try {
       await m.settle();
@@ -120,6 +121,7 @@ it.each(
       await run.done;
       const initial = elapsed();
       if (repair) {
+        inventory.dispositions(run.inspect(), true);
         expect(run.inspect()).toMatchObject({
           complete: false,
           verified: size - 2,
@@ -154,7 +156,8 @@ it.each(
       expect(tree.active).toBe(0);
       expect(occupancy).toBe(4);
       expect(receipts).toHaveLength(status.reads);
-      trialInventory(sections, repair).live(status, receipts);
+      inventory.dispositions(status);
+      inventory.live(status, receipts);
       await release.close();
       checkTrialUsage(
         store.loadSessionCostBreakdown(root.sessionId),
@@ -176,7 +179,7 @@ it.each(
         });
         expect(saved.cost).toBe(status.microcents);
         expect(saved.uncertain).toBe(0);
-        trialInventory(sections, repair).recovered(saved.evidence);
+        inventory.recovered(saved.evidence);
       }
       const recovered = elapsed();
       expect(requests).toHaveLength(2 * attempts);

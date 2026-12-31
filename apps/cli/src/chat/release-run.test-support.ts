@@ -157,6 +157,16 @@ export function trialInventory(sections: number, repair: boolean) {
       unit: 'ms',
     }));
 
+  type History = ReturnType<ReleaseRun['inspect']>['history'];
+  let prefix: History | undefined;
+  let completed: History | undefined;
+  const identity = (role: 'comparison' | 'recheck', target: number) => {
+    const live = completed?.find(
+      (row) => row.current && row.role === role && row.subject === subject(target),
+    );
+    if (!live) throw Error('Missing live attempt');
+    return { attempt: live.attempt, assignment: live.generation };
+  };
   return {
     // Match a multiset. A different order of service is valid, a
     // replacement for another comparison with the same totals is not.
@@ -171,6 +181,7 @@ export function trialInventory(sections: number, repair: boolean) {
           subject: name,
           section: 's' + Math.floor((position - 1) / 9),
           occurrence: recheck ? 2 : 1,
+          firstMissingRead: gap ? 5 : undefined,
           current: !gap || beforeRepair,
           state,
           settlement: { requests: 2, missing: gap ? ['s0-c1-m4'] : [] },
@@ -196,6 +207,21 @@ export function trialInventory(sections: number, repair: boolean) {
       expect(status.missing).toEqual(missing);
       expect(status.waiting).toEqual(beforeRepair ? ['s0'] : []);
       expect(status.checked).toEqual(beforeRepair ? ids.slice(1) : ids);
+      if (beforeRepair) {
+        prefix = structuredClone(status.history);
+        return;
+      }
+      if (repair) {
+        if (!prefix) throw Error('Missing pre-repair history');
+        expect(status.history.slice(0, prefix.length)).toEqual(
+          prefix.map((row) => (row.state === 'missing' ? { ...row, current: false } : row)),
+        );
+        expect(status.history.slice(prefix.length).map((row) => row.role)).toEqual([
+          'comparison',
+          'recheck',
+        ]);
+      }
+      completed = structuredClone(status.history);
     },
     live(
       status: {
@@ -214,6 +240,7 @@ export function trialInventory(sections: number, repair: boolean) {
     },
     recovered(evidence: (n: number) => ReviewCapture | undefined) {
       expect(evidence(2)).toMatchObject({
+        ...identity('comparison', 2),
         position: 2,
         revision: revision(2),
         target: 2,
@@ -226,6 +253,7 @@ export function trialInventory(sections: number, repair: boolean) {
         const row = evidence(position);
         if (!row) throw Error('Missing recovered difference');
         expect(row).toMatchObject({
+          ...identity('recheck', row.target),
           position,
           revision: 1,
           depends: [{ position: row.target, revision: revision(row.target) }],

@@ -28,8 +28,10 @@ it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ section
     cleanups.push(() => run.close());
     expect(preview.confirm(preview.view)).toBeUndefined();
     const size = sections * 10;
+    const inventory = trialInventory(sections, fail);
     await run.done;
     if (fail) {
+      inventory.dispositions(run.inspect(), true);
       expect(run.inspect()).toMatchObject({
         attempts: size - 1,
         verified: size - 2,
@@ -41,7 +43,9 @@ it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ section
       expect(frame.needed).toBe(2);
       expect(frame.spare).toBe(1);
       expect(frame.attempts).toHaveLength(size - 1);
-      expect(frame.summary.find((row) => row.id.startsWith('gap/'))?.detail).toContain('s0-c1-m4');
+      expect(frame.summary.find((row) => row.id.startsWith('gap/'))?.detail).toContain(
+        'Missing read 5 · s0-c1-m4',
+      );
       expect(frame.summary.some((row) => row.id.startsWith('finding/'))).toBe(true);
       expect(frame.detail.join(' ')).toContain('short by 1');
       const revision = run.repair();
@@ -64,7 +68,6 @@ it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ section
     expect(sessions.size).toBe(status.attempts);
     expect(new Set(receipts).size).toBe(45 * sections);
     expect(receipts).toHaveLength(status.reads);
-    const inventory = trialInventory(sections, fail);
     inventory.dispositions(status);
     inventory.live(status, receipts);
     expect(tree.active).toBe(0);
@@ -564,6 +567,18 @@ it.each([2, 10, 20])(
       if (!check) throw Error('Missing planted check');
       check.state = 'equal';
       expect(() => inventory.dispositions(wrong)).toThrow();
+      // Renumbered rows keep the original totals and sequential IDs.
+      function swap(first: number, second: number) {
+        const changed = structuredClone(complete);
+        const a = changed.history[first];
+        const b = changed.history[second];
+        if (!a || !b) throw Error('Missing attempts');
+        changed.history[first] = { ...b, attempt: a.attempt };
+        changed.history[second] = { ...a, attempt: b.attempt };
+        expect(() => inventory.dispositions(changed)).toThrow();
+      }
+      swap(0, 1);
+      swap(complete.history.length - 2, complete.history.length - 1);
     }
     const cost = store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents;
     await run.close();
@@ -595,6 +610,11 @@ it.each([2, 10, 20])(
         const rows = new Map([2, 19, 20].map((p) => [p, report.evidence(p)]));
         const check = [...rows.values()].find((row) => row?.position !== 2 && row?.target === 2);
         if (!check) throw Error('Missing dependent reading');
+        const comparison = rows.get(2);
+        if (!comparison) throw Error('Missing comparison');
+        [comparison.attempt, check.attempt] = [check.attempt, comparison.attempt];
+        expect(() => inventory.recovered((p) => rows.get(p))).toThrow();
+        [comparison.attempt, check.attempt] = [check.attempt, comparison.attempt];
         check.depends = [{ position: 2, revision: 1 }];
         expect(() => inventory.recovered((p) => rows.get(p))).toThrow();
       }
