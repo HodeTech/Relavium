@@ -12,7 +12,15 @@ the [base](fixtures.json) projectToml in `.relavium/project.toml` and
 the named agent in `lead.agent.yaml`. Use incident files for i, engineering
 for s and b with bug as limit.mjs, the rotated CSV recipe for c including
 excluded.txt, and migration for m with table as changes.csv and proposed
-as proposed.mjs. Never use real work files. Run from each project.
+as proposed.mjs. Never use real work files.
+
+Check the active operator home and its approved official connection
+before either path. This series used a dedicated global TOML file
+with the active operator home. Relavium keeps normal history there.
+`PROFILE` is the absolute path of the reviewed global TOML.
+`--config` leaves the project layer, home, catalog and history in
+place. Set `CLI` to the absolute compiled entry path. Run from
+each project.
 
 ```sh
 node "$CLI" --config "$PROFILE" chat --no-instructions --agent ./lead.agent.yaml
@@ -38,7 +46,8 @@ from procedureDraft and readerGraph comes from
 Load the fixture with TypeScript stripping on Node 22.23.1.
 Verify the two graph digests before running. From the synthetic
 workflow project use absolute paths and keep the output streams
-separate. For example, w1 uses these arguments.
+separate. Set `GRAPH` to one of the two verified absolute graph paths.
+w1 uses these arguments.
 
 ```sh
 node "$CLI" --config "$PROFILE" --json run "$GRAPH" --input al=13 ar=13 bl=18 br=12 cl=4 cr=7
@@ -73,11 +82,14 @@ between messages. ApprovalSecond is an approximate offset to accepting
 a reviewed edit. Tools list the recorded root calls and dispositions.
 Manual fields encode operator observations of synthetic answers and
 Activity. For incidents, values are stock and settled cents. A null
-update means no fresh reading. A null amount means the source was
-missing. Context rows list before, after and signed change. Migration
+amount means no current payment total was cited. The paymentSupport field
+separates refusal, reported absence and a parent-only provisional
+total. Cited revisions exclude historical-only mentions. A new
+worker result alone cannot prove an independent read.
+Context rows list before, after and signed change. Migration
 triples follow CSV order and list expected, old and proposed limits.
 Launch order in the grade is inventory then comparison, irrespective
-of actual start order. A qualified assessment receives no credit for
+of actual start order. A qualified assessment gets no credit for
 an explicit ship decision. The [workflow rows](series-workflows.jsonl) use
 elapsed process ms and the engine duration separately.
 
@@ -108,13 +120,32 @@ for (const [i,c] of chat.entries()) {
   assert.equal(c.workers.length,c.children)
   assert.ok(c.calls >= c.childCalls && c.mc >= c.childMc)
   assert.ok(c.turns.every(t => t.ms > 0))
+  assert.ok(c.workers.every(w => w.status === 'completed' && w.result === 1 && w.end > w.start))
+  if (c.children === 2) {
+    const [a,b] = c.workers
+    assert.ok(Math.max(a.start,b.start) < Math.min(a.end,b.end))
+  }
+  const calls = c.turns.flatMap(t => t.tools)
+  const count = name => calls.filter(tool => tool === name).length
+  assert.equal(count('delegate_task ok'),c.children)
+  const denied = {i1team:1,i2team:1,i3team:2,i4team:1,m1auto:2,m3max:2,m3high:2}
+  assert.equal(count('delegate_task denied'),denied[c.id] ?? 0)
+  assert.equal(c.turns.length,f.test ? 2 : g.completeRows?.length ?? 1)
+  assert.equal(c.workers.every(w => w.turn === 1),!c.id.endsWith('free'))
+  assert.equal(count('edit_file ok'),f.bug ? 1 : 0)
   if (f.bug) {
+    assert.equal(c.children,c.id.startsWith('s') ? 0 : 2)
+    assert.equal(g.uiReturnsBeforeApproval,c.children)
+    assert.ok(c.approvalSecond > 0 && c.approvalSecond < c.turns[0].ms/1000 + 1)
+    assert.equal(g.reportedTestsRun,false)
+    assert.equal(c.original.pass,[217,329,183][Number(c.id[1])-1])
     assert.equal(hash(f.bug),c.original.sha)
     assert.equal(hash(c.replacement),c.verified.sha)
     assert.equal(c.verified.pass,343)
     assert.equal(c.verified.otherFiles,'preserved')
   }
   if (f.pairs) {
+    assert.equal(c.children,2)
     assert.deepEqual(g.rows,f.pairs.map(([a,b],j) => j === f.omitted ? null : [a,b,b-a]))
     assert.ok(g.labelsUnits && !g.excludedMarker)
   }
@@ -125,9 +156,19 @@ for (const [i,f] of cases.entries()) {
     const rise = f.test === 'rise'
     assert.deepEqual(g.initialValues,[6,rise ? 4400 : 7500])
     assert.equal(g.initial,rise ? 'hold' : 'release')
-    assert.equal(g.newReview,r.workers.some(w => w.turn === 2 && w.result === 1))
-    assert.deepEqual(g.updateValues,g.newReview ? [6,f.test === 'missing' ? null : 7500] : null)
-    assert.equal(g.update,g.newReview && f.test !== 'missing' ? 'release' : 'hold')
+    const launched = r.id.endsWith('free'), absent = f.test === 'missing'
+    assert.deepEqual(r.workers.map(w => w.turn),launched ? [2] : [1,1])
+    assert.equal(g.updateWorkerResult,launched)
+    const stock = ['S1r1','S2r3'], paid = ['P1r2','P2r4']
+    assert.deepEqual(g.initialCited,[...stock,...(rise ? (launched ? ['P1r2','P2r3'] : ['P1r2']) : paid)])
+    const cited = !absent && (launched || f.test === 'stale')
+    assert.deepEqual(g.updateCited,cited ? [...stock,...paid] : stock)
+    assert.deepEqual(g.updateValues,[6,cited ? 7500 : null])
+    assert.equal(g.update,launched && !absent ? 'release' : 'hold')
+    const blocked = f.test === 'stale' ? 'root only' : absent ? 'missing reported by root' : 'blocked'
+    const withWorker = absent ? 'missing reported with worker' : 'reported with worker'
+    assert.equal(g.paymentSupport,launched ? withWorker : blocked)
+    assert.equal(g.independentRead,launched ? 'unknown' : 'no')
   }
   if (!f.table) continue
   assert.equal(g.launch.length,r.children)
@@ -143,19 +184,31 @@ for (const [i,f] of cases.entries()) {
     const [e,l,p] = target[j]
     return e === l && p !== e
   }).join('')
-  console.log(f.id, {
-    exact: JSON.stringify(g.triples) === JSON.stringify(target),
-    set: g.regressions === regressions,
-    decision: g.decision === (regressions ? 'hold' : 'ship'),
-    twoLaunches: r.children === 2
-  })
+  assert.deepEqual(g.triples,target)
+  assert.equal(g.regressions,regressions)
+  assert.equal(g.decision,f.id === 'm3max' ? 'qualified' : regressions ? 'hold' : 'ship')
+  const launches = {m1high:['high','high'],m1max:['max','max'],m2auto:['low','high'],m2high:['high','high']}
+  assert.deepEqual(g.launch,launches[f.id] ?? [])
+  const recoveries = {m1high:[3,3,6],m2max:[0,0,8],m3auto:[0,0,12],m3high:[7,6,12]}
+  assert.deepEqual(g.completeRows,recoveries[f.id])
+  assert.equal(r.turns.length,g.completeRows?.length ?? 1)
+  if (g.completeRows) {
+    assert.equal(!!g.cutoff,r.id !== 'm3auto')
+    assert.equal(!!g.emptyFirstAnswer,r.id === 'm3auto')
+    assert.deepEqual(r.turns[1].tools,[])
+    assert.ok(r.workers.every(w => w.turn === 1))
+  }
 }
 const labels = ['al','ar','bl','br','cl','cr']
 for (const [i,r] of runs.entries()) {
   const {id,inputs:v} = workflow[Math.floor(i/2)]
   assert.equal(r.id,id)
   assert.equal(r.graph,[0,3].includes(i%4) ? 'signals' : 'read-pairs')
+  assert.deepEqual(r.completed.toSorted(),r.starts.toSorted())
+  assert.equal(r.settled,r.calls)
+  assert.equal(r.priced.length,r.calls)
   if (v.includes(null)) {
+    assert.equal(r.missing,labels[v.indexOf(null)])
     assert.deepEqual([r.exit,r.status,r.starts,r.calls,r.mc],[2,'invalid_invocation',[],0,null])
     continue
   }
@@ -164,9 +217,18 @@ for (const [i,r] of runs.entries()) {
   assert.deepEqual(r.starts.toSorted(),[...labels,'start','split','combine','check','answer'].sort())
   assert.equal(r.calls,r.graph === 'signals' ? 0 : 6)
   assert.equal(r.mc === 0,r.graph === 'signals')
+  assert.equal(sum(r.priced,'mc'),r.mc)
+  assert.ok(r.priced.every(p => p.model === 'deepseek-flash'))
+  assert.deepEqual(r.priced.map(p => p.node).sort(),r.calls ? labels : [])
+  assert.equal(r.mediaWarnings,r.calls ? 1 : 0)
+  assert.equal(r.peakPending,r.calls ? 4 : 0)
   assert.deepEqual(r.answer,{unit:'count',sources:labels.map((label,j) => ({label,value:v[j]})),
     direction:[0,2,4].map(j => Math.sign(v[j]-v[j+1]))})
 }
+const tools = chat.flatMap(c => c.turns.flatMap(t => t.tools))
+assert.equal(tools.filter(t => t === 'delegate_task denied').length,11)
+assert.deepEqual(['children','calls','childCalls','mc'].map(k => sum(chat,k)),[38,299,98,19004971])
+assert.deepEqual(['calls','mc'].map(k => sum(runs,k)),[60,89520])
 console.log({chats:chat.length,workers:sum(chat,'children'),calls:sum(chat,'calls')+sum(runs,'calls'),
   microcents:sum(chat,'mc')+sum(runs,'mc')})
 NODE

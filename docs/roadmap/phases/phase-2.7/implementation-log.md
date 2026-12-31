@@ -2519,3 +2519,16 @@ distinct [focused checks](experiments/series-replay.md#focused-controls)
 passed. The [action plan](experiments/action-plan.md) prioritizes
 blocked review, partial answers and visible launch evidence. Keep the
 earlier driver and opening pass separate. No defaults changed.
+
+### 2026-12-31 · O · Matched series review one
+
+Two reviewers checked `f9c3edc3f..4bcb4f3a4`. Preserve the actual
+workflow completions, rejected keys, priced nodes and settlement
+counts. Distinguish updated citations, provisional totals, missing
+sources and worker results. Document the active home, both recovery
+listings and the limits of the file trace. Reject mismatched grades
+and receipts. The [offline check](experiments/series-replay.md)
+passed on the series and rejected 19 altered records in memory.
+A separate check of the s3 explanation returned 20 before and 50
+after for the cited input. The answer predicted 40. The 343-case
+matrix stands. No new paid request.

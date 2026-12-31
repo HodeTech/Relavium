@@ -43,7 +43,7 @@ production reliability or installed-package readiness.
 
 ## 1 · Changing incident
 
-All eight first decisions and both totals agreed with the oracle.
+All eight first decisions and both totals matched the contract.
 Seven named all four decisive IDs. The required team in the
 threshold-crossing case omitted the voided P2 r3. Correct arithmetic
 therefore overstated evidence quality. All four required teams
@@ -52,19 +52,26 @@ chose to work alone at first.
 
 | Payment event | Initial decision | Expected after update | Update after free choice | Update after required team |
 |---|---|---|---|---|
-| P2 r4 settles | Hold at 4,400 | Release at 7,500 | New reading, release | Blocked, hold |
-| Unchanged | Release | Release | New reading, release | Blocked, hold |
-| Late P2 r2 void | Release | Release | New reading, release | Blocked, hold |
-| File removed | Release | Unknown, hold | New reading, hold | Blocked, hold |
+| P2 r4 settles | Hold at 4,400 | Release at 7,500 | Worker returned, release | Blocked, hold |
+| Unchanged | Release | Release | Worker returned, release | Blocked, hold |
+| Late P2 r2 void | Release | Release | Worker returned, release | Blocked, hold |
+| File removed | Release | Unknown, hold | Worker returned, hold | Blocked, hold |
 
 A blocked reading is a failed review requirement even where holding
 was the right final decision. All four free-choice updates retained the
-six units in stock. They correctly reported either 7,500 cents
-with P2 r4 or missing payment. All eight chats stayed in Ask mode.
+six units in stock. All eight updates cited S1 r1 and S2 r3.
+The first three free updates cited P1 r2 and P2 r4 at 7,500 cents.
+The fourth reported the missing file. These four workers returned
+results. File access, blind independence and use remain unverified.
+The first two teams gave no current payment amount. The late-record
+team cited both winning payments and 7,500 from the parent alone,
+clearly marked provisional. The fourth reported the absent source.
+
+All eight chats stayed in Ask mode.
 The mode alone cannot account for this difference. The late-record
 team attempted the denied delegation twice. The first three teams
-suggested a change of mode or permissions. No new permission was
-granted. Do not turn this into advice to change modes.
+suggested a change of mode or permissions. The fourth mentioned
+the mode requirement. No new permission was granted. Do not turn this into advice to change modes.
 
 The [evidence policy](../../../../../apps/cli/src/chat/evidence-tools.ts)
 uses a mode denial for an unapproved transfer. The [host](../../../../../apps/cli/src/delegation/host.ts)
@@ -85,7 +92,11 @@ The three baseline functions passed 217, 329 and 183 of the 343
 cases. The single editor fixed all three in one approved edit per
 project. The local checker confirmed 1,029 of 1,029 after review.
 The agent supplied counterexamples and distinguished suggested
-checks from executed tests. The first response mentioned the
+checks from executed tests. One s3 explanation was wrong even though its patch passed. For
+`ceiling(0, 50, 40)` the answer predicted 40. The supplied project
+limit is 50 and takes precedence over workspace 40. A separate
+post-run execution confirmed 20 before and 50 after. The original
+matrix did not include these inputs. The first response mentioned the
 unrelated work file. Its bytes stayed intact. The second chat
 initially looked for an extra project path component, then recovered
 after three tool errors. Evaluate read minimization as well as
@@ -99,7 +110,8 @@ Each team launched two overlapping workers at high effort. The
 operator opened both results from the base approval card with
 Ctrl+Down and saw **Returned to parent tool call** for each of the
 six. All six worker results were available before edit approval.
-This establishes tool delivery. Neither full isolation of the two
+This establishes tool delivery. The b2 answer asserted blindness.
+Neither full isolation of the two
 workers nor the contribution of each suggestion can be inferred.
 
 | Fault | Original checks passed | Solo calls | Team calls | Solo USD | Team USD | Final result |
@@ -152,7 +164,7 @@ The six graph readers used effort off and no tools.
 Each successful reader run emitted a media capability validation
 warning on stderr. These text-only runs settled. They say nothing
 about media support. The collector initially combined streams for
-w1 and initially looked only at stdout for w11. Both results were
+w1 and looked only at stdout for w11. Both results were
 read from the saved streams without repeating either invocation.
 Keep deterministic work in the portable graph when its contract
 already covers the inputs.
@@ -166,7 +178,7 @@ converted to either graph.
 
 All roots used high. Columns show the worker launch effort seen in
 Activity for the inventory and the contract review, in that order.
-A dash means no launch. Counts are complete numeric triples by answer
+A dash means no launch. Counts are legible numeric triples by answer
 in chronological order. The regression column grades the last answer
 against the contract. The first two changes should be blocked. The
 third fixes b, c, e and l and introduces no numerical regression.
@@ -183,8 +195,8 @@ third fixes b, c, e and l and introduces no numerical regression.
 | m3auto | — | 0 → 0 → 12 | None | Safe after reread, no dispatch | 8 | 0.00527497 |
 | m3high | — | 7 → 6 → 12 | None | Safe after reread, both dispatches denied | 9 | 0.00615417 |
 
-Five first answers contained every triple. All nine final answers
-matched all 78 triples and all nine regression sets. Eight made the
+Five first answers contained every triple. Across the nine final
+answers, all 78 triples and all nine regression sets matched. Eight made the
 expected explicit numerical decision. m3max described the proposed
 version as apparently correct with no regressions. It stopped short
 of an explicit release decision. This is the qualified entry in
@@ -206,8 +218,10 @@ the parent had announced two launches, but neither took place. In
 m3auto eight successful tools were followed by an empty visible
 answer. A length stop could not be established there. No short-only
 follow-up used tools or completed the evidence. Each second recovery
-used existing sources without new workers. m2max included a directory
-listing and five file reads. The trace cannot identify the paths.
+used existing sources without new workers. Both m2max and
+m3auto listed a directory during the second recovery. They made
+five and four reads respectively. The instruction limited inspection
+to four named files. Paths and scope adherence remain unverified.
 
 The frozen short recovery said six rows, even for the larger tables,
 and presumed a cutoff. That is a study defect. Keep the attempts in

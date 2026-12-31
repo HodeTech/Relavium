@@ -117,7 +117,10 @@ the cause of the invalid row.
   the checked functions despite a combined 6.01× cost. Include
   larger faults with deliberately different reviewer knowledge.
   Preserve the approval count, original failing cases and worktree
-  checks. Include a trusted local read witness on synthetic inputs
+  checks. Add the s3 counterexample `(0, 50, 40) → 50` to the next
+  regression suite. Score every cited counterexample separately from
+  the patch and label claims of blind review as unverified without
+  supporting evidence. Include a trusted local read witness on synthetic inputs
   to measure unnecessary reads without retaining file contents.
 - Keep the portable procedure available when supplied inputs
   suffice. Continue to show every affected producer and check on
