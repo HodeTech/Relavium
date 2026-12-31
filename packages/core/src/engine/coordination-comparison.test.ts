@@ -5,6 +5,7 @@ import { AgentSchema, SessionContextSchema, type RunEvent } from '@relavium/shar
 import { beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { checkedLimits } from '../../test-support/checked-limits.js';
 import { group } from '../../test-support/review-group.js';
 import type { ReviewLease } from './review-pool.js';
 import { buildRunPlan } from '../dag.js';
@@ -523,107 +524,7 @@ it('runs 200 separate sessions on four seats through a route outage and a slow c
 // Phase 2.7.M. These reader fixtures use the ordinary authored profile.
 // Each leg must pass the engine's structural check before its own independent
 // transform verifies the original clause. A human choice stays separate.
-const extraction = {
-  type: 'object',
-  required: ['profile', 'subject', 'comparison', 'value', 'unit', 'span'],
-  additionalProperties: false,
-  properties: {
-    profile: { type: 'string', enum: ['local', 'override'] },
-    subject: { type: 'string', enum: ['duration'] },
-    comparison: { type: 'string', enum: ['<', '<='] },
-    value: { type: 'integer', minimum: 0, maximum: 60000 },
-    unit: { type: 'string', enum: ['s', 'ms'] },
-    span: { type: 'string' },
-  },
-};
-const checkedReader = (id: string, key: string) => [
-  {
-    id,
-    type: 'agent',
-    agent_ref: 'reader',
-    prompt_template: 'Extract {{inputs.' + key + '}}',
-    output_schema: extraction,
-  },
-  {
-    id: 'check-' + id,
-    type: 'transform',
-    transform:
-      "((r,source)=>({reader:'" +
-      id +
-      "',rule:r,valid:r.span===source && source===['" +
-      key +
-      "',r.profile,r.subject,r.comparison,r.value,r.unit].join(' '),ms:r.unit==='s'?r.value*1000:r.value}))(run.outputs." +
-      id +
-      ',inputs.' +
-      key +
-      ')',
-  },
-];
-const limitGraph = parseWorkflow(
-  JSON.stringify({
-    schema_version: '1.0',
-    workflow: {
-      id: 'check-limit',
-      inputs: readers.workflow.inputs,
-      agents: [
-        {
-          id: 'reader',
-          provider: 'anthropic',
-          model: 'claude-opus-4-8',
-          system_prompt:
-            'Extract the complete limit including label, subject, active profile, operator, value, unit and source span.',
-        },
-      ],
-      nodes: [
-        { id: 'start', type: 'input' },
-        { id: 'both', type: 'parallel', parallel_of: ['documented', 'actual'] },
-        ...checkedReader('documented', 'guide'),
-        ...checkedReader('actual', 'observed'),
-        { id: 'rules', type: 'merge', merge_strategy: 'concat' },
-        {
-          id: 'choice',
-          type: 'condition',
-          expression:
-            "((a,b)=>!a.valid||!b.valid||a.reader!=='documented'||b.reader!=='actual'||a.rule.profile!==b.rule.profile?'gap':a.ms===b.ms&&a.rule.comparison===b.rule.comparison?'same':'review')(run.outputs.rules[0],run.outputs.rules[1])",
-          branches: [
-            { when: 'same', target_node: 'same' },
-            { when: 'review', target_node: 'exception' },
-          ],
-          default: 'gap',
-        },
-        {
-          id: 'exception',
-          type: 'human_gate',
-          gate_type: 'approval',
-          message_template: 'Accept this difference for this release?',
-        },
-        ...['same', 'gap', 'review'].map((id) => ({
-          id,
-          type: 'transform',
-          transform:
-            "({outcome:'" +
-            id +
-            "',sources:run.outputs.rules" +
-            (id === 'review' ? ',decision:run.outputs.exception.decision' : '') +
-            '})',
-        })),
-        { id: 'answer', type: 'output' },
-      ],
-      edges: [
-        ['start', 'both'],
-        ['documented', 'check-documented'],
-        ['actual', 'check-actual'],
-        ['check-documented', 'rules'],
-        ['check-actual', 'rules'],
-        ['rules', 'choice'],
-        ['exception', 'review'],
-        ['same', 'answer'],
-        ['gap', 'answer'],
-        ['review', 'answer'],
-      ].map(([from, to]) => ({ from, to })),
-    },
-  }),
-);
+const limitGraph = parseWorkflow(JSON.stringify(checkedLimits()));
 
 it.each([
   ['equal', '<=', '<=', 'same'],
@@ -637,6 +538,9 @@ it.each([
   ['wrong source', '<=', '<', 'gap'],
   ['forged', '<=', '<', 'gap'],
   ['invalid', '<=', '<', 'failed'],
+  ['missing', '<=', 'missing', 'gap'],
+  ['en', '<', '<=', 'review'],
+  ['tr', '<=', 'missing', 'gap'],
 ] as const)(
   'verifies the effective authored limit and actual gate for %s',
   async (fault, left, right, expected) => {
@@ -648,7 +552,7 @@ it.each([
       'observed',
       profile,
       'duration',
-      ...(fault === 'unsupported' ? [] : [right]),
+      ...(fault === 'unsupported' || right === 'missing' ? [] : [right]),
       value,
       unit,
     ].join(' ');
@@ -691,7 +595,9 @@ it.each([
         },
       }),
     });
-    const handle = engine.start({ workflow: limitGraph, inputs: { guide, observed } });
+    const locale = fault === 'en' || fault === 'tr' ? fault : undefined;
+    const workflow = locale ? parseWorkflow(JSON.stringify(checkedLimits(locale))) : limitGraph;
+    const handle = engine.start({ workflow, inputs: { guide, observed } });
     const trace: RunEvent[] = [];
     for await (const event of handle.events) {
       trace.push(event);
@@ -708,27 +614,39 @@ it.each([
       requests.map((r) => [guide, observed].filter((s) => JSON.stringify(r).includes(s))).sort(),
     ).toEqual([[guide], [observed]]);
     const gates = trace.filter((e) => e.type === 'human_gate:resumed');
-    expect(gates).toHaveLength(expected === 'review' ? 1 : 0);
+    expect(gates).toHaveLength(expected === 'review' && !locale ? 1 : 0);
     if (expected === 'failed') {
       expect(trace.at(-1)?.type).toBe('run:failed');
       expect(trace.some((e) => e.type === 'node:failed' && e.nodeId === 'actual')).toBe(true);
       return;
     }
     const terminal = trace.at(-1);
+    const verified = expected !== 'gap' || fault === 'override';
+    if (locale && terminal?.type === 'run:completed')
+      expect(terminal.outputs['answer']).not.toHaveProperty('decision');
     expect(terminal).toMatchObject({
       type: 'run:completed',
       outputs: {
         answer: {
           outcome: expected,
           sources: [
-            { reader: 'documented', valid: true, rule: { comparison: left, span: guide } },
+            {
+              reader: 'documented',
+              valid: true,
+              probes: ['pass', left === '<' ? 'fail' : 'pass', 'fail'],
+              rule: { comparison: left, span: guide },
+            },
             {
               reader: 'actual',
-              valid: expected !== 'gap' || fault === 'override',
+              valid: verified,
+              probes: verified
+                ? ['pass', right === '<' ? 'fail' : 'pass', fault === 'threshold' ? 'pass' : 'fail']
+                : ['unknown', 'unknown', 'unknown'],
+              ms: verified ? (unit === 's' ? 1000 * value : value) : null,
               rule: { profile, comparison: fault === 'forged' ? left : right, value, unit },
             },
           ],
-          ...(expected === 'review' ? { decision: 'approved' } : {}),
+          ...(expected === 'review' && !locale ? { decision: 'approved' } : {}),
         },
       },
     });
