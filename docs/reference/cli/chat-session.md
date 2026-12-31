@@ -1816,8 +1816,10 @@ before the group starts. Cancel and select initial readings only
 to proceed without it.
 
 Return to **Agents** to inspect the active comparison. Gaps and
-disputes appear first. **Pause new readers** lets started readers
-continue. **Pause spending** also blocks calls they have yet to send.
+disputes appear first. When a checked difference appears, select it
+with the arrow keys and press Enter to inspect both readings while
+other readers continue. Routine progress updates can appear together.
+**Pause new readers** lets started readers continue. **Pause spending** also blocks calls they have yet to send.
 The clock keeps running under either pause. Use **Stop comparison**
 to cancel outstanding work. Calls already sent can still incur costs.
 Closing the view leaves work running.

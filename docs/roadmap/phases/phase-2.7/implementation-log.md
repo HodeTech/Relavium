@@ -1735,3 +1735,19 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   separate D64 recheck cleared both paths. Targeted TypeScript and
   ESLint passed. Reconciled both C checks. 41 workstream and nine exit
   checks remain.
+
+### 2026-12-31 · Operator decisions during delivery
+
+- [Plan](implementation-plan.md#operator-decisions-during-delivery--2026-12-31)
+  and [observations](qualification-results.md#g-and-l--protected-turns-and-visible-findings).
+  At `3ac937c0d` routine display changes share a 240 ms timer. Fresh
+  state drives the display. Withdrawal and decision changes remain
+  immediate. Focused checks included 108 comparison and 26 delivery
+  cases. The all-independent pilot has no questions.
+- First review and D64 led to a timer firing control, a setup barrier,
+  inspection before the last eligible reader finishes and an ordinary
+  Ask grant control at `694ed1985`. Eight policy cases passed. Two
+  fresh reviewers and D64 recheck led to verifying the independent
+  verdict too at `56104df1b`. Six timed and 17 overlapping default
+  cases passed with targeted TypeScript and ESLint. Two checks closed.
+  39 workstream and nine exit checks remain.

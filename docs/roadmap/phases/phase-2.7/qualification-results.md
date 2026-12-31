@@ -3229,3 +3229,45 @@ and an automatic queue release produced held feedback. Deliberately
 releasing identical waiting text reached a fresh approval. Only
 then did the synthetic receiver see its one call. The journal used
 temporary SQLite. No external service was contacted.
+
+### G and L · Protected turns and visible findings
+
+On Home and standalone chat the [delivery tests](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+installed a standing write grant. During an automatic return, explicit
+attachment and adaptive turn the actual confirmation policy rejected
+each probe in Auto, Accept Edits and Ask after a fresh refusal without
+a remember option. Plan refused without a prompt. On the next ordinary
+turn the original grant applied except in Plan. Eight host and mode
+combinations passed. No write was attempted.
+
+Run the [comparison test](../../../../apps/cli/src/chat/comparison-run.test.ts)
+with `RELAVIUM_COORDINATION_TIMINGS=1` and filter on `withdraws finding`.
+These are single observations in milliseconds from submission including
+mount and navigation. Scripted readers, no human delay, 80 by 24,
+no color, alternate screen on Home and inline on standalone. The test
+advances the key guard and releases starts directly after setup.
+Sample the visible terminal every 10 ms. First is any supported reading.
+Partial requires at least ten with remaining gaps. Verified uses the
+unbatched observer. Open requires both readings and the verdict. The
+last column measures until withdrawn content disappears from submission.
+
+| Host | Release rank | First | Partial | Verified | Warning | Open | Supported at open | Withdrawn |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Home | 1 | 196 | 239 | 181 | 196 | 262 | 39 | 539 |
+| Home | 100 | 141 | 284 | 277 | 284 | 368 | 160 | 462 |
+| Home | 199 | 136 | 385 | 426 | 431 | 518 | 199 | 549 |
+| Standalone | 1 | 130 | 187 | 124 | 130 | 211 | 51 | 454 |
+| Standalone | 100 | 126 | 270 | 263 | 270 | 355 | 163 | 448 |
+| Standalone | 199 | 126 | 374 | 419 | 429 | 510 | 199 | 541 |
+
+Before correction four of six runs lost the Up action during rapid
+frame replacement. After correction, three setup keys then Up and
+Enter led to the evidence in all six. The last two keys took 60–63 ms.
+No missed or stale warnings, other submissions or approvals. Warning
+lag was 5–15 ms. Inspect the difference before relying on the result.
+Position zero stayed held and the last released reader waited for
+inspection in the early and middle trials. All six ended incomplete
+as intended after withdrawal. No estimates at ten or 100 in any trial.
+Absolute error and interval coverage are undefined. A separate virtual
+clock control completes all 200. These observations do not qualify a
+packaged terminal, assistive technology or live service latency.

@@ -1377,7 +1377,7 @@ separately. Treat these as illustrative minimums, never production limits.
   and group sizes. Measure intermediate combinations. Reuse an existing
   scope at capacity and refuse an unrepresentable new one. Compare any
   bulk calculation with the full restriction set for every recipient.
-- [ ] In Auto and Accept Edits, verify automatic returns, explicit report
+- [x] In Auto and Accept Edits, verify automatic returns, explicit report
   attachments and adaptive work use Ask at most. Keep Plan in Plan and
   ignore standing grants on protected turns. Check the next ordinary user
   turn separately. A report cannot supply a new approval.
@@ -1998,7 +1998,7 @@ Reject a stale confirmation and refresh the difference.
   the same selection after reordering and open the cost difference with
   zero approvals or new sends. Announce new decisions without reading
   every progress event. Verify the actual remaining work after refusal.
-- [ ] In controlled runs of 200 independent positions, hold one unrelated
+- [x] In controlled runs of 200 independent positions, hold one unrelated
   branch open. Release the critical finding first, 100th and last among
   the other 199. Inspect it without a parent turn, then correct or withdraw
   it with the detail view open. Verify focus, announcement, invalidation
