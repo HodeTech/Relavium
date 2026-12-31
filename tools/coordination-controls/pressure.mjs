@@ -154,6 +154,13 @@ function repairedGroup() {
   const routes = new Set(['local']);
   let reads = 0;
   return {
+    /** One immediate capture per resident. A full pool cannot promise
+     * an additional path for a new assignment in this interval.
+     * @param {number} now */
+    room(now) {
+      const status = pool.inspect(now);
+      return status.ready > 0 && status.residents < admitted.summary.residents;
+    },
     encoded() {
       let index = 0;
       let cursor = 0;
@@ -225,7 +232,8 @@ function repairedGroup() {
       for (const job of positions) {
         const selection = receipts.select(job.id, reader, now);
         assert(selection);
-        assert(receipts.consumed(selection.handle, reader, selection.report, now));
+        // Local inspection never acknowledges an outgoing model input.
+        assert(!receipts.consumed(selection.handle, reader, selection.report, now));
       }
       const view = receipts.verify(reader, now);
       assert(view.complete);
@@ -255,9 +263,26 @@ async function replay(limit, adapt, retry) {
   const denied = new Set();
   let allowance = Number(limit),
     streak = 0,
+    completed = 0,
+    refused = false,
     probes = 0,
     peak = 0;
+  const recovery = [];
+  const interval = 10;
   for (let now = 0; now < 6000; now++) {
+    // Only count entire intervals after the verified reset. The
+    // independent gate still requires the single successful probe.
+    if (adapt && now > 130 && (now - 130) % interval === 0) {
+      const clean = completed > 0 && !refused && group.room(now);
+      streak = clean ? streak + 1 : 0;
+      if (streak === 3 && allowance < limit) {
+        allowance++;
+        recovery.push(now);
+        streak = 0;
+      }
+      completed = 0;
+      refused = false;
+    }
     if (now === 40) {
       // An external verified throttle on this same quota owner.
       pool.throttle(now, 130);
@@ -275,6 +300,7 @@ async function replay(limit, adapt, retry) {
         // and zero billed work permit this single synthetic retry.
         charge.release();
         pending.push({ ...job, retry: 1 });
+        if (now >= 130) refused = true;
         denied.add(key);
         continue;
       }
@@ -287,10 +313,7 @@ async function replay(limit, adapt, retry) {
         done.add(job.position);
         group.capture(job.lease, now);
       }
-      if (adapt && now >= 130 && ++streak === 8) {
-        allowance = Math.min(limit, allowance + 1);
-        streak = 0;
-      }
+      if (now >= 130) completed++;
     }
 
     if (done.size === 201) {
@@ -300,6 +323,10 @@ async function replay(limit, adapt, retry) {
       assert.equal(trace.size, 402 + Number(retry));
       assert.equal(pool.active, 0);
       assert.equal(probes, 1);
+      if (adapt) {
+        assert.equal(recovery.length, 2);
+        assert(recovery[0] >= 160 && recovery[1] >= recovery[0] + interval * 3);
+      }
       let total = 0;
       for (let i = 0; i <= 200; i++)
         for (const step of [1, 2]) {
@@ -320,6 +347,7 @@ async function replay(limit, adapt, retry) {
         adapt,
         retry,
         peak,
+        recovery,
         complete: now,
         starts: starts.size,
         sends: trace.size,
@@ -336,6 +364,7 @@ async function replay(limit, adapt, retry) {
       const access = pool.acquire({ ...eligible, now });
       if (now >= 40 && now < 130) assert.equal(access.state, 'cooldown');
       if (access.state !== 'ready') break;
+      if (now === 130 && access.state === 'ready') assert(access.probe);
       if (access.probe) {
         assert.equal(now, 130);
         probes++;
