@@ -128,14 +128,34 @@ it('requires a new review when regrouping the same inventory and retains the adm
   proposal.generation++;
   proposal.positions.splice(0, 2, { ...first, members: ['first', 'second'] });
   const quote = vi.fn(host.quote);
-  const unchanged = (value: ReviewPlan) =>
-    value.generation === original.plan.generation && value.positions.length === 2;
-  expect(assessReview(proposal, { ...host, reviewed: unchanged, quote })).toEqual({
-    state: 'held',
-    reason: 'scope',
-  });
+  const matches = (approved: ReviewPlan) => (value: ReviewPlan) =>
+    value.generation === approved.generation &&
+    value.positions.length === approved.positions.length &&
+    value.positions.every((position, i) => {
+      const old = approved.positions[i];
+      return (
+        old?.id === position.id &&
+        old.members.length === position.members.length &&
+        position.members.every((member, j) => old.members[j] === member)
+      );
+    });
+  const reassigned = {
+    ...plan,
+    positions: [
+      { ...first, members: ['second'] },
+      { ...second, members: ['first'] },
+    ],
+  };
+  for (const change of [proposal, reassigned]) {
+    const reviewed = vi.fn(matches(original.plan));
+    expect(assessReview(change, { ...host, reviewed, quote })).toEqual({
+      state: 'held',
+      reason: 'scope',
+    });
+    expect(reviewed).toHaveBeenCalledWith(change);
+  }
   expect(quote).not.toHaveBeenCalled();
-  expect(assessReview(proposal, { ...host, quote })).toMatchObject({
+  expect(assessReview(proposal, { ...host, reviewed: matches(proposal), quote })).toMatchObject({
     state: 'eligible',
     plan: proposal,
     summary: { positions: 1, observations: 2 },
