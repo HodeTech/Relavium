@@ -271,6 +271,16 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
     );
     if (!turns[0]) throw Error('Missing initial request');
     expect(body(turns[0])).toContain('"remaining":4');
+    const retryRule = async (rule: string) => {
+      const pending = record.view(reader);
+      if (!pending?.outstanding.includes(premise.id) || !pending.remaining) return false;
+      await h.session.sendMessage('Updated rule ' + version + ': ' + rule + '. Does 10 pass?');
+      return true;
+    };
+    const previous = h.requests.length;
+    record.changed('rule', version);
+    expect(await retryRule('local duration < 10 s')).toBe(false);
+    expect(h.requests).toHaveLength(previous);
     expect(remaining).toBe(3);
     version = 'v2';
     record.changed('rule', version);
@@ -289,7 +299,7 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
     expect(record.apply(reader, proposal)).toBe('unresolved');
     expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 3 });
     const start = h.events.length;
-    await h.session.sendMessage('Updated rule v2: ' + clause + '. Does 10 pass?');
+    expect(await retryRule(clause)).toBe(true);
     const checks = h.requests.filter((request) => request.maxTokens === 64);
     expect(checks).toHaveLength(2);
     expect(JSON.stringify(checks[1])).not.toContain('PRIVATE_REFUTATION');
@@ -314,6 +324,9 @@ it('2.7.D keeps a refutation outside the compaction request and reopens only on 
       outstanding: [],
       remaining: 2,
     });
+    expect(await retryRule(clause)).toBe(false);
+    expect(h.counts().mainCalls).toBe(2);
+    expect(remaining).toBe(2);
     expect(record.view({})).toBeUndefined();
   } finally {
     h.session.cancel();
