@@ -1911,3 +1911,22 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   an unpaired denied read and matching live and durable failures.
   Nine affected cases, diagnostics and ESLint passed. Closed
   scripted M4. 20 workstream and nine exit checks remain.
+
+### 2026-12-31 · Parked decisions and interruption
+
+- [Plan](implementation-plan.md#parked-decisions-and-interruption--2026-12-31)
+  and [results](qualification-results.md#m--parked-decisions-on-two-connections).
+  At `4eba2ec08` passed 43 decision cases after correcting the
+  expected contention error. Also passed 122 focused ownership,
+  budget, effect, inline and named controls. No live dispatch.
+- Round one and D64. At `e0f29630b` compare the entire ordered
+  leg. Hold the writer to force overlap. Exercise a real transfer
+  after simulated expiry and deliver each deadline competitor before
+  settlement. Check the three distinct crash tails. Passed 44 tests,
+  15 related deadline and stale ownership cases, diagnostics and lint.
+- Fresh second round and D64. At `f0a457340` isolate project
+  settings and distinguish an unsuccessful child interruption.
+  Check empty output, exact refusal codes and both timeout identities.
+  Passed 23 affected cases, then six deadline and three interruption
+  checks again, scoped diagnostics and lint. Local macOS results.
+  Closed the M5 matrix. 19 workstream and nine exit checks remain.

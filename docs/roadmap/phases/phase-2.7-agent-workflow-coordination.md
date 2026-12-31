@@ -2429,7 +2429,7 @@ node, imports a past grant or turns a new execution into a resume.
   actual plan, recipient inputs, ordered history, attempt ledger and
   supported result. Hand the scripted cases to [O](#p27-o) for separate
   real-model qualification.
-- [ ] Run the [decision and recovery matrix](#m5-resolve-decisions-and-recover)
+- [x] Run the [decision and recovery matrix](#m5-resolve-decisions-and-recover)
   through Home and the supported shell operations. Race both on the same
   parked run. Include an unreadable checkpoint and stale answer. Verify
   history, machine output, exit status and no duplicate decision or send.

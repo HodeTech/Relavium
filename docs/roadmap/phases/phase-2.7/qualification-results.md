@@ -3648,3 +3648,45 @@ three paid calls and returned the same declaration-ordered pair.
 Keep this virtual clock evidence separate from the [O trial](#m--checked-source-fields-and-recorded-gate-intervals).
 Use the same frozen clauses and field checks there. No conclusion
 about a real model, real throughput or human approval.
+
+### M · Parked decisions on two connections
+
+[Home and CLI](../../../../apps/cli/src/home/run-host.test.ts)
+ran the two-approval procedure with separate SQLite connections in
+an isolated project. Replace the file with the comparison after
+parking. Run all four answer pairs, Home first, shell first and
+Home writing while the shell attempts the other answer. In the
+overlap the shell refused the live lease. Reopen and answer only
+the remaining gate. Check the shell's ordered JSON records against
+the durable leg. A paused answer returned 3. Completion returned
+0 for either route. Repeated and conflicting stale decisions did
+not advance history. The guarded transform ran once for each of
+the three double approvals and zero times for the other nine.
+Every run cost zero. A fresh launch of the edited graph returned
+the three new comparisons. The prior record stayed unchanged.
+
+Hold Home immediately before appending an approval. After checking
+the live lease refusal, simulate expiry in the test database. Have
+the second owner reject the same question. Home reported takeover
+with safety status 6. The stale write left the rejection intact.
+A damaged pause prevented both operations and the CLI projected
+exit 1. Both ownership and corruption refusals had empty stdout. The newer-history test uses the current reader on a record
+it cannot understand. It does not install an earlier binary.
+
+Kill the [temporary shell writer](../../../../apps/cli/src/commands/fixtures/gate-interruption.mjs)
+inside the SQLite insert, after durable acknowledgement and after
+the next aggregate pause. Check two reopens before simulating lease
+expiry. The first retained both questions and no decision. The
+second retained the approval as its last event. The third ended
+with exactly one outstanding question. In both committed cases
+the new owner could answer only B. No additional execution.
+
+In the [deadline control](../../../../apps/cli/src/authoring/procedure-deadlines.test.ts)
+deliver the competing claim before the winner finishes. Repeat on
+A and B. Human rejection completed on the NO route. Timeout failure
+recorded `run_timeout` with no guarded execution. Only the separately
+authored timeout approval produced YES with `decidedBy: timeout`.
+The deadline control uses a manual timer. The independent shell
+matrix, real Home deadline races, stale cards, retry clock, budget,
+secret restoration, unresolved effects, inline and named requests
+are complementary checks. No external requests.

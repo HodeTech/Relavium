@@ -1122,3 +1122,19 @@ distinct timeout behavior using controlled time. Retain the focused
 budget, lease, secret, unresolved effect, older reader and inline
 lifetime controls. No live requests. Follow up with two cumulative
 reviews and D64.
+
+### Authored child bindings · 2026-12-31
+
+Finish the [composition control](../phase-2.7-agent-workflow-coordination.md#p27-m)
+under [ADR-0283](../../../decisions/0283-compose-authored-workflows-under-the-root-run.md).
+Use the interactive project file reader, both review paths and
+the real SQLite launch owner in a temporary project. Keep two
+occurrences of one child. Change one binding and then only the
+external definition. Before each new admission check the old review
+cannot launch. Compare the visible plan, frozen history, per-call
+identity, typed inputs, outputs and charge. Preserve earlier runs.
+Reject a cycle, a future version and repeated calls whose expansion
+exceeds the admitted graph bound. Confirm no partial start.
+Retain the cancellation, nested gate, cost and parent limit tests.
+No new producer, storage or provider. Two independent review rounds
+including a separate authority check.
