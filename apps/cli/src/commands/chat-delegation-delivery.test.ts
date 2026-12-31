@@ -1958,7 +1958,7 @@ describe.each([false, true])('worker conversation on the inline host %s', (inlin
     }
   });
 
-  it.each(['direct', 'catalog', 'none', 'window', 'cap', 'turn'])(
+  it.each(['direct', 'catalog', 'none', 'window', 'cap', 'overshoot', 'turn'])(
     'checks %s continuity after an unrelated parent message',
     async (mode) => {
       const catalog = mode === 'catalog' || mode === 'none' || mode === 'window';
@@ -2004,7 +2004,7 @@ describe.each([false, true])('worker conversation on the inline host %s', (inlin
       const { delegation, built, persister, handler, close } = await openChat(root, false, false, {
         children: child,
         inline,
-        ...(mode === 'cap' ? { cap: 84 } : {}),
+        ...(mode === 'cap' || mode === 'overshoot' ? { cap: mode === 'cap' ? 84 : 83 } : {}),
       });
       const { delegates } = delegation;
       try {
@@ -2033,7 +2033,8 @@ describe.each([false, true])('worker conversation on the inline host %s', (inlin
         const subsequent = (n: number) =>
           delegates.delegationControl({ action: 'send', id, message: 'FOLLOW_' + String(n) });
         const retry = await subsequent(2);
-        if (mode === 'cap') {
+        if (mode === 'cap' || mode === 'overshoot') {
+          expect(tree?.worker(id)?.tokens).toEqual({ input: 60, output: 24 });
           expect(retry.status).toBe('refused');
           expect(requests).toHaveLength(2);
           expect(tree?.worker(id)?.resultAvailable).toBe(true);
