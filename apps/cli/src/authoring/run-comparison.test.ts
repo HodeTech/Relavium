@@ -35,7 +35,17 @@ const original = {
 async function seed(
   id: string,
   agent = original,
-  mode: 'ordinary' | 'retry' | 'budget' | 'skipped' | 'cancel' | 'retry-budget' = 'ordinary',
+  mode:
+    | 'ordinary'
+    | 'retry'
+    | 'budget'
+    | 'skipped'
+    | 'cancel'
+    | 'retry-budget'
+    | 'no-restart'
+    | 'no-approval'
+    | 'authority'
+    | 'rejected' = 'ordinary',
 ) {
   const definition = {
     schema_version: '1.0',
@@ -74,6 +84,28 @@ async function seed(
       decidedBy: 'user',
     },
   ] as const;
+  const witness = { type: 'budget:authorization', nodeId: 'read', gateId: 'cost' } as const;
+  const allowance = { kind: 'legacy_no_allowance' } as const;
+  const authority = [
+    {
+      ...witness,
+      authorization: { state: 'paused', allowance, spentMicrocents: 10, limitMicrocents: 10 },
+    },
+    pause[0],
+    {
+      type: 'human_gate:paused',
+      nodeId: 'read',
+      gateId: 'cost',
+      gateType: 'approval',
+      message: 'Confirm?',
+    },
+    {
+      ...witness,
+      authorization: { state: 'decided', allowance, decision: 'approved', decidedBy: 'user' },
+    },
+    pause[2],
+    start,
+  ] as const;
   const retry = {
     type: 'node:retrying',
     nodeId: 'read',
@@ -106,6 +138,12 @@ async function seed(
         : [
             ...(mode === 'retry' || mode === 'retry-budget' ? beginRetry : []),
             ...(mode === 'budget' || mode === 'retry-budget' ? [...pause, start] : []),
+            ...(mode === 'authority' ? authority : []),
+            ...(mode === 'no-restart' ? pause : []),
+            ...(mode === 'no-approval' ? [pause[0], pause[1], start] : []),
+            ...(mode === 'rejected'
+              ? [pause[0], pause[1], { ...pause[2], decision: 'rejected' as const }, start]
+              : []),
             {
               type: 'node:completed' as const,
               ...(mode === 'retry' ? { attemptNumber: 2 } : {}),
@@ -203,7 +241,10 @@ it('reports the total including truncated activity and limits the claim to the l
 it('pairs each start after budget approval even when the attempt number repeats', async () => {
   await seed(first);
   await seed(second, original, 'budget');
-  expect(compareHistory({ home, cwd }, first, second)).toContain('Same recorded');
+  const report = compareHistory({ home, cwd }, first, second);
+  expect(report).toContain('Same recorded');
+  expect(report?.match(/read - budget pause - 0 ms - decision 1/gu)).toHaveLength(1);
+  expect(report).not.toContain('authored pause');
   client.sqlite
     .prepare(
       'DELETE FROM step_executions WHERE rowid=(SELECT min(rowid) FROM step_executions WHERE run_id=?)',
@@ -412,6 +453,126 @@ it.each(['expired gate', 'failed attempt', 'retry pending'] as const)(
     '$.totalTokensUsed',json('{"input":0,"output":0}')) WHERE run_id=? AND event_type IN ('run:cancelled','run:failed')`,
       )
       .run(second);
+    expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+  },
+);
+
+async function twoApprovals(runId: string, reversed: boolean) {
+  const ids = ['left', 'right'];
+  const definition = {
+    schema_version: '1.0',
+    workflow: {
+      id: 'compare',
+      name: 'Compare',
+      nodes: ids.map((id) => ({
+        id,
+        type: 'human_gate',
+        gate_type: 'approval',
+        timeout_ms: 1000,
+        timeout_action: 'approve',
+      })),
+      edges: [],
+    },
+  };
+  const gate = (nodeId: string) => ({ nodeId, gateId: 'PRIVATE_GATE_' + nodeId });
+  await seedSnapshotRun(client.db, {
+    slug: 'compare',
+    runId,
+    definitionJson: JSON.stringify(definition),
+    events: [
+      ...ids.flatMap((nodeId) => [
+        { type: 'node:started' as const, nodeId, nodeType: 'human_in_the_loop' as const },
+        {
+          type: 'human_gate:paused' as const,
+          ...gate(nodeId),
+          gateType: 'approval' as const,
+          message: 'PRIVATE_MESSAGE',
+          timeoutMs: 1000,
+          timeoutAction: 'approve' as const,
+        },
+      ]),
+      ...(reversed ? ids.slice().reverse() : ids).map((nodeId) => ({
+        type: 'human_gate:resumed' as const,
+        ...gate(nodeId),
+        decision: reversed && nodeId === 'right' ? ('rejected' as const) : ('approved' as const),
+        decidedBy: reversed && nodeId === 'left' ? 'timeout' : 'PRIVATE_USER',
+        ...(nodeId === 'right' ? { payload: 'PRIVATE_PAYLOAD' } : {}),
+      })),
+      {
+        type: 'run:completed',
+        outputs: {},
+        totalTokensUsed: { input: 0, output: 0 },
+        totalCostMicrocents: 0,
+        durationMs: 1200,
+      },
+    ],
+  });
+  client.sqlite.prepare('UPDATE runs SET project_root=? WHERE id=?').run(cwd, runId);
+  const set = client.sqlite.prepare(
+    "UPDATE run_events SET payload_json=json_set(payload_json,'$.timestamp',?) WHERE run_id=? AND seq=?",
+  );
+  for (const [seq, ms] of [0, 0, 10, 20, 30, 400, 1010, 1200].entries())
+    set.run(new Date(1700000000000 + ms).toISOString(), runId, seq);
+}
+
+it('matches simultaneous gate intervals by identity, keeping decision order distinct from opening order', async () => {
+  await twoApprovals(first, false);
+  await twoApprovals(second, true);
+  const report = compareHistory({ cwd, home }, first, second);
+  expect(report).toContain('left - authored pause - 390 ms - decision 1 - approved');
+  expect(report).toContain('right - authored pause - 980 ms - decision 2 - approved');
+  expect(report).toContain('left - authored pause - 1000 ms - decision 2 - timeout - approved');
+  expect(report).toContain('right - authored pause - 370 ms - decision 1 - rejected');
+  expect(report).not.toMatch(/PRIVATE_|1370 ms/u);
+  client.sqlite
+    .prepare(
+      "UPDATE run_events SET payload_json=json_set(payload_json,'$.gateId','PRIVATE_GATE_left') WHERE run_id=? AND seq IN (4,5)",
+    )
+    .run(second);
+  expect(compareHistory({ cwd, home }, first, second)).toBeUndefined();
+});
+
+it('keeps a clock reversal unknown, including on the legacy path with no decision ID', async () => {
+  await gateHistory(first, 'ordered');
+  await gateHistory(second, 'legacy');
+  client.sqlite
+    .prepare(
+      "UPDATE run_events SET payload_json=json_set(payload_json,'$.timestamp','2000-01-01T00:00:00Z') WHERE run_id=? AND seq=3",
+    )
+    .run(second);
+  const report = compareHistory({ cwd, home }, first, second);
+  expect(report).toContain('ask - authored pause - 0 ms - decision 1 - approved');
+  expect(report).toContain('ask - authored pause - duration unknown - decision 1 - approved');
+});
+
+it('reports an unfinished pause without inferring a decision from termination', async () => {
+  await gateHistory(first, 'timeout');
+  await gateHistory(second, 'cancelled');
+  const report = compareHistory({ cwd, home }, first, second);
+  expect(report?.match(/authored pause - duration unknown - no recorded decision/gu)).toHaveLength(
+    2,
+  );
+});
+
+it('counts a budget authority and both compatibility copies only once', async () => {
+  await seed(first);
+  await seed(second, original, 'authority');
+  const report = compareHistory({ home, cwd }, first, second);
+  expect(report?.match(/read - budget pause - 0 ms - decision 1 - approved/gu)).toHaveLength(1);
+  expect(report).toContain('completed, 2 starts');
+  client.sqlite
+    .prepare(
+      "UPDATE run_events SET payload_json=json_set(payload_json,'$.timeoutMs',1000,'$.timeoutAction','reject') WHERE run_id=? AND event_type='human_gate:paused'",
+    )
+    .run(second);
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
+
+it.each(['no-restart', 'no-approval', 'rejected'] as const)(
+  'refuses a completed agent with conflicting budget history · %s',
+  async (mode) => {
+    await seed(first);
+    await seed(second, original, mode);
     expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
   },
 );

@@ -17,6 +17,7 @@ import { fsPolicyCanonicalPath } from '../engine/tool-host/fs-policy.js';
 import { readRunDetail } from '../history/run-detail-source.js';
 import { isFinishedRun, scrubbedBounded, type NodeRow } from '../history/run-detail-model.js';
 import type { FramedChordFlow } from '../home/framed-flow.js';
+import { recordedPauses } from './run-comparison-pauses.js';
 import { inspectPages } from './private-preview.js';
 import type { DraftHostOptions } from './draft.js';
 
@@ -148,7 +149,7 @@ function attemptHistory(
     if (state === 'decided') return 'completed';
     return state ?? row.status;
   }
-  return { observe, matches, status };
+  return { observe, matches, status, running: (id: string) => last.get(id)?.state === 'running' };
 }
 
 function selected(db: Db, projectRoot: string, runId: string) {
@@ -186,6 +187,7 @@ function selected(db: Db, projectRoot: string, runId: string) {
     workflow.nodes.flatMap((n) => (n.type === 'human_gate' ? [[n.id, n.gate_type] as const] : [])),
   );
   const history = attemptHistory(types, steps, gates);
+  const pauses = recordedPauses(types);
   let consistent = true;
   const loaded = readRunDetail({
     reader: {
@@ -193,7 +195,10 @@ function selected(db: Db, projectRoot: string, runId: string) {
       listStepSummaries: () => steps,
       loadRunEventsAfter: (id, after, limit) => {
         const page = reader.loadRunEventsAfter(id, after, limit);
-        if (consistent) consistent = page.events.every(history.observe);
+        if (consistent)
+          consistent = page.events.every(
+            (event) => history.observe(event) && pauses.observe(event, history.running),
+          );
         return page;
       },
     },
@@ -242,7 +247,14 @@ function selected(db: Db, projectRoot: string, runId: string) {
     )
       return;
   }
-  return { workflow, rows, nodes, header: detail.model.header, workflowId: run.workflowId };
+  return {
+    workflow,
+    rows,
+    nodes,
+    header: detail.model.header,
+    workflowId: run.workflowId,
+    pauses: pauses.lines(),
+  };
 }
 
 type History = NonNullable<ReturnType<typeof selected>>;
@@ -267,6 +279,7 @@ function summary(h: History) {
       ' - ' +
       (header.durationMs === undefined ? 'duration unknown' : header.durationMs + ' ms'),
     h.nodes.size + ' declared steps',
+    ...h.pauses,
   ];
 }
 function attempt(row: NodeRow) {
@@ -306,7 +319,7 @@ function describe(a: History, b: History) {
     isDeepStrictEqual(a.workflow, b.workflow)
       ? 'Same recorded workflow definition.'
       : 'Workflow definition changed.',
-    'Private inputs, human wait, live route and verification coverage unknown. No efficiency or resolution claim.',
+    'Private inputs, human effort, live route and verification coverage unknown. No efficiency or resolution claim.',
     'The definition can include steps with no recorded start. Counts describe recorded events only.',
     'Recheck all current steps. Missing input history can affect every path. No prior authorization carries over.',
   ];

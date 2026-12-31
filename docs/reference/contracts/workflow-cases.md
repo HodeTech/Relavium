@@ -253,6 +253,19 @@ A recorded failure, wait or pending retry conflicts with that outcome.
 An interruption can leave a durable step without a terminal event. Conflicting evidence or failure to read either history leaves
 the comparison unavailable.
 
+Use the [shared suspension reader](../../../packages/shared/src/run-suspension.ts)
+to pair pauses and decisions across pages. Show the recorded interval
+for each gate in opening order and number its decision in event order.
+An authored approval and a budget decision have separate meanings.
+The budget authority and its companion events describe one pause.
+An approval permits a new agent attempt. A parked attempt cannot
+complete in place of that continuation. Withhold a contradictory
+comparison. A missing endpoint, unsafe difference or reversal of the
+event clock leaves the duration unknown. Concurrent intervals can
+overlap and include time offline. Do not total them as human effort.
+Display the decision kind and a recorded timeout marker only. Never
+display the actor, payload, gate ID, allowance or approval amount.
+
 Compare recorded steps separately from the current YAML. Identify shared,
 added, removed and unresolved steps. Compare the recorded rule, agent,
 declared model policy and tool policy separately from observed attempts
