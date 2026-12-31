@@ -71,6 +71,7 @@ interface Receipt {
   readonly data: Report | undefined;
   readonly disposition: Disposition;
   readonly handle: object;
+  checkedThrough: number;
   withdrawn: boolean;
   used: boolean;
 }
@@ -116,18 +117,24 @@ function pin(origin: ReviewOrigin, deadline: number): ReviewOrigin {
       expires === origin.expires,
   });
 }
+// Recheck the time after the last owner callback as well. A nested
+// inspection may have advanced this receipt while we were waiting.
+function timely(entry: Receipt, now: number) {
+  return !entry.withdrawn && entry.checkedThrough === now;
+}
 function available(entry: Receipt, now: number, boundary: Boundary) {
   if (entry.withdrawn) return false;
-  if (!Number.isSafeInteger(now) || now < 0 || now >= entry.origin.expires) {
+  if (!Number.isSafeInteger(now) || now < entry.checkedThrough || now >= entry.origin.expires) {
     entry.withdrawn = true;
     return false;
   }
+  entry.checkedThrough = now;
   try {
     if (!entry.origin.current(boundary)) entry.withdrawn = true;
   } catch {
     entry.withdrawn = true;
   }
-  return !entry.withdrawn;
+  return timely(entry, now);
 }
 
 /** Receipt handles remain internal. Observing a page or inspecting the
@@ -176,7 +183,7 @@ export class ReviewDelivery {
     const valid = new Set<string>();
     const supported = (job: ReviewPosition) => job.after.every((id) => valid.has(id));
     for (const [id, prior] of parents)
-      if (!prior.withdrawn && this.#current.get(id) === prior && supported(prior.job))
+      if (timely(prior, now) && this.#current.get(id) === prior && supported(prior.job))
         valid.add(id);
     return supported;
   }
@@ -267,6 +274,7 @@ export class ReviewDelivery {
       data,
       disposition,
       handle: Object.freeze({}),
+      checkedThrough: 0,
       withdrawn: false,
       used: false,
     };
@@ -274,8 +282,8 @@ export class ReviewDelivery {
       (data && (serialisedByteLength(projection(plan, entry)) ?? Infinity) > cap) ||
       !available(entry, now, 'verify') ||
       !this.#dependencies(origin.reader, now, 'verify', [job])(job) ||
-      entry.withdrawn ||
-      prior?.withdrawn ||
+      !timely(entry, now) ||
+      (prior && !timely(prior, now)) ||
       this.#closed ||
       this.#attempts.has(lease.attempt) ||
       this.#current.get(job.id) !== prior
@@ -339,7 +347,7 @@ export class ReviewDelivery {
               ? now >= entry.origin.expires
                 ? 'expired'
                 : 'withdrawn'
-              : supported(entry.job)
+              : timely(entry, now) && supported(entry.job)
                 ? entry.disposition
                 : 'blocked';
       if (this.#closed) return;
@@ -359,7 +367,7 @@ export class ReviewDelivery {
       (entry.disposition !== 'equal' && entry.disposition !== 'different') ||
       !available(entry, now, boundary) ||
       !this.#dependencies(reader, now, boundary, [entry.job])(entry.job) ||
-      entry.withdrawn ||
+      !timely(entry, now) ||
       entry.used ||
       this.#current.get(position) !== entry
     )
@@ -380,7 +388,7 @@ export class ReviewDelivery {
       JSON.stringify(parsed.data) !== JSON.stringify(projection(this.#plan, entry)) ||
       !available(entry, now, 'use') ||
       !this.#dependencies(reader, now, 'use', [entry.job])(entry.job) ||
-      entry.withdrawn ||
+      !timely(entry, now) ||
       !this.#selected.delete(handle)
     )
       return false;
@@ -409,7 +417,7 @@ export class ReviewDelivery {
       if (
         !entry ||
         entry.origin.reader !== reader ||
-        entry.withdrawn ||
+        !timely(entry, now) ||
         !job.after.every((id) => valid.has(id))
       ) {
         gaps.push(job.id);

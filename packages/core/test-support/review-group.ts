@@ -9,6 +9,7 @@ export function group(
   lanes?: { seats: number; route: (index: number) => string },
   dependencies: Readonly<Record<string, string[]>> = {},
   purpose: 'synthesize' | 'inspect' = 'synthesize',
+  evidenceBytes = 2048,
 ) {
   const positions = Array.from({ length: size }, (_, i) => ({
     id: 'p' + i,
@@ -26,7 +27,7 @@ export function group(
     requests: 2,
     questions: 0,
     microcents: 10,
-    evidenceBytes: 2048,
+    evidenceBytes,
     durationMs: 1,
   };
   const admitted = assessReview(

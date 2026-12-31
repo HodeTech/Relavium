@@ -427,3 +427,182 @@ it('observes an explicit change during final use without a second inspection', (
   expect(delivery.withdraw(premise)).toBe(false);
   expect(delivery.verify(reader, 2).supported).toEqual(['p0', 'p2', 'p3']);
 });
+
+it.each(['capture', 'inspect', 'reconcile', 'project', 'use'] as const)(
+  'rejects a receipt when time regresses after %s without changing a sibling',
+  (boundary) => {
+    const { delivery, reader, owner, evidence, take } = group();
+    const first = take(),
+      sibling = take();
+    for (const lease of [first, sibling]) {
+      const { report, expected } = evidence(lease);
+      expect(delivery.capture(lease, owner(lease), expected, report, 20)).toBe(report.verdict);
+    }
+    // A caller with no matching receipt cannot move its clock.
+    expect(delivery.select(first.position, {}, 9999)).toBeUndefined();
+    if (boundary === 'inspect') expect(delivery.verify(reader, 30).supported).toHaveLength(2);
+    if (boundary === 'reconcile') expect(delivery.reconcile(0, reader, 30)?.items).toHaveLength(2);
+    if (boundary === 'project' || boundary === 'use') {
+      const selected = delivery.select(first.position, reader, 30);
+      if (!selected) throw Error('Missing selection');
+      if (boundary === 'use')
+        expect(delivery.consumed(selected.handle, reader, selected.report, 29)).toBe(false);
+    }
+    expect(
+      delivery.select(first.position, reader, boundary === 'capture' ? 19 : 29),
+    ).toBeUndefined();
+    expect(delivery.select(first.position, reader, 31)).toBeUndefined();
+    expect(delivery.verify(reader, 31).supported).toEqual([sibling.position]);
+  },
+);
+
+it('withholds a stale projection when a nested check advances the receipt clock', () => {
+  const { delivery, reader, owner, evidence, take } = group();
+  const lease = take();
+  const { report, expected } = evidence(lease);
+  let advance = true;
+  const origin = {
+    ...owner(lease),
+    current: (boundary: string) => {
+      if (advance && boundary === 'project') {
+        advance = false;
+        delivery.verify(reader, 31);
+      }
+      return true;
+    },
+  };
+  expect(delivery.capture(lease, origin, expected, report, 20)).toBe(report.verdict);
+  expect(delivery.select(lease.position, reader, 30)).toBeUndefined();
+  expect(delivery.select(lease.position, reader, 31)).toBeDefined();
+});
+
+it('keeps a reservation until the complete addressed packet fits, including its last byte', () => {
+  const initial = group();
+  const first = initial.take();
+  const { expected, report } = initial.evidence(first);
+  expect(initial.delivery.capture(first, initial.owner(first), expected, report, 1)).toBe('equal');
+  const packet = initial.delivery.select(first.position, initial.reader, 1)?.report;
+  if (!packet) throw Error('Missing packet');
+  const bytes = JSON.stringify(packet).length; // All identifiers and fields in this fixture are ASCII.
+  initial.delivery.close();
+  for (const allowance of [bytes - 1, bytes]) {
+    const { pool, take, delivery, owner, reader, evidence, window } = group(
+      6,
+      1,
+      5000,
+      undefined,
+      {},
+      'synthesize',
+      allowance,
+    );
+    const a = take(),
+      b = take();
+    const attempt = evidence(a);
+    expect(pool.claim(window)).toBeUndefined();
+    const state = delivery.capture(a, owner(a), attempt.expected, attempt.report, 1);
+    if (allowance < bytes) {
+      expect(state).toBeUndefined();
+      expect(delivery.page(0, 1)?.items).toEqual([]);
+      expect(pool.reservation(a)?.evidenceBytes).toBe(allowance);
+      expect(pool.claim(window)).toBeUndefined();
+      expect(pool.settle(a, 'cancelled', 1)).toBe(true);
+      expect(delivery.verify(reader, 1).gaps).toContain(a.position);
+    } else {
+      expect(state).toBe('equal');
+      expect(delivery.select(a.position, reader, 1)?.report).toEqual(packet);
+      expect(delivery.verify(reader, 1).unused).toEqual([a.position]);
+    }
+    expect(pool.settle(a, 'cancelled', 1)).toBe(false);
+    const c = take();
+    expect(pool.stop()).toEqual([b, c]);
+    expect(pool.inspect(1)).toMatchObject({ residents: 2, stopping: 2 });
+    for (const pending of [b, c]) {
+      expect(pool.settle(pending, 'cancelled', 1)).toBe(false);
+      expect(pool.claim(window)).toBeUndefined();
+    }
+    expect(pool.inspect(1).residents).toBe(0);
+    delivery.close();
+  }
+});
+
+it.each(['task', 'review', 'earlier'] as const)(
+  'checks the first receipt across 200 retired producers and a blocked reader · %s',
+  (kind) => {
+    const { delivery, reader, evidence, take, owner, pool } = group(200, 5, 1200000, undefined, {
+      p99: ['p0'],
+      p199: ['p99'],
+    });
+    let first: ReviewLease | undefined;
+    for (let n = 0; n < 200; n++) {
+      const lease = take();
+      if (lease.position === 'p0') first = lease;
+      const { expected, report } = evidence(lease);
+      const expires = kind === 'review' ? 1000000 : kind === 'earlier' ? 60001 : 300001;
+      expect(delivery.capture(lease, { ...owner(lease), expires }, expected, report, 1)).toBe(
+        report.verdict,
+      );
+    }
+    if (!first) throw Error('Missing first producer');
+    expect(pool.inspect(1)).toMatchObject({ residents: 0, supported: 200, attempts: 200 });
+    expect(delivery.verify(reader, 1).unused).toHaveLength(200);
+    const edge = kind === 'earlier' ? 60001 : 300001;
+    const selected = delivery.select(first.position, reader, edge - 1);
+    if (!selected) throw Error('Missing unexpired first result');
+    if (kind === 'review') {
+      expect(delivery.select(first.position, reader, 900001)).toEqual(selected);
+      expect(delivery.verify(reader, 900001).supported).toHaveLength(200);
+      expect(delivery.withdraw(first)).toBe(true);
+      expect(delivery.verify(reader, 900001)).toMatchObject({
+        gaps: ['p0', 'p99', 'p199'],
+        complete: false,
+      });
+      expect(delivery.select('p199', reader, 900001)).toBeUndefined();
+      expect(delivery.select('p198', reader, 900001)).toBeDefined();
+    } else {
+      expect(delivery.select(first.position, reader, edge)).toBeUndefined();
+      expect(delivery.verify(reader, edge).gaps).toHaveLength(200);
+    }
+    expect(delivery.consumed(selected.handle, reader, selected.report, 900001)).toBe(false);
+    expect(delivery.select(first.position, reader, 900001)).toBeUndefined();
+    delivery.close();
+  },
+);
+
+it('keeps only the original gap when authority ends in the middle of a repair', () => {
+  const { delivery, pool, window, owner, evidence, reader, take } = group();
+  let missing: ReviewLease | undefined;
+  for (let n = 0; n < 6; n++) {
+    const lease = take();
+    const { expected, report } = evidence(lease);
+    if (lease.position === 'p3') {
+      missing = lease;
+      expect(
+        delivery.capture(
+          lease,
+          owner(lease),
+          expected,
+          { observations: [], verdict: 'incomplete' },
+          1,
+        ),
+      ).toBe('missing');
+    } else expect(delivery.capture(lease, owner(lease), expected, report, 1)).toBe(report.verdict);
+  }
+  const repair = pool.repair(window);
+  if (!repair || !missing) throw Error('Missing repair');
+  const { expected, report } = evidence(repair);
+  const current = () => {
+    delivery.withdraw(missing);
+    return true;
+  };
+  expect(
+    delivery.capture(repair, { ...owner(repair), current }, expected, report, 1),
+  ).toBeUndefined();
+  expect(pool.inspect(1).residents).toBe(1);
+  expect(pool.settle(repair, 'cancelled', 1)).toBe(true);
+  expect(pool.repair(window)).toBeUndefined();
+  expect(delivery.verify(reader, 1)).toMatchObject({
+    gaps: ['p3'],
+    supported: ['p0', 'p1', 'p2', 'p4', 'p5'],
+    complete: false,
+  });
+});
