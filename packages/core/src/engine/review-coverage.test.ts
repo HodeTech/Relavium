@@ -76,7 +76,9 @@ function control(mode: CoverageRequirement['reuse'] = 'incremental', size = 100)
       const input = facts(n);
       if (n >= 97 && n <= 99) input.pop();
       const held = mode === 'incremental' && n === 97 ? facts(n).slice(-1) : [];
-      if (!bind(n)(input, undefined, held)) throw new Error('Missing reading');
+      const submit = bind(n);
+      if (!submit(input, undefined, held)) throw new Error('Missing reading');
+      if (submit(input, undefined, held)) throw new Error('Duplicate counted');
     }
   };
   return {
@@ -114,8 +116,12 @@ it('leaves inspection and a declined repair at 96 and binds partial acceptance t
   expect(h.group.accept({}, view, true, 1)).toBe(false);
   expect(h.group.accept(h.reader, { ...view }, true, 1)).toBe(false);
   expect(h.group.accept(h.reader, view, false, 1)).toBe(false);
-  expect(h.group.accept(h.reader, view, true, 1)).toBe(true);
+  expect(h.starts).toEqual(sequence(100).map((n) => ({ position: n, cost: n })));
+  const fresh = h.offer();
+  expect(fresh).toEqual(view);
   expect(h.group.accept(h.reader, view, true, 1)).toBe(false);
+  expect(h.group.accept(h.reader, fresh, true, 1)).toBe(true);
+  expect(h.group.accept(h.reader, fresh, true, 1)).toBe(false);
   expect(h.group.offer(h.reader, 1)).toBeUndefined();
   expect(h.inspect().supported).toBe(96);
 });
