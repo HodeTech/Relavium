@@ -176,7 +176,6 @@ it.each(
         });
         expect(saved.cost).toBe(status.microcents);
         expect(saved.uncertain).toBe(0);
-        expect(saved.evidence(2)?.revision).toBe(repair ? 2 : 1);
         trialInventory(sections, repair).recovered(saved.evidence);
       }
       const recovered = elapsed();

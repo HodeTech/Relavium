@@ -1,3 +1,4 @@
+import type { ReviewCapture } from '@relavium/core';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +22,7 @@ import { createProviderResolver } from '../engine/providers.js';
 import { noInstructions } from '../instructions/options.js';
 import { DelegationTree } from '../delegation/host.js';
 import { releaseInput } from './release-input.js';
-import { reviewRelease, type ReleaseContext } from './release-run.js';
+import { reviewRelease, type ReleaseContext, type ReleaseRun } from './release-run.js';
 
 export const cleanups: (() => void | Promise<unknown>)[] = [];
 let epoch = 0;
@@ -143,7 +144,59 @@ export function trialInventory(sections: number, repair: boolean) {
   );
   for (const id of ids) for (let i = 0; i < 5; i++) expected.push(id + '-m' + i);
   if (repair) for (let i = 0; i < 4; i++) expected.push('s0-c1-m' + i);
+  const primary = sections * 9;
+  const differences = ids.map((_, s) => s * 9 + 2 + (s % 8));
+  const subject = (position: number) =>
+    's' + Math.floor((position - 1) / 9) + '-c' + ((position - 1) % 9);
+  const revision = (p: number) => (repair && p === 2 ? 2 : 1);
+  const readings = (target: number) =>
+    Array.from({ length: 5 }, (_, i) => ({
+      member: subject(target) + '-m' + i,
+      version: 'v1',
+      value: i === 1 && differences.includes(target) ? 12 : 21,
+      unit: 'ms',
+    }));
+
   return {
+    // Match a multiset. A different order of service is valid, a
+    // replacement for another comparison with the same totals is not.
+    dispositions(status: ReturnType<ReleaseRun['inspect']>, beforeRepair = false) {
+      const planned = new Map<string, object>();
+      function add(position: number, recheck: boolean, gap: boolean) {
+        const name = subject(position);
+        const role = recheck ? 'recheck' : (position - 1) % 9 ? 'comparison' : 'source';
+        const state = gap ? 'missing' : differences.includes(position) ? 'different' : 'equal';
+        const generation = repair && !gap && position === 2 ? 2 : 1;
+        planned.set([role, name, generation].join('/'), {
+          subject: name,
+          section: 's' + Math.floor((position - 1) / 9),
+          occurrence: recheck ? 2 : 1,
+          current: !gap || beforeRepair,
+          state,
+          settlement: { requests: 2, missing: gap ? ['s0-c1-m4'] : [] },
+        });
+      }
+      for (let p = 1; p <= primary; p++) {
+        if (p === 2 && repair) add(p, false, true);
+        if (p !== 2 || !beforeRepair) add(p, false, false);
+      }
+      for (const target of differences) if (!beforeRepair || target !== 2) add(target, true, false);
+      expect(status.history).toHaveLength(planned.size);
+      const missing: number[] = [];
+      for (const [i, row] of status.history.entries()) {
+        const key = [row.role, row.subject, row.generation].join('/');
+        expect(row.attempt).toBe(i + 1);
+        const match = planned.get(key);
+        if (!match) throw Error('Unexpected release attempt ' + key);
+        expect(row).toMatchObject(match);
+        planned.delete(key);
+        if (row.state === 'missing' && row.current) missing.push(row.attempt);
+      }
+      expect(planned.size).toBe(0);
+      expect(status.missing).toEqual(missing);
+      expect(status.waiting).toEqual(beforeRepair ? ['s0'] : []);
+      expect(status.checked).toEqual(beforeRepair ? ids.slice(1) : ids);
+    },
     live(
       status: {
         required: number;
@@ -159,13 +212,29 @@ export function trialInventory(sections: number, repair: boolean) {
       expect(status.checked).toEqual(ids);
       expect(receipts.toSorted(compareCodeUnits)).toEqual(expected.toSorted(compareCodeUnits));
     },
-    recovered(evidence: (n: number) => { target: number; verdict: string } | undefined) {
+    recovered(evidence: (n: number) => ReviewCapture | undefined) {
+      expect(evidence(2)).toMatchObject({
+        position: 2,
+        revision: revision(2),
+        target: 2,
+        depends: [{ position: 1, revision: 1 }],
+        verdict: 'different',
+        observations: readings(2),
+      });
       const targets = ids.map((_, s) => {
-        const row = evidence(sections * 9 + s + 1);
-        if (row?.verdict !== 'different') throw Error('Missing recovered difference');
+        const position = primary + s + 1;
+        const row = evidence(position);
+        if (!row) throw Error('Missing recovered difference');
+        expect(row).toMatchObject({
+          position,
+          revision: 1,
+          depends: [{ position: row.target, revision: revision(row.target) }],
+          verdict: 'different',
+          observations: readings(row.target),
+        });
         return row.target;
       });
-      expect(targets.sort((a, b) => a - b)).toEqual(ids.map((_, s) => s * 9 + 2 + (s % 8)));
+      expect(targets.sort((a, b) => a - b)).toEqual(differences);
     },
   };
 }

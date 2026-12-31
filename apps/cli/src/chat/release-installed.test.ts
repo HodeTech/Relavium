@@ -124,6 +124,7 @@ it.skipIf(!installed).each(cases)(
   'checks installed release with $sections sections home=$home repair=$repair',
   async ({ home, sections, repair }) => {
     const size = sections * 10;
+    const inventory = trialInventory(sections, repair);
     let fail = repair;
     const { requests, receipts, providers, greeted } = readerFixture(provider, false, home);
     let access: RecoveryAccess | undefined;
@@ -194,13 +195,21 @@ it.skipIf(!installed).each(cases)(
         if (!run) throw Error('Missing run');
         await run.done;
         if (repair) {
-          expect(run.inspect()).toMatchObject({
+          const initial = run.inspect();
+          inventory.dispositions(initial, true);
+          expect(initial).toMatchObject({
             attempts: size - 1,
             verified: size - 2,
             complete: false,
           });
           const revision = run.repair();
           if (!revision) throw Error('Missing replacement');
+          expect(revision).toMatchObject({
+            failed: initial.missing[0],
+            subject: 's0-c1',
+            occurrence: 1,
+            required: size + 1,
+          });
           expect(run.approve(revision, size + 1)).toBe(true);
           await run.done;
         }
@@ -219,7 +228,8 @@ it.skipIf(!installed).each(cases)(
         });
         expect(requests).toHaveLength(2 * expected);
         expect(receipts.length).toBe(status.reads);
-        trialInventory(sections, repair).live(status, receipts);
+        inventory.dispositions(status);
+        inventory.live(status, receipts);
         microcents = status.microcents;
         console.log(
           'PACKED_RESULT',
@@ -274,8 +284,10 @@ it.skipIf(!installed).each(cases)(
         });
         expect(saved.cost).toBe(microcents);
         expect(saved.uncertain).toBe(0);
-        expect(saved.evidence(2)?.revision).toBe(repair ? 2 : 1);
-        trialInventory(sections, repair).recovered(saved.evidence);
+        expect(saved.report.results).toEqual(
+          Array.from({ length: size }, (_, i) => ({ position: i + 1, state: 'supported' })),
+        );
+        inventory.recovered(saved.evidence);
       } finally {
         db.sqlite.close();
       }
