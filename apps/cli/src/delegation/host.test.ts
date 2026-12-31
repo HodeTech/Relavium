@@ -1985,6 +1985,10 @@ describe('the delegation host (2.6.N)', () => {
       maxDepth: 2,
       hangFirstOnly: true,
     });
+    let resumeClose!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      resumeClose = resolve;
+    });
     try {
       const lead = await host.delegateTask({ name: 'Lead', task: 'Coordinate' });
       const nested = built[0]?.options.delegation;
@@ -2032,7 +2036,17 @@ describe('the delegation host (2.6.N)', () => {
         expect(host.delivery(item.worker.id, 1)?.state).toBe('sent');
       }
       await vi.waitFor(() => expect(tree.retention.usage.heldBytes).toBe(0));
+      const last = children.at(-1);
+      if (!last) throw Error('No child for cleanup');
+      last.closeOutputStore.mockReturnValueOnce(blocked);
+      void host.close();
+      await vi.waitFor(() => {
+        expect(last.closeOutputStore).toHaveBeenCalledOnce();
+        expect(tree.retention.usage.held).toBe(1);
+      });
+      expect(tree.retention.usage.heldBytes).toBeGreaterThan(0);
     } finally {
+      resumeClose();
       await host.close();
     }
     expect(tree.active).toBe(0);
