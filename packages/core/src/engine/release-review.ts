@@ -2,6 +2,7 @@ import { ReviewAdmissionError } from './review-error.js';
 import {
   REVIEW_LIMITS,
   ReleaseReviewSchema,
+  releaseTests,
   ReleaseReturnSchema,
   type ReleaseObservation,
   type ReleaseRow,
@@ -11,7 +12,7 @@ import { ReleaseAssignments } from './release-assignments.js';
 import { compareObservations, readingSchema } from './review-coverage.js';
 import { serialisedByteLength } from './size-bounds.js';
 
-type Role = 'source' | 'comparison' | 'recheck';
+type Role = 'source' | 'comparison' | 'recheck' | 'test' | 'blind';
 type Disposition = 'equal' | 'different' | 'missing' | 'disputed' | 'uncertain' | 'stopped';
 type Allocation = ReturnType<ReleaseAssignments['inspect']>['targets'][number];
 interface Work {
@@ -76,6 +77,7 @@ export interface ReleaseLimit {
   readonly now: number;
   readonly expires: number;
   readonly residents: number;
+  readonly tests?: readonly ReleaseObservation[];
   readonly attempts: number;
 }
 const supported = (state: Entry['state'] | undefined) => state === 'equal' || state === 'different';
@@ -128,6 +130,10 @@ export class ReleaseBook {
   #now: number;
   #ceiling: number;
   #generation = 1;
+  #repaired = false;
+  #offered: ReturnType<typeof releaseTests>;
+  #added = false;
+  readonly #conditional: number;
   #revision = 1;
   readonly #inventory: string;
   readonly #recipient: string;
@@ -148,13 +154,21 @@ export class ReleaseBook {
   #hold = false;
   #stop: 'uncertain' | 'expired' | 'stopped' | 'withdrawn' | undefined;
   constructor(input: unknown, limit: ReleaseLimit) {
-    if (!measure(input, REVIEW_LIMITS.proposalBytes))
+    if (
+      !measure(
+        limit.tests === undefined ? input : { input, tests: limit.tests },
+        REVIEW_LIMITS.proposalBytes,
+      )
+    )
       throw new ReviewAdmissionError('review_capacity', 'Release inventory is too large.');
     const parsed = ReleaseReviewSchema.safeParse(input);
     if (!parsed.success)
       throw new ReviewAdmissionError('invalid_review', 'Invalid release inventory.');
     const plan = parsed.data;
-    const { now, expires, attempts, residents } = limit;
+    const { now, expires, attempts, residents, tests } = limit;
+    this.#conditional = plan.sections.length;
+    this.#offered = tests === undefined ? undefined : releaseTests(plan, tests);
+    const reserved = this.#offered ? 2 : 0;
     if (
       !count(now) ||
       !count(expires) ||
@@ -162,7 +176,8 @@ export class ReleaseBook {
       !count(residents) ||
       residents < 1 ||
       residents > 4 ||
-      attempts !== plan.sections.length * 10
+      (tests !== undefined && !this.#offered) ||
+      attempts !== plan.sections.length * 10 + reserved
     )
       throw new ReviewAdmissionError(
         'review_capacity',
@@ -174,7 +189,7 @@ export class ReleaseBook {
     this.#recipient = plan.recipient;
     this.#now = now;
     this.#expires = expires;
-    this.#ceiling = attempts;
+    this.#ceiling = attempts - reserved;
     this.#residents = residents;
     const sections = plan.sections.map(({ id, source, comparisons }) => {
       this.#sections.set(id, 'active');
@@ -255,7 +270,7 @@ export class ReleaseBook {
         if (first.has(work.section)) extra.push(work.section);
         else first.add(work.section);
       }
-      for (const section of extra.slice(0, this.#sections.size - first.size)) pending.add(section);
+      for (const section of extra.slice(0, this.#conditional - first.size)) pending.add(section);
     }
     return pending;
   }
@@ -309,6 +324,41 @@ export class ReleaseBook {
     this.#order.splice(index, 1);
     this.#order.splice(this.#cursor, 0, section);
     this.#moved = true;
+    this.#change();
+    return true;
+  }
+  /** Release the unaccepted supplement without changing the old inventory. */
+  retireTests() {
+    if (!this.#offered) return false;
+    this.#offered = undefined;
+    this.#change();
+    return true;
+  }
+  /** ADR-0297. Append a fixed pair to fair service, never to selection.
+   * Both independent answers must match the same deterministic originals. */
+  addTests(revision: number, now: number) {
+    if (
+      !this.#advance(now) ||
+      !this.#hold ||
+      this.#running ||
+      !this.#offered ||
+      this.#revision !== revision ||
+      this.#repaired
+    )
+      return false;
+    const originals = [...this.#offered];
+    const pair: Work[] = [
+      { section: 'tests', role: 'test', row: { id: 'tests', originals } },
+      { section: 'tests', role: 'blind', row: { id: 'blind-tests', originals } },
+    ];
+    for (const work of pair) this.#base.set(work.row.id, work);
+    this.#sections.set('tests', 'active');
+    this.#queue.set('tests', pair);
+    this.#order.push('tests');
+    this.#offered = undefined;
+    this.#added = true;
+    this.#ceiling += 2;
+    this.#generation++;
     this.#change();
     return true;
   }
@@ -422,8 +472,10 @@ export class ReleaseBook {
       // decisions settle the target set is final, even if a recheck
       // itself fails. A replacement already started remains charged.
       const selection = this.#allocations.inspect();
-      if (selection.settled)
-        this.#ceiling = this.#base.size + selection.targets.length + (this.#generation - 1);
+      if (selection.settled) {
+        this.#offered = undefined;
+        this.#ceiling = this.#base.size + selection.targets.length + Number(this.#repaired);
+      }
     }
     return true;
   }
@@ -436,7 +488,7 @@ export class ReleaseBook {
       this.#running ||
       this.#ready() ||
       [...this.#sections.values()].some((s) => s !== 'active') ||
-      this.#generation !== 1
+      this.#repaired
     )
       return;
     const gaps = [...this.#current.values()].filter((e) => e.state === 'missing');
@@ -468,7 +520,7 @@ export class ReleaseBook {
       !this.#advance(now) ||
       view !== this.#repair ||
       view.revision !== this.#revision ||
-      this.#generation !== 1 ||
+      this.#repaired ||
       attempts !== view.required ||
       attempts > REVIEW_LIMITS.attempts
     )
@@ -476,6 +528,8 @@ export class ReleaseBook {
     const gap = this.#history[view.failed - 1];
     if (gap?.state !== 'missing' || this.#current.get(key(gap.work)) !== gap) return false;
     this.#replacement = gap.work;
+    this.#repaired = true;
+    this.#offered = undefined;
     this.#generation++;
     this.#ceiling = attempts;
     this.#change();
@@ -554,7 +608,7 @@ export class ReleaseBook {
       history,
       elapsedMs: this.#now - this.#started,
       primary: this.#base.size,
-      conditional: this.#sections.size,
+      conditional: this.#conditional,
       canRepair:
         visible &&
         !this.#stop &&
@@ -562,7 +616,7 @@ export class ReleaseBook {
         !this.#hold &&
         !this.#running &&
         !status.ready &&
-        this.#generation === 1 &&
+        !this.#repaired &&
         status.missing.length === 1 &&
         history.some((r) => r.current && r.state === 'missing') &&
         status.sections.every((s) => s.state === 'active'),
@@ -585,6 +639,13 @@ export class ReleaseBook {
       generation: this.#generation,
       attempts: this.#history.length,
       ceiling: this.#ceiling,
+      testOffer: this.#stop || this.#accepted ? undefined : this.#offered,
+      testsAdded: visible && this.#added,
+      testDifference:
+        visible &&
+        this.#added &&
+        this.#current.get('tests')?.state === 'different' &&
+        this.#current.get('blind-tests')?.state === 'different',
       requests: this.#requests,
       unknownExposure: this.#unknownExposure,
       running: this.#running,

@@ -66,3 +66,25 @@ export const ReleaseReturnSchema = z
     verdict: z.enum(['equal', 'different', 'incomplete']),
   })
   .strict();
+
+/** ADR-0297. Only the host can supply the separate live test set.
+ * Fixed names and order keep selection reasons off the second brief. */
+export function releaseTests(plan: ReleaseReview, input: unknown) {
+  if (plan.sections.length >= 20 || !Array.isArray(input) || input.length !== 5) return;
+  const parsed = z.array(original).length(5).safeParse(input);
+  if (!parsed.success) return;
+  const rows = plan.sections.flatMap((section) => [section.source, ...section.comparisons]);
+  const members = new Set(rows.flatMap((row) => row.originals.map((item) => item.member)));
+  if (
+    plan.sections.some((s) => s.id === 'tests') ||
+    rows.some((row) => row.id === 'tests' || row.id === 'blind-tests') ||
+    parsed.data.some(
+      (item, index) =>
+        item.member !== 'tests-' + (index + 1) ||
+        members.has(item.member) ||
+        item.unit !== parsed.data[0]?.unit,
+    )
+  )
+    return;
+  return Object.freeze(parsed.data.map((item) => Object.freeze(item)));
+}

@@ -609,3 +609,150 @@ it('renews a move only after a successful wrap past a held tail', () => {
   expect(book.prioritize('s0', revision, limits.expires)).toBe(false);
   expect(book.inspect(limits.expires).service).toEqual([]);
 });
+
+describe('additional test measurements (ADR-0297)', () => {
+  const tests = Array.from({ length: 5 }, (_, index) => ({
+    member: 'tests-' + (index + 1),
+    version: 'build-7',
+    unit: 'ms',
+    value: index + 5,
+  }));
+  const grant = { ...limits, attempts: 12, tests };
+  function add(book: ReleaseBook) {
+    book.hold(true);
+    const status = book.inspect(1);
+    expect(book.addTests(status.revision, 1)).toBe(true);
+    expect(book.addTests(book.inspect(1).revision, 1)).toBe(false);
+    expect(book.claim(1)).toBeUndefined();
+    book.hold(false);
+  }
+  it.each([1, 19])('keeps selection and totals independent across %i sections', (n) => {
+    const plan = inventory(n);
+    const unused = new ReleaseBook(plan, { ...grant, attempts: n * 10 + 2 });
+    expect(drain(unused)).toHaveLength(n * 10);
+    const previous = unused.inspect(1);
+    expect(previous).toMatchObject({ testOffer: undefined, testsAdded: false, complete: true });
+    const book = new ReleaseBook(plan, { ...grant, attempts: n * 10 + 2 });
+    add(book);
+    const all = drain(book, undefined, true);
+    expect(all.filter((item) => item.section === 'tests').map((item) => item.role)).toEqual([
+      'test',
+      'blind',
+    ]);
+    const size = n * 10 + 2;
+    expect(book.inspect(1)).toMatchObject({
+      required: size,
+      ceiling: size,
+      attempts: size,
+      verified: size,
+      requests: size * 2,
+      observations: size * 5,
+      generation: 2,
+      selected: previous.selected,
+      checked: previous.checked,
+      testDifference: true,
+      complete: true,
+    });
+  });
+  it('admits no overlap, unreserved seats, excess size, reordered or incompatible readings', () => {
+    const plan = inventory(1);
+    const section = plan.sections[0];
+    const first = section?.source.originals[0];
+    if (!first || !section) throw Error('No source');
+    expect(() => new ReleaseBook(inventory(20), { ...grant, attempts: 202 })).toThrow();
+    expect(() => new ReleaseBook(plan, { ...grant, attempts: 10 })).toThrow();
+    for (const changed of [
+      tests.slice(1),
+      tests.toReversed(),
+      tests.map((o, i) => (i === 2 ? { ...o, unit: 'seconds' } : o)),
+      tests.map((o) => ({ ...o, version: '' })),
+    ]) {
+      expect(() => new ReleaseBook(plan, { ...grant, tests: changed })).toThrow();
+    }
+    first.member = 'tests-1';
+    expect(() => new ReleaseBook(plan, grant)).toThrow();
+    first.member = 'distinct';
+    section.source.id = 'blind-tests';
+    expect(() => new ReleaseBook(plan, grant)).toThrow();
+  });
+  it('refuses approval during settlement, on a stale revision and after retirement or expiry', () => {
+    const book = new ReleaseBook(inventory(1), grant);
+    expect(book.addTests(book.inspect(0).revision, 0)).toBe(false);
+    const lease = book.claim(0);
+    if (!lease) throw Error('Missing source');
+    book.hold(true);
+    const busy = book.inspect(0);
+    expect(book.addTests(busy.revision, 0)).toBe(false);
+    book.settle(lease, receipt(lease), 1);
+    expect(book.addTests(busy.revision, 1)).toBe(false);
+    expect(book.retireTests()).toBe(true);
+    expect(book.addTests(book.inspect(1).revision, 1)).toBe(false);
+    expect(book.evidence(1, 1)?.lease).toBe(lease);
+    const late = new ReleaseBook(inventory(1), grant);
+    late.hold(true);
+    expect(late.addTests(late.inspect(0).revision, limits.expires)).toBe(false);
+  });
+  it.each(['tests/test', 'blind-tests/blind', 's0-c1/comparison', 's0-c1/recheck'])(
+    'retains one repair for %s',
+    (failed) => {
+      const book = new ReleaseBook(inventory(1), grant);
+      add(book);
+      const leases = drain(book, failed);
+      expect(book.progress(1)).toMatchObject({ complete: false, canRepair: true });
+      if (failed.includes('test')) expect(book.partial(1)?.missing).toEqual([failed.split('/')[0]]);
+      const offer = book.repair(1);
+      if (!offer) throw Error('No repair');
+      expect(offer.required).toBe(13);
+      expect(book.approve(offer, 13, 1)).toBe(true);
+      const replacement = drain(book)[0];
+      const original = leases[offer.failed - 1];
+      expect(replacement).toMatchObject({
+        subject: original?.subject,
+        role: original?.role,
+        originals: original?.originals,
+        generation: 3,
+      });
+      expect(book.progress(1)).toMatchObject({
+        complete: true,
+        attempts: 13,
+        required: 12,
+        ceiling: 13,
+        testDifference: true,
+        canRepair: false,
+      });
+    },
+  );
+  it('blocks a full close on a contradictory blind verdict or a stopped pair', () => {
+    for (const stop of [true, false]) {
+      const book = new ReleaseBook(inventory(1), grant);
+      add(book);
+      if (stop) book.branch('tests', 'stopped', 1);
+      for (let lease = book.claim(1); lease; lease = book.claim(1)) {
+        const result = receipt(lease);
+        if (lease.role === 'blind') result.answer.verdict = 'equal';
+        book.settle(lease, result, 1);
+      }
+      expect(book.progress(1)).toMatchObject({
+        complete: false,
+        testDifference: false,
+        canRepair: false,
+      });
+      expect(book.partial(1)?.missing).toEqual(stop ? ['tests', 'blind-tests'] : ['blind-tests']);
+    }
+  });
+  it('requires both independent readings even for equal values with no selected recheck', () => {
+    const book = new ReleaseBook(
+      inventory(1, () => false),
+      { ...grant, tests: tests.map((o) => ({ ...o, value: 5 })) },
+    );
+    add(book);
+    drain(book);
+    expect(book.inspect(1)).toMatchObject({
+      complete: true,
+      testDifference: false,
+      attempts: 11,
+      required: 11,
+      ceiling: 11,
+    });
+  });
+});
