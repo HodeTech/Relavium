@@ -1185,9 +1185,9 @@ function buildSessionRuntime(
     const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId, liveEvidence.work);
     // A range can itself exceed the display limit and receive a new
     // reference. Propagate the same recipient to every such derivative.
+    const sessionMcp = mcpIds.has(call.name) || call.name === 'mcp_call';
     const isRecipientOnly = () =>
-      mcpIds.has(call.name) ||
-      call.name === 'mcp_call' ||
+      sessionMcp ||
       (call.name === 'read_file' &&
         call.args !== null &&
         typeof call.args === 'object' &&
@@ -1199,6 +1199,7 @@ function buildSessionRuntime(
       .dispatch(call, {
         ...ctx,
         ...mediation?.context,
+        sessionMcp,
         ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
         ...pending?.context,
         ...(undo === undefined || ctx.onToolLiveEvent === undefined

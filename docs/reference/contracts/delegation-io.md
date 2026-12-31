@@ -231,6 +231,15 @@ local stdio. A later range read from a session output reference and
 any further reference created for that range retain this restriction.
 A worker selection alone cannot convey that material.
 
+For a returned local MCP envelope in chat, a boolean `isError: true`
+means the tool reported failure. Mark the model result as an error,
+show a fixed failure summary and keep the session outcome `error`
+even if the result spills or the assistant continues. A returned
+response settles the attempted effect. It cannot authorize replay.
+Older `ok` records can include returned diagnostics. Preserve them
+and apply the same recipient restriction to either outcome. Network
+receipts keep their own dispatch classification.
+
 The grant reader rejects duplicate tool names, contradictory grants and
 a combined depth above the shared delegation limit.
 
