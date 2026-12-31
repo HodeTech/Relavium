@@ -1758,7 +1758,10 @@ Reopen `/create` or `/author` after changing them.
    or all and explicitly confirm rehearsal. A local test uses controlled
    inputs, a temporary engine and simulated decisions. It makes no
    model or tool call. A passing subset leaves untested cases open.
-4. Review the destination and content. Confirm **Save workflow**.
+4. Review the destination and content. Long previews show the current
+   page, total and remaining pages. Use **Go to page** in long optional
+   reports. Required reviews take you through each page before
+   **Finish reading**. Confirm **Save workflow** separately.
    To keep the tests as well, review and confirm **Save examples**.
    Neither choice overwrites a file or launches a run. A refused or
    failed second save leaves the first file in place. Check both
@@ -1832,6 +1835,66 @@ to check the table locally. In this example latency differs and retries
 match. Only the supplied versions were checked. The table stays out
 of your conversation. If a row is refused, correct it and paste the
 complete table again. See the [table limits](../contracts/delegation-io.md#attended-comparison).
+
+### Check totals or a queue locally
+
+Type `@help` in **Compare supplied values** to see the formats.
+These checks use the supplied rows alone. They start no readers.
+Keep LF or CRLF when pasting. If a terminal sent bare carriage
+returns, preserve line feeds and paste the entire table again.
+
+For one additive series, put the number of rows after `@totals`.
+Optionally give all three claimed totals in expected, observed and
+net order. Append an optional signed change to each ordinary row.
+
+```text
+@totals 2 7 7 0
+store d01 v1 items 3 5 +2
+store d02 v1 items 4 2 -2
+```
+
+Both rows differ. The net is zero. The result retains the supplied
+order, computes observed minus expected exactly and flags disputed
+columns and changes. The count cannot detect a substituted member.
+Check the identities and versions against your source.
+
+For the repair queue, supply the number of tickets and places, then
+the three tables in order. Each header counts as line 1 of its table.
+
+```text
+@queue 3 1
+@tickets
+a 80 3
+b 90 2
+c 80 5
+@stock
+a 1
+b 1
+c 2
+@checks
+a clear
+b clear
+b failed
+c clear
+@review
+a eligible 2 2
+b unknown - 3,4
+c eligible 1 5
+```
+
+Tickets give ID, score and age in days. Stock gives ID and parts.
+One or more parts and only clear inspections qualify. Zero parts
+or a failed inspection without conflicting records excludes a ticket.
+Pending, absent or conflicting inspections leave eligibility unknown
+when parts are available. Sort by highest score, oldest age, then
+ascending ID. Here c comes before a. The two records for b disagree.
+
+Omit the entire `@review` section for a calculation. To check a
+review, list every ticket with status, rank and all inspection line
+numbers separated by commas. Use `-` for no rank or no record.
+A missing stock row, count mismatch, incomplete or inconsistent
+review or too few eligible tickets holds the cutoff. No place is
+allocated. See the [limits](../contracts/delegation-io.md#local-table-checks).
 
 ### Independent readings in an enabled pilot
 

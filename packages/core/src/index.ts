@@ -153,6 +153,11 @@ export {
   type ReviewRequirements,
   type ReviewRoute,
 } from './engine/review-route.js';
+export {
+  verifyDeclaredTotals,
+  verifyRankedQueue,
+  type QueueSources,
+} from './engine/declared-tables.js';
 export { ReviewRecord, type ReviewRecordOwner, type ReviewFact } from './engine/review-record.js';
 export {
   checkReviewPairs,

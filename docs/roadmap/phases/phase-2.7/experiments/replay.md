@@ -170,6 +170,8 @@ for(const o of values) for(const p of values) for(const w of values){
 }
 console.log(count)
 assert.equal(count,343)
+// Separate regression from the later s3 explanation. Keep the matrix denominator.
+assert.equal(ceiling(0,50,40),50)
 ```
 
 ## Controlled paths

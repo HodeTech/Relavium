@@ -1,0 +1,75 @@
+import { expect, it } from 'vitest';
+import { captureComparison, compareSupplied } from './comparison.js';
+import { checkDeclaredTable } from './table-check.js';
+
+const example = '@totals 1 3 2 -1\np7 adapters may14 items 3 2 -1';
+const tickets = [
+  '@queue 3 1',
+  '@tickets',
+  'a 1 2',
+  'b 2 3',
+  'c 2 4',
+  '@stock',
+  'a 1',
+  'b 1',
+  'c 2',
+  '@checks',
+  'a clear',
+  'b clear',
+  'b failed',
+  'c clear',
+];
+const review = ['@review', 'a eligible 2 2', 'b unknown - 3,4', 'c eligible 1 5'];
+function report(text: string) {
+  const check = checkDeclaredTable(text);
+  if (!check?.ok) throw Error(check?.reason);
+  expect(captureComparison(text, {}, () => true)).toBeUndefined();
+  return check.lines.join('\n');
+}
+it('checks one dated discrepancy, explicit signs and exact aggregate claims without launching', () => {
+  expect(report(example)).toContain('Expected 3 · Observed 2 · Net -1');
+  expect(report('@totals 1 0 7 +7\r\np7 adapters may14 items 0 7 +7\r\n')).toContain('Net +7');
+  expect(report(example.replace('3 2 -1', '3 3 0'))).toContain('Check observed total');
+  expect(report(example.replace('items 3 2 -1', 'items 3 2 1'))).toContain('adapters change');
+  expect(report('@help')).toContain('@queue');
+});
+it('counts source-relative positions and checks the complete review before showing a cutoff', () => {
+  const queue = tickets.join('\n');
+  const verified = report([...tickets, ...review].join('\r\n'));
+  expect(verified).toContain('Suggested c · Next a');
+  expect(verified).toContain('L3 clear, L4 failed');
+  expect(report(queue)).toContain('Eligible order · c, a');
+  for (const rows of [review.slice(0, 3), review.map((r) => r.replace('3,4', '4')), ['@review']]) {
+    const held = report([...tickets, ...rows].join('\n'));
+    expect(held).toContain('Cutoff held');
+    expect(held).not.toContain('Suggested');
+  }
+});
+it('refuses malformed or sensitive private input without echoing any row', () => {
+  for (const input of [
+    example + '\r',
+    example + '\n\n',
+    example.replace('items', '../file'),
+    example.replace('items', 'items\u001b'),
+    example.replace('p7', 'x'.repeat(257)),
+    example.replace('items 3', 'items 03'),
+    example.replace('may14', 'may14 extra'),
+    example.replace('3 2 -1', '3 2 1e2'),
+    example.replace('p7', 'sk-proj-' + 'a'.repeat(100)),
+    '@queue 1 1\n@checks\np7 clear',
+    tickets.join('\n').replace('c 2 4', 'c 2 04'),
+    tickets.join('\n') + '\n@stock',
+    '@' + 'x'.repeat(65536),
+    '@\n' + 'x\n'.repeat(1005),
+  ]) {
+    const result = checkDeclaredTable(input);
+    expect(result?.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('p7');
+  }
+  expect(checkDeclaredTable('store x r1 count 1 1')).toBeUndefined();
+  for (const ending of ['\r', '\u0085', '\u2028', '\u2029']) {
+    const response = compareSupplied('store x r1 count 1 1' + ending);
+    expect(response.ok).toBe(false);
+    if (!response.ok) expect(response.reason).toContain('LF or CRLF');
+  }
+});

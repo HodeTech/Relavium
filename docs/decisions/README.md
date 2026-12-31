@@ -351,6 +351,7 @@ four days after ADR-0220 was recorded.
 | 0296 | [Verify durable predecessors in workflow comparisons](0296-verify-durable-predecessors-in-workflow-comparisons.md) | Accepted, amends [0292](0292-rehearse-portable-workflow-cases-without-launch-authority.md) | 2026-12-31 |
 | 0297 | [Review additional tests with a blind reader](0297-review-additional-tests-with-a-blind-reader.md) | Accepted | 2026-12-31 |
 | 0298 | [Stop chat spending on unknown usage](0298-stop-chat-spending-on-unknown-usage.md) | Accepted | 2026-12-31 |
+| 0299 | [Verify declared tables before relying on a summary](0299-verify-declared-tables-before-relying-on-a-summary.md) | Accepted | 2026-12-31 |
 
 ## Creating a new ADR
 

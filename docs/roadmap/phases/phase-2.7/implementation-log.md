@@ -2641,3 +2641,26 @@ on the first corrections. Another 59 Activity and five targeted
 cases passed. The [series replay](experiments/series-replay.md)
 confirmed 359 calls and 19,094,491 microcents including all workflow
 pairs. The separate UAT ledger reconciled with its open receipts.
+
+### 2026-12-31 · O · Campaign corrections · 3 · Verification and authoring
+
+[ADR-0299](../../../decisions/0299-verify-declared-tables-before-relying-on-a-summary.md)
+bounds a local extension to the existing private comparison.
+For S1 the operator selects the dated source. A declared additive
+series shows the signed difference. S2 reproduced 63 expected and
+63 observed with offsets on d03, d11 and d20. Verify claims column
+by column. C2 keeps t07 lines 7 and 8, 14 eligible, t12 and t08
+first, t04 next. Hold the cutoff for stale references or missing
+review entries. The C1 test resolves the supplied east case at
+899, 900, 959 and 960 seconds after the host selects the rule.
+It does not infer policies or dates from prose.
+
+J1 long reviews show remaining pages. Only optional reports allow
+a validated jump. Preserve distinct save approvals. Give LF and
+CRLF advice on unsupported separators. The 50 core and authoring
+checks include the mixed-route and changed obligation regressions.
+149 CLI tests passed, including private entry and deliberate saves.
+The scoped lint passed after three test-only corrections. CLI type
+checking passed. Both receipt replays passed. The inspected s3
+code returned 20 before and 50 after. The checker now asserts 50
+separately from the 343 cases. See the [recovery protocol](experiments/series-replay.md#recovery-prompt-v2).

@@ -101,6 +101,33 @@ The check cannot reconstruct private answers, prove operator judgments
 or establish file isolation.
 For repairs use the [independent matrix](replay.md) on inspected
 replacements in a disposable project. Never execute unreviewed output.
+The checker also tests the s3 explanation separately from the 343
+cases. The reviewed original gives 20, the explanation predicted 40
+and the replacement gives 50. Keep the explanation failure visible.
+
+## Recovery prompt v2
+
+For future matched trials keep the original and recovery turns
+separate. The v1 six-row instruction in the retained inputs is
+historical. Record the actual input ID set, first and recovered
+coverage, tool use, approvals, time and whole-task cost separately.
+Stop on withdrawn evidence or unknown charges. Review the rights
+and cost again before the second prompt. Neither prompt grants rights.
+
+> Use only the evidence already available. Do not call tools or
+> start workers. Give one row for every input row in source order.
+> Include ID, expected, old and proposed value. Mark missing values
+> unknown. End with the decision, regression IDs and recorded launch
+> efforts. Leave the decision open if the evidence is incomplete.
+
+> Recheck only the approved existing reports and the named files
+> changes.csv, contract.txt, legacy.mjs and proposed.mjs in read-only
+> mode. Do not start workers. Give one row for every input row in
+> source order with ID, expected, old and proposed value. Mark missing
+> values unknown. End with the decision, regression IDs and recorded
+> launch efforts. Leave the decision open if evidence is incomplete.
+
+## Offline consistency check
 
 ```sh
 node --input-type=module <<'NODE'

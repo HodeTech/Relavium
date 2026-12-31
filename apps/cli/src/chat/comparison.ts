@@ -9,7 +9,7 @@ export interface ComparisonRow extends ReviewReference {
 }
 export const comparisonBytes = 65536;
 const name = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
-function integer(raw: string) {
+export function comparisonInteger(raw: string) {
   if (!/^(?:0|-?[1-9][0-9]{0,15})$/u.test(raw)) return;
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : undefined;
@@ -19,11 +19,19 @@ function invalid(reason: string) {
   return { ok: false, reason } as const;
 }
 
+export function comparisonInputProblem(text: string) {
+  if (text.length > comparisonBytes || Buffer.byteLength(text) > comparisonBytes)
+    return 'Supply at most 64 KiB.';
+  if (/\r(?!\n)|[\u0085\u2028\u2029]/u.test(text))
+    return 'Unsupported line separator. Preserve LF or CRLF on paste.';
+  return undefined;
+}
+
 /** Local-only comparison input. No path expansion, shell quoting, command
  * processing, normalization or implicit filtering of malformed rows. */
 export function compareSupplied(text: string) {
-  if (text.length > comparisonBytes || Buffer.byteLength(text) > comparisonBytes)
-    return invalid('Supply at most 64 KiB.');
+  const problemWithTable = comparisonInputProblem(text);
+  if (problemWithTable) return invalid(problemWithTable);
   if (text === '[]')
     return { ok: true, rows: Object.freeze([]), differences: Object.freeze([]) } as const;
   const lines = text.replace(/\r?\n$/u, '').split(/\r?\n/u, REVIEW_LIMITS.positions + 1);
@@ -52,8 +60,8 @@ export function compareSupplied(text: string) {
       ![section, member, version, unit].every((field) => name.test(field))
     )
       return problem();
-    const baseline = integer(expected);
-    const value = integer(observed);
+    const baseline = comparisonInteger(expected);
+    const value = comparisonInteger(observed);
     if (baseline === undefined || value === undefined) return problem();
     if (used.has(member))
       return invalid('Use a unique member name on row ' + String(index + 1) + '.');
@@ -100,7 +108,7 @@ export function readComparison(row: ComparisonRow, text: string) {
   if (fields.length === 4 && value === 'missing')
     return { observations: [], verdict: 'incomplete' } as const;
   if (fields.length !== 5 || (verdict !== 'different' && verdict !== 'equal')) return;
-  const observed = integer(value);
+  const observed = comparisonInteger(value);
   if (observed === undefined) return;
   return { observations: [{ member, version, unit, value: observed }], verdict };
 }

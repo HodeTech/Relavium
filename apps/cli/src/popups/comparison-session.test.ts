@@ -138,6 +138,29 @@ it.each(['paste', 'resized', 'turn', 'hidden', 'denied'] as const)(
     expect(decide).not.toHaveBeenCalled();
   },
 );
+it.each(['home-chat', 'standalone-chat'] as const)(
+  'keeps declared reports local even after backing out of a reader option on %s',
+  (surface) => {
+    const { r, review, confirm, decide } = arrange(surface);
+    r.host.paste(table);
+    enter(r);
+    r.press('', { escape: true });
+    paint(r);
+    expect(r.step()).toBe(0);
+    r.host.paste('one a v1 count 1 1\rtwo b v1 count 1 1');
+    enter(r);
+    expect(r.words()).toContain('LF or CRLF');
+    r.host.paste('@totals 1 40 43 +3\r\nstore drawer v1 items 40 43 +3');
+    expect(JSON.stringify(r.host.getSnapshot())).not.toContain('drawer');
+    enter(r);
+    expect(r.words()).toContain('Net +3');
+    read(r);
+    enter(r);
+    expect(review).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+  },
+);
 it('accepts a large private table intact and rejects an invalid or oversized paste', () => {
   const { r, review } = arrange('standalone-chat');
   for (const value of ['x'.repeat(65537), table + '\n\u0019']) {

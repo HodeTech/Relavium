@@ -6,6 +6,7 @@ import type {
 import type { CheckPreview } from '../chat/comparison-check.js';
 import { ComparisonRun } from '../chat/comparison-run.js';
 import { compareSupplied, type ComparisonRow } from '../chat/comparison.js';
+import { checkDeclaredTable } from '../chat/table-check.js';
 import { formatTimestamp, formatUsdExact } from '../render/notation.js';
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext } from './popup-host.js';
@@ -462,7 +463,7 @@ export function openComparison(
           'section member version unit expected observed',
           'Example · api latency v1 ms 40 43',
           'Use lowercase names and whole numbers. One row per line, up to 200. Use [] for no rows.',
-          'Review the local comparison before sharing any rows.',
+          'Review before sharing. Type @help for local totals and queues.',
         ]),
         textEntry: true,
         holds: 'secret',
@@ -616,12 +617,17 @@ export function openComparison(
     enter: (child, row, input) => {
       const step = child.stepIndex();
       if (step === entry) {
-        const answer = compareSupplied(input ?? '');
+        const answer = checkDeclaredTable(input ?? '') ?? compareSupplied(input ?? '');
         if (!answer.ok) {
           child.setContent(
             entry,
             report([answer.reason, 'Paste the complete table again. Nothing sent.']),
           );
+          return;
+        }
+        if ('lines' in answer) {
+          child.setContent(localView, report(answer.lines), undefined, 'close');
+          child.goToStep(localView);
           return;
         }
         text = input ?? '';
@@ -636,7 +642,8 @@ export function openComparison(
         child.goToStep(localView);
         return;
       }
-      if (step === localView && local) {
+      if (step === localView) {
+        if (!local) return child.close();
         if (!local.rows.length || local.rows.length > owner.maxReaders) return child.close();
         return show(child, plans, choices(local));
       }
@@ -802,6 +809,7 @@ export function openComparison(
       if (to === entry) {
         local = undefined;
         text = '';
+        _child.setContent(localView, report([]));
       }
     },
     chordDenied: (child) => child.notify('Cancelled. No action taken.'),

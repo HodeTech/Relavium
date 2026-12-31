@@ -38,3 +38,4 @@ development. Track actual outcomes below and in the log.
 - 2 · Transfer and launch evidence · Separated denied transfers from mode decisions. Added host effort on eligible status reads and bounded catalog diagnostics.
 - 2 · Review one · Tested actual host admission and rendered Activity at 80 and 120 columns.
 - 2 · Review two · Confirmed transfer boundaries and corrected selected report state and catalog deduplication.
+- 3 · Verification and authoring · Added [declared table checks](../../../reference/cli/chat-session.md#check-totals-or-a-queue-locally) and preserved the required page sequence.

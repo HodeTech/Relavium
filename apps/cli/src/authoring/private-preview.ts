@@ -26,7 +26,7 @@ export function previewRows(content: string): string[] {
 
 /** Four body rows leave a complete navigation legend in a compact popup. */
 export async function inspectPages(
-  flow: FramedChordFlow,
+  flow: { at: (step: number) => Pick<ReturnType<FramedChordFlow['at']>, 'select' | 'text'> },
   signal: AbortSignal,
   title: string,
   source: string,
@@ -34,10 +34,18 @@ export async function inspectPages(
 ): Promise<boolean> {
   const rows = previewRows(source);
   const pages = Math.max(1, Math.ceil(rows.length / 4));
+  const inRange = (raw: string) => /^[1-9][0-9]*$/u.test(raw) && Number(raw) <= pages;
+  const canJump = !requireReview && pages > 4;
   let page = 0;
   while (!signal.aborted) {
     const value = await flow.at(2).select({
-      message: title + ' · ' + String(page + 1) + '/' + String(pages),
+      message:
+        title +
+        ' · ' +
+        String(page + 1) +
+        '/' +
+        String(pages) +
+        (pages > 4 ? ' · ' + String(pages - page - 1) + ' left' : ''),
       details: rows.slice(4 * page, 4 * page + 4),
       escape: 'back',
       options: [
@@ -46,23 +54,20 @@ export async function inspectPages(
         ...(requireReview && page + 1 === pages
           ? [{ value: 'finish', label: 'Finish reading' }]
           : []),
-        ...(!requireReview && pages > 4 ? [{ value: 'jump', label: 'Go to page' }] : []),
+        ...(canJump ? [{ value: 'jump', label: 'Go to page' }] : []),
         { value: 'back', label: 'Back' },
       ],
       initialValue: page + 1 < pages ? 'next' : requireReview ? 'finish' : 'back',
     });
     if (value === 'next' && page + 1 < pages) page++;
     else if (value === 'previous' && page > 0) page--;
-    else if (value === 'jump') {
+    else if (canJump && value === 'jump' && !signal.aborted) {
       const selected = await flow.at(2).text({
         message: 'Page number (1–' + String(pages) + ')',
         escape: 'back',
-        validate: (raw) =>
-          /^[1-9][0-9]*$/u.test(raw) && Number(raw) <= pages
-            ? undefined
-            : 'Choose a page in this range.',
+        validate: (raw) => (inRange(raw) ? undefined : 'Choose a page in this range.'),
       });
-      if (typeof selected === 'string') page = Number(selected) - 1;
+      if (typeof selected === 'string' && inRange(selected)) page = Number(selected) - 1;
     } else return requireReview && page + 1 === pages && value === 'finish' && !signal.aborted;
   }
   return false;

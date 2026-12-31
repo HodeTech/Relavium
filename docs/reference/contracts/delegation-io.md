@@ -742,6 +742,29 @@ record and stop outstanding work. Never infer consumer use from
 projection. A model join requires a separate current selection and
 acknowledgement of the actual input after any compaction.
 
+### Local table checks
+
+[ADR-0299](../../decisions/0299-verify-declared-tables-before-relying-on-a-summary.md)
+adds [two explicit formats](../cli/chat-session.md#check-totals-or-a-queue-locally)
+in the private editor. Keep the 64 KiB limit, 256 ASCII characters
+per line, secret refusal, identifier grammar and safe integer
+inputs. Accept LF or CRLF and one optional final newline. No empty
+lines. Neither format can become a reader input or a model check.
+
+- `@totals` takes a count of 1 to 200 rows and optionally all three
+  claims. Require one section, version and additive unit. Keep input
+  identity and order. Allow a leading plus on positive claims only.
+  Use exact decimal arithmetic for sums and differences, including
+  claimed values outside the safe input range.
+- `@queue` takes a count of 1 to 200 tickets and one to that many
+  places. Bound tickets, stock and optional review to 200 rows each
+  and inspections to 400. Ages and parts are nonnegative. Reject
+  duplicate ticket, stock or review IDs and foreign keys. Join by ID
+  before sorting. Each claimed inspection reference must match the
+  ID at that physical line in the supplied inspection table. Require
+  every such line exactly once. Unknown tickets do not rank. Keep
+  missing coverage and contradictions visible. No allocation follows.
+
 ### Root review of a comparison
 
 [ADR-0287](../../decisions/0287-verify-one-review-input-in-the-root-session.md) permits one

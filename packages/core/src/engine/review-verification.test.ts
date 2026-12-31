@@ -146,6 +146,32 @@ it.each(['duration', 'süre'])('verifies the complete clause before grading %s',
   expect([9, 10, 11].map((n, i) => check('<=', n, i < 2))).toEqual([pass, pass, fail]);
 });
 
+it('separates the active east cutoff from the whole-minute default at T4 and its neighbors', () => {
+  // The host has resolved the kiosk, active window and whole-second domain.
+  const base = {
+    member: 'policy',
+    version: 'v1',
+    profile: 'east',
+    subject: 'elapsed',
+    unit: 's',
+    clause: 'east elapsed <= 959 s',
+  };
+  const active = { ...base, member: 'east-rule', clause: 'east elapsed < 900 s' };
+  const source = {
+    base,
+    overrides: [active],
+    documentation: { ...base, member: 'support' },
+    complete: true,
+  };
+  for (const seconds of [899, 900, 959, 960])
+    expect(compareReviewLimits(source, seconds)).toMatchObject({
+      state: 'discrepancy',
+      verdictsDiffer: seconds >= 900 && seconds < 960,
+      effective: { member: 'east-rule', passes: seconds < 900 },
+      documented: { passes: seconds < 960 },
+    });
+});
+
 it('compares an active override against documentation and preserves disagreement at adjacent probes', () => {
   const base = {
     member: 'impl',
