@@ -697,3 +697,26 @@ confirmed findings, then repeat with fresh reviewers. Record limits
 and revisions in the [log](implementation-log.md). Reserve integrated
 tests, CI, Sonar and pull request updates for the end. Live spending
 and human results require their own evidence.
+
+### Live limit readings
+
+The maintainer authorized the existing DeepSeek and SubQ accounts for
+Phase 2.7 on 2026-12-31. Use only synthetic clauses in an empty temporary
+project, no tools or history as input. Use the existing CLI provider
+and keychain owners and their current approvals. Refuse an unavailable
+route. Never change operator settings to make a test pass.
+
+Use the [separate source headings](#separate-source-headings) five pairs
+in both languages through one-shot sessions and a two-reader authored
+workflow. Check the individual span, fields, three decisions and real
+ordered join. Start with the first pair as a transport and quality check.
+Use deepseek-flash with reasoning off and subq-savant-1.4 at low effort
+where admitted. Limit a provider to 40 readings in this arm, 384 output
+tokens each, one attempt per reading, at most two concurrent requests.
+At 512 input tokens per synthetic reading and the higher displayed rates
+of $0.30 and $1.20 per million, the estimated DeepSeek envelope is
+$0.024576 for 40. Check actual usage separately. The SubQ public preview
+is observational. Keep its account charge unknown. Stop a failing route
+on uncertain settlement, unavailable permission or unreported usage.
+Keep real trials separate from offline tests, with no automatic rerun
+or change to the approval status of group work.

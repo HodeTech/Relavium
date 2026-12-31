@@ -1526,3 +1526,25 @@ pass or a static review cannot close a runtime acceptance case.
 [Phase acceptance](README.md#what-remains-before-acceptance) remains
 open. No funded calls, participant trials, broader exposure, merge
 or publication were authorized by these checks.
+
+### 2026-12-31 · Remaining group 1 · From permission to final use
+
+[Plan](implementation-plan.md#remaining-work-on-development--2026-12-31)
+at `816094d5f`. [Checks](qualification-results.md#bh--permission-service-and-dependency-checks)
+cover `0abbb5e86` and `6b611a587`. Reviewed through `fc97d5cda`.
+
+- First independent core and CLI reviews plus the separate D64 sitting
+  found an earlier question deadline hidden by teardown, nested withdrawal
+  during a synchronous read, incomplete local use, duplicate origin lookup
+  and unavailable opening guidance. Eight targeted failures reproduced.
+  `6d376adda` and `7ad8e86f1` passed 89 tests across delivery, pool,
+  guidance, source and reads.
+- Fresh core and CLI reviewers found a lost wake below capacity and
+  a shadowed context allowance. Both failed in isolation. They also
+  requested a way to publish changes within a callback and one method
+  lookup per eligibility check. `fe491b0ae` and `67ac32a57` passed 94
+  tests in the same files. A first missing optional method is omitted.
+  An accepted method lost during final capture holds the projection.
+  A provider changing a prerequisite synchronously must identify the
+  retired lease. No observer can infer an unreported external change.
+  Integrated tests remain separate.

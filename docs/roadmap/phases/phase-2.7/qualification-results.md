@@ -2850,3 +2850,41 @@ with the linked files. Tests use synthetic fixtures on development.
   and permission passed after correction. The six-file pool, admission,
   delivery, funds, window and launch cost selection passed 82 tests,
   including the 19 above. These do not exercise paid transport.
+
+### O · Live limit readings on 2026-12-31
+
+Use the [live protocol](implementation-plan.md#live-limit-readings) on
+macOS arm64, Node 22.23.1, with the existing local 0.2.0 CLI distribution.
+This tests the two engine entry points in the built CLI. It does not
+establish the state of later source changes or either interactive host.
+Run `agent run` with the clause on stdin and the authored
+[reader pair](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+with the two clauses as guide and observed. Remove the headings from
+both prompt templates. Use only the fixed reader, no tools, memory
+none, one attempt and the recorded system prompts. Grade the JSON
+from token events and both named node results, then check the ordered
+merge against the final output. Use one cost update per pending call.
+Pair time includes CLI startup, summed for separate invocations.
+The workflow command records synthetic run history. No raw answer is
+included here.
+
+| deepseek-flash | Entry | Exact span / 10 | Fields / 10 | Verdict triples / 10 | Full pairs / 5 | Input tokens | Output tokens | Microcents | Median pair ms | Max ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| English | Session | 10 | 9 | 5 | 0 | 1199 | 413 | 42765 | 2916 | 3478 |
+| English | Graph | 10 | 9 | 9 | 3 | 1199 | 413 | 42765 | 1404 | 2001 |
+| Turkish | Session | 10 | 9 | 3 | 0 | 1759 | 413 | 51165 | 2955 | 3360 |
+| Turkish | Graph | 10 | 9 | 6 | 2 | 1759 | 413 | 51165 | 1366 | 1954 |
+
+All 20 session turns and ten ordered joins completed. Only five of
+20 pairs met all requirements. All four missing-operator pairs failed
+at least one field. Keep independent checks on operator presence and
+arithmetic. Do not promote this profile or proceed to hundreds of
+assignments on the strength of successful transport. The 40 calls used
+5,916 input and 1,652 output tokens. The CLI estimated 187,860
+microcents ($0.00187860). The service invoice is unknown.
+
+The local catalog listed subq-savant-1.4 as a reviewed route with unknown
+maximum output and observational preview prices. One-shot and workflow
+admission returned exit 2 before any event. The model probe required
+a reviewed context and output limit. There is no scored result or
+inferred tariff for this route. Preserve the refusal.

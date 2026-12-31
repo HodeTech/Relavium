@@ -587,7 +587,10 @@ receipt. Keep eligible siblings separate. For a comparison with ordered
 prerequisites, require every contributing receipt for the same reader at
 capture, reconciliation, projection and use. A lost premise blocks its
 descendants even if they already have a selection. Recompute coverage in
-dependency order. An inspection-only report is never a model-use receipt.
+dependency order. Host lookups must observe a stable permission set for
+one synchronous operation. If a lookup itself retires a different
+permission, notify delivery with the original lease before returning.
+A late notification cannot revoke a replacement. An inspection-only report is never a model-use receipt.
 
 In the isolated pool, pass the current route set to inspection to explain
 a wait. Distinguish an unavailable route, full residents, an operator hold,
