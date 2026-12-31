@@ -1501,3 +1501,84 @@ on revalidation and a matching copy alone to remain insufficient.
 Require a new verified revision before reuse. Count prior exposure
 and observe local time through inspection. No paid sends or changes
 to the production exchange. Run focused checks and two review rounds.
+
+## Remaining qualification on development · 2026-12-31
+
+Starting at `b149d5136`, keep the [five workstream checks](README.md#what-remains-before-acceptance)
+and the [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+separate. The [decisions](decision-register.md) already cover each trial.
+Do not add a public switch, new grant, changed timeout, new provider,
+or a runtime dependency to meet a test. Keep all existing holds in place.
+Use one local test worker. Commit each group, review twice with fresh
+reviewers, correct verified findings and repeat the affected controls.
+Keep the final integrated checks in Actions until development is complete.
+
+### 7 · Actual guidance and cooperation
+
+Use the CLI capture, session and physical provider boundary on fresh,
+synthetic fixtures. Keep paid operation outside the checked-in tests.
+Use the existing official DeepSeek Flash connection. Reject unknown
+billing before another batch. Use independent fresh readers and no
+project context, operator files, tools or durable user history. Save
+only scalar scores and usage from the isolated project.
+
+- D · Give root and eligible worker the same four new tasks. Use a
+  unique matching skill, no match, two versions and an absent required
+  tool. In each case run mandatory only, preselected project skill
+  if available, automatic and preselected with redundant guidance.
+  Check the actual messages, versions, omissions, and tool list before
+  dispatch. Score ordered triples below, at and above the threshold
+  against independent labels. Any missing or malformed decision loses
+  the triple. Record paid usage, calls and extra rounds per arm.
+- J · Use the CLI peer reader, real child ledger and exchange. Compare
+  disabled, private recheck, fresh blind measurement, challenge and
+  owner-mediated independent republication. The owner may publish only
+  its own original. Never relay a verdict. Seal the first checks before
+  the revision. Test both shared error and independent correction. Use
+  four cases per workload, balanced equal and different. Reserve the
+  same one extra read per arm. Leave unused allowance unspent. Grade
+  against the instrument, separately from verification against the
+  supplied row. Measure new errors, retained errors, unsupported
+  agreement, prior exposure and publication to stale inspection.
+  Require blind isolation and reject a contrary duplicate. Keep the
+  independent default unless the full promotion criteria hold.
+
+### 8 · Whole jobs, installed hosts and operator access
+
+- O · Compare the balanced 200-check workload on a single investigator,
+  4, 20, 100 and 200 readers and a local workflow. Keep independent
+  obligations separate. Use identical inputs, a four-request ceiling,
+  serial and overlapping schedules and a common 600-second submission
+  deadline per job. Check all positions, elapsed time, first verified
+  difference, first quarter with gaps, calls, cost and interventions.
+  Use five fresh repetitions for repeatability. Keep rehearsals, paid
+  execution and persisted workflow histories distinct. Exercise authored
+  and converted objectives on changed data and the regression controls.
+- O and L · On an inventory-checked package, exercise the two drivers,
+  check the real two-call read procedure first at 20, then 100 and
+  200 only after the preceding size passes. Preserve first failures.
+  Check five observations, four permits, live and reopened consumers,
+  both repair decisions, spending and clock with the existing production
+  guards. Separate closed-loop controlled and real readings. Retest
+  keyboard and inline rendering, narrow displays, cold access, stop and
+  cleanup. Follow the [study protocol](operator-study.md) for human
+  evidence. No automation may count as a participant.
+- Require every expected check, all five jobs within deadline and
+  every promised eligible recovery on the exact profile. The scripted
+  reference is exact. Stop expansion at the first failed prerequisite,
+  record the failure and test a correction separately. Retain the simpler
+  method on a tie. No latency, cost or quality promotion from a pilot.
+
+### Paid operation
+
+The maintainer renewed permission for Flash and, if needed, Claude
+Haiku. Treat account balances as upper bounds. Use a tighter incremental
+Flash limit of USD 20, reserve at least USD 0.004 per physical request
+before use on small prompts, and charge actual known expenditure plus
+all outstanding reservations against that cap. Never exceed four
+concurrent requests. Check the local tariff and response ceiling on
+every profile. Refuse unbounded input or output. Count uncertain
+attempts at the full reserved amount and investigate before continuing.
+No other external provider, retry of an uncertain action or automatic
+model substitution. Use the secondary route only with a separate
+estimate. Do not reopen the earlier closed study.
