@@ -1944,3 +1944,25 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
 - Independent second review and D64 recheck found no further issues.
   Closed the composition control. 18 workstream and nine exit checks
   remain.
+
+### 2026-12-31 · Scope changes and nested review
+
+- [Plan](implementation-plan.md#scope-changes-and-nested-review--2026-12-31)
+  and [results](qualification-results.md#d--nested-sources-and-optional-methods).
+  Both moved companion cases failed before the correction at
+  `37ecfefa3`. Passed 135 tests and scoped diagnostics and lint.
+- First round and D64. At `8702f52f3` run an unrelated session,
+  bind changes to the actual private record and read a fresh
+  capture. Require the mandatory marker, distinct versions,
+  serialized request sizes and fixed receipts. Passed the eight
+  size controls, five nested cases, then 90 related cases, scoped
+  diagnostics and lint.
+- Fresh second round and D64. At `cef5f59d8` refuse a first write
+  if the source retires during validation. At `15052697c` check
+  narrowed authority on fact-only captures. Passed four record and
+  101 CLI cases, core build, scoped diagnostics and lint. A recheck
+  identified two hosts sharing a method with different permissions.
+  At `fd1ed6304` require the receiving host's own decision. Both
+  nested cases, diagnostics, ESLint and the D64 recheck passed.
+  Closed the two permission controls at their tested scope.
+  16 workstream and nine exit checks remain.

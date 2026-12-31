@@ -3717,3 +3717,55 @@ under a two-node root all failed before review and left zero runs.
 The shell also recorded no credential lookup or child progress.
 These refusal cases use the hosts. The successful binding changes
 above use their shared reader, review description and launch owner.
+
+### D · Nested sources and optional methods
+
+The [Auto command](../../../../apps/cli/src/commands/chat-nested-consent-in-auto.test.ts)
+uses the actual tool and consent paths with a scripted provider.
+Changing ledger approval between reads left all requests in that
+turn unchanged. Only the active source reached the next turn. With
+two oversized files the retained path matched the active row and
+the other body stayed out. A separate [deferred session](../../../../apps/cli/src/chat/instruction-session-deferred.test.ts)
+ran a different reader with its own private record while the
+question waited. After the turn the sheet could activate the
+source. In one trial edit the file before reload. In another
+withdraw its reviewed approval. Both invalidated the old selection
+and just the dependent observation. A fresh capture kept the
+unrelated result and the outstanding check. A changed recipient,
+disabled instructions or substituted authority held even the view
+without excerpts. The private record is a controlled host binding.
+Ordinary delegation still cannot load these instructions.
+
+In [the two-request exercise](../../../../apps/cli/src/chat/review-guidance.test.ts)
+the same-name operator method stayed out. A change to a companion's
+ledger path originally permitted a second request in both roles.
+Now moving either subject, removing the companion, replacing a method,
+changing the model, reducing the window, disabling memory or losing
+the reader prevented another send. The independent loader and skill
+tests cover on-disk changes. Mutations inside a tool round exercise
+the host binding. They do not imply a live filesystem watcher.
+
+For each role, use the four separate payload, delay, interval
+and cache checks with three probes each. Set
+`RELAVIUM_COORDINATION_TIMINGS=1` and filter on
+`separates optional selection`. The table reports one role. The
+other matched exactly. Sizes cover the serialized request passed
+to the scripted provider, including history. Token counts use the
+local text estimator. They are independent of the fixed usage receipt.
+
+| Arm | Requests | Bytes | Estimated tokens | Verified scripted probes |
+|---|---:|---:|---:|---:|
+| Mandatory content | 12 | 22,616 | 5,659 | 12 |
+| Explicit method where eligible | 12 | 27,737 | 6,940 | 12 |
+| Catalog suggestion | 12 | 24,323 | 6,087 | 12 |
+| Explicit with redundant instruction | 12 | 34,733 | 8,690 | 12 |
+
+Each role had one eligible suggestion, one no-match, one version
+conflict and one missing tool. Zero recommendation mismatches and
+zero extra rounds. Every request carried its mandatory marker.
+The tool-dependent method was withheld even when requested explicitly.
+Each arm per role reported 120 input and 60 output tokens at the
+fixture rates ($1 and $5 per million), 42,000 synthetic microcents.
+There were no paid requests. Responses were fixed in advance. These
+results cannot establish whether a method improves model decisions.
+Keep the live held-out and position comparisons open.

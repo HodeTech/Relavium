@@ -950,11 +950,11 @@ decisions. Start at the [child factory](../../../apps/cli/src/delegation/session
   using identical inputs where the guidance is optional. A required
   boundary test must have its own result.
   The presence of the skill in the request cannot satisfy that test.
-- [ ] Test nested rules, two same-named skills, mandatory companion removal,
+- [x] Test nested rules, two same-named skills, mandatory companion removal,
   file replacement after consent, a changed model, an undersized window,
   a disabled memory source and a withdrawn recipient. Inspect the actual
   first and subsequent requests. No excluded text travels in any projection.
-- [ ] Touch a nested source mid-turn in Auto. Confirm the current capture
+- [x] Touch a nested source mid-turn in Auto. Confirm the current capture
   stays fixed, a sibling can progress, the turn releases and the review
   becomes reachable. Edit the source before reload. Reject the old approval
   and invalidate only affected findings. Repeat with explicit withdrawal.

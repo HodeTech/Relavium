@@ -1160,3 +1160,20 @@ checks by role. Controlled selection and checking cannot establish
 live model quality. No additional live traffic under the suspended
 pilot. No new recipient, grant, active catalog in a child or automatic
 skill activation. Repeat both reviews and the D64 check.
+
+### Release gap from the first view · 2026-12-31
+
+Exercise [L](../phase-2.7-agent-workflow-coordination.md#p27-l)
+with twenty sections and four active readers. Hold the same
+comparison's fifth read in a test harness until early, middle and
+last settlement. Keep independent sections moving. At the first
+failure account for live and completed attempts, blocked selection,
+the gap and settled expense. Inspect its evidence with the keyboard
+from Activity in Home and standalone. Return to the same attempt
+as work settles. Confirm the repair review shows the number of
+starts needed, available and additional, charge ceiling, expiry and
+recipients. Cancel the decision and verify no extra sends or
+approval. Use the existing coalescing and keyboard controls.
+Record actual sizes and consumer boundaries. Keep screen-reader
+and live-model measurements separate. Repeat the two reviews
+including an independent permission check.
