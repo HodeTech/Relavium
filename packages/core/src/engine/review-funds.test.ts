@@ -303,7 +303,9 @@ it.each([false, true])(
     const owners = ['parent', 'worker'];
     if (reverse) owners.reverse();
     const claims = Promise.allSettled(owners.map(send));
+    await Promise.resolve();
     expect(sends).toEqual([]);
+    expect(root.exposureMicrocents).toBe(0);
     root.clearLegacyMediaJob('older');
     const outcomes = await claims;
     expect(sends).toHaveLength(1);
