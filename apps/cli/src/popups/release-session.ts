@@ -115,6 +115,35 @@ function heldReaders(s: Status) {
       : [],
   );
 }
+function nextSection(state: Status) {
+  const next = state.service[0];
+  return next
+    ? (state.moved ? 'Order updated · ' : '') +
+        'Next ' +
+        sectionName(
+          state.sections.findIndex((row) => row.section === next.section),
+          next.section,
+        )
+    : 'Section priority';
+}
+function rotationLines(state: Status) {
+  if (!state.startsHeld || !state.busy || state.reason) return statusLines(state);
+  return [
+    nextSection(state),
+    'Resume before ' + deadline(state.resumeBefore) + ' to leave time for the remaining work.',
+    'One move per rotation. Pause new readers and let active readers finish.',
+    ...(state.running && (state.spendingHeld || heldReaders(state).length)
+      ? [
+          'Holds can block active readers. Resuming can incur charges.',
+          ...(state.spendingHeld ? ['Resume requests'] : []),
+          ...heldReaders(state),
+          'Keep new readers paused to change priority.',
+          'Choose Stop remaining work to cancel.',
+        ]
+      : []),
+    'Only ready sections still awaiting their turn can move. Resume starts separately.',
+  ];
+}
 function dashboard(s: Status, preserveChoice = false, selected?: string): PopupContent {
   const view = releaseProgress(s);
   const rows: PopupListRow[] = [
@@ -152,17 +181,16 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
       { id: 'stop', label: 'Stop remaining work' },
     );
     if (s.startsHeld) {
-      const next = s.service[0];
       const canMove = !s.moved && s.service.length > 1;
       rows.push({
         id: 'rotation',
-        label: next ? 'Next ready section · ' + next.section : 'Section priority',
+        label: nextSection(s),
         detail: s.running
           ? s.spendingHeld || heldReaders(s).length
             ? 'Holds can block active readers · inspect'
             : 'Wait for active readers to finish'
           : s.moved
-            ? 'Order updated · one move per rotation'
+            ? 'One move per rotation'
             : canMove
               ? 'Choose a later ready section to move first'
               : 'No later ready section in this rotation',
@@ -291,7 +319,7 @@ export function openRelease(
   }
   let consent: ReleaseView['storage'];
   let inspectedRow: string | undefined;
-  let reportMode: 'summary' | 'cost' | number | undefined;
+  let reportMode: 'summary' | 'cost' | 'rotation' | number | undefined;
   function attemptLines(status: Status, n: number) {
     const lines = releaseAttempt(status, n);
     if (!lines) return;
@@ -369,23 +397,10 @@ export function openRelease(
       const id = row.id;
       const state = run.inspect();
       reportMode = id === 'summary' || id === 'cost' ? id : undefined;
-      if (id === 'rotation' || id === 'time')
-        return show(child, detail, [
-          'Resume before ' +
-            deadline(state.resumeBefore) +
-            ' to leave time for the remaining work.',
-          'One move per rotation. Pause new readers and let active readers finish.',
-          ...(state.running && (state.spendingHeld || heldReaders(state).length)
-            ? [
-                'Holds can block active readers. Resuming can incur charges.',
-                ...(state.spendingHeld ? ['Resume requests'] : []),
-                ...heldReaders(state),
-                'Keep new readers paused to change priority.',
-                'Choose Stop remaining work to cancel.',
-              ]
-            : []),
-          'Only ready sections still awaiting their turn can move. Resume starts separately.',
-        ]);
+      if (id === 'rotation' || id === 'time') {
+        reportMode = 'rotation';
+        return show(child, detail, rotationLines(state));
+      }
       if (id === 'summary') return show(child, detail, statusLines(state));
       if (id === 'cost') return show(child, detail, releaseProgress(state).detail);
       if (id.startsWith('read/') || id.startsWith('gap/') || id.startsWith('finding/')) {
@@ -625,7 +640,9 @@ export function openRelease(
         ? statusLines(status)
         : reportMode === 'cost'
           ? releaseProgress(status).detail
-          : attemptLines(status, reportMode);
+          : reportMode === 'rotation'
+            ? rotationLines(status)
+            : attemptLines(status, reportMode);
     if (!lines) return child.close('This attempt is no longer available.');
     child.setContent(detail, report(lines));
   };

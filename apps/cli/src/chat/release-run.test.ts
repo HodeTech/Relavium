@@ -1750,7 +1750,7 @@ it.each(['home', 'chat'] as const)(
       preview(true);
       r.press('y', { ctrl: true });
       show();
-      expect(r.words()).toContain('Next ready section · s2');
+      expect(r.words()).toContain('Order updated · Next #3 · s2');
       expect(run.inspect()).toMatchObject({ moved: true, startsHeld: true, attempts: 0 });
       expect(tree.active).toBe(0);
       expect(requests).toHaveLength(0);
@@ -1935,20 +1935,27 @@ it.each(['home', 'chat'] as const)(
       expect(r.words()).toContain('can incur charges');
       expect(r.words()).toContain('Stop remaining work');
       expect(requests).toHaveLength(1);
-      r.press('', { escape: true });
       run.hold('spending', false);
       run.branch('s0', 'active');
       await vi.waitFor(() => expect(run.inspect().running).toBe(0));
+      await vi.waitFor(() => expect(r.words()).not.toContain('Resume #1'));
+      expect(r.words()).toContain('Resume before');
+      r.press('', { escape: true });
       await vi.waitFor(() => expect(r.words()).toContain('Prioritize'));
       choose('priority/s6');
       expect(r.words()).toContain('Resume before');
       expect(r.words()).toContain('Live inspection ends');
+      if (origin === 'home') {
+        r.press('', { escape: true });
+        choose('time');
+        expect(r.words()).toContain('Resume before');
+      }
       const status = run.inspect();
       expect(status.remainingMs).toBeGreaterThan(260000);
       policy.time += 35000;
       await run.done;
       expect(run.inspect()).toMatchObject({ reason: 'stopped', moved: false });
-      await vi.waitFor(() => expect(r.words()).not.toContain('Move s6'));
+      await vi.waitFor(() => expect(r.words()).not.toContain('Resume before'));
       expect(requests).toHaveLength(8);
     } finally {
       r.host.dispose();
@@ -1957,3 +1964,74 @@ it.each(['home', 'chat'] as const)(
   },
   10000,
 );
+
+it('rejects a priority move when the last balance read crosses the dispatch cutoff', async () => {
+  const { root, preview, policy, requests } = await rig(2);
+  const run = preview.confirm(preview.view);
+  const governor = root.governor;
+  if (!run || !governor) throw Error('Missing release');
+  cleanups.push(() => run.close());
+  run.hold('starts', true);
+  const view = run.priority('s1');
+  if (!view) throw Error('Missing order');
+  const read = governor.conservativeState.bind(governor);
+  const spy = vi.spyOn(governor, 'conservativeState').mockImplementation(() => {
+    policy.time = 270000;
+    return read();
+  });
+  try {
+    expect(run.prioritize(view)).toBe(false);
+    expect(run.inspect().moved).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+  await run.done;
+  expect(requests).toHaveLength(0);
+});
+
+it('shows the stable next section number before a shared 95-character prefix', async () => {
+  const names = ['a', 'b'].map((s) => 's'.repeat(95) + s);
+  const { context, input } = await rig(2, false, undefined, false, names);
+  const host = new ReleaseHost(context, () => input);
+  const r = reportRig();
+  const show = () => {
+    r.show();
+    r.clock.advance(2300);
+  };
+  try {
+    const offer = host.review();
+    const run = offer && host.confirm(offer);
+    if (!run || !names[1]) throw Error('No review');
+    run.hold('starts', true);
+    const move = run.priority(names[1]);
+    if (!move || !run.prioritize(move)) throw Error('No move');
+    const parent = r.host.openForUser({
+      id: 'activity',
+      title: 'Activity',
+      origin: 'home',
+      steps: [{ name: 'Release', content: { kind: 'list', rows: [releaseRow(host)] } }],
+    });
+    if (!parent.opened) throw Error('Missing Activity');
+    show();
+    openRelease(parent.context, 'home', host, () => true);
+    show();
+    for (let i = 0; i < 12; i++) {
+      const frame = r.host.getSnapshot().frame;
+      if (frame && highlightedRow(frame)?.id === 'rotation') break;
+      r.press('', { downArrow: true });
+    }
+    show();
+    const frame = r.host.getSnapshot().frame;
+    if (!frame) throw Error('Missing dashboard');
+    for (const renderer of ['inline', 'alt'] as const)
+      expect(
+        popupBoxOf(frame, { renderer, color: false, size: { cols: 80, rows: 24 } }).rows.join(' '),
+      ).toContain('Order updated · Next #2');
+    r.press('', { return: true });
+    show();
+    expect(r.words().replaceAll(/\s/gu, '')).toContain(names[1]);
+  } finally {
+    r.host.dispose();
+    await host.close();
+  }
+});

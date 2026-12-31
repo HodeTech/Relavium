@@ -475,30 +475,36 @@ export class ReleaseRun {
   cancelPriority(view: ReleasePriority) {
     if (this.#priority?.view === view) this.#priority = undefined;
   }
-  priorityCurrent(view: ReleasePriority) {
+  #priorityTime(view: ReleasePriority) {
     const pending = this.#priority;
-    return (
-      pending?.view === view &&
-      this.#now() < view.resumeBefore &&
-      isDeepStrictEqual(this.#port.balance(), pending.reviewed) &&
-      pending === this.#priority
-    );
+    if (
+      !pending ||
+      pending.view !== view ||
+      !isDeepStrictEqual(this.#port.balance(), pending.reviewed)
+    )
+      return;
+    // Read the clock after consulting the ledger. Use this same instant for the move.
+    const now = this.#now();
+    if (pending === this.#priority && now < view.resumeBefore) return now;
+    return;
+  }
+  priorityCurrent(view: ReleasePriority) {
+    return this.#priorityTime(view) !== undefined;
   }
   prioritize(view: ReleasePriority) {
     const pending = this.#priority;
     if (!pending || pending.view !== view) return false;
     const state = this.#orderable();
-    if (
-      !state ||
-      this.#priority !== pending ||
-      state.generation !== view.generation ||
-      !this.priorityCurrent(view)
-    ) {
+    const now =
+      state?.generation === view.generation && this.#priority === pending
+        ? this.#priorityTime(view)
+        : undefined;
+    if (now === undefined) {
       this.cancelPriority(view);
       return false;
     }
     this.#priority = undefined;
-    if (!this.#book.prioritize(view.section, view.revision, this.#now())) return false;
+    if (!this.#book.prioritize(view.section, view.revision, now)) return false;
     this.#changed();
     return true;
   }
