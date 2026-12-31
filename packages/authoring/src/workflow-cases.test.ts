@@ -149,9 +149,27 @@ it('accepts reordered declarations but preserves the join positions', () => {
   const nodes = reordered.nodes.map((node) =>
     node.type === 'parallel' ? { ...node, parallel_of: [...node.parallel_of].reverse() } : node,
   );
-  expect(() =>
-    reviewProcedure(emit({ ...definition, workflow: { ...reordered, nodes } }), text),
-  ).toThrow(AuthoringError);
+  expect(
+    refusal(() =>
+      reviewProcedure(emit({ ...definition, workflow: { ...reordered, nodes } }), text),
+    ),
+  ).toBe('join');
+});
+
+function refusal(check: () => unknown) {
+  try {
+    check();
+  } catch (error) {
+    if (error instanceof AuthoringError) return error.procedureIssue;
+    throw error;
+  }
+  throw Error('Expected a refusal');
+}
+
+it('distinguishes invalid example bytes from incorrect expected outcomes', () => {
+  expect(refusal(() => parse(text.trimEnd()))).toBe('examples');
+  const changed = text.replace('"expected":[0,1,0]', '"expected":[0,0,0]');
+  expect(refusal(() => reviewProcedure(workflow, changed))).toBe('expectation');
 });
 
 it('requires an explicit empty obligation and a full report', () => {

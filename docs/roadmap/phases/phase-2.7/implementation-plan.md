@@ -1253,3 +1253,12 @@ Verify the installed inventory before any import. Run only the
 procedure control with a forked worker. No local CI, full suite,
 release seal or publication. Keep the complete package matrix
 separate. Review twice with independent D64 checks.
+
+The calibration run rejected all three invalid pairs with the same
+unexpected internal failure. Separate known profile and example
+refusals from internal errors in the authoring popup. Give a specific
+action for the join, the missing local substitute and faulty expected
+values. Use typed reasons with fixed text, never file content or a
+caught error message. Preserve parse, permission and write failures
+under their existing owners. No broader rehearsal profile or new
+execution authority.

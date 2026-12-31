@@ -12,8 +12,11 @@ import { parseWorkflowCases } from './workflow-cases.js';
 import { projection, procedureDraft } from './procedure-draft.js';
 import { validateAuthoredWorkflow } from './validation.js';
 
-function refuse(reason: string): never {
-  throw new AuthoringError('Procedure review · ' + reason);
+function refuse(
+  reason: string,
+  procedureIssue: 'profile' | 'join' | 'external' = 'profile',
+): never {
+  throw new AuthoringError('Procedure review · ' + reason, { procedureIssue });
 }
 function admitted(text: string) {
   if (text.length > 262144 || utf8ByteLength(text) > 262144)
@@ -30,6 +33,7 @@ function admitted(text: string) {
   )
     refuse(
       'Remove external context, triggers, timers and other launch settings for the isolated control.',
+      'external',
     );
   if (body.nodes.length > 45) refuse('Reduce the procedure to at most 45 steps.');
   validateAuthoredWorkflow(parsed.definition);
@@ -57,12 +61,12 @@ function graph(expected: RunPlan, actual: RunPlan) {
         prior.config.kind !== 'fan_in' ||
         !same(config.branchNodeIds, prior.config.branchNodeIds))
     )
-      refuse('The join must retain every result in the reviewed order.');
+      refuse('The join must retain every result in the reviewed order.', 'join');
     if (
       config.kind === 'fan_out' &&
       (prior.config.kind !== 'fan_out' || !same(config.branchNodeIds, prior.config.branchNodeIds))
     )
-      refuse('The branch order changed. Review the positions at the join.');
+      refuse('The branch order changed. Review the positions at the join.', 'join');
   }
 }
 function settings(def: WorkflowDefinition, expected: WorkflowDefinition, suite: WorkflowCases) {
@@ -119,7 +123,7 @@ function settings(def: WorkflowDefinition, expected: WorkflowDefinition, suite: 
         break;
       case 'merge':
       case 'parallel':
-        if (!same(node, reference)) refuse('Review the complete order and join strategy.');
+        if (!same(node, reference)) refuse('Review the complete order and join strategy.', 'join');
         break;
       default:
         refuse('This step cannot run in a portable rehearsal.');

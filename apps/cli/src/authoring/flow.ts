@@ -2023,6 +2023,23 @@ async function selectAuthoringAction(
   return value;
 }
 
+function procedureAdvice(issue: AuthoringError['procedureIssue']) {
+  switch (issue) {
+    case 'join':
+      return 'Use an ordered join that keeps every result. Check the branch order and merge strategy.';
+    case 'external':
+      return 'Use a self-contained workflow. Replace external steps with local checks and remove launch settings.';
+    case 'expectation':
+      return 'Check expected outcomes against the supplied numbers or approval decisions.';
+    case 'examples':
+      return 'Check the companion format, workflow ID and example inputs.';
+    case 'profile':
+      return 'Check the workflow version, required inputs and steps against the example template.';
+    default:
+      return undefined;
+  }
+}
+
 export async function runAuthoringFlow(
   port: AuthoringPort,
   origin: NativePopupDescriptor['origin'],
@@ -2069,12 +2086,17 @@ export async function runAuthoringFlow(
     if (saved !== undefined) launch = await showSaved(port, flow, signal, saved);
   } catch (cause) {
     if (cause instanceof SampleInfrastructureFailure) throw cause.cause;
-    if (!signal.aborted)
-      await flow.fail(
-        2,
-        'Cannot save or prepare the draft.',
-        flowText(toUserFacing(cause).message),
-      );
+    if (!signal.aborted) {
+      const advice =
+        cause instanceof AuthoringError ? procedureAdvice(cause.procedureIssue) : undefined;
+      if (advice) await flow.fail(2, 'Cannot rehearse this workflow.', advice);
+      else
+        await flow.fail(
+          2,
+          'Cannot save or prepare the draft.',
+          flowText(toUserFacing(cause).message),
+        );
+    }
   } finally {
     await flow.end();
   }

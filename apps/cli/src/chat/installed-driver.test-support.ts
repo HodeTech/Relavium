@@ -39,7 +39,7 @@ export const installed = process.env['RELAVIUM_RELEASE_INSTALLED'];
 // Resolve the same two compiled owners the installed package calls. Dispatch
 // privately imports chatCommand under an esbuild alias. Refuse ambiguity or
 // changed bundling instead of falling back to workspace implementations.
-async function runtime(directory: string) {
+function bundle(directory: string) {
   if (!isAbsolute(directory)) throw Error('Use an absolute path to the checked dist directory');
   const root = realpathSync(directory);
   const names = readdirSync(root);
@@ -48,19 +48,6 @@ async function runtime(directory: string) {
     if (matches.length !== 1 || !matches[0]) throw Error('Expected a unique compiled entry point');
     return join(root, matches[0]);
   };
-  const dispatch = readFileSync(file('dispatch-'), 'utf8');
-  const calls = [...dispatch.matchAll(/continueLatest:!0.{0,80}?\):([\w$]+)\([\w$]+,[\w$]+\)/g)];
-  const local = calls[0]?.[1];
-  if (calls.length !== 1 || !local) throw Error('Standalone entry unavailable');
-  const links = [...dispatch.matchAll(/import\{([^}]+)\}from"\.\/(chunk-[\w-]+\.js)"/g)].flatMap(
-    ([, members, chunk]) =>
-      members?.split(',').flatMap((name) => {
-        const [symbol] = name.split(' as ');
-        return symbol && name.split(' as ').at(-1) === local && chunk ? [{ symbol, chunk }] : [];
-      }) ?? [],
-  );
-  const link = links[0];
-  if (links.length !== 1 || !link) throw Error('Ambiguous command entry');
   const load = async (path: string, key: string) => {
     if (!names.includes(path.slice(root.length + 1)) || realpathSync(path) !== path)
       throw Error('Expected an ordinary installed chunk');
@@ -71,8 +58,44 @@ async function runtime(directory: string) {
     const value: unknown = Reflect.get(module, key);
     return z.custom<(...args: unknown[]) => unknown>((v) => typeof v === 'function').parse(value);
   };
+  const imported = async (source: string, local: string) => {
+    const links = [...source.matchAll(/import\{([^}]+)\}from"\.\/(chunk-[\w-]+\.js)"/g)].flatMap(
+      ([, members, chunk]) =>
+        members?.split(',').flatMap((name) => {
+          const [symbol] = name.split(' as ');
+          return symbol && name.split(' as ').at(-1) === local && chunk ? [{ symbol, chunk }] : [];
+        }) ?? [],
+    );
+    const link = links[0];
+    if (links.length !== 1 || !link) throw Error('Ambiguous installed entry');
+    return load(join(root, link.chunk), link.symbol);
+  };
+  return { file, load, imported };
+}
+
+export async function installedAuthoring(directory: string) {
+  const { file, imported } = bundle(directory);
+  const source = readFileSync(file('drive-home-'), 'utf8');
+  const matches = [
+    ...source.matchAll(/createArtifact:([\w$]+)=>([\w$]+)\([\w$]+,"home",!1,\1\)/gu),
+  ];
+  const local = matches[0]?.[2];
+  if (matches.length !== 1 || !local) throw Error('Authoring entry unavailable');
+  const invoke = await imported(source, local);
+  return async (...args: Parameters<typeof import('../authoring/flow.js').runAuthoringFlow>) => {
+    const result: unknown = await invoke(...args);
+    return z.object({ kind: z.literal('closed') }).parse(result);
+  };
+}
+
+async function runtime(directory: string) {
+  const { file, load, imported } = bundle(directory);
+  const dispatch = readFileSync(file('dispatch-'), 'utf8');
+  const calls = [...dispatch.matchAll(/continueLatest:!0.{0,80}?\):([\w$]+)\([\w$]+,[\w$]+\)/g)];
+  const local = calls[0]?.[1];
+  if (calls.length !== 1 || !local) throw Error('Standalone entry unavailable');
   const home = await load(file('drive-home-'), 'driveHome');
-  const chat = await load(join(root, link.chunk), link.symbol);
+  const chat = await imported(dispatch, local);
   // Check both results at the package boundary. No private class identity
   // crosses between the installed driver and the local observer.
   const driveHomeOwner = async (...args: Parameters<typeof driveHome>) => {

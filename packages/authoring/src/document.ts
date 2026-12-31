@@ -12,8 +12,14 @@ import { RelaviumError, SCHEMA_VERSION } from '@relavium/shared';
 
 export class AuthoringError extends RelaviumError {
   readonly code = 'authoring_validation';
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** Bounded correction hints. Never render the exception or the input as advice. */
+  readonly procedureIssue: 'profile' | 'join' | 'external' | 'examples' | 'expectation' | undefined;
+  constructor(
+    message: string,
+    options?: { cause?: unknown; procedureIssue?: NonNullable<AuthoringError['procedureIssue']> },
+  ) {
     super(message, options);
+    this.procedureIssue = options?.procedureIssue;
     this.name = 'AuthoringError';
   }
 }

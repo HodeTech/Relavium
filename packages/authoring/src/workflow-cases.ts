@@ -11,8 +11,8 @@ import {
 } from '@relavium/shared';
 import { AuthoringError } from './document.js';
 
-function refuse(reason: string): never {
-  throw new AuthoringError('Workflow examples · ' + reason);
+function refuse(reason: string, procedureIssue: 'examples' | 'expectation' = 'examples'): never {
+  throw new AuthoringError('Workflow examples · ' + reason, { procedureIssue });
 }
 function distinct(names: readonly string[]) {
   if (new Set(names).size !== names.length)
@@ -67,7 +67,7 @@ function comparisonCoverage({ items, cases: examples }: ComparisonCases) {
     if (absent.length) refuse('Every normal example needs all the values.');
     const truth = pairDirections(items, values);
     if (truth.length !== expected.length || truth.some((v, i) => v !== expected[i]))
-      refuse('The expected directions disagree with the supplied numbers.');
+      refuse('The expected directions disagree with the supplied numbers.', 'expectation');
     truth.forEach((v, i) => coverage[i]?.add(v));
     const [key] = delta;
     if (key && delta.length === 1) {
@@ -105,7 +105,7 @@ function decisionCoverage({ items: [decision], cases: examples }: JointApprovalC
         remaining.add([first, second, order].join(' - '));
   for (const { first, second, order, expected } of examples) {
     if (expected !== Number(first === 'approve' && second === 'approve'))
-      refuse('Only two approvals permit the guarded action.');
+      refuse('Only two approvals permit the guarded action.', 'expectation');
     remaining.delete([first, second, order].join(' - '));
   }
   return [...remaining];

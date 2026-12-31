@@ -146,27 +146,7 @@ export async function reopenPortableComparison(
     if (!result.id.startsWith('omit-')) expect(result.outputs?.has('answer')).toBe(true);
     expect(result.outputs?.get('answer')).toEqual(original.results[index]?.outputs?.get('answer'));
   }
-  const missing = emit({
-    ...graph,
-    agents: [
-      {
-        id: 'external',
-        provider: 'anthropic',
-        model: 'claude-sonnet-4-6',
-        system_prompt: 'Live reviewer',
-      },
-    ],
-    nodes: graph.nodes.map((node) =>
-      node.id === 'bl'
-        ? {
-            id: 'bl',
-            type: 'agent',
-            agent_ref: 'external',
-            prompt_template: 'Review {{inputs.bl}}',
-          }
-        : node,
-    ),
-  });
+  const missing = withoutSubstitute(definition);
   await expect(rehearseProcedure(missing, pair.cases, signal)).rejects.toThrow(
     /Remove external context/u,
   );
@@ -183,4 +163,32 @@ export async function reopenPortableComparison(
   expect(readFileSync(second, 'utf8')).toBe(cases);
   expect(readdirSync(fresh.home)).toEqual([]);
   expect(readdirSync(dir)).toHaveLength(2);
+}
+
+export function withoutSubstitute(definition: ReturnType<typeof reviewProcedure>['definition']) {
+  const graph = definition.workflow;
+  return JSON.stringify({
+    ...definition,
+    workflow: {
+      ...graph,
+      agents: [
+        {
+          id: 'external',
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          system_prompt: 'Live reviewer',
+        },
+      ],
+      nodes: graph.nodes.map((node) =>
+        node.id === 'bl'
+          ? {
+              id: 'bl',
+              type: 'agent',
+              agent_ref: 'external',
+              prompt_template: 'Review {{inputs.bl}}',
+            }
+          : node,
+      ),
+    },
+  });
 }
