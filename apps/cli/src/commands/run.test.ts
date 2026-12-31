@@ -1994,6 +1994,7 @@ workflow:
 
   it('tears the MCP connection down even when the engine fails AFTER a successful connect (run-terminal teardown)', async () => {
     const path = writeWorkflow('mcp-fail.relavium.yaml', MCP_WF);
+    const control = invocationFixture();
     const { io } = captureIo();
     let closed = 0;
     const conn: McpConnection = {
@@ -2011,6 +2012,7 @@ workflow:
           io,
           global: globalOptions(),
           providers: scriptedResolver([textTurn('unused')]),
+          invocation: control.invocation,
           // The connect succeeds, then the engine build fails — the run-terminal finally must still close the MCP child.
           buildEngine: () => Promise.reject(new Error('engine build boom')),
           consentGate: PASS_CONSENT,
@@ -2019,6 +2021,11 @@ workflow:
         },
       ),
     ).rejects.toThrow('engine build boom');
+    // The injected infrastructure fault arms a finite exit even after
+    // teardown. Drive it here instead of leaving a process timer behind.
+    expect(control.registry.observations.exitCode()).toBe(9);
+    control.advance(3000);
+    expect(await control.invocation.finiteExit.exited).toBe(9);
     expect(closed).toBe(1); // the connection connectWorkflowMcp opened was torn down despite the build failure
   });
 
