@@ -985,3 +985,23 @@ retirement past 80, expiry, release and independent stop. Never extend
 an ordinary grant. Keep the synthetic longer profile separate from
 the ordinary live path. Two independent review rounds and D64.
 Use a single worker for the focused trials with no remote accounts.
+
+### Recipient restrictions and repair · 2026-12-31
+
+For [G](../phase-2.7-agent-workflow-coordination.md#p27-g) and
+[H](../phase-2.7-agent-workflow-coordination.md#p27-h), keep the
+[existing audience](../../../reference/contracts/delegation-io.md#status-and-control).
+Use the real local MCP manager with a scripted stdio connection,
+chat host, compaction, SQLite and resumed requests. Compare success
+and returned error with a fresh independent control. Try to transfer
+a summary as a worker brief, working fact, follow-up, directed
+observation and workflow proposal. Keep the isolated review ports
+distinct from the interactive tool path. Check ranged output and
+primary-model eligibility. Do not establish new edges or authority.
+
+Recheck the selective repair cases on fresh copies, measuring
+retained receipts, rejected duplicates, original cost and unchanged
+attempts when the person declines further work. At six rows verify
+the exact seventh dispatch against the real request and require a
+separate decision. Retain the existing local-only outcome. Use two
+independent reviews and D64. No remote requests.
