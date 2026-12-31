@@ -2071,7 +2071,14 @@ workflow:
       expect(await host.start(initial)).toMatchObject({ kind: 'refused' });
       expect(requests).toEqual([]);
       expect(runCount()).toBe(1);
-      await answer(parked.runId);
+      const streamGaps = (rows: Awaited<ReturnType<typeof answer>>) => {
+        const gaps = rows.filter(
+          (row, i) => row.sequenceNumber > (rows[i - 1]?.sequenceNumber ?? -1) + 1,
+        ).length;
+        expect(gaps).toBeGreaterThan(0);
+        return 'Stream gaps with verified durable predecessors - ' + gaps;
+      };
+      const originalGaps = streamGaps(await answer(parked.runId));
       expect(requests).toHaveLength(1);
       expect(requests[0]?.system).toContain(original.system_prompt);
       expect(requests[0]?.tools?.map((t) => t.name)).toEqual(['read_file']);
@@ -2133,7 +2140,10 @@ workflow:
         expect(report?.split('\n')).toContain(
           'read - ' + (variant === 'verdict' ? '' : 'Changed or unknown - ') + expected,
         );
-        expect(report).toContain('Stream gaps with verified durable predecessors');
+        expect(report?.split('\n').filter((line) => line.startsWith('Stream gaps'))).toEqual([
+          originalGaps,
+          streamGaps(events),
+        ]);
         expect(report).not.toMatch(/PRIVATE_|read_file|claude|anthropic/u);
         if (variant !== 'verdict') expect(report).not.toContain('Recorded execution changed');
         if (variant === 'verdict')
