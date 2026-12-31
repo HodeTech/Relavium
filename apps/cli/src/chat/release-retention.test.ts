@@ -124,20 +124,23 @@ it('keeps the first of 100 retired readers only for the approved local inspectio
     expect(requests).toHaveLength(200);
     expect(ordinary).toHaveLength(1);
     expect(settled).toBe(false);
+    resume();
+    await blocked;
+    await root.session.sendMessage('Independent follow-up');
+    expect(ordinary).toHaveLength(2);
+    for (const request of ordinary)
+      expect(JSON.stringify(request)).not.toMatch(/s[0-9]-c[0-8]|independent-[0-9]+/u);
+    expect(history.inspect(entry.key).report.supported).toBe(90);
     elapsed = 86399999;
     expect(after.evidence(10)).toBeDefined();
     elapsed++;
     expect(history.list()).toEqual([]);
     expect(() => history.inspect(entry.key)).toThrow();
     expect(() => after.evidence(10)).toThrow();
-    expect(settled).toBe(false);
   } finally {
     resume();
     await blocked;
   }
-  await root.session.sendMessage('Independent follow-up');
-  expect(ordinary).toHaveLength(2);
-  for (const request of ordinary) expect(JSON.stringify(request.messages)).not.toContain('s0-c0');
   expect(requests).toHaveLength(200);
   checkTrialUsage(store.loadSessionCostBreakdown(root.sessionId), offer.model, 202, 707000);
 }, 30000);

@@ -30,8 +30,27 @@ const cases = [
 const names = ['a', 'b', 'c'] as const;
 type Pair = (typeof names)[number];
 type Fault = 'bl' | 'al' | 'cl';
+// Oracle labels come from the authored six-position fixture. Never
+// reconstruct them with the reader's argument assembly.
+const expectedReferences = {
+  al: { member: 'al', producer: 'read-al' },
+  ar: { member: 'ar', producer: 'read-ar' },
+  bl: { member: 'bl', producer: 'read-bl' },
+  br: { member: 'br', producer: 'read-br' },
+  cl: { member: 'cl', producer: 'read-cl' },
+  cr: { member: 'cr', producer: 'read-cr' },
+};
+const measurement = z
+  .object({
+    member: z.string(),
+    producer: z.string(),
+    unit: z.string(),
+    version: z.string(),
+    value: z.number().int(),
+  })
+  .strict();
 const readings = z
-  .array(z.object({ id: z.enum(names), left: z.number(), right: z.number() }).strict())
+  .array(z.object({ id: z.enum(names), left: measurement, right: measurement }).strict())
   .length(3);
 const methodText = 'Verify both source labels before comparing their seconds.';
 const extraText = 'Redundant unit reminder. Values are in seconds.';
@@ -50,12 +69,12 @@ function readRequest(request: LlmRequest, fault?: Fault) {
   const body = user?.role === 'user' && user.content.findLast((part) => part.type === 'text');
   if (!body || body.type !== 'text') throw Error('No supplied inputs');
   return readings.parse(JSON.parse(body.text)).map(({ id, left, right }) => {
-    const observed = fault === id + 'l' ? (fault === 'cl' ? 0 : right) : left;
+    const observed = fault === id + 'l' ? (fault === 'cl' ? 0 : right.value) : left.value;
     return {
       pair: id,
-      left: operand(id + 'l', observed),
-      right: operand(id + 'r', right),
-      direction: observed === right ? 'equal' : observed > right ? 'greater' : 'less',
+      left: { ...left, value: observed },
+      right,
+      direction: observed === right.value ? 'equal' : observed > right.value ? 'greater' : 'less',
     };
   });
 }
@@ -211,7 +230,11 @@ it.each([true, false].flatMap((memory) => [0, 1, 2].map((position) => ({ memory,
           },
         });
         const data = JSON.stringify(
-          order.map((id) => ({ id, left: values[`${id}l`], right: values[`${id}r`] })),
+          order.map((id) => ({
+            id,
+            left: operand(id + 'l', values[`${id}l`]),
+            right: operand(id + 'r', values[`${id}r`]),
+          })),
         );
         try {
           session.start();
@@ -223,6 +246,9 @@ it.each([true, false].flatMap((memory) => [0, 1, 2].map((position) => ({ memory,
           expect(requests).toHaveLength(1);
           const request = requests[0];
           if (!request) throw Error('Missing actual request');
+          expect(request.system).toContain(
+            'Compare each supplied pair in seconds from left to right. Account for all six original values.',
+          );
           expect(request.messages.at(-1)?.content).toContainEqual({ type: 'text', text: data });
           const wire = JSON.stringify(request);
           expect(wire.includes(methodText)).toBe(memory && arm >= 1);
@@ -238,11 +264,17 @@ it.each([true, false].flatMap((memory) => [0, 1, 2].map((position) => ({ memory,
               .map((e) => e.token)
               .join(''),
           );
+          const reference = (id: keyof typeof original) => ({
+            ...expectedReferences[id],
+            version: 'v1',
+            unit: 'seconds',
+            value: values[id],
+          });
           const expected = names.map((pair) => ({
             pair,
             unit: 'seconds',
-            left: operand(pair + 'l', values[`${pair}l`]),
-            right: operand(pair + 'r', values[`${pair}r`]),
+            left: reference(`${pair}l`),
+            right: reference(`${pair}r`),
           }));
           return checkReviewPairs(expected, result);
         } finally {
