@@ -2179,6 +2179,7 @@ workflow:
 async function parkPair() {
   const { gateCommand } = await import('../commands/gate.js');
   const cwd = realpathSync(root);
+  mkdirSync(join(cwd, '.relavium'), { mode: 0o700 });
   const path = join(cwd, 'two-decisions.db');
   client.sqlite.close();
   client = createClient(path);
@@ -2257,7 +2258,13 @@ async function parkPair() {
           invocation: invocationFixture().invocation,
           openDb: () => ({ db: other.db, close: () => {} }),
         },
-      );
+      ).catch((cause: unknown) => {
+        expect(capture.out()).toBe('');
+        if (isCorruptRunEventError(cause))
+          expect(toUserFacing(cause).exitCode).toBe(EXIT_CODES.workflowFailed);
+        else expect(toUserFacing(cause).exitCode).toBe(EXIT_CODES.runOwnedElsewhere);
+        throw cause;
+      });
       const output = parseNdjson(capture.out()).map((e) => RunEventSchema.parse(e));
       if (!noop) {
         expect(output.at(-1)?.type).toBe(

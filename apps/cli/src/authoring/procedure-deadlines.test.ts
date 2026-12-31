@@ -80,7 +80,13 @@ it.each(
     );
     if (winner === 'reject') {
       expect(selected).toEqual([]);
-      expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'run_timeout' } });
+      expect(events.filter((e) => e.type === 'node:failed')).toMatchObject([
+        { nodeId: node, error: { code: 'run_timeout' } },
+      ]);
+      expect(events.at(-1)).toMatchObject({
+        type: 'run:failed',
+        error: { code: 'run_timeout', nodeId: node },
+      });
     } else {
       expect(selected).toMatchObject([
         winner === 'human' ? rejectionDecision() : { decision: 'approved', decidedBy: 'timeout' },

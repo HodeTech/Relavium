@@ -19,7 +19,13 @@ const { db, sqlite } = createClient('two-decisions.db');
 const interrupt = (stage) => {
   if (boundary !== stage) return;
   writeSync(1, stage);
-  process.kill(process.pid, 'SIGKILL');
+  try {
+    process.kill(process.pid, 'SIGKILL');
+  } finally {
+    // A thrown signal error or ordinary exit must not pass as an
+    // interruption on systems that report only a nonzero exit code.
+    writeSync(1, ' failed to interrupt');
+  }
 };
 sqlite.function('interrupt_answer', () => {
   interrupt('uncommitted');
