@@ -3271,3 +3271,39 @@ as intended after withdrawal. No estimates at ten or 100 in any trial.
 Absolute error and interval coverage are undefined. A separate virtual
 clock control completes all 200. These observations do not qualify a
 packaged terminal, assistive technology or live service latency.
+
+### E · Resident paths and root streams
+
+The [scheduler control](../../../../packages/core/src/engine/review-residency.test.ts)
+ran ten sections of ten independent leaves in order across sections
+before a repeat. Logical sections needed one seat. Adding one resident
+lead needed two seats and two simultaneous return slots. Four seats
+with two captures still ran at most one leaf beside the lead. One
+physical permit sufficed for each run. The lead counts toward the same
+attempt allowance and names the return destination for its children.
+It stays resident during the wait. Repeat each size with the permit
+occupied through completion or cancellation, and with it free. All
+100 leaves waited for a blocked route with the admission deadline
+visible. Every section then progressed. A missing child prevented a successful
+join. Two leads and one leaf fit at depth three. A fourth level, a lost
+capture and an added dependency back to the waiting lead failed before
+dispatch. The former plan completed unchanged.
+
+Stop and expiry kept each slot until its own acknowledgement. With both
+late callbacks ahead of the expiry wake the initial code retained a
+resident in either order. Both orders now release with zero credit.
+Seven changes during review and quotes, including one in the last
+inventory check, invalidated admission. The flat proposal, regrouping
+and single-recipient journal refuse resident plans. This verifies
+scheduling and return capacity only. No child content passes through
+a new route.
+
+In the [streaming control](../../../../apps/cli/src/chat/comparison-host.test.ts)
+one root and its comparison used the same injected one-permit window.
+A different window completed. Before release a fresh drain observed
+a request-limit wait with the original deadline, no occupied worker
+and no attempt. Normal completion and mid-turn abort both held through
+transport cleanup. The timer recovered without a parent notification.
+Expiry sent nothing. A silent root occupied no permit. Each terminal
+event matched the turn outcome. This separate one-row scripted control
+does not infer shared quotas in ordinary traffic.

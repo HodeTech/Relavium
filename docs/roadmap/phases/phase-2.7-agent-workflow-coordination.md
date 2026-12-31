@@ -1057,13 +1057,13 @@ Neither optimization is a prerequisite for honest bounded scheduling.
 - [x] At width one, each of B continuously eligible equal-cost branches
   receives service within B ordinary grants, including under new arrivals.
   Test unequal costs, slow branches, a saturated route and timed wake races.
-- [ ] Exercise ten sections of ten leaves. A resident lead and child under
+- [x] Exercise ten sections of ten leaves. A resident lead and child under
   one live slot fail feasibility. Two live slots and one request slot can
   progress if both have a reserved return path. With one capture slot
   held by the lead, refuse the topology unless a safe alternative was
   admitted. Test depth exhaustion, nested cancellation and a cycle
   proposed while the last prerequisite is finishing.
-- [ ] Repeat with the root streaming on the sole shared request permit.
+- [x] Repeat with the root streaming on the sole shared request permit.
   The same-route worker must expose its bounded wait. Keep unrelated
   eligible work moving. Test release and cancellation through teardown.
   Silence without permit occupancy is a separate control.

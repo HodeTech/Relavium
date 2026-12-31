@@ -1751,3 +1751,21 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   verdict too at `56104df1b`. Six timed and 17 overlapping default
   cases passed with targeted TypeScript and ESLint. Two checks closed.
   39 workstream and nine exit checks remain.
+
+### 2026-12-31 · Resident leads and root streams
+
+- [Plan](implementation-plan.md#resident-leads-and-root-streams--2026-12-31)
+  and [results](qualification-results.md#e--resident-paths-and-root-streams).
+  At `556225e72` and `521c7d00f` 114 focused checks passed.
+- First review and D64 found missed withdrawal on joining, two
+  late releases and weak controls for regrouping and retry. Refuse
+  single-recipient delivery for resident plans. At `309517d86` and
+  `98998dcb6` both expiry orders and the blocked drain passed in
+  161 cases.
+- Second independent review exposed stale limits and a flat proposal
+  that could omit required leads. Check the terminal event of the
+  actual parent and its own comparison. End the turn with abort
+  so the parent session stays active. At `4703a7c1c` and `40ddf9e7c`
+  209 targeted cases passed and then all 30 in the extended resident
+  file. Focused TypeScript, ESLint and D64 recheck passed. E has no
+  unchecked cases. 37 workstream and nine exit checks remain.
