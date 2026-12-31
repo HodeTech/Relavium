@@ -163,6 +163,7 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
   const eligible = (id: string, recipient: object) => {
     const entry = entries.get(id);
     if (!entry || !current() || !retained(entry)) return false;
+    if (recipient === reader) return current();
     try {
       return owner.canRead(entry.path, entry.version, recipient) && current();
     } catch {

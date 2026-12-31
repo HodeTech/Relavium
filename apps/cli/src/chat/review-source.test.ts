@@ -165,3 +165,28 @@ it.each(['inventory', 'origin', 'worker'] as const)(
     reads.close();
   },
 );
+
+it.each(['throw', 'deny'])(
+  'treats every same-reader check as the originating permission (%s)',
+  (fault) => {
+    let calls = 0,
+      failAt = 0;
+    const capture = captureSuppliedReview(
+      {
+        ...source,
+        canRead: () => {
+          if (++calls !== failAt) return true;
+          if (fault === 'throw') throw Error('Unavailable');
+          return false;
+        },
+      },
+      root,
+      pages,
+    );
+    if (!capture) throw Error('Missing capture');
+    failAt = calls + 2;
+    expect(capture.read('a', root)).toEqual(first);
+    expect(capture.read('a', root)).toBeUndefined();
+    expect(capture.inventory.current()).toBe(false);
+  },
+);

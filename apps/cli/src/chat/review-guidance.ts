@@ -50,6 +50,14 @@ const hold = (
 ) => ({ state: 'held', reason }) as const;
 
 export function captureReviewContext(host: ReviewGuidance, selected: readonly Selection[]) {
+  try {
+    return captureCurrentReview(host, selected);
+  } catch {
+    return hold('unavailable');
+  }
+}
+
+function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection[]) {
   const { reader, audience, windowTokens, reservedTokens } = host;
   const scope = JSON.stringify(host.targets);
   if (!host.enabled() || !host.memory() || !host.current()) return hold('unavailable');
@@ -145,7 +153,8 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
   for (const selection of [...selected].sort((a, b) => Number(b.mandatory) - Number(a.mandatory))) {
     const { body, mandatory, requiredTools } = selection;
     const missingTool = requiredTools.some((name) => !names.has(name));
-    if (!eligible(body) || missingTool) {
+    const available = reviewGrant();
+    if (!available(() => eligible(body)) || missingTool) {
       if (mandatory) return hold(missingTool ? 'tools' : 'missing');
       omitted.push({
         kind: body.kind,

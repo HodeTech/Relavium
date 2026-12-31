@@ -524,3 +524,17 @@ it.each(['root', 'review-worker'] as const)(
     expect(view.project(host.reader)).toBeUndefined();
   },
 );
+
+it('keeps unreadable guidance out of the opening projection', () => {
+  const { host, selected } = setup('review-worker');
+  const unavailable = () => {
+    throw Error('Unavailable');
+  };
+  expect(captureReviewContext({ ...host, current: unavailable }, [selected]).state).toBe('held');
+  const denied = { ...host, authorized: unavailable };
+  expect(captureReviewContext(denied, [selected]).state).toBe('held');
+  expect(captureReviewContext(denied, [{ ...selected, mandatory: false }])).toMatchObject({
+    state: 'ready',
+    omitted: [{ reason: 'missing' }],
+  });
+});
