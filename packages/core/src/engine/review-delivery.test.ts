@@ -322,3 +322,77 @@ it('never counts an inspection as model use', () => {
   expect(delivery.consumed(selected.handle, reader, selected.report, 1)).toBe(false);
   expect(delivery.select(lease.position, reader, 1)?.report).toEqual(selected.report);
 });
+
+it.each(['verify', 'project', 'use'] as const)(
+  'does not publish an earlier premise retired inside another %s callback',
+  (boundary) => {
+    const { reader, delivery, evidence, take, owner, revoked } = group(
+      6,
+      1,
+      5000,
+      undefined,
+      dependencies,
+    );
+    let checking = false;
+    for (let i = 0; i < 6; i++) {
+      const lease = take();
+      const { report, expected } = evidence(lease);
+      const original = owner(lease);
+      expect(
+        delivery.capture(
+          lease,
+          {
+            ...original,
+            current: (stage) => {
+              if (checking && lease.position === 'p2' && stage === boundary) {
+                revoked.add('p1');
+                delivery.select('p1', reader, 2);
+                revoked.clear();
+              }
+              return original.current();
+            },
+          },
+          expected,
+          report,
+          1,
+        ),
+      ).toBe(report.verdict);
+    }
+    const selection = delivery.select('p4', reader, 1);
+    if (!selection) throw Error('Missing selection');
+    checking = true;
+    if (boundary === 'project') expect(delivery.select('p4', reader, 2)).toBeUndefined();
+    if (boundary === 'use')
+      expect(delivery.consumed(selection.handle, reader, selection.report, 2)).toBe(false);
+    expect(delivery.verify(reader, 2).supported).toEqual(['p0', 'p2', 'p3']);
+  },
+);
+
+it('requires permission to inspect every locally promised result at close', () => {
+  const { reader, delivery, evidence, take, owner } = group(
+    6,
+    1,
+    5000,
+    undefined,
+    dependencies,
+    'inspect',
+  );
+  for (let i = 0; i < 6; i++) {
+    const lease = take();
+    const { expected, report } = evidence(lease);
+    expect(
+      delivery.capture(
+        lease,
+        { ...owner(lease), current: (stage) => stage !== 'inspect' || lease.position !== 'p1' },
+        expected,
+        report,
+        1,
+      ),
+    ).toBe(report.verdict);
+  }
+  expect(delivery.verify(reader, 2)).toMatchObject({
+    complete: false,
+    gaps: ['p1', 'p4', 'p5'],
+    supported: ['p0', 'p2', 'p3'],
+  });
+});

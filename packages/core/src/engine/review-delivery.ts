@@ -153,28 +153,31 @@ export class ReviewDelivery {
   // lease only proves that its prerequisites once settled. Authenticate
   // them again for this reader and boundary. Share the traversal within
   // one synchronous read only, including diamonds and cross-page edges.
-  #dependencies(reader: object, now: number, boundary: Boundary) {
-    const checked = new Map<Receipt, boolean>();
-    const supported = (job: ReviewPosition): boolean =>
-      job.after.every((id) => {
+  #dependencies(reader: object, now: number, boundary: Boundary, jobs: readonly ReviewPosition[]) {
+    const parents = new Map<string, Receipt>();
+    const visit = (job: ReviewPosition) => {
+      for (const id of job.after) {
         const prior = this.#current.get(id);
         if (
           !prior ||
+          parents.has(id) ||
           prior.origin.reader !== reader ||
-          prior.withdrawn ||
           (prior.disposition !== 'equal' && prior.disposition !== 'different')
         )
-          return false;
-        const cached = checked.get(prior);
-        if (cached !== undefined) return cached;
-        const ok =
-          available(prior, now, boundary) &&
-          supported(prior.job) &&
-          !prior.withdrawn &&
-          this.#current.get(id) === prior;
-        checked.set(prior, ok);
-        return ok;
-      });
+          continue;
+        available(prior, now, boundary);
+        visit(prior.job);
+        parents.set(id, prior);
+      }
+    };
+    for (const job of jobs) visit(job);
+    // A later callback may have synchronously retired an earlier premise.
+    // Recompute in postorder without consulting any more external code.
+    const valid = new Set<string>();
+    const supported = (job: ReviewPosition) => job.after.every((id) => valid.has(id));
+    for (const [id, prior] of parents)
+      if (!prior.withdrawn && this.#current.get(id) === prior && supported(prior.job))
+        valid.add(id);
     return supported;
   }
 
@@ -259,7 +262,9 @@ export class ReviewDelivery {
     if (
       (data && (serialisedByteLength(projection(plan, entry)) ?? Infinity) > cap) ||
       !available(entry, now, 'verify') ||
-      !this.#dependencies(origin.reader, now, 'verify')(job) ||
+      !this.#dependencies(origin.reader, now, 'verify', [job])(job) ||
+      entry.withdrawn ||
+      prior?.withdrawn ||
       this.#closed ||
       this.#attempts.has(lease.attempt) ||
       this.#current.get(job.id) !== prior
@@ -301,7 +306,16 @@ export class ReviewDelivery {
     const page = this.page(cursor, 32);
     if (!page || !Number.isSafeInteger(now) || now < 0) return;
     const items = [];
-    const supported = this.#dependencies(reader, now, 'verify');
+    const jobs = [];
+    for (const entry of this.#journal.slice(cursor, page.next)) {
+      if (
+        entry.origin.reader === reader &&
+        this.#current.get(entry.job.id) === entry &&
+        available(entry, now, 'verify')
+      )
+        jobs.push(entry.job);
+    }
+    const supported = this.#dependencies(reader, now, 'verify', jobs);
     for (const [offset, { position, attempt }] of page.items.entries()) {
       const entry = this.#journal[cursor + offset];
       if (!entry || this.#closed) return;
@@ -310,7 +324,7 @@ export class ReviewDelivery {
           ? 'blocked'
           : this.#current.get(position) !== entry
             ? 'superseded'
-            : !available(entry, now, 'verify')
+            : entry.withdrawn
               ? now >= entry.origin.expires
                 ? 'expired'
                 : 'withdrawn'
@@ -333,7 +347,7 @@ export class ReviewDelivery {
       entry.used ||
       (entry.disposition !== 'equal' && entry.disposition !== 'different') ||
       !available(entry, now, boundary) ||
-      !this.#dependencies(reader, now, boundary)(entry.job) ||
+      !this.#dependencies(reader, now, boundary, [entry.job])(entry.job) ||
       entry.withdrawn ||
       entry.used ||
       this.#current.get(position) !== entry
@@ -354,7 +368,7 @@ export class ReviewDelivery {
       !parsed.success ||
       JSON.stringify(parsed.data) !== JSON.stringify(projection(this.#plan, entry)) ||
       !available(entry, now, 'use') ||
-      !this.#dependencies(reader, now, 'use')(entry.job) ||
+      !this.#dependencies(reader, now, 'use', [entry.job])(entry.job) ||
       entry.withdrawn ||
       !this.#selected.delete(handle)
     )
@@ -373,6 +387,10 @@ export class ReviewDelivery {
       gaps: string[] = [],
       disputes: string[] = [],
       unused: string[] = [];
+    for (const entry of this.#current.values()) {
+      if (entry.origin.reader !== reader || !available(entry, now, 'verify')) continue;
+      if (this.#plan.purpose === 'inspect') available(entry, now, 'inspect');
+    }
     const valid = new Set<string>();
     for (const job of this.#plan.positions) {
       required += job.members.length;
@@ -380,7 +398,7 @@ export class ReviewDelivery {
       if (
         !entry ||
         entry.origin.reader !== reader ||
-        !available(entry, now, 'verify') ||
+        entry.withdrawn ||
         !job.after.every((id) => valid.has(id))
       ) {
         gaps.push(job.id);

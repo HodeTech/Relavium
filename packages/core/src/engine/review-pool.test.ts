@@ -465,7 +465,7 @@ it('explains a saturated relay until actual teardown without using the inspectio
     stopping: 1,
     residents: 20,
     waiting: 19,
-    wait: { cause: 'teardown', until: 5000 },
+    wait: { cause: 'teardown', until: 11 },
   });
   expect(pool.claim({ ...open, now: 10 })).toBeUndefined();
   expect(pool.settle(first, 'cancelled', 11)).toBe(false);

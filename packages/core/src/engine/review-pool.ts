@@ -287,12 +287,12 @@ export class ReviewPool {
     const full = this.#live.size >= this.#admitted.summary.residents;
     const wait = () => {
       if (this.#stopped || (!ready && !this.#waiting.size)) return;
-      const until = this.expires;
-      if (!Number.isSafeInteger(now) || now < this.#time || now >= until)
+      const until = Math.min(this.expires, ...this.#waiting.values());
+      if (!Number.isSafeInteger(now) || now < this.#time || now >= this.expires)
         return { cause: 'clock', until } as const;
       if (this.#holding) return { cause: 'hold', until } as const;
       if (this.#waiting.size && (full || !ready) && this.#waiting.size === this.#live.size)
-        return { cause: 'questions', until: Math.min(until, ...this.#waiting.values()) } as const;
+        return { cause: 'questions', until } as const;
       if (full) return { cause: stopping ? 'teardown' : 'residents', until } as const;
       if (ready && routes && !routable) return { cause: 'routes', until } as const;
       return;
