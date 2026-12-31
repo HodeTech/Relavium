@@ -134,3 +134,7 @@ explicit move within one rotation and a separate resume action.
 [ADR-0295](../../../decisions/0295-retire-a-worker-question-without-replaying-its-delivery.md)
 keeps a retired card out of answer history. Scope its interruption to
 the automatic delivery, preserve independent work and forbid replay.
+
+[ADR-0296](../../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md)
+requires a checked durable predecessor for every comparison gap.
+Keep transient activity out of local history.

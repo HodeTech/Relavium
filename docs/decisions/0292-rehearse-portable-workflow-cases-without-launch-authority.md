@@ -4,6 +4,10 @@
 - **Date**: 2026-12-30
 - **Related**: [Product constraints](../product-constraints.md#hard-constraints), [local-first](../standards/architectural-principles.md#3-local-first-by-default), [git-native workflows](../standards/architectural-principles.md#5-git-native-version-controllable-workflows), [Workflow validation](0023-strict-authored-yaml-validation.md), [admission ceilings](0086-absolute-admission-ceilings-on-authored-values.md), [ancestor visibility](0093-an-expression-sees-only-what-it-is-ordered-after.md), [admission profiles](0196-qualify-marked-workflow-admission-by-run-profile.md), [model authorship](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md), [authored composition](0283-compose-authored-workflows-under-the-root-run.md)
 
+> Amended 2026-12-31: [ADR-0296](0296-verify-durable-predecessors-in-workflow-comparisons.md)
+> checks continuity of durable events across transient stream numbers.
+> Every unexplained gap still prevents historical comparison.
+
 ## Context
 
 [Phase

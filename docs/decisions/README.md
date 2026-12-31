@@ -344,10 +344,11 @@ four days after ADR-0220 was recorded.
 | 0289 | [Deliver one reviewed fact to named readers](0289-deliver-one-reviewed-fact-to-named-readers.md) | Accepted | 2026-12-30 |
 | 0290 | [Reopen a local review without resuming work](0290-reopen-a-local-review-without-resuming-work.md) | Accepted | 2026-12-30 |
 | 0291 | [Bind job controls to the displayed operation](0291-bind-job-controls-to-the-displayed-operation.md) | Accepted | 2026-12-30 |
-| 0292 | [Rehearse portable workflow cases without launch authority](0292-rehearse-portable-workflow-cases-without-launch-authority.md) | Accepted | 2026-12-30 |
+| 0292 | [Rehearse portable workflow cases without launch authority](0292-rehearse-portable-workflow-cases-without-launch-authority.md) | Accepted, amended by [ADR-0296](0296-verify-durable-predecessors-in-workflow-comparisons.md) | 2026-12-30 |
 | 0293 | [Bind integration evidence to one reviewed candidate](0293-bind-integration-evidence-to-one-reviewed-candidate.md) | Accepted | 2026-12-30 |
 | 0294 | [Reorder ready sections within a release rotation](0294-reorder-ready-sections-within-a-release-rotation.md) | Accepted | 2026-12-31 |
 | 0295 | [Retire a worker question without replaying its delivery](0295-retire-a-worker-question-without-replaying-its-delivery.md) | Accepted | 2026-12-31 |
+| 0296 | [Verify durable predecessors in workflow comparisons](0296-verify-durable-predecessors-in-workflow-comparisons.md) | Accepted, amends [0292](0292-rehearse-portable-workflow-cases-without-launch-authority.md) | 2026-12-31 |
 
 ## Creating a new ADR
 

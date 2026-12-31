@@ -1050,3 +1050,11 @@ changed output and conservative extra with the proposed review set.
 Keep the [portable profile](../../../decisions/0292-rehearse-portable-workflow-cases-without-launch-authority.md)
 closed and isolated. No promotion, added schema, private producer
 or live request. Use targeted tests, two review rounds and D64.
+
+The first execution had durable rows 9 and 12 around a real
+stream. Under [ADR-0296](../../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md)
+retain the predecessor already verified during guarded append.
+Add one nullable column, with no backfill. Verify old contiguous
+runs, legitimate gaps, missing or altered events, bad metadata,
+terminal gaps and interrupted migration. Preserve existing local
+history consumers and the event wire format.
