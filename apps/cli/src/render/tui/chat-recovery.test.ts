@@ -176,6 +176,40 @@ it('shows the effective round ceiling only for a matching engine stop', () => {
   expect(stop(2)).not.toMatch(/Tool rounds · 3|lower limit/u);
 });
 
+it('separates verified reply counts, prior calls, root registrations and unknown usage', () => {
+  const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+  store.bindTurnAdvice?.(() => ({
+    host: 'home-chat',
+    directWorkers: { registered: 3, ongoing: 2 },
+  }));
+  const stamp = { sessionId: 'one', timestamp: '2026-10-02T12:00:00.000Z' };
+  store.apply({ type: 'session:turn_started', ...stamp, sequenceNumber: 0 });
+  store.apply({
+    type: 'session:turn_completed',
+    ...stamp,
+    sequenceNumber: 1,
+    stopReason: 'error',
+    error: { code: 'turn_limit', message: 'private', retryable: false },
+    tokensUsed: { input: 1, output: 1 },
+    usageCoverage: { unverified: false, pendingInvocations: 1, unknownCalls: 2 },
+    toolHistory: Array.from({ length: 12 }, (_, i) => ({
+      call: { type: 'tool_call', id: 'session-tool:1:' + i, name: 'list_directory', argsBytes: 1 },
+      result: {
+        type: 'tool_result',
+        toolCallId: 'session-tool:1:' + i,
+        resultBytes: 2,
+        outcome: 'ok',
+      },
+    })),
+    interruption: { reason: 'turn_limit', responseLimit: { requested: 20, allowed: 16 } },
+  });
+  const text = transcriptDocument(store.getSnapshot().state.transcript);
+  expect(text).toContain('12 of 12 recorded calls returned OK');
+  expect(text).toContain('3 registered, 2 ongoing');
+  expect(text).toContain('1 pending, 2 unknown');
+  expect(text).not.toContain('private');
+});
+
 it('reports refused reply width independently from earlier calls and hides diagnostics', () => {
   const responseLimit = { requested: 20, allowed: 16 };
   const hint = errorRecoveryHint('turn_limit', 'sensitive', { responseLimit, toolsRan: true });

@@ -235,14 +235,14 @@ export class ComparisonCheck {
     const { window, now, deadline } = host;
     const { id, user, ceiling, provider, model, inputBound } = view;
     const live = () => {
-      if (this.#closed || control.signal.aborted || !this.authorized() || host.usageStopped?.())
-        return;
+      if (this.#closed || control.signal.aborted || !this.authorized()) return;
       const fresh = this.select(id);
       return fresh && fresh.user === user && !control.signal.aborted ? fresh : undefined;
     };
     const refuse = () => this.#settled({ state: 'refused' });
     const until = this.#until;
-    if (!live() || !(now() < until)) return refuse();
+    const canSpend = () => !host.usageStopped?.();
+    if (!live() || !canSpend() || !(now() < until)) return refuse();
     const acquired = window.acquire({
       comparison: true,
       now: now(),
@@ -256,6 +256,7 @@ export class ComparisonCheck {
     let outcome: 'success' | 'uncertain' | 'cancelled' = 'cancelled';
     let funds: ReturnType<ComparisonPort['reserve']>;
     try {
+      if (!canSpend()) return refuse();
       funds = host.reserve({ provider, model, perAttempt: ceiling, attempts: 0, close: ceiling });
       const reservation = funds?.close?.reservation;
       if (!funds || !reservation) return refuse();
@@ -265,7 +266,7 @@ export class ComparisonCheck {
       // An approval can be paused before the session is even entered.
       // Once inside, every physical handoff consults the same hold.
       while (this.#pause) await this.#pause.wait;
-      if (!current()) return refuse();
+      if (!current() || !canSpend()) return refuse();
       outcome = 'uncertain';
       const result = await root.execute({
         user,
@@ -277,6 +278,7 @@ export class ComparisonCheck {
         inputBound,
         reservation,
         ...(root.effort ? { reasoningEffort: root.effort } : {}),
+        canSpend,
         current,
         pressure: () => window.throttle(now()),
       });

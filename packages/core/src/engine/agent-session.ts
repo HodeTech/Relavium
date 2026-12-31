@@ -562,6 +562,7 @@ export interface SessionDeps {
   readonly listAgents?: ToolDispatchContext['listAgents'];
   readonly delegateTask?: ToolDispatchContext['delegateTask'];
   readonly checkToolBatch?: ToolDispatchContext['checkToolBatch'];
+  readonly requireClosedCalls?: boolean;
   readonly delegationLookup?: ToolDispatchContext['delegationLookup'];
   readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
   readonly delegationControl?: ToolDispatchContext['delegationControl'];
@@ -1849,6 +1850,7 @@ export class AgentSession {
       ...(this.#deps.listAgents === undefined ? {} : { listAgents: this.#deps.listAgents }),
       ...(this.#deps.delegateTask === undefined ? {} : { delegateTask: this.#deps.delegateTask }),
       ...(this.#deps.checkToolBatch ? { checkToolBatch: this.#deps.checkToolBatch } : {}),
+      ...(this.#deps.requireClosedCalls && { requireClosedCalls: true }),
       ...(this.#deps.delegationLookup === undefined
         ? {}
         : { delegationLookup: this.#deps.delegationLookup }),

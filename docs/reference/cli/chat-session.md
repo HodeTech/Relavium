@@ -918,6 +918,15 @@ restore budget (the user line and the dim row), like a completed turn.
 With verified response counts the row identifies the blocked reply, its
 requested and allowed call counts and that none of its calls ran. Older
 markers keep the generic limit message. Earlier calls retain their receipts.
+
+A fresh width refusal reports the earlier recorded calls and OK results
+when the turn supplies them. The direct worker ledger, when present,
+counts registered and ongoing workers at the time of the stop. That
+snapshot can include earlier turns. It cannot establish progress toward a
+number in the prompt. Check Activity and any outstanding usage before
+continuing. Ask for smaller groups within the available capacity and
+reconcile worker IDs before repeating a launch. See [direct assignments](../contracts/delegation-io.md#one-read-per-assignment).
+
 Historical unavailable preview/detail content is labelled unavailable, never
 reconstructed from text. This needs no new history payload or migration.
 

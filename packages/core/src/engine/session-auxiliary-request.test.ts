@@ -1711,6 +1711,18 @@ describe('the optional root comparison', () => {
     run.session.start();
     return { ...run, money, controller, check, admission };
   }
+  it('blocks new comparison sends without discarding a paid result during settlement', async () => {
+    const blocked = setup();
+    expect(
+      await blocked.session.checkComparison({ ...blocked.check, canSpend: () => false }),
+    ).toEqual({ kind: 'refused' });
+    expect(blocked.calls()).toBe(0);
+    const h = setup();
+    const result = await h.session.checkComparison({ ...h.check, canSpend: () => h.calls() === 0 });
+    expect(result).toMatchObject({ kind: 'used', reply: REPLY });
+    expect(h.calls()).toBe(1);
+    expect(h.money.record).toHaveBeenCalledOnce();
+  });
   it('distinguishes a released credential refusal from possible delivery', async () => {
     const h = setup({
       keyFor: () => {

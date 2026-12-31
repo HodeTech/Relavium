@@ -1,3 +1,4 @@
+import { z } from 'zod';
 /**
  * The first end-to-end child-session delivery (Phase 2.6.N): a settled read-only worker's bounded result
  * reaches the PARENT MODEL at a safe boundary, as host-delivered data with a transcript notice, without the
@@ -785,6 +786,10 @@ it.each([
   'partial list',
   'partial search',
   'duplicate',
+  'missing end',
+  'duplicate end',
+  'late delta',
+  'invalid json',
   'extra final',
   'filtered',
 ])('checks a real isolated single read · %s', async (mode) => {
@@ -838,6 +843,12 @@ it.each([
   ];
   if (mode === 'duplicate')
     rounds[0]?.splice(1, 0, { type: 'tool_call_start', id: 'a', name: tool });
+  if (mode === 'missing end') rounds[0]?.splice(2, 1);
+  if (mode === 'duplicate end') rounds[0]?.splice(3, 0, { type: 'tool_call_end', id: 'a' });
+  if (mode === 'late delta')
+    rounds[0]?.splice(3, 0, { type: 'tool_call_delta', id: 'a', argsJsonDelta: ' ' });
+  if (mode === 'invalid json')
+    rounds[0]?.splice(1, 1, { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{' });
   if (mode === 'extra final') reply.push(...workerToolRound(read('b')).slice(0, -1));
   if (mode !== 'unterminated')
     reply.push({
@@ -866,16 +877,24 @@ it.each([
     expect(calls[0]?.tools?.map((t) => t.name)).toEqual([tool]);
     const [status] = await host.status([worker.id], 0);
     if (status?.status !== 'ok') throw Error('Missing worker status');
-    if (mode === 'duplicate') expect(calls).toHaveLength(1);
+    if (['duplicate', 'missing end', 'duplicate end', 'late delta', 'invalid json'].includes(mode))
+      expect(calls).toHaveLength(1);
     if (mode === 'extra final') expect(calls).toHaveLength(2);
     if (mode === 'partial search')
-      expect(toolOutput(calls[1], 'a')).toMatchObject({
-        result: {
-          matches: [
-            { content: expect.stringContaining('original'), omittedBytes: expect.any(Number) },
-          ],
-        },
-      });
+      expect(
+        z
+          .object({
+            result: z.object({
+              matches: z.tuple([
+                z.object({
+                  content: z.string().includes('original'),
+                  omittedBytes: z.number().positive(),
+                }),
+              ]),
+            }),
+          })
+          .safeParse(toolOutput(calls[1], 'a')).success,
+      ).toBe(true);
     if (mode === 'partial list')
       expect(toolOutput(calls[1], 'a')).toMatchObject({ result: { truncated: true } });
     if (mode === 'exact') {
@@ -2470,17 +2489,22 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
     'wrong-agent',
     'refuse-continue',
     'refuse-handoff',
+    'single-independent',
+    'single-handoff',
     'refuse-independent',
   ] as const)(
     'binds %s to a clean instruction before any worker send',
     async (scenario) => {
       const refused = scenario.startsWith('refuse-');
+      const single = scenario.startsWith('single-');
       const intent =
-        scenario === 'mixed' || scenario === 'refuse-independent'
+        scenario === 'mixed' ||
+        scenario === 'refuse-independent' ||
+        scenario === 'single-independent'
           ? 'independent'
           : scenario === 'wrong-agent' || scenario === 'refuse-continue'
             ? 'continue'
-            : scenario === 'refuse-handoff'
+            : scenario === 'refuse-handoff' || scenario === 'single-handoff'
               ? 'handoff'
               : scenario;
       const children: LlmRequest[] = [];
@@ -2493,7 +2517,11 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         files: ['bait.md'],
         tools: ['delegate_task'],
       };
-      const launch: [string, string, unknown] = ['new', 'delegate_task', forged];
+      const launch: [string, string, unknown] = [
+        'new',
+        'delegate_task',
+        single ? { ...forged, tools: ['read_file'], single_read: true } : forged,
+      ];
       const reuse: [string, string, unknown] = [
         'old',
         'delegation_control',
@@ -2573,7 +2601,7 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
               row.text.startsWith('Selected worker action was not started.'),
           );
         expect(notices).toHaveLength(
-          refused || scenario === 'mixed' || scenario === 'wrong-agent' ? 1 : 0,
+          single || refused || scenario === 'mixed' || scenario === 'wrong-agent' ? 1 : 0,
         );
         if (refused) {
           expect(requests[2]?.tools ?? []).toEqual([]);
@@ -2582,7 +2610,7 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
             .find((part) => part.type === 'tool_result');
           expect(receipt).toMatchObject({ isError: true, result: { status: 'refused' } });
         }
-        if (refused || scenario === 'mixed' || scenario === 'wrong-agent') {
+        if (single || refused || scenario === 'mixed' || scenario === 'wrong-agent') {
           expect(children).toHaveLength(1);
           expect(handler.delegationHost?.list()).toHaveLength(1);
           expect(tree.worker(id)?.revision).toBe(1);

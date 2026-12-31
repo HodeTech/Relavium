@@ -1960,6 +1960,7 @@ function buildSessionRuntime(
       toolChoice?.offered(offered);
     },
     adaptiveWorkflow: () => liveEvidence.work.adaptive,
+    ...(opts.singleRead && { requireClosedCalls: true }),
     checkToolBatch: (calls) => opts.singleRead?.check(calls) ?? liveEvidence.work.check(calls),
     ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing, liveEvidence.work),
     ...(network

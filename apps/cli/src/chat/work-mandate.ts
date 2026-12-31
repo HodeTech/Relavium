@@ -184,7 +184,12 @@ export class WorkMandate {
       this.#observe?.(target.id) !== target.revision
     )
       return blocked;
-    if (target.intent !== 'continue') return only.name === 'delegate_task' ? undefined : blocked;
+    if (target.intent !== 'continue') {
+      if (only.name !== 'delegate_task') return blocked;
+      if (z.object({ single_read: z.literal(true) }).safeParse(only.args).success)
+        return 'A selected Activity action cannot guarantee a single read. Start a separate direct assignment.';
+      return;
+    }
     const parsed = DelegationControlSchema.safeParse(only.args);
     if (only.name !== 'delegation_control' || !parsed.success) return blocked;
     const { id, action, assignmentRevision } = parsed.data;

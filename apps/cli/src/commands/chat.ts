@@ -41,7 +41,12 @@ import {
 } from '../permissions/chat-permissions.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { boundAgentView, type BoundAgentView } from '../chat/bound-agent-view.js';
-import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presentation.js';
+import { blockedReply, replyProgress } from '../render/tui/chat-recovery.js';
+import {
+  sessionJsonEvent,
+  ownSessionOutput,
+  ownSessionSubscriber,
+} from '../chat/session-presentation.js';
 import { SessionChatTerminal } from '../chat/session-chat-terminal.js';
 import type { SessionInkMount } from '../chat/session-ink-mount.js';
 import { readStartupDefault } from '../chat/startup-default.js';
@@ -3309,6 +3314,7 @@ export function createChatLineHandler(
   store.bindTurnAdvice?.(() => ({
     host: adviceHost(),
     saved: historyState(),
+    ...(delegationHost && { directWorkers: delegationHost.directProgress }),
     ...(wiring.driverLimits?.sources ? { sources: wiring.driverLimits.sources } : {}),
     toolRounds: built.session.turnLimits.max_tool_turns,
   }));
@@ -8561,7 +8567,7 @@ export async function driveJson(ctx: ChatDriveContext): Promise<ChatDriveOutcome
     () =>
       ctx.handle.subscribe(
         ownSessionSubscriber(ctx.workOwner, (event) =>
-          io.writeOut(`${stringifyJsonLine(event)}\n`),
+          io.writeOut(`${stringifyJsonLine(sessionJsonEvent(event))}\n`),
         ),
       ),
     async (rl, closeInput) => {
@@ -8741,11 +8747,14 @@ export function makePlainPrinter(
                 ...(memoryPolicy === undefined ? {} : { memoryPolicy }),
                 advice: { host: 'plain' },
                 responseLimit: event.interruption?.responseLimit,
+                earlier: replyProgress(event),
                 toolsRan,
               })
           : undefined;
         // Build the optional hint LINE separately (no nested template literal) before composing the output.
-        const hintLine = hint === undefined ? '' : `${hint}\n`;
+        const advice =
+          hint ?? blockedReply(event.interruption?.responseLimit, replyProgress(event));
+        const hintLine = advice === undefined ? '' : `${advice}\n`;
         let fact = '';
         const notice = scopedRefusalNotice(event.error.message) ?? diagnostic;
         if (notice !== undefined) fact = ` — ${notice}`;

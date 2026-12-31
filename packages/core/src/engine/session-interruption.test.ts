@@ -434,6 +434,27 @@ describe('which turns are retained (ADR-0119 §1)', () => {
     },
   );
 
+  it.each(['length', 'content_filter'] as const)(
+    'keeps %s when tool JSON is interrupted',
+    async (stopReason) => {
+      const dispatch = vi.fn();
+      const { session, events } = rig(
+        [
+          [
+            { type: 'tool_call_start', id: 'a', name: 'write_file' },
+            { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{"path":' },
+            { type: 'stop', stopReason, usage },
+          ],
+        ],
+        { behaviour: { onDispatch: dispatch } },
+      );
+      session.start();
+      await session.sendMessage('inspect');
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(terminals(events)[0]?.stopReason).toBe(stopReason);
+    },
+  );
+
   it('never folds a duplicate proposal into an admissible batch', async () => {
     const dispatch = vi.fn();
     const { session, events } = rig(

@@ -108,11 +108,6 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
   };
   let receiving = false;
   const off = child.handle.subscribe((event) => {
-    if (event.type === 'agent:token' && !failed) {
-      if (!receiving) reader.phase?.('receiving');
-      receiving = true;
-      reader.phase?.('last token');
-    }
     if (event.type === 'agent:token' && !failed && child.liveEvidence?.attempts.length === 2) {
       if (body.length + event.token.length > 8192) failed = true;
       else body += event.token;
@@ -156,6 +151,11 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       () => {
         receiving = false;
         reader.phase?.('invoked');
+      },
+      () => {
+        if (!receiving) reader.phase?.('receiving');
+        receiving = true;
+        reader.phase?.('last token');
       },
     );
     signal.addEventListener('abort', stop, { once: true });

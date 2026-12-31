@@ -65,11 +65,16 @@ export class LiveEvidence implements SessionOriginBinding {
   #releaseReader:
     | { readonly current: () => boolean; readonly effort: string | undefined }
     | undefined;
+  #onOutput: (() => void) | undefined;
+  outputObserved() {
+    this.#onOutput?.();
+  }
   bindReleaseReader(
     current: () => boolean,
     effort: string | undefined,
     hold: () => Promise<void> | undefined,
     invoked?: () => void,
+    output?: () => void,
   ) {
     if (
       this.#releaseReader ||
@@ -81,6 +86,7 @@ export class LiveEvidence implements SessionOriginBinding {
     )
       throw new Error('This session already has an owner.');
     this.#releaseReader = { current, effort };
+    this.#onOutput = output;
     this.#privateInvoked = invoked;
     this.#dispatchHold = hold;
   }

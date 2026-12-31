@@ -15,6 +15,8 @@ export interface RootComparisonCheck {
   readonly ceiling: number;
   readonly inputBound: number;
   readonly current: () => boolean;
+  /** A spending hold fences the next dispatch without revoking a sent packet. */
+  readonly canSpend?: () => boolean;
   readonly pressure: () => void;
   /** Hold only unsent work. The reviewed use and deadline stay fixed. */
   readonly dispatchHold?: () => Promise<void> | undefined;
@@ -67,6 +69,7 @@ export async function executeRootCheck(
   params: AgentTurnParams,
   flush: (() => Promise<void>) | undefined,
 ): Promise<RootComparisonResult> {
+  const allowed = () => check.current() && check.canSpend?.() !== false;
   const { money, preEgress, retainWork } = params;
   if (
     !money?.beginUsageInvocation ||
@@ -77,7 +80,7 @@ export async function executeRootCheck(
     check.ceiling <= 0 ||
     !Number.isSafeInteger(check.inputBound) ||
     check.inputBound <= 0 ||
-    !check.current()
+    !allowed()
   )
     return { kind: 'refused' };
   const pending = new HostWorkRegistry(sessionId);
@@ -134,8 +137,7 @@ export async function executeRootCheck(
     },
     reviewedInput: {
       dispatchHold: check.dispatchHold,
-      allows: (request, destination) =>
-        handed === 0 && matches(request, destination) && check.current(),
+      allows: (request, destination) => handed === 0 && matches(request, destination) && allowed(),
       invoked: (request, destination) => {
         handed++;
         confirmed = handed === 1 && paid && matches(request, destination);
@@ -152,7 +154,7 @@ export async function executeRootCheck(
     preEgress: async (info) => {
       if (
         requested ||
-        !check.current() ||
+        !allowed() ||
         info.route !== 'text' ||
         info.inputTokensEstimate > check.inputBound ||
         info.provider !== provider ||
@@ -162,7 +164,7 @@ export async function executeRootCheck(
         throw new Error('The root comparison no longer matches its approval.');
       requested = true;
       const admission = await preEgress({ ...info, reviewReservation: check.reservation });
-      if (!admission || admission.reservedMicrocents !== check.ceiling || !check.current()) {
+      if (!admission || admission.reservedMicrocents !== check.ceiling || !allowed()) {
         admission?.release();
         throw new Error('The comparison reservation is unavailable.');
       }

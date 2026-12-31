@@ -962,6 +962,8 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   /** Engine delegate for `delegation_status` — inspect, and optionally wait for, delegated work. */
   /** Host admission over an entire proposed response, before its first effect. */
   readonly checkToolBatch?: (calls: readonly ToolCallPart[]) => string | undefined;
+  /** A restricted assignment requires a complete stream boundary for every call. */
+  readonly requireClosedCalls?: boolean;
   readonly delegationLookup?: (
     view: 'contexts' | 'models',
     page: number,

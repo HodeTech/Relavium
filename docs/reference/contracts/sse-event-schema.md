@@ -718,6 +718,12 @@ export type SessionEvent =
   | SessionTrimmedEvent;      // 'session:trimmed'   — { reason:'manual'|'auto-fallback', keptMessageCount, keptTurnCount?, droppedMessageCount } (ADR-0062: deterministic history trim, no LLM call, no cost; the view surfaces the auto-fallback trim)
 ```
 
+For CLI session NDJSON only, project the optional verified width pair
+as `responseLimit` on the outer `session:turn_completed` event. Keep
+`interruption` at `{ reason, code? }` for strict older clients. Omit
+the counts on all other stops. The in-process event and stored marker
+use the nested pair in the [session contract](agent-session-spec.md#interrupted-turns--adr-0119).
+
 `SessionCompactionReason` is `manual | auto-threshold | pre-send | overflow-recovery`.
 All compaction/trim events are side events, never stream terminals. The engine opens
 `session:compacting` only after the first summariser admission succeeds. Its one matching end is

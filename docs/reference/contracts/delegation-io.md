@@ -37,6 +37,15 @@ work cannot produce a successful result. The parent still has to check
 the answer against the source. Keep this assignment isolated from relay,
 descendants, continuation and saving.
 
+Only a direct assignment can request this restriction. The independent
+and handoff actions selected in Activity use a reviewed brief and refuse
+the option before claiming that action. A restricted reader needs a
+closed tool call, successful execution, a complete result in scope and
+a separate answer. A clipped requested range, omitted search excerpt,
+partial traversal, Git error or filtered return cannot satisfy the check.
+A deliberately scoped range may exclude bytes outside that range.
+
+
 A model reply admits at most 16 calls across all tools. For twenty
 additional workers, send separate replies within live capacity. Check
 accepted IDs and delivery before closing the task. Rejection dispatches

@@ -2818,3 +2818,27 @@ output per invocation and mark return capture. The queue and publish
 marks measure the group at the host. Observing the local cancellation
 signal cannot prove remote termination. Publication cannot measure
 a terminal paint or spoken announcement.
+
+Three new reviewers read `7474c48c0..5f5913e02`. The second round
+traced the opening and closing tool events, the host-owned Activity
+assignment and the settlement of a closing check. The single-read
+cases now include absent or duplicate ends, a late argument delta and
+malformed JSON. A partial tool argument at a length or filtering stop
+keeps the actual reason without dispatch. Both reviewed launch actions
+refuse the unsupported option before taking ownership. The older strict
+interruption shape remains readable on [session NDJSON](../../../reference/contracts/sse-event-schema.md).
+The fresh summary distinguishes earlier calls, live direct workers
+and unresolved usage. It makes no claim about an absent worker ledger.
+
+The closing check keeps permission to inspect a valid receipt separate
+from permission to spend. A missing reader charge stops new requests
+without aborting sent siblings. The release control confirms two
+physical attempts and a known charge alongside unresolved exposure.
+The first assertion wrongly counted only the priced request. The
+attempt count includes the unpriced dispatch. The tool-only opening
+now contributes first and last output marks without synthetic text.
+
+The second pass ran 162 core tests on interruption and auxiliary requests,
+49 focused CLI tests and 27 presentation and settlement checks. Selections
+overlap. The broader first-round regression ran 507 CLI tests in four
+files before the second-round changes. These are controlled runs.

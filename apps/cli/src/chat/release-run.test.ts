@@ -1043,6 +1043,7 @@ it('preserves receipts already in flight when an unrelated worker stops spending
     unknownCalls: 0,
     pendingInvocations: 0,
   }));
+  policy.toolOnly = true;
   policy.onSend = () => {
     if (requests.length === 2) usageStop.hold();
   };
@@ -1068,6 +1069,46 @@ it('preserves receipts already in flight when an unrelated worker stops spending
       'group published',
     ]),
   );
+});
+
+it('waits for a sent release sibling when the first reader loses usage', async () => {
+  const { preview, requests, policy, tree } = await rig(2);
+  let first = () => {};
+  let second = () => {};
+  const opening = new Promise<void>((resolve) => {
+    first = resolve;
+  });
+  const receiving = new Promise<void>((resolve) => {
+    second = resolve;
+  });
+  policy.waitForRequest = async (n) => {
+    if (n === 1) {
+      await opening;
+      return true;
+    }
+    if (n === 2) {
+      first();
+      await receiving;
+    }
+    return false;
+  };
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing review');
+  cleanups.push(() => run.close());
+  try {
+    await vi.waitFor(() => expect(run.inspect().unknownExposure).toBe(true), { timeout: 3000 });
+    expect(requests).toHaveLength(2);
+    expect(run.timing(2).map((item) => item.phase)).not.toContain('cancel requested');
+  } finally {
+    first();
+    second();
+  }
+  await run.done;
+  expect(run.inspect().requests).toBe(2);
+  expect(run.inspect().microcents).toBeGreaterThan(0);
+  expect(run.timing(2).map((item) => item.phase)).toContain('accounting');
+  expect(requests).toHaveLength(2);
+  expect(tree.active).toBe(0);
 });
 
 it('keeps an unpriced dispatch distinct from zero requests before the final join', async () => {

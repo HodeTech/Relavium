@@ -1,3 +1,4 @@
+import { replyProgress } from './chat-recovery.js';
 import { replyNotice } from '../../chat/reply-state.js';
 import { dropOrphanPrefix } from './screen-text.js';
 import { QUEUE_NOTICE } from './type-ahead-queue.js';
@@ -157,6 +158,7 @@ function stoppedTurn(
 export interface TurnSummary {
   readonly advice?: import('./chat-recovery.js').TurnAdvice;
   readonly responseLimit?: import('@relavium/shared').SessionInterruption['responseLimit'];
+  readonly earlier?: ReturnType<typeof replyProgress>;
   readonly recovery?: StopDetails;
   readonly toolStop?: TurnCompletedEvent['toolStop'];
   readonly incomplete?: TurnComponents;
@@ -1140,7 +1142,10 @@ function reduceTurnCompleted(
         : { errorCode: event.error.code, errorMessage: event.error.message }),
     });
     const summary: TurnSummary = {
-      ...(event.interruption?.responseLimit && { responseLimit: event.interruption.responseLimit }),
+      ...(event.interruption?.responseLimit && {
+        responseLimit: event.interruption.responseLimit,
+        earlier: replyProgress(event),
+      }),
       ...(event.error && advice ? { advice } : {}),
       ...(stage && (event.error || event.stopReason === 'aborted')
         ? { recovery: stoppedTurn(event, stage, base.liveToolCalls) }

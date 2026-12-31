@@ -321,6 +321,7 @@ export interface AgentTurnParams {
     readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
     check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>): boolean;
     terminalObserver?(): import('./session-evidence.js').TerminalObserver | undefined;
+    outputObserved?(): void;
     invoked?(
       effort: LlmRequest['reasoningEffort'],
       model: string,
@@ -696,7 +697,7 @@ function codeForToolError(err: ToolDispatchError): { code: ErrorCode; retryable:
 interface TurnAccumulator {
   ambiguousCalls?: true;
   text: string;
-  readonly toolArgs: Map<string, { name: string; json: string; signature?: string }>;
+  readonly toolArgs: Map<string, { name: string; json: string; signature?: string; ended?: true }>;
   readonly toolOrder: string[];
   readonly reasoning: Map<string, { text: string; signature?: string; redacted?: boolean }>;
   readonly reasoningOrder: string[];
@@ -938,6 +939,13 @@ async function streamOneTurn(
     // an already-resolved promise costs one microtask — it does not yield to the event loop, so a fast
     // consumer sees no added latency per chunk.
     await params.whenReady?.();
+    if (
+      chunk.type === 'tool_call_start' ||
+      chunk.type === 'tool_call_end' ||
+      chunk.type === 'tool_call_delta' ||
+      (chunk.type === 'text_delta' && chunk.text.length)
+    )
+      params.evidence?.outputObserved?.();
     foldChunk(chunk, acc, params, getModel);
     if (chunk.type === 'error') {
       throwMappedChainError(chunk.error, turnCommitted, usage, params, getModel(), request);
@@ -947,7 +955,13 @@ async function streamOneTurn(
   // Observe the entire response, including its receipt, before refusing an
   // ambiguous proposal. Folding by id must never silently narrow a batch.
   const content = chain.orderedAssistantParts(accumulatorToContent(acc));
-  if (acc.ambiguousCalls || (acc.toolOrder.length && stopReason === 'stop')) {
+  if (
+    (stopReason === 'tool_use' &&
+      (acc.ambiguousCalls ||
+        (params.dispatchContext.requireClosedCalls &&
+          acc.toolOrder.some((id) => !acc.toolArgs.get(id)?.ended)))) ||
+    (stopReason === 'stop' && (acc.ambiguousCalls || acc.toolOrder.length > 0))
+  ) {
     usage.response.delivery = 'malformed';
     throw new AgentTurnError('validation', 'The model returned inconsistent tool calls.', false);
   }
@@ -1441,7 +1455,7 @@ function foldToolCallChunk(chunk: StreamChunk, acc: TurnAccumulator): void {
   }
   if (chunk.type === 'tool_call_delta') {
     const call = acc.toolArgs.get(chunk.id);
-    if (call !== undefined) call.json += chunk.argsJsonDelta;
+    if (call !== undefined && !call.ended) call.json += chunk.argsJsonDelta;
     else acc.ambiguousCalls = true;
     return;
   }
@@ -1450,8 +1464,11 @@ function foldToolCallChunk(chunk: StreamChunk, acc: TurnAccumulator): void {
     // carries its own. Recorded on the accumulator, never emitted as an event — the same rule the reasoning
     // signature follows (ADR-0030): it is fed back only to the adapter that issued it.
     const call = acc.toolArgs.get(chunk.id);
-    if (call === undefined) acc.ambiguousCalls = true;
-    else if (chunk.signature !== undefined) call.signature = chunk.signature;
+    if (call === undefined || call.ended) acc.ambiguousCalls = true;
+    else {
+      call.ended = true;
+      if (chunk.signature !== undefined) call.signature = chunk.signature;
+    }
   }
 }
 

@@ -814,6 +814,14 @@ export class DelegationHost {
     };
   }
 
+  get directProgress() {
+    let ongoing = 0;
+    for (const worker of this.#workers.values()) {
+      if (!worker.settledOnce) ongoing++;
+    }
+    return { registered: this.#workers.size, ongoing };
+  }
+
   /** Direct workers in admission order. Descendants belong only to the operator projection. */
   list(): readonly DelegationSnapshot[] {
     return [...this.#workers.values()].map((worker) => this.#activitySnapshot(worker));

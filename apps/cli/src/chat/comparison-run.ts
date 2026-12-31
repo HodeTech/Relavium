@@ -425,8 +425,14 @@ export class ComparisonRun {
     this.#stopped = true;
     this.#reason = reason;
     this.#pool.stop();
-    this.#funds.release();
-    for (const { control } of this.#running.values()) control.abort();
+    // A missing receipt must not turn the other physical requests into
+    // more unknowns. Keep their reservations through the final join.
+    if (reason === 'usage unknown') {
+      for (const wake of this.#resumeSpend) wake();
+    } else {
+      this.#funds.release();
+      for (const { control } of this.#running.values()) control.abort();
+    }
     if (!this.#running.size) this.#finish();
     this.#publish();
     return true;
@@ -441,7 +447,10 @@ export class ComparisonRun {
     this.#delivery.close();
     this.#source.release();
     this.#reason = reason;
-    if (!this.stop(reason)) this.#publish();
+    if (!this.stop(reason)) {
+      for (const { control } of this.#running.values()) control.abort();
+      this.#publish();
+    }
   }
   async #awaitSpending(signal: AbortSignal) {
     while (this.#held && !this.#stopped && !signal.aborted) {

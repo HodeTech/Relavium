@@ -715,15 +715,21 @@ export class ReleaseRun {
     }
     if (this.#stopped) {
       this.#book.stop(reason);
+      if (reason !== 'uncertain')
+        for (const controller of this.#active.values()) controller.abort();
       // The operator can stop first and a charge can become uncertain
       // during teardown. Refresh the visible list before the last join.
       if (reason === 'uncertain') this.#changed();
       return;
     }
     this.#stopped = true;
-    this.#funds.release();
     this.#book.stop(reason);
-    for (const controller of this.#active.values()) controller.abort();
+    // Do not abort dispatched siblings or release their charges early.
+    // Explicit withdrawal and expiry still cancel them during the drain.
+    if (reason !== 'uncertain' || !this.#active.size) {
+      this.#funds.release();
+      for (const controller of this.#active.values()) controller.abort();
+    }
     this.#changed();
   }
   async close() {
@@ -996,7 +1002,10 @@ export class ReleaseRun {
           this.#acknowledged.set(lease, { requests: (previous?.requests ?? 0) + 1, microcents });
           this.#changed();
         },
-        uncertain: () => this.stop('uncertain'),
+        uncertain: () => {
+          this.stop('uncertain');
+          controller.abort();
+        },
         pressure: () => window.throttle(this.#now()),
         preEgress: async (info) => {
           phase('admission');

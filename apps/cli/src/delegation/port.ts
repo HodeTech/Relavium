@@ -274,7 +274,8 @@ export function delegationDispatch(
       };
     if (mandate?.targeted && launch)
       return {
-        delegateTask: async () => {
+        delegateTask: async (spec) => {
+          if (spec.single_read) return unavailable;
           const target = mandate.take();
           if (!target || target.intent === 'continue' || !delegates.freshTask) return unavailable;
           const result = await delegates.freshTask(target, ctx.effectAttempt?.toolCallId);

@@ -1618,7 +1618,7 @@ const delegateTaskTool = defineBuiltin({
       single_read: {
         type: 'boolean',
         description:
-          'For exactly one tool call per worker, set true and supply exactly one allowed read tool in tools. No questions, child delegation, retries or follow-ups.',
+          'For direct assignments only. Unavailable for a selected Activity action. For exactly one tool call per worker, set true and supply exactly one allowed read tool in tools. No questions, child delegation, retries or follow-ups.',
       },
       choice: {
         type: 'object',

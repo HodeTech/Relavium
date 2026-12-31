@@ -36,6 +36,8 @@ export interface LiveEvidence {
   summaryEffort?(): LlmRequest['reasoningEffort'];
   /** Bind only to the request just registered. No synthetic terminal on failure. */
   terminalObserver?(): TerminalObserver | undefined;
+  /** Content-free output boundary for a controlled reader. */
+  outputObserved?(): void;
   invoked?(
     purpose: Purpose,
     effort: LlmRequest['reasoningEffort'],
@@ -229,6 +231,9 @@ export class EvidenceProjection {
     this.archive.host.invoked?.(this.purpose, effort, model, provider, maxTokens);
   }
 
+  outputObserved() {
+    this.archive.host.outputObserved?.();
+  }
   terminalObserver(): TerminalObserver | undefined {
     return this.archive.host.terminalObserver?.();
   }

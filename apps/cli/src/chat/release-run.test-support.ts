@@ -79,6 +79,8 @@ function controls() {
     onSend: () => {},
     transport: false,
     missingUsage: false,
+    toolOnly: false,
+    waitForRequest: undefined as ((n: number) => Promise<boolean>) | undefined,
     failRecheck: false,
     reader: true,
     reverseReads: false,
@@ -473,7 +475,10 @@ export function readerFixture(
       }
       requests.push(request);
       policy.onSend();
-      if (policy.missingUsage) {
+      if (
+        policy.missingUsage ||
+        (policy.waitForRequest && (await policy.waitForRequest(requests.length)))
+      ) {
         yield {
           type: 'stop',
           stopReason: 'stop',
@@ -497,7 +502,8 @@ export function readerFixture(
           : [],
       );
       if (!results.length) {
-        yield { type: 'text_delta', text: 'I will read the five supplied values.' };
+        if (!policy.toolOnly)
+          yield { type: 'text_delta', text: 'I will read the five supplied values.' };
         const part = request.messages.find((message) => message.role === 'user')?.content[0];
         if (part?.type !== 'text') throw Error('No reader task');
         const paths = z

@@ -398,6 +398,7 @@ it('fences unconfirmed cost and counts later receipts without new work', async (
     reason: 'usage unknown',
     complete: false,
   });
+  expect(rig.dispatch.mock.calls.map(([call]) => call.signal.aborted)).toEqual([false, false]);
   expect(rig.root.conservativeCostMicrocents).toBeGreaterThan(0);
   run.close();
 });
@@ -608,6 +609,33 @@ it('allows sent comparisons to settle after a sibling usage stop', async () => {
     reason: 'usage unknown',
   });
   expect(tree.active).toBe(0);
+  run.close();
+});
+
+it('retains a paid closing answer when a sibling subsequently stops spending', async () => {
+  let held = false;
+  let reply = '';
+  const execute = vi.fn<RootCheckPort['execute']>(async (input) => {
+    expect(input.canSpend?.()).toBe(true);
+    await Promise.resolve();
+    held = true;
+    expect(input.canSpend?.()).toBe(false);
+    expect(input.current()).toBe(true);
+    return { kind: 'used', cost: 7, reply };
+  });
+  const { host } = setup({ check: consumer(execute) });
+  const run = ComparisonRun.start({ ...host, usageStopped: () => held }, table);
+  if (!run) throw Error('Missing comparison');
+  await vi.advanceTimersByTimeAsync(200);
+  const view = preview(run);
+  reply = [
+    view.id,
+    ...Array.from({ length: 6 }, (_, i) => 'm' + i + ' v1 ' + (i === 2 ? 'different' : 'equal')),
+  ].join('\n');
+  expect(run.check?.confirm(view)).toBe(true);
+  await run.check?.done;
+  expect(run.inspect().check).toMatchObject({ state: 'agrees', cost: 7 });
+  expect(execute).toHaveBeenCalledOnce();
   run.close();
 });
 
