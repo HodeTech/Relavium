@@ -258,13 +258,6 @@ function statusLines(s: Status) {
   }));
   return [
     ...releaseProgress(s).detail,
-    String(s.attempts) +
-      ' of ' +
-      s.ceiling +
-      ' starts · ' +
-      s.requests +
-      ' requests · ' +
-      formatUsdExact(s.microcents),
     String(s.reads) + ' successful reads · ' + s.observations + ' in supported results',
     String(Math.ceil(s.remainingMs / 1000)) +
       ' s remaining · ' +
@@ -476,7 +469,7 @@ export function openRelease(
         ]);
       }
       if (id === 'repair') {
-        const repair = run.repair();
+        const repair = state.canRepair && state.recipient ? run.repair() : undefined;
         if (!repair) return child.notify('This gap is not eligible for a replacement.');
         action = repair;
         return show(child, decision, [
@@ -491,14 +484,9 @@ export function openRelease(
             repair.occurrence +
             '.',
           'Results only for ' + state.recipient + '.',
-          state.provider +
-            ' / ' +
-            state.model +
-            ' · ' +
-            state.effort +
-            ' effort · expires in ' +
-            Math.floor(state.remainingMs / 1000) +
-            ' s.',
+          state.provider + ' / ' + state.model + ' · ' + state.effort + ' effort.',
+          'Approve before ' + deadline(state.repairBefore) + '.',
+          'Live inspection ends ' + deadline(repair.expires) + '.',
           'Preserve ' +
             state.verified +
             ' positions and all earlier charges. Read the same originals again with read_file. Each fresh reader may send two requests.',
@@ -622,6 +610,7 @@ export function openRelease(
   }
   const child = result.context;
   let announced: string | undefined;
+  let expired = false;
   const update = (draw: boolean) => {
     if (child.signal.aborted) return;
     if (offer && !owner.currentView(offer)) return child.close('Release review expired.');
@@ -635,13 +624,19 @@ export function openRelease(
       );
     if (action && 'before' in action && !run.priorityCurrent(action))
       return child.close('Priority changed or expired. No move applied. Check Activity.');
+    if (action && 'pending' in action && !status.canRepair)
+      return child.close('Replacement no longer available. Check Activity.');
+    if (status.repairExpired !== expired) {
+      draw = true;
+      expired = status.repairExpired;
+    }
     if (child.stepIndex() === live || child.stepIndex() === detail) {
       const notice =
         status.reason || status.storageFailed || status.partialAccepted
           ? undefined
           : !status.busy && status.canRepair
             ? 'Review one replacement for the missing reading.'
-            : status.missing.length
+            : status.missing.length && !status.canRepair
               ? 'Release gap available for inspection.'
               : undefined;
       if (notice !== announced) {

@@ -1920,7 +1920,9 @@ key event labels have only a short repeat guard.
   flags a gap or a replacement decision. Open the cost row to
   compare unused starts with the new limit. Check the extra
   allowance for one reader and the maximum for all remaining
-  work together. A replacement requires fresh approval. Esc
+  work together. Approve a replacement before the displayed
+  cutoff. It leaves time for the remaining work and comes
+  before live inspection ends. Esc
   leaves the gap open and the existing limit in place.
   Review a partial answer to see the exact omissions.
   Accepting those omissions ends this review with gaps.

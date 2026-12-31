@@ -10,7 +10,7 @@ import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { releaseAttempt, releaseProgress } from '../popups/release-progress.js';
 import { openRelease, releaseRow } from '../popups/release-session.js';
 import { reportRig } from '../popups/report.test-support.js';
-import { highlightedRow } from '../popups/popup-reducer.js';
+import { currentStep, highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
 import { ReleaseHost } from './release-host.js';
 import { releaseInput } from './release-input.js';
@@ -704,8 +704,11 @@ it('refuses a serial replacement and recheck with only sixteen seconds left', as
   await run.done;
   const repair = run.repair();
   if (!repair) throw Error('Missing repair');
+  expect(run.inspect().repairBefore).toBe(repair.expires - 20000);
   policy.time += run.inspect().remainingMs - 16000;
   expect(run.approve(repair, repair.required)).toBe(false);
+  expect(run.repair()).toBeUndefined();
+  expect(releaseProgress(run.inspect()).next).toBe('Too late for a replacement');
   await run.done;
   expect(requests).toHaveLength(38);
 });
@@ -2155,13 +2158,40 @@ function inspectReleaseGap(host: ReleaseHost, origin: 'home' | 'chat') {
     ui.press('', { escape: true });
     show();
   };
-  return { ui, frame, select, back, show, notices };
+  const pages = () => {
+    const report = ui.content();
+    if (report.kind !== 'report') throw Error('Missing report');
+    const render = (renderer: 'alt' | 'inline') =>
+      popupBoxOf(frame(), {
+        renderer,
+        color: false,
+        size: { cols: 80, rows: 24 },
+      }).rows.join(' ');
+    const result = { alt: render('alt'), inline: render('inline') };
+    for (let n = 0; n < report.lines.length; n++) {
+      const offset = currentStep(frame()).state.offset;
+      ui.press('', { pageDown: true });
+      show();
+      if (currentStep(frame()).state.offset === offset) break;
+      result.alt += ' ' + render('alt');
+      result.inline += ' ' + render('inline');
+    }
+    return Object.values(result);
+  };
+  return { ui, frame, select, back, show, notices, pages };
 }
 
 it.each(['early', 'middle', 'last'])(
   'keeps the same fifth-read gap and repair terms reachable · %s',
   async (timing) => {
-    const { context, input, requests, tree, receipts, store, root } = await rig(20);
+    const section = timing === 'middle' ? 's'.repeat(95) + 'a' : 's0';
+    const { context, input, requests, tree, receipts, store, root } = await rig(
+      20,
+      false,
+      undefined,
+      false,
+      [section],
+    );
     const failure = fifthReadBarrier(),
       others = fifthReadBarrier();
     const waiting = new Set<string>();
@@ -2196,6 +2226,9 @@ it.each(['early', 'middle', 'last'])(
       },
     }));
     const views: ReturnType<typeof inspectReleaseGap>[] = [];
+    // A held fifth read spans up to 194 further readers. Advance the
+    // reader and display timers independently of the machine's speed.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const preview = host.review();
       const run = preview && host.confirm(preview);
@@ -2203,12 +2236,11 @@ it.each(['early', 'middle', 'last'])(
       const sections = Array.from({ length: 16 }, (_, n) => 's' + String(n + 4));
       for (const section of sections) expect(run.branch(section, 'paused')).toBe(true);
       const at = async (check: () => boolean) => {
-        await vi.waitFor(
-          () => {
-            expect(check()).toBe(true);
-          },
-          { timeout: 20000, interval: 15 },
-        );
+        for (let tick = 0; tick < 1000; tick++) {
+          if (check()) return;
+          await vi.advanceTimersByTimeAsync(1);
+        }
+        throw Error('Did not reach the planned reader state');
       };
       await at(() => waiting.size === 4);
       expect(run.inspect()).toMatchObject({ attempts: 8, running: 4, verified: 4 });
@@ -2226,8 +2258,10 @@ it.each(['early', 'middle', 'last'])(
       for (const origin of ['home', 'chat'] as const) views.push(inspectReleaseGap(host, origin));
       failure.release();
       await at(() => run.inspect().missing.length === 1);
-      await at(() => views.every((view) => view.ui.words().includes('s0-c1-m4')));
+      await vi.advanceTimersByTimeAsync(80);
       const first = run.inspect();
+      others.release();
+      if (timing !== 'last') expect(run.hold('starts', false)).toBe(true);
       const [gap] = first.missing;
       if (!gap) throw Error('Missing failure');
       const count = timing === 'early' ? 4 : timing === 'middle' ? 99 : 198;
@@ -2241,7 +2275,8 @@ it.each(['early', 'middle', 'last'])(
         state: 'missing',
         settlement: { missing: ['s0-c1-m4'] },
       });
-      expect(first.waiting).toContain('s0');
+      expect(first.waiting).toContain(section);
+      expect(first.microcents).toBe(((count + 1) * 2 + first.running) * 3500);
       const sends = requests.length;
       for (const view of views) {
         expect(view.ui.words()).toContain(first.attempts + '/200 starts');
@@ -2254,14 +2289,14 @@ it.each(['early', 'middle', 'last'])(
           }).rows.join(' ');
           expect(shown).toContain(String(count) + '/' + first.required + ' verified');
           expect(shown).toContain(String(first.running) + ' running');
+          expect(shown).toContain('Gap · section #1');
           expect(shown).toContain('s0-c1-m4');
         }
         view.select('gap/' + gap);
         expect(view.ui.words()).toContain('Missing · s0-c1-m4');
       }
       expect(requests).toHaveLength(sends);
-      others.release();
-      if (timing !== 'last') expect(run.hold('starts', false)).toBe(true);
+      await at(() => !run.inspect().busy);
       await run.done;
       const settled = run.inspect();
       expect(settled).toMatchObject({
@@ -2275,7 +2310,7 @@ it.each(['early', 'middle', 'last'])(
         microcents: 398 * 3500,
         unassigned: 1,
         canRepair: true,
-        waiting: ['s0'],
+        waiting: [section],
         missing: [gap],
       });
       expect(receipts).toHaveLength(994);
@@ -2288,7 +2323,7 @@ it.each(['early', 'middle', 'last'])(
           view.notices.mock.calls.some(([text]) => text.startsWith('Review one replacement')),
         ),
       );
-      for (const { ui, frame, show, select, back, notices } of views) {
+      for (const { ui, frame, show, select, back, notices, pages } of views) {
         expect(notices.mock.calls.map(([text]) => text)).toEqual([
           ...(timing === 'last' ? [] : ['Release gap available for inspection.']),
           'Review one replacement for the missing reading.',
@@ -2299,24 +2334,27 @@ it.each(['early', 'middle', 'last'])(
         expect(highlightedRow(frame())?.id).toBe('gap/' + gap);
         expect(ui.words()).toContain('199/200 starts · 398 settled calls');
         select('cost');
-        expect(ui.words()).toContain(
-          'One extra start adds up to ' + formatUsdExact(preview.perReader),
-        );
-        expect(ui.words()).toContain(
-          'Replacement and remaining work together · up to ' +
-            formatUsdExact(2 * preview.perReader),
-        );
-        expect(ui.words()).toContain('2 further starts at most · 1 available · short by 1');
+        for (const text of pages()) {
+          expect(text).toContain('199/200 starts · 398 settled calls');
+          expect(text).toContain('Start limit · 200 now · 201 proposed');
+          expect(text).toContain('2 further starts at most · 1 available · short by 1');
+          expect(text).toContain('One extra start adds up to ' + formatUsdExact(preview.perReader));
+          expect(text).toContain(formatUsdExact(2 * preview.perReader));
+        }
         back();
         select('repair');
-        expect(ui.words()).toContain('Preserve 198 positions');
-        expect(ui.words()).toContain('Results only for operator.');
-        expect(ui.words()).toContain('effort · expires in');
         expect(ui.words().replaceAll('\n', ' ')).toContain(
           'including any remaining checks · ' + formatUsdExact(2 * preview.perReader),
         );
         expect(ui.words()).toContain('Approve 201 total starts instead of 200?');
-        expect(ui.words()).toContain('anthropic / claude-haiku-4-5');
+        for (const text of pages()) {
+          expect(text).toContain('Results only for operator.');
+          expect(text).toContain('anthropic / claude-haiku-4-5');
+          expect(text).toContain('Approve before ');
+          expect(text).toContain('Live inspection ends ');
+          expect(text).toContain('Preserve 198 positions');
+          expect(text).toContain('Approve 201 total starts instead of 200?');
+        }
         back();
         expect(run.inspect()).toMatchObject({
           attempts: 199,
@@ -2333,6 +2371,7 @@ it.each(['early', 'middle', 'last'])(
       failure.release();
       others.release();
       for (const view of views) view.ui.host.dispose();
+      vi.useRealTimers();
       await host.close();
     }
   },

@@ -29,21 +29,23 @@ export function releaseProgress(s: ReleaseStatus) {
       ? s.running
         ? 'Wait for settlement'
         : 'Inspect the stopped work'
-      : s.canRepair
-        ? 'Review one replacement'
-        : first
-          ? 'Inspect the gap'
-          : s.complete
-            ? 'Inspect the verified release'
-            : s.partialAccepted
-              ? 'Inspect accepted omissions'
-              : s.spendingHeld || s.startsHeld
-                ? 'Review holds'
-                : s.uncovered.length && !s.busy
-                  ? 'Review a partial answer'
-                  : critical
-                    ? 'Inspect a checked difference'
-                    : 'Inspect progress';
+      : s.repairExpired
+        ? 'Too late for a replacement'
+        : s.canRepair && !s.busy
+          ? 'Review one replacement'
+          : first
+            ? 'Inspect the gap'
+            : s.complete
+              ? 'Inspect the verified release'
+              : s.partialAccepted
+                ? 'Inspect accepted omissions'
+                : s.spendingHeld || s.startsHeld
+                  ? 'Review holds'
+                  : s.uncovered.length && !s.busy
+                    ? 'Review a partial answer'
+                    : critical
+                      ? 'Inspect a checked difference'
+                      : 'Inspect progress';
   const lead =
     s.verified +
     '/' +
@@ -63,7 +65,11 @@ export function releaseProgress(s: ReleaseStatus) {
   if (first)
     rows.push({
       id: 'gap/' + first.attempt,
-      label: 'Gap · ' + first.section + ' · ' + first.subject,
+      label:
+        'Gap · section #' +
+        (1 + s.sections.findIndex((row) => row.section === first.section)) +
+        ' · attempt ' +
+        first.attempt,
       detail:
         (failedReads.length ? 'Missing ' + failedReads[0] : first.state) +
         ' · ' +
@@ -76,20 +82,14 @@ export function releaseProgress(s: ReleaseStatus) {
       label: 'Checked difference · ' + critical.subject,
       detail: critical.section + ' · inspect original values',
     });
-  const summary = [
-    {
-      id: 'cost',
-      label: spending,
-      detail:
-        s.attempts +
-        '/' +
-        s.ceiling +
-        ' starts · ' +
-        s.requests +
-        (s.unknownExposure ? ' calls · settlement uncertain' : ' settled calls'),
-    },
-    ...rows,
-  ];
+  const counts =
+    s.attempts +
+    '/' +
+    s.ceiling +
+    ' starts · ' +
+    s.requests +
+    (s.unknownExposure ? ' calls · settlement uncertain' : ' settled calls');
+  const summary = [{ id: 'cost', label: spending, detail: counts }, ...rows];
   const detail = [
     'Review ' + s.operation + ' · revision ' + s.revision,
     lead,
@@ -102,6 +102,7 @@ export function releaseProgress(s: ReleaseStatus) {
       ' extra. Each new difference adds one required check.',
     'Elapsed · ' + Math.floor(s.elapsedMs / 1000) + ' s · completion estimate unavailable',
     spending,
+    counts,
     s.running + ' active · sections waiting ' + s.waiting.length + ' · blocked ' + s.blocked.length,
     'Gaps ' +
       gaps.length +
@@ -116,6 +117,7 @@ export function releaseProgress(s: ReleaseStatus) {
             spare +
             ' available · short by ' +
             Math.max(0, needed - spare),
+          'Start limit · ' + s.ceiling + ' now · ' + (s.ceiling + 1) + ' proposed',
           'One extra start adds up to ' + formatUsdExact(s.perReader) + ' to the limit.',
           'Replacement and remaining work together · up to ' + formatUsdExact(s.perReader * needed),
           ...(s.unassigned ? ['Conditional checks awaiting selection · ' + s.unassigned] : []),

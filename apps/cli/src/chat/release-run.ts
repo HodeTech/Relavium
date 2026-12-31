@@ -407,7 +407,10 @@ export class ReleaseRun {
   }
   inspect() {
     this.#visible();
-    const status = this.#book.progress(this.#now());
+    const now = this.#now();
+    const status = this.#book.progress(now);
+    const repairBefore = this.#port.resumeBefore(status.ceiling + 1 - status.attempts);
+    const repairExpired = status.canRepair && now >= repairBefore;
     let { requests, microcents } = status;
     for (const update of this.#acknowledged.values()) {
       requests += update.requests;
@@ -415,7 +418,10 @@ export class ReleaseRun {
     }
     return {
       ...status,
-      recipient: this.#port.recipient,
+      recipient: status.canRepair ? this.#port.recipient : undefined,
+      repairBefore,
+      repairExpired,
+      canRepair: status.canRepair && !repairExpired,
       requests,
       microcents,
       provider: this.#port.agent.provider,
@@ -570,8 +576,10 @@ export class ReleaseRun {
   }
   repair() {
     if (this.#busy || this.#stopped || !this.#visible()) return;
+    this.#repair = undefined;
     const view = this.#book.repair(this.#now());
-    this.#repair = view ? { view, reviewed: this.#port.balance() } : undefined;
+    if (!view || !(this.#now() < this.#port.resumeBefore(view.pending))) return;
+    this.#repair = { view, reviewed: this.#port.balance() };
     return view;
   }
   approve(view: ReleaseRepair, total: number) {
