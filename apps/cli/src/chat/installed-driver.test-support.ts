@@ -117,7 +117,7 @@ interface Trial {
     | { readonly releasePilot: ReleasePilot }
     | { readonly comparisonPilot: 6; readonly comparisonRootCheck: true };
   readonly check: (
-    context: Pick<ChatDriveContext, 'reports' | 'processLine' | 'store'>,
+    context: Pick<ChatDriveContext, 'reports' | 'processLine' | 'store' | 'onAbort'>,
   ) => Promise<void>;
 }
 export async function installedDriver(

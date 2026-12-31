@@ -111,6 +111,7 @@ export function checkTrialUsage(
   calls: number,
   cost: number,
   compaction = false,
+  conservativeMicrocents = 0,
 ) {
   const coverage = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
   expect(ledger.coverage).toEqual(coverage);
@@ -127,7 +128,7 @@ export function checkTrialUsage(
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       costMicrocents: cost,
-      conservativeMicrocents: 0,
+      conservativeMicrocents,
     },
   ]);
 }

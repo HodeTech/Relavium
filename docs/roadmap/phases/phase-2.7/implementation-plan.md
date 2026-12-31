@@ -1262,3 +1262,24 @@ values. Use typed reasons with fixed text, never file content or a
 caught error message. Preserve parse, permission and write failures
 under their existing owners. No broader rehearsal profile or new
 execution authority.
+
+### Parent interruption and rollback · 2026-12-31
+
+Use the [installed hosts](#packaged-driver-control) with a local scripted
+provider and the existing foreground operation. Target the [control
+races](../phase-2.7-agent-workflow-coordination.md#controls-during-work)
+and [rollback](../phase-2.7-agent-workflow-coordination.md#rollout-and-rollback).
+Start an ordinary response while a release reader is awaiting usage.
+Interrupt only the ordinary turn through the host. Check the active
+reader's signal and the current job. Exercise Stop and withdrawal of
+the pilot separately in both hosts. Require a settlement after the
+fence, no extra send and an ordinary follow-up turn. Use a committed
+observation as the inspection control. Reopen the on-disk ledger and
+the authorized historical result. Check that no pilot starts again.
+Review the other disable paths against existing fixtures and include
+the prior authored route. Do not infer unrelated rollout readiness.
+
+Use temporary homes and local fake prices. Check the four host cases
+in individual forks using the clean source and package protocol.
+Keep the scope to this control, the relevant host and ledger tests
+and changed-file diagnostics. The two review rounds include D64.

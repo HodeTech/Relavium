@@ -2647,6 +2647,12 @@ it('compares real CLI split and join histories without importing the saved examp
   const reviewed = await publishPortableComparison({ cwd, home }, slug);
   const { workflow } = reviewed;
   writeFileSync(join(dir, slug + '.relavium.cases.json'), 'invalid companion');
+  const configPath = join(home, 'review.toml');
+  writeFileSync(
+    configPath,
+    '[preferences]\nworkflow_examples=true\nworkflow_rehearsal=true\nworkflow_comparison=true\n',
+    { mode: 0o600 },
+  );
   const launch = async (values: Readonly<Record<string, string>>) => {
     const { io } = captureIo();
     return runCommand(
@@ -2657,15 +2663,17 @@ it('compares real CLI split and join histories without importing the saved examp
       },
       {
         io,
-        global: globalOptions({ cwd, json: true }),
+        global: globalOptions({ cwd, json: true, configPath }),
         invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
         openRunStore: openHistoryStore,
       },
     );
   };
   await expect(launch(reviewed.missing)).rejects.toMatchObject({ code: 'invalid_invocation' });
-  for (const value of [reviewed.baseline, reviewed.changed])
-    expect(await launch(value)).toBe(EXIT_CODES.success);
+  expect(await launch(reviewed.baseline)).toBe(EXIT_CODES.success);
+  // Roll back all three optional controls with an existing history and companion.
+  writeFileSync(configPath, '[preferences]\n');
+  expect(await launch(reviewed.changed)).toBe(EXIT_CODES.success);
   const client = createClient(join(home, '.relavium', 'history.db'));
   try {
     const reader = createRunHistoryReader(client.db);

@@ -12,7 +12,7 @@ import { procedureOperator } from './procedure-operator.test-support.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { suppliedExamples, procedureDraft } from '@relavium/authoring';
 import { createNativePromptChannel } from '../render/tui/native-prompt-channel.js';
-import { createAuthoringPort, runAuthoringFlow } from './flow.js';
+import { authoringChoices, createAuthoringPort, runAuthoringFlow } from './flow.js';
 import { loadChatConfig } from '../config/load.js';
 import { makeStarterDraft } from './draft.js';
 import { publishProcedureFile } from './procedure-flow.js';
@@ -214,6 +214,23 @@ it.each(['home', 'chat'] as const)(
       await choose('Close review');
       await operation;
       expect(failure).not.toHaveBeenCalled();
+      const fresh = () => authoringChoices(port).map((item) => item.label);
+      writeFileSync(
+        config,
+        '[preferences]\nworkflow_examples=true\nworkflow_comparison=false\nworkflow_rehearsal=false\n',
+      );
+      expect(fresh()).toContain('Review a workflow');
+      expect(fresh()).not.toContain('Review and rehearse a workflow');
+      writeFileSync(config, '[preferences]\n');
+      const off = authoringChoices(port).map((item) => item.value);
+      expect(off).toContain('starter');
+      for (const choice of ['procedure', 'review-differences', 'ci-diagnosis'])
+        expect(off).not.toContain(choice);
+      expect(port.current()).toBe(draft);
+      writeFileSync(
+        config,
+        '[preferences]\nworkflow_examples=true\nworkflow_rehearsal=true\nworkflow_comparison=true\n',
+      );
       await reopenPortableComparison(root, id, file, cases);
       const second = 'next-comparison';
       const companion = suppliedExamples('compare', second);
