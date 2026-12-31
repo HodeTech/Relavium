@@ -460,7 +460,7 @@ export function openComparison(
   };
   const observe = (child: PopupContext, active: ComparisonRun) => {
     let announced = false;
-    let lastCheck: string | undefined;
+    let checking = false;
     const update = () => {
       if (child.signal.aborted) return;
       const status = active.inspect();
@@ -475,6 +475,7 @@ export function openComparison(
             ? detail(active, selected, status)
             : overview(status);
       if (lostRoot) {
+        child.discardNotices();
         clean();
         child.setContent(check, report([]));
         child.setContent(cancelCheck, report([]));
@@ -497,17 +498,21 @@ export function openComparison(
       }
       if (step === live || lostRoot || !status.positions.length)
         child.setContent(live, progress(status));
-      if (lostRoot && lastCheck) child.discardNotices();
       const result = status.check?.state;
-      if ((step === live || step === inspect) && result !== lastCheck) {
-        lastCheck = result;
-        if (result === 'unverified') child.notify('Reply unverified. Reader results unchanged.');
-        if (result === 'agrees')
-          child.notify(
-            status.complete ? 'Model check agreed.' : 'Model check agreed. Gaps remain.',
-          );
-        if (result === 'unconfirmed') child.notify('Model check unconfirmed. Check /cost.');
+      const wasChecking = checking;
+      checking = result === 'waiting' || result === 'settling';
+      if (step === cancelCheck && result && result !== 'waiting') {
+        child.setContent(cancelCheck, report([]));
+        child.setContent(live, progress(status));
+        child.goToStep(live);
       }
+      if (
+        wasChecking &&
+        result &&
+        !checking &&
+        (child.stepIndex() === live || child.stepIndex() === inspect)
+      )
+        child.notify('Model check finished. Inspect the result.');
       if (announced && !status.differences.length) {
         child.discardNotices();
         announced = false;

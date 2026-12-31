@@ -6491,9 +6491,15 @@ it.each(
       await host.status([peer.worker.id], 1000);
       expect(host.operator.worker(peer.worker.id)?.status).toBe('completed');
       expect(m.store.getSnapshot().question).toBeUndefined();
+      await m.settle();
+      await vi.waitFor(() => {
+        expect(m.popupFrame()?.spec.id).toBe('activity');
+        expect(m.text()).toContain('L1 second');
+        expect(m.text()).toContain('1 waiting');
+        expect(m.text()).not.toContain('Reti');
+      });
+      expect(host.operator.worker(first.worker.id)?.question).toBeUndefined();
       const pending = expect(approval()).rejects.toMatchObject({ name: 'AbortError' });
-      await visible('L1 second');
-      await vi.waitFor(() => expect(m.text()).not.toContain('Reti'));
       const active = m.store.getSnapshot().approval;
       expect(active).toBeDefined();
       // A new approval takes priority. Reopen Activity deliberately.
@@ -6501,8 +6507,11 @@ it.each(
       await visible('Ctrl+Y');
       await press('\u001b[1;5B');
       await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      const routed = vi.spyOn(m.store, 'handleReviewInput');
       await press('1');
       await press(KEYS.ctrlY);
+      await press(KEYS.ctrlN);
+      expect(routed).not.toHaveBeenCalled();
       expect(m.store.getSnapshot().approval).toBe(active);
       expect(host.operator.worker(second.worker.id)?.question).toContain('Which way?');
       expect(host.transcript(second.worker.id).some((row) => row.role === 'answer')).toBe(false);

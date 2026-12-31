@@ -1527,12 +1527,7 @@ it.each(
         await press(KEYS.ctrlY);
         await visible(outcome === 'failed' ? 'Sent · reply unverified' : 'Model agrees · ' + count);
         expect(execute).toHaveBeenCalledOnce();
-        const expectedNotice =
-          outcome === 'failed'
-            ? 'Reply unverified. Reader results unchanged.'
-            : partial
-              ? 'Model check agreed. Gaps remain.'
-              : 'Model check agreed.';
+        const expectedNotice = 'Model check finished. Inspect the result.';
         expect(notices.mock.calls.filter(([text]) => text === expectedNotice)).toHaveLength(1);
         const payload = execute.mock.calls[0]?.[0].user;
         expect(payload).toContain('"member":"' + member + '"');
@@ -1569,3 +1564,64 @@ it.each(
   },
   20000,
 );
+
+it('retires an armed stop when the final review finishes and clears its notice on withdrawal', async () => {
+  let release = () => {};
+  let enabled = true;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const execute = vi.fn<RootCheckPort['execute']>(async () => {
+    await pending;
+    return { kind: 'used', cost: 10, reply: 'wrong' };
+  });
+  const { begin } = setup({ check: { ...consumer(execute), enabled: () => enabled } });
+  const run = begin();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(run.check?.confirm(preview(run))).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  const { r, show } = openCheck(run);
+  try {
+    for (let i = 0; i < 10; i++) {
+      const frame = r.host.getSnapshot().frame;
+      if (frame && highlightedRow(frame)?.id === 'cancelCheck') break;
+      r.press('', { downArrow: true });
+    }
+    show();
+    r.press('', { return: true });
+    show();
+    r.press('', { return: true });
+    show();
+    expect(r.words()).toContain('Stop this model check?');
+    release();
+    await run.check?.done;
+    expect(r.words()).toContain('Sent · reply unverified');
+    const notice = 'Model check finished. Inspect the result.';
+    expect(r.notifications.getSnapshot().current?.text).toBe(notice);
+    r.press('y', { ctrl: true });
+    expect(execute).toHaveBeenCalledOnce();
+    const reopened = openCheck(run);
+    try {
+      expect(reopened.r.words()).toContain('Sent · reply unverified');
+      expect(reopened.r.notifications.getSnapshot().current?.text).not.toBe(notice);
+    } finally {
+      reopened.r.host.dispose();
+    }
+    const seen: string[] = [];
+    const stop = r.host.subscribe(() => {
+      if (r.host.getSnapshot().frame)
+        seen.push(r.notifications.getSnapshot().current?.text ?? '', r.words());
+    });
+    enabled = false;
+    await vi.advanceTimersByTimeAsync(1100);
+    stop();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.join(' ')).not.toMatch(/Model check finished|reply unverified|Exact data/u);
+    expect(r.words()).toContain('6/6 supported');
+    expect(run.inspect().checkUsage?.cost).toBe(10);
+  } finally {
+    release();
+    r.host.dispose();
+    run.close();
+  }
+});
