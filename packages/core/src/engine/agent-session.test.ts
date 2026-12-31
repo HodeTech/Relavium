@@ -2726,6 +2726,37 @@ describe('AgentSession — context compaction + trim (ADR-0062)', () => {
     }
   });
 
+  it('latches a missing receipt without a durable writer before another foreground dispatch', async () => {
+    let held = false;
+    const { session, captured } = compactHarness(
+      [
+        [
+          { type: 'text_delta', text: 'partial' },
+          {
+            type: 'stop',
+            stopReason: 'length',
+            usage: { kind: 'missing', reason: 'not_reported' },
+          },
+        ],
+        inputTurn('unexpected', 50),
+      ],
+      {},
+      {
+        usageStop: {
+          stopped: () => held,
+          hold: () => {
+            held = true;
+          },
+        },
+      },
+    );
+    session.start();
+    await session.sendMessage('first');
+    expect(held).toBe(true);
+    await session.sendMessage('second');
+    expect(captured.requests).toHaveLength(1);
+  });
+
   it('preserves earlier context when usage is held during automatic compaction admission', async () => {
     let requests = 0;
     const { session, events, captured } = compactHarness(

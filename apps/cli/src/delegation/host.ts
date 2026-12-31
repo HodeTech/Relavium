@@ -1,3 +1,4 @@
+import { USAGE_HOLD } from '../render/usage-summary.js';
 import { SiblingWaits, type WaitTarget, type WaitMember } from './sibling-wait.js';
 import {
   changedReview,
@@ -183,6 +184,7 @@ export interface DelegationHostOptions {
   /** The root chat's realized spend now, read by the root's launch gate. */
   readonly parentCostMicrocents: () => number;
   readonly parentIncludesWorkers?: boolean;
+  readonly usageStopped?: () => boolean;
   /** The current chat mode, used only to refuse a personal-library keep in plan mode. */
   readonly mode: () => ChatMode;
   readonly route: () => { readonly provider: Agent['provider']; readonly model: string };
@@ -1828,6 +1830,7 @@ export class DelegationHost {
     return this.#read(worker, true, read);
   }
   #followUpRefusal(worker: Worker, renewal: boolean) {
+    if (this.#options.usageStopped?.()) return refusal(USAGE_HOLD);
     const limit = this.#liveEffort(worker)?.reason;
     if (limit) return refusal(limit);
     if (worker.taskOnly && !renewal)
@@ -2181,6 +2184,7 @@ export class DelegationHost {
   }
 
   #reserveWorker() {
+    if (this.#options.usageStopped?.()) return refusal(USAGE_HOLD);
     const maxActive = this.#options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE;
     if (maxActive > 0 && this.#tree.active >= maxActive)
       return refusal(
@@ -2751,6 +2755,7 @@ export class DelegationHost {
     inspect?: ReturnType<typeof inspectRoutes>,
     reviewing = false,
   ): string | undefined {
+    if (this.#options.usageStopped?.()) return USAGE_HOLD;
     const denied = this.#canContinue(worker, inspect, reviewing);
     if (denied) return denied;
     const refused = this.#tokenRefusal(worker);
@@ -3176,6 +3181,7 @@ export class DelegationHost {
     if (
       built === undefined ||
       isTerminated(worker) ||
+      this.#options.usageStopped?.() ||
       worker.agent.fallback_chain?.length ||
       this.#enforceTokenCap(worker)
     ) {

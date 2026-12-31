@@ -3505,7 +3505,14 @@ export function createChatLineHandler(
     },
   );
 
+  let pauseAnnounced = false;
   function scheduleDelegatedDelivery(delayMs = 80): void {
+    if (!pauseAnnounced && !stop && !cancelled && inbox.size > 0 && replyIncomplete) {
+      pauseAnnounced = true;
+      reportProgress(
+        'Worker results paused. Check /activity and /cost. A complete reply to a new message can resume paid delivery.',
+      );
+    }
     if (
       stop ||
       cancelled ||
@@ -3769,6 +3776,9 @@ export function createChatLineHandler(
               store.getSnapshot().state.cumulativeCostMicrocents,
             ),
           parentIncludesWorkers: built.delegatedUsage !== undefined,
+          ...(built.delegatedUsage?.usageStop
+            ? { usageStopped: built.delegatedUsage.usageStop.stopped }
+            : {}),
           mode: () => store.getSnapshot().mode,
           route: () => ({ provider: built.agent.provider, model: built.agent.model }),
           providers: wiring.delegation.providers,
@@ -4973,6 +4983,7 @@ export function createChatLineHandler(
           ) {
             deliveryPaused = false;
             replyIncomplete = false;
+            pauseAnnounced = false;
           }
         });
         const finishInstruction = prepareInstruction?.();
@@ -5372,6 +5383,7 @@ export function createChatLineHandler(
       }
       const required = worker.kind === 'spawn' ? 'invoke_agent' : 'delegation_control';
       const affordable = () => {
+        if (built.delegatedUsage?.usageStop?.stopped()) return false;
         const budget = checkBudget(undefined, true);
         return budget.kind === 'off' || budget.kind === 'available';
       };

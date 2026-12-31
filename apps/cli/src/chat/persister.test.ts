@@ -500,6 +500,27 @@ describe('createSessionPersister', () => {
             { model, nodeId: 'reader', round: 0, chainAttempt: 1 },
             { owner, assignment: 1 },
           );
+        const settled = await start('priced');
+        await usage.record({
+          nodeId: 'reader',
+          model: 'priced',
+          invocation: settled,
+          attemptNumber: 1,
+          inputTokens: 1,
+          outputTokens: 1,
+          costMicrocents: 1,
+          priced: true,
+        });
+        await usage.disposition({
+          nodeId: 'reader',
+          model: 'priced',
+          invocation: settled,
+          disposition: {
+            kind: 'incomplete',
+            evidence: { kind: 'missing', reason: 'not_reported' },
+          },
+        });
+        expect(usage.usageStop?.stopped() ?? false).toBe(false);
         const pending = await start('first');
         const sibling = await start('second');
         expect(usage.usageStop?.stopped() ?? false).toBe(false);

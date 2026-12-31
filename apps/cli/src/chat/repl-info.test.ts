@@ -410,6 +410,15 @@ describe('costNotice — the per-model breakdown', () => {
     expect(out).toContain('300 known tokens'); // the tokens were real, even though the money is unknown
   });
 
+  it('distinguishes an unpriced call with measured usage from a missing receipt', () => {
+    const out = costNotice(0, [row({ costMicrocents: 0, callCount: 1, unpricedCalls: 1 })], {
+      receipts: [],
+      coverage: { unknownCalls: 0, unverified: false, pendingInvocations: 0 },
+    });
+    expect(out).toContain('price unknown');
+    expect(out).not.toContain('Usage unresolved');
+  });
+
   it('a PARTIALLY unpriced row still flags the unpriced calls (2.6.Q can price a model mid-session)', () => {
     const out = costNotice(500, [
       row({ model: 'gpt-5.4-pro', costMicrocents: 500, callCount: 5, unpricedCalls: 2 }),

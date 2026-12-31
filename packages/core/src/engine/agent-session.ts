@@ -1366,6 +1366,7 @@ export class AgentSession {
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
     let completedRequestContext: RequestContextCapture | undefined;
+    let completeReply = false;
     try {
       this.#reserveEffectTurnKey();
       this.#deps.networkTools?.begin(turnPolicy);
@@ -1455,6 +1456,7 @@ export class AgentSession {
         throw error;
       }
       this.#recordCompletedTurn(toolHistory);
+      completeReply = result.stopReason === 'stop' && !!result.text.trim();
       completedRequestContext = this.#requestContext;
     } catch (err) {
       const finishFailedTurn = () => {
@@ -1505,7 +1507,7 @@ export class AgentSession {
     }
     // ADR-0062. Only a successful turn reaches this point. The session
     // is idle again, and the caller still waits for compaction to finish.
-    await this.#maybeAutoCompact(completedRequestContext);
+    if (completeReply) await this.#maybeAutoCompact(completedRequestContext);
   }
 
   #recordCompletedTurn(toolHistory: readonly SessionToolHistoryEntry[]) {

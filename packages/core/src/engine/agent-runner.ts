@@ -1024,6 +1024,9 @@ async function executeGenerativeMedia(
   // TOKEN estimate to zero — a generative call emits no tokens, so once generative pricing rows land the gate
   // must not add a spurious token addend on top of the media estimate. `outputModalities` is the validated
   // single modality (singleBilledModality), so the budget governor's media addend resolves the same rate.
+  const stopped = () =>
+    failed('validation', 'Spending stopped because usage is unresolved.', false);
+  if (deps.usageStop?.stopped()) return stopped();
   const gated = await acquireGenerativeAdmission(ctx.preEgress ?? deps.preEgress, {
     model: primary.model,
     provider: primary.provider.id,
@@ -1106,7 +1109,7 @@ async function executeGenerativeMedia(
 
     if (deps.usageStop?.stopped()) {
       disposition = { kind: 'not_invoked', reason: 'admission_refused' };
-      return failed('validation', 'Spending stopped because usage is unresolved.', false);
+      return stopped();
     }
     let result: MediaGenResult;
     // **The submission gets the same hard race a chain attempt gets (`CR-21b`).** ADR-0082 §10 named this
@@ -1139,6 +1142,7 @@ async function executeGenerativeMedia(
         node.id,
         executionRetainer(ctx),
         submission,
+        deps.usageStop,
       );
       if (submitted.kind === 'refused') {
         if (submission.dispatched) admission?.settleAtReservedEstimate({ nodeId: node.id });
@@ -1149,6 +1153,10 @@ async function executeGenerativeMedia(
       const retentionFailure = mediaRetentionFailure(err);
       if (retentionFailure !== undefined) throw retentionFailure.error;
       if (!submission.entered) throw err;
+      if (!submission.dispatched && deps.usageStop?.stopped()) {
+        disposition = { kind: 'not_invoked', reason: 'admission_refused' };
+        return stopped();
+      }
       if (submission.dispatched && isOfficialMediaRefusal(err, primary))
         disposition = { kind: 'official_refusal', reason: 'pre_content_refusal' };
       return mapGenerateMediaError(err, primary, submission.dispatched);
@@ -1651,6 +1659,7 @@ async function submitGenerativeMedia(
   nodeId: string,
   retainWork: import('@relavium/llm').FallbackChainOptions['retainWork'],
   submission: { entered: boolean; dispatched: boolean },
+  usageStop: AgentRunnerDeps['usageStop'],
 ): Promise<{ kind: 'ok'; result: MediaGenResult } | { kind: 'refused'; outcome: NodeOutcome }> {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Compare exact method identity, then invoke with its receiver.
   const generateMedia = provider.generateMedia;
@@ -1705,6 +1714,7 @@ async function submitGenerativeMedia(
     submission.entered = true;
     return invokeMediaWithDispatch(provider, generateMedia, request, key, invocation, () => {
       if (closed || submission.dispatched) throw new Error('media submission is no longer open');
+      if (usageStop?.stopped()) throw new Error('media admission refused');
       submission.dispatched = true;
     });
   };

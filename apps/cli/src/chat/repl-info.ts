@@ -395,8 +395,7 @@ export function costParts(
       routeHeld === 0 &&
       opts.receipts?.length === 0 &&
       !opts.durabilityBroken &&
-      (usage.unknown > 0 ||
-        opts.coverage?.unverified ||
+      (opts.coverage?.unverified ||
         (opts.coverage?.pendingInvocations ?? 0) > 0 ||
         (opts.coverage?.unknownCalls ?? 0) > 0)
     ) {

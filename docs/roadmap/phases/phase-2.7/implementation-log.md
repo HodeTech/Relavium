@@ -2579,3 +2579,16 @@ reproductions now fit 200/500. Ten targeted files passed 499 tests,
 The 6/8/12-row cases use scripted evidence-only continuations.
 They establish separate first and recovery records and charges.
 Prompt obedience remains model dependent.
+
+### 2026-12-31 · O · Campaign corrections · 1 · Review two
+
+Review of `6c463a647..a2fdb8e30` found that a blocked worker
+could still advance a revision, an unpriced call appeared unresolved
+and a repeated disposition could incorrectly latch. Protect new and
+queued work and retained reports. Guard volatile receipts, adaptive
+waits, automatic summary calls and deferred media dispatch. Inline
+policy already excludes generated images. The engine case is a
+defensive regression. Queued replacements stop after an empty result
+and the earlier report remains readable. The relevant worker, cost,
+media and admission tests passed 334 cases. Session, history and
+persister tests passed 244. No model requests.

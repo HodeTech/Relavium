@@ -94,9 +94,10 @@ compatible legacy prefixes and the shared projection's trailing legacy context
 even when no later completed exchange exists; expose/reuse that projection support
 instead of copying its state machine into the UI. Omit tool-call preambles, tool rows,
 reasoning and crash remnants (a user message with structural rows and no terminal row); a retained interrupted turn is
-shown, as described below. An explicit empty assistant final remains
-an empty answer entry and counts toward the restore budget; it has no invented
-usage or stop-reason line. Preserve legacy bare-user prefix/trailing-context
+shown, as described below. An explicit empty assistant final counts toward the restore budget.
+With saved finish metadata a notice occupies its place. Without it the
+entry stays empty. Never infer usage or cause. A warning after partial
+text takes another display entry. See [recovery](#incomplete-answers-and-unconfirmed-usage). Preserve legacy bare-user prefix/trailing-context
 identities wherever the existing reconstruction preserves them, without counting
 them as additional completed turns. A final unanswered user still rolls back.
 
@@ -1096,8 +1097,11 @@ If the model finishes without text or tool activity, Home and standalone
 chat show a notice with the turn summary. The notice identifies an output
 limit or content filter when the provider reports one. Whitespace alone
 counts as empty. The notice stays in the live view and its `/copy` text.
-It creates no saved assistant message and triggers no retry. A tool-only
-turn keeps its tool rows.
+The notice stays out of model history. A tool-only turn keeps its
+tool rows. A missing final reply leaves a worker assignment incomplete.
+Read earlier reports explicitly in Activity. A held chat declines new
+worker assignments and follow-ups, including previously queued work.
+See [recovery](#incomplete-answers-and-unconfirmed-usage).
 
 ### Reasoning & live-turn feedback (2.5.H)
 

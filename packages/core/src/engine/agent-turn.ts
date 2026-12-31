@@ -3214,7 +3214,9 @@ async function driveAgentTurn(
         }
         return;
       }
-      if (disposition?.kind === 'incomplete') params.usageStop?.hold();
+    }
+    if (disposition?.kind === 'incomplete') params.usageStop?.hold();
+    if (invocation !== undefined) {
       if (disposition !== undefined)
         params.money?.usageDisposition?.({
           nodeId: params.nodeId,
@@ -3592,6 +3594,7 @@ async function driveAgentTurn(
     // re-dispatch) would have got no B1 at all while still spending real money.
     ...(preEgress === undefined &&
     params.money === undefined &&
+    !params.usageStop &&
     !params.evidence &&
     !params.adaptiveAttempt &&
     !params.dispatchContext.adaptive
@@ -3623,7 +3626,10 @@ async function driveAgentTurn(
               checkUsage();
               settleUnreportedAttemptAdmission();
               const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
-              if (guard?.ready) await guard.ready();
+              if (guard?.ready) {
+                await guard.ready();
+                checkUsage();
+              }
               const reserveAttempt = () => {
                 if (
                   guard &&

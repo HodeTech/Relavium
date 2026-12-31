@@ -378,10 +378,8 @@ describe('safe initial archive display', () => {
       expect(entries.length).toBeLessThanOrEqual(
         transcriptBound === INLINE_TRANSCRIPT_BOUND ? 200 : 500,
       );
-      expect(entries.at(-1)).toMatchObject({
-        role: 'notice',
-        text: expect.stringContaining('Incomplete answer'),
-      });
+      const last = entries.at(-1);
+      expect(last?.role === 'notice' && last.text).toContain('Incomplete answer');
     },
   );
   it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(

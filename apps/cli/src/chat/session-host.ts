@@ -1779,7 +1779,6 @@ function buildSessionRuntime(
       return observeAccounting(() => begin(pending));
     },
     disposition: async (draft) => {
-      if (draft.disposition.kind === 'incomplete') usageStop?.hold();
       if (
         moneyPort.claimUsage?.(
           draft.invocation,
@@ -1791,6 +1790,7 @@ function buildSessionRuntime(
         ) !== true
       )
         return;
+      if (draft.disposition.kind === 'incomplete') usageStop?.hold();
       moneyPort.usageDisposition?.(draft);
       await observeAccounting(() => money.join());
     },
@@ -1850,9 +1850,9 @@ function buildSessionRuntime(
     disposition: import('./inline-workflow.js').InlineWorkflowUsageDisposition,
   ): Promise<void> => {
     const nodeKey = `inline:${disposition.nodeId}`;
-    if (disposition.disposition.kind === 'incomplete') usageStop?.hold();
     const parent = inlineUsageReceipts.get(inlineReceiptId(disposition.invocation));
     if (parent === undefined) return;
+    if (disposition.disposition.kind === 'incomplete') usageStop?.hold();
     // A pending receipt may still be settled by a late `cost:attempt_settled` carrying the same attempt. Keep the
     // correlation until the receipt is final, so that late charge reaches the original parent invocation
     // instead of allocating a second one.

@@ -184,6 +184,7 @@ class FakeChild implements DelegatedChildSession {
 }
 
 function rig(options?: {
+  readonly usageStopped?: () => boolean;
   readonly tree?: DelegationTree;
   readonly operator?: () => boolean;
   readonly workerDeployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
@@ -278,6 +279,7 @@ function rig(options?: {
       ? {}
       : { questionTimeoutMs: options.questionTimeoutMs }),
     ...(options?.workerTimeoutMs === undefined ? {} : { workerTimeoutMs: options.workerTimeoutMs }),
+    ...(options?.usageStopped ? { usageStopped: options.usageStopped } : {}),
     parentCostMicrocents: () => options?.parentCost ?? 0,
     mode: () => 'ask',
     route: () => ({ provider: 'anthropic', model: options?.parentModel ?? 'claude-test' }),
@@ -916,6 +918,52 @@ describe('the delegation host (2.6.N)', () => {
     },
   );
 
+  it('retains settled work and declines both new and queued work after a sibling hold', async () => {
+    let held = false;
+    const { host, children } = rig({ hang: true, usageStopped: () => held });
+    try {
+      const launched = await host.delegateTask({ name: 'reader', task: 'check' });
+      if (launched.status !== 'accepted') throw new Error('no worker');
+      const id = launched.worker.id;
+      const follow = { id, action: 'send' as const, message: 'another' };
+      expect((await host.control(follow)).status).toBe('ok');
+      held = true;
+      children[0]?.release();
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('completed'));
+      expect((await host.control(follow)).status).not.toBe('ok');
+      expect((await host.delegateTask({ name: 'new', task: 'inspect' })).status).not.toBe(
+        'accepted',
+      );
+      expect(children).toHaveLength(1);
+      expect(children[0]?.sent).toHaveLength(1);
+      expect(host.result(id)).toMatchObject({ result: 'found 3 issues' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('preserves returned evidence without buying another lead turn after a blank reply', async () => {
+    const { host, built, children, outcomes } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    try {
+      const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      const lead = children[0];
+      if (launch.status !== 'accepted' || !nested || !lead) throw new Error('missing lead');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error(child.reason);
+      await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+      lead.reply = '   ';
+      lead.release();
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      expect(lead.sent).toHaveLength(1);
+      expect(outcomes[0]?.worker).toMatchObject({ status: 'failed', resultAvailable: false });
+      expect(await nested.delegationStatus([child.worker.id], 0)).toMatchObject([
+        { worker: { status: 'completed' }, result: 'found 3 issues' },
+      ]);
+    } finally {
+      await host.close();
+    }
+  });
   it('checks the lead’s own receipts before consuming a descendant result', async () => {
     const { host, built, children, outcomes } = rig({
       hangFirstOnly: true,
@@ -4032,9 +4080,14 @@ it.each([false, true])(
       await vi.waitFor(() => expect(child.sent).toHaveLength(2));
       child.reply = usable ? 'Second report' : '';
       child.release();
-      await vi.waitFor(() => expect(child.sent).toHaveLength(3));
-      child.reply = 'Third report';
-      child.release(usable ? 'failed' : undefined);
+      if (usable) {
+        await vi.waitFor(() => expect(child.sent).toHaveLength(3));
+        child.reply = 'Third report';
+        child.release('failed');
+      } else {
+        await vi.waitFor(() => expect(host.list()[0]?.status).toBe('failed'));
+        expect(child.sent).toHaveLength(2);
+      }
       await host.status([id], 1000);
       expect(host.operator.history?.(id)[0]?.delivery).toBe(
         usable ? 'Superseded' : 'Earlier report · Read explicitly',
