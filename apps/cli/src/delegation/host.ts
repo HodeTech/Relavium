@@ -17,6 +17,7 @@ import {
   returnWindow,
   type ReturnWatch,
 } from './report-history.js';
+import { questionCurrent } from '../chat/question-lifetime.js';
 import { AgentRetention } from './agent-retention.js';
 import { isDeepStrictEqual } from 'node:util';
 import { redactSecretShapedText } from '@relavium/core';
@@ -309,6 +310,8 @@ type TurnDisposition =
 interface PendingQuestion {
   /** A second indistinguishable question retires existing display matches. */
   binding: AbortController;
+  rejected: boolean;
+  readonly current: () => boolean;
   readonly expires: number | undefined;
   readonly request: AskUserRequest;
   readonly resolve: (answer: AskUserAnswer) => void;
@@ -447,7 +450,12 @@ interface Worker {
   releaseWhenRunEnds?: boolean;
   /** Frames from this worker's own workers, waiting to be delivered at its next turn boundary. */
   childFrames: ChildFrame[];
-  childAttempt?: { uncertain: boolean; response: 'finished' | 'interrupted' | 'unknown' };
+  childAttempt?: {
+    retired?: boolean;
+    cancelled?: boolean;
+    uncertain: boolean;
+    response: 'finished' | 'interrupted' | 'unknown';
+  };
   /** Frames evicted from the bounded queue; reported to the lead as a readable loss notice. */
   childFramesDropped: number;
   /** The operator-only chat flow, bounded; never model-facing and never durable. */
@@ -912,7 +920,9 @@ export class DelegationHost {
         );
       if (purpose === 'handoff') return false;
       if (!worker) return true;
-      if (!worker.taskOnly) return !route || inspect(route);
+      // Even on a standing route, a historical question cannot become a
+      // fresh prompt on the next, independently delivered frame.
+      if (!worker.taskOnly && entry.source !== 'worker-question') return !route || inspect(route);
       if (purpose === 'summary') return false;
       const taskAllowed = () => {
         const relayCurrent = () => {
@@ -1761,6 +1771,10 @@ export class DelegationHost {
     const pending = worker.question;
     if (pending?.expires !== undefined && performance.now() >= pending.expires) {
       this.#clearQuestion(worker, 'timeout');
+      return;
+    }
+    if (pending && !pending.current()) {
+      if (worker.question === pending) this.#clearQuestion(worker, 'unavailable');
       return;
     }
     return pending;
@@ -2919,7 +2933,9 @@ export class DelegationHost {
         if (timer !== undefined) clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
       };
-      worker.question = {
+      const pending: PendingQuestion = {
+        rejected: false,
+        current: () => questionCurrent(signal),
         binding: new AbortController(),
         expires,
         request,
@@ -2928,6 +2944,7 @@ export class DelegationHost {
         timer,
         cleanup,
       };
+      worker.question = pending;
       signal?.addEventListener('abort', onAbort);
       if (signal?.aborted) {
         onAbort();
@@ -2946,8 +2963,10 @@ export class DelegationHost {
           return;
         }
         worker.currentDelivery = question;
-        // Only a second admitted relay retires a displayed match. Do
-        // this before the callback can synchronously withdraw a worker.
+        // The recipient queue can still reject this frame. An admitted
+        // question withdrawn during the callback did reach the recipient.
+        this.#options.onQuestion(question);
+        if (pending.rejected) return;
         let duplicate = false;
         for (const other of this.#workers.values()) {
           if (other === worker) continue;
@@ -2959,11 +2978,9 @@ export class DelegationHost {
             previous.abort();
           }
         }
-        if (worker.currentDelivery !== question) return;
-        this.#options.onQuestion(question);
-        if (duplicate)
+        if (duplicate && worker.currentDelivery === question)
           this.#options.onProgress(
-            'Several workers asked the same question. Check /activity. When only one remains, ask the chat for a fresh card.',
+            'Several workers asked the same question. Check /activity. A fresh card needs the exact live question. Unanswered questions can time out.',
           );
         if (worker.currentDelivery !== question) return;
         this.#appendTranscript(worker, {
@@ -2971,7 +2988,7 @@ export class DelegationHost {
           text: questionText,
         });
       } catch {
-        this.#clearQuestion(worker, 'unavailable');
+        if (worker.question === pending) this.#clearQuestion(worker, 'unavailable');
       }
     });
   }
@@ -2984,6 +3001,7 @@ export class DelegationHost {
   ): void {
     const pending = worker.question;
     if (pending === undefined) return;
+    pending.rejected = disposition === 'unavailable';
     worker.question = undefined;
     this.#waits.changed(worker.id);
     if (worker.waitingSince !== undefined) {
@@ -3106,7 +3124,10 @@ export class DelegationHost {
         .list()
         .some((entry) => entry.status === 'starting' || entry.status === 'running');
       if (worker.childFrames.length === 0 && worker.childFramesDropped === 0) {
-        if (!live) return;
+        if (!live) {
+          if (worker.lastTurn?.status === 'failed') this.#fail(worker, worker.lastTurn.error);
+          return;
+        }
         await this.#waitChild(worker);
         continue;
       }
@@ -3168,6 +3189,10 @@ export class DelegationHost {
         if (!owner) throw new Error('This worker cannot receive reports.');
         owner.bindRevision(
           (check) => built.session.canContinueRecipient?.() === true && delivery.current(check),
+          undefined,
+          () => {
+            attempt.retired = true;
+          },
         );
         const evidence = owner.automatic(
           frames.map(({ source, data, clipped }) => ({ source: source.delivery, data, clipped })),
@@ -3205,6 +3230,21 @@ export class DelegationHost {
       };
       recordAttempt();
       worker.turnRunning = false;
+    }
+    // A cancelled card retires this delivery only. Keep the interrupted
+    // outcome unless a separate, current frame earns a new turn. Never
+    // restore the batch, extend the clock or promote the previous answer.
+    if (
+      attempt.retired &&
+      attempt.cancelled &&
+      !attempt.uncertain &&
+      !isTerminated(worker) &&
+      !this.#closed &&
+      built.session.canContinueRecipient?.() === true
+    ) {
+      delete worker.result;
+      delete worker.displayResult;
+      return true;
     }
     this.#applyTurn(worker);
     return true;
@@ -3296,6 +3336,7 @@ export class DelegationHost {
       case 'session:turn_completed': {
         if (worker.childAttempt && event.type === 'session:turn_completed') {
           if (event.deliveryUncertain) worker.childAttempt.uncertain = true;
+          worker.childAttempt.cancelled = event.error?.code === 'cancelled';
           worker.childAttempt.response =
             event.stopReason === 'stop' && !event.error ? 'finished' : 'interrupted';
         }

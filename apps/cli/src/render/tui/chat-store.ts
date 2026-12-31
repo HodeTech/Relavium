@@ -60,6 +60,7 @@ import {
 } from './question-card-model.js';
 import { questionTranscriptText } from './question-card-record.js';
 import { reduceCheckpointKey, type CheckpointCardState } from './checkpoint-card.js';
+import { questionCurrent } from '../../chat/question-lifetime.js';
 import type { InstructionConsentHost } from '../../chat/ask-user-port.js';
 import {
   openInstructionCard,
@@ -615,6 +616,7 @@ export function createChatStore(
   }
   let pendingQuestion:
     | {
+        readonly current: () => boolean;
         readonly resolve: (answer: AskUserAnswer) => void;
         readonly reject: (reason: Error) => void;
       }
@@ -1073,6 +1075,19 @@ export function createChatStore(
     const open = question;
     const settling = pendingQuestion;
     if (open === undefined || settling === undefined) return;
+    // Checking a descendant's deadline can synchronously dismiss the
+    // card. A stale key still belongs to this frame and is consumed.
+    const current = settling.current();
+    if (settling !== pendingQuestion) return;
+    if (!current) {
+      question = undefined;
+      questionFrame = undefined;
+      pendingQuestion = undefined;
+      state = approvalClosed(state, Date.now());
+      settling.reject(abortError());
+      flush();
+      return;
+    }
     question = undefined;
     questionFrame = undefined;
     pendingQuestion = undefined;
@@ -2520,6 +2535,7 @@ export function createChatStore(
         };
         signal?.addEventListener('abort', onAbort);
         pendingQuestion = {
+          current: () => questionCurrent(signal),
           resolve: (answer) => {
             signal?.removeEventListener('abort', onAbort);
             // The person answered or skipped a question: whatever they typed before it may no longer be what they want (ADR-0158 section 3).

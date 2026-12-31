@@ -1,3 +1,4 @@
+import { askBoundQuestion } from './question-lifetime.js';
 import { ToolDeniedByUserError, type ToolRegistry } from '@relavium/core';
 import {
   DELEGABLE_READ_TOOLS,
@@ -105,28 +106,7 @@ export class EvidenceTools {
           const owner = this.#delegation?.questionOwner?.(request, this.#sessionId, (retired) =>
             matches.push(retired),
           );
-          // A worker changing while its question is open cancels this
-          // card. Never record the person's input as an answer or skip.
-          const controller = new AbortController();
-          const cancel = () => controller.abort();
-          const lifetime = matches.length
-            ? AbortSignal.any([controller.signal, ...matches])
-            : signal;
-          if (matches.length) {
-            signal?.addEventListener('abort', cancel);
-            if (signal?.aborted) cancel();
-          }
-          let answer;
-          try {
-            answer = await ask(request, lifetime);
-          } finally {
-            if (matches.length) signal?.removeEventListener('abort', cancel);
-          }
-          if (matches.length && (lifetime?.aborted || signal?.aborted || !owner?.current()))
-            throw new DOMException(
-              'Worker question changed. Check /activity and ask again.',
-              'AbortError',
-            );
+          const answer = await askBoundQuestion(request, ask, signal, evidence, matches, owner);
           if (answer.kind === 'skipped') {
             if (!signal?.aborted && owner?.current()) owner.skip?.();
             return answer;

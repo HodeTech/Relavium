@@ -222,10 +222,23 @@ export class LiveEvidence implements SessionOriginBinding {
   #notified = false;
   #pending: ((check: object) => boolean) | undefined;
   #sources: ((signal: AbortSignalLike) => Promise<boolean>) | undefined;
+  #interrupted: (() => void) | undefined;
+  questionCurrent(): boolean {
+    try {
+      return this.#pending?.({}) ?? true;
+    } catch {
+      return false;
+    }
+  }
+  questionInterrupted(): void {
+    this.#interrupted?.();
+  }
   bindRevision(
     verify: ((check: object) => boolean) | undefined,
     sources?: (signal: AbortSignalLike) => Promise<boolean>,
+    interrupted?: () => void,
   ): void {
+    this.#interrupted = interrupted;
     this.#pending = verify;
     this.#sources = sources;
   }

@@ -5877,12 +5877,23 @@ it.each([
   },
 );
 
-it.each(['aborted', 'capacity'] as const)(
+it.each(['aborted', 'capacity', 'overflow', 'throw', 'withdrawn'] as const)(
   'keeps a live match after a rejected duplicate · %s',
   async (reason) => {
     const tree = new DelegationTree(2);
     const relay = vi.fn();
-    const { host, built, port } = rig({ hang: true, onQuestion: relay, maxActive: 2, tree });
+    const { host, built, port, notices } = rig({
+      hang: true,
+      onQuestion: (question) => {
+        relay(question);
+        if (relay.mock.calls.length === 1) return;
+        if (reason === 'overflow') host.recordDelivery(question, { state: 'dropped' });
+        if (reason === 'throw') throw Error('Child queue full');
+        if (reason === 'withdrawn') host.stop(question.worker.id);
+      },
+      maxActive: 2,
+      tree,
+    });
     try {
       for (const name of ['first', 'second'])
         expect((await host.delegateTask({ name, task: 'review' })).status).toBe('accepted');
@@ -5894,7 +5905,7 @@ it.each(['aborted', 'capacity'] as const)(
       expect(match?.current()).toBe(true);
       const signal = new AbortController();
       if (reason === 'aborted') signal.abort();
-      else
+      else if (reason === 'capacity')
         while (tree.retention.hold({}, 0, () => {})) {
           /* Fill the bounded frame ledger. */
         }
@@ -5902,9 +5913,10 @@ it.each(['aborted', 'capacity'] as const)(
       if (reason === 'aborted')
         await expect(rejected).rejects.toMatchObject({ name: 'AbortError' });
       else await expect(rejected).resolves.toEqual({ kind: 'skipped' });
-      expect(relay).toHaveBeenCalledTimes(1);
-      expect(match?.current()).toBe(true);
-      match?.skip?.();
+      expect(relay).toHaveBeenCalledTimes(reason === 'capacity' || reason === 'aborted' ? 1 : 2);
+      expect(match?.current()).toBe(reason !== 'withdrawn');
+      if (reason !== 'withdrawn') expect(notices.join(' ')).not.toContain('fresh card');
+      port.delegates.questionOwner?.(repeatedQuestion, 'owner-session')?.skip?.();
       await expect(a).resolves.toEqual({ kind: 'skipped' });
     } finally {
       await host.close();
@@ -5912,141 +5924,257 @@ it.each(['aborted', 'capacity'] as const)(
   },
 );
 
-it.each(['withdrawal', 'new duplicate', 'expiry', 'parent stop'] as const)(
-  'retires the actual worker question card with its delivery · %s',
-  async (reason) => {
-    vi.useFakeTimers({ toFake: ['performance'] });
-    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-    const ask = createAskUserPort();
-    ask.bind(store);
-    const { host, built, port, notices } = rig({
-      hang: true,
-      maxActive: 2,
-      onQuestion: (q) => inbox.enqueue(q),
-      questionTimeoutMs: 10000,
-    });
-    const inbox: WorkerInbox = new WorkerInbox(
-      (source, check) => host.isDeliveryPending(source, check),
-      () => {
-        throw Error('Unexpected drop');
-      },
+it.each([
+  'withdrawal',
+  'new duplicate',
+  'expiry',
+  'parent stop',
+  'expiry answer',
+  'expiry skip',
+  'ambiguous answer',
+  'ambiguous skip',
+  'late dispatch',
+] as const)('retires the actual worker question card with its delivery · %s', async (reason) => {
+  vi.useFakeTimers({ toFake: ['performance'] });
+  const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+  const ask = createAskUserPort();
+  ask.bind(store);
+  const { host, built, port, notices } = rig({
+    hang: true,
+    maxActive: 2,
+    onQuestion: (q) => inbox.enqueue(q),
+    questionTimeoutMs: 10000,
+  });
+  const inbox: WorkerInbox = new WorkerInbox(
+    (source, check) => host.isDeliveryPending(source, check),
+    () => {
+      throw Error('Unexpected drop');
+    },
+  );
+  const evidence = new LiveEvidence(
+    PARENT,
+    () => true,
+    () => {},
+  );
+  evidence.protect();
+  host.bindEvidence(evidence);
+  const session = 'owner-session';
+  const guard = new EvidenceTools(new Set(), port.delegates, session);
+  const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+  const parent = new AbortController();
+  const turn = { skipped: false };
+  const ctx: ToolDispatchContext = {
+    ...port.delegates,
+    askUser: ask.delegate,
+    askUserTurn: turn,
+    signal: parent.signal,
+    nodeId: 'parent',
+    grantedToolIds: new Set(['ask_user', 'delegation_control']),
+    config: {},
+    toolPolicy: {},
+    fsScope: 'sandboxed',
+    gateApproved: false,
+    effects: unwiredEffectJournal(),
+    effectSlot: 0,
+  };
+  const call = {
+    type: 'tool_call',
+    name: 'ask_user',
+    id: 'ask',
+    args: repeatedQuestion,
+  } as const;
+  const show = (context: ToolDispatchContext) =>
+    registry.dispatch(call, guard.context(call, context, evidence));
+  try {
+    const a = await host.delegateTask({ name: 'first', task: 'review' });
+    const b = await host.delegateTask({ name: 'second', task: 'review' });
+    const first = built[0]?.options.askUser,
+      second = built[1]?.options.askUser;
+    if (!first || !second || a.status !== 'accepted' || b.status !== 'accepted')
+      throw Error('Missing worker');
+    const one = first(repeatedQuestion);
+    const two =
+      reason === 'withdrawal' || reason.startsWith('ambiguous')
+        ? second(structuredClone(repeatedQuestion))
+        : undefined;
+    const { frames } = inbox.take();
+    expect(frames).toHaveLength(two ? 2 : 1);
+    const delivery = host.trackDeliveries(frames.map((f) => f.source));
+    evidence.bindRevision(delivery.current);
+    const input = evidence.automatic(frames, (source, check) =>
+      host.deliveryRevision(source, check),
     );
+    const scope = input.frames[0]?.scope;
+    if (!scope) throw Error('Missing scope');
+    const allowed = () => evidence.allows(scope, 'turn', PARENT.model, PARENT.provider);
+    expect(allowed()).toBe(true);
+    if (reason === 'late dispatch') {
+      vi.advanceTimersByTime(10000);
+      const shown = vi.spyOn(store, 'requestQuestion');
+      const dispatch = show(ctx).catch((error: unknown) => error);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(shown).not.toHaveBeenCalled();
+      expect(await dispatch).toBeInstanceOf(ToolCancelledError);
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      delivery.end();
+      return;
+    }
+    const outcome = expect(show(ctx)).rejects.toBeInstanceOf(ToolCancelledError);
+    await vi.waitFor(() => expect(store.getSnapshot().questionFrame).toBeDefined());
+    const frame = store.getSnapshot().questionFrame;
+    let visible = frame;
+    store.bindQuestionVisibility(() => store.getSnapshot().questionFrame === visible);
+    vi.advanceTimersByTime(2000);
+    if (reason.endsWith('answer') || reason.endsWith('skip')) {
+      if (reason.startsWith('expiry')) vi.advanceTimersByTime(8000);
+      if (reason.endsWith('answer')) store.handleReviewInput('1', {});
+      else store.handleReviewInput('s', { ctrl: true });
+      await outcome;
+      expect(store.getSnapshot().state.transcript).toHaveLength(0);
+      expect(store.getSnapshot().question).toBeUndefined();
+      expect(turn.skipped).toBe(false);
+      delivery.end();
+      if (two) {
+        expect(host.stop(b.worker.id)).toBe(true);
+        expect(host.stop(a.worker.id)).toBe(true);
+        await expect(two).resolves.toEqual({ kind: 'skipped' });
+      }
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      return;
+    }
+    if (reason === 'parent stop') parent.abort();
+    else if (reason === 'expiry') {
+      vi.advanceTimersByTime(8000);
+      expect(delivery.current()).toBe(false);
+    } else {
+      const duplicate = two ?? second(structuredClone(repeatedQuestion));
+      if (two) expect(store.getSnapshot().questionFrame).toBe(frame);
+      expect(host.stop(b.worker.id)).toBe(true);
+      await expect(duplicate).resolves.toEqual({ kind: 'skipped' });
+      expect(notices.join(' ')).toContain('fresh card');
+      if (two) expect(allowed()).toBe(false);
+    }
+    await outcome;
+    expect(store.getSnapshot().question).toBeUndefined();
+    expect(turn.skipped).toBe(false);
+    expect(host.transcript(a.worker.id).some((row) => row.role === 'answer')).toBe(false);
+    expect(inbox.take().frames).toHaveLength(0);
+    delivery.end();
+    evidence.bindRevision(undefined);
+    if (reason === 'expiry') {
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      return;
+    }
+    if (reason === 'parent stop') {
+      expect(host.stop(a.worker.id)).toBe(true);
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      return;
+    }
+    const fresh = { ...ctx, askUserTurn: { skipped: false } };
+    const reopened = show(fresh);
+    await vi.waitFor(() => expect(store.getSnapshot().questionFrame).toBeDefined());
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('1', {});
+    expect(store.getSnapshot().questionFrame).toBeDefined();
+    visible = store.getSnapshot().questionFrame;
+    expect(visible).not.toBe(frame);
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('2', {});
+    expect((await reopened).events.result.success).toBe(true);
+    const control = {
+      type: 'tool_call',
+      name: 'delegation_control',
+      id: 'reply',
+      args: { id: a.worker.id, action: 'answer', questionRevision: 1, message: 'Right' },
+    } as const;
+    const reviewed = guard.context(control, fresh, evidence);
+    const dispatch = delegationDispatch(control, reviewed, port.delegates, session);
+    await registry.dispatch(control, { ...reviewed, ...dispatch?.context });
+    await expect(one).resolves.toMatchObject({
+      kind: 'answered',
+      answers: [{ selected: ['Right'] }],
+    });
+  } finally {
+    parent.abort();
+    vi.useRealTimers();
+    await host.close();
+  }
+});
+
+it('uses the earliest worker question deadline through a later lead card', async () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+  const { host, built, port } = rig({
+    hang: true,
+    maxDepth: 2,
+    onQuestion: () => {},
+    questionTimeoutMs: 10000,
+  });
+  try {
+    const lead = await host.delegateTask({ name: 'Lead', task: 'Review' });
+    const delegates = built[0]?.options.delegation;
+    const relay = built[0]?.options.askUser;
+    if (lead.status !== 'accepted' || !delegates || !relay) throw Error('Missing lead');
+    const leaf = await delegates.delegateTask({ name: 'Leaf', task: 'Inspect' });
+    const ask = built[1]?.options.askUser;
+    if (leaf.status !== 'accepted' || !ask) throw Error('Missing leaf');
+    const lower = ask(repeatedQuestion);
+    clock.mockReturnValue(501);
     const evidence = new LiveEvidence(
       PARENT,
       () => true,
       () => {},
     );
     evidence.protect();
-    host.bindEvidence(evidence);
-    const session = 'owner-session';
-    const guard = new EvidenceTools(new Set(), port.delegates, session);
+    const guard = new EvidenceTools(new Set(), delegates, 'child-1');
     const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
-    const parent = new AbortController();
-    const turn = { skipped: false };
-    const ctx: ToolDispatchContext = {
-      ...port.delegates,
-      askUser: ask.delegate,
-      askUserTurn: turn,
-      signal: parent.signal,
-      nodeId: 'parent',
-      grantedToolIds: new Set(['ask_user', 'delegation_control']),
-      config: {},
-      toolPolicy: {},
-      fsScope: 'sandboxed',
-      gateApproved: false,
-      effects: unwiredEffectJournal(),
-      effectSlot: 0,
-    };
     const call = {
       type: 'tool_call',
       name: 'ask_user',
       id: 'ask',
       args: repeatedQuestion,
     } as const;
-    const show = (context: ToolDispatchContext) =>
-      registry.dispatch(call, guard.context(call, context, evidence));
-    try {
-      const a = await host.delegateTask({ name: 'first', task: 'review' });
-      const b = await host.delegateTask({ name: 'second', task: 'review' });
-      const first = built[0]?.options.askUser,
-        second = built[1]?.options.askUser;
-      if (!first || !second || a.status !== 'accepted' || b.status !== 'accepted')
-        throw Error('Missing worker');
-      const one = first(repeatedQuestion);
-      const two = reason === 'withdrawal' ? second(structuredClone(repeatedQuestion)) : undefined;
-      const { frames } = inbox.take();
-      expect(frames).toHaveLength(two ? 2 : 1);
-      const delivery = host.trackDeliveries(frames.map((f) => f.source));
-      evidence.bindRevision(delivery.current);
-      const input = evidence.automatic(frames, (source, check) =>
-        host.deliveryRevision(source, check),
-      );
-      const scope = input.frames[0]?.scope;
-      if (!scope) throw Error('Missing scope');
-      const allowed = () => evidence.allows(scope, 'turn', PARENT.model, PARENT.provider);
-      expect(allowed()).toBe(true);
-      const outcome = expect(show(ctx)).rejects.toBeInstanceOf(ToolCancelledError);
-      await vi.waitFor(() => expect(store.getSnapshot().questionFrame).toBeDefined());
-      const frame = store.getSnapshot().questionFrame;
-      let visible = frame;
-      store.bindQuestionVisibility(() => store.getSnapshot().questionFrame === visible);
-      vi.advanceTimersByTime(2000);
-      if (reason === 'parent stop') parent.abort();
-      else if (reason === 'expiry') {
-        vi.advanceTimersByTime(8000);
-        expect(delivery.current()).toBe(false);
-      } else {
-        const duplicate = two ?? second(structuredClone(repeatedQuestion));
-        if (two) expect(store.getSnapshot().questionFrame).toBe(frame);
-        expect(host.stop(b.worker.id)).toBe(true);
-        await expect(duplicate).resolves.toEqual({ kind: 'skipped' });
-        expect(notices.join(' ')).toContain('fresh card');
-        if (two) expect(allowed()).toBe(false);
-      }
-      await outcome;
-      expect(store.getSnapshot().question).toBeUndefined();
-      expect(turn.skipped).toBe(false);
-      expect(host.transcript(a.worker.id).some((row) => row.role === 'answer')).toBe(false);
-      expect(inbox.take().frames).toHaveLength(0);
-      delivery.end();
-      evidence.bindRevision(undefined);
-      if (reason === 'expiry') {
-        await expect(one).resolves.toEqual({ kind: 'skipped' });
-        return;
-      }
-      if (reason === 'parent stop') {
-        expect(host.stop(a.worker.id)).toBe(true);
-        await expect(one).resolves.toEqual({ kind: 'skipped' });
-        return;
-      }
-      const fresh = { ...ctx, askUserTurn: { skipped: false } };
-      const reopened = show(fresh);
-      await vi.waitFor(() => expect(store.getSnapshot().questionFrame).toBeDefined());
-      vi.advanceTimersByTime(2000);
-      store.handleReviewInput('1', {});
-      expect(store.getSnapshot().questionFrame).toBeDefined();
-      visible = store.getSnapshot().questionFrame;
-      expect(visible).not.toBe(frame);
-      vi.advanceTimersByTime(2000);
-      store.handleReviewInput('2', {});
-      expect((await reopened).events.result.success).toBe(true);
-      const control = {
-        type: 'tool_call',
-        name: 'delegation_control',
-        id: 'reply',
-        args: { id: a.worker.id, action: 'answer', questionRevision: 1, message: 'Right' },
-      } as const;
-      const reviewed = guard.context(control, fresh, evidence);
-      const dispatch = delegationDispatch(control, reviewed, port.delegates, session);
-      await registry.dispatch(control, { ...reviewed, ...dispatch?.context });
-      await expect(one).resolves.toMatchObject({
-        kind: 'answered',
-        answers: [{ selected: ['Right'] }],
-      });
-    } finally {
-      parent.abort();
-      vi.useRealTimers();
-      await host.close();
-    }
-  },
-);
+    const upper = registry.dispatch(
+      call,
+      guard.context(
+        call,
+        {
+          ...delegates,
+          askUser: relay,
+          askUserTurn: { skipped: false },
+          nodeId: 'lead',
+          grantedToolIds: new Set(['ask_user']),
+          config: {},
+          toolPolicy: {},
+          fsScope: 'sandboxed',
+          gateApproved: false,
+          effects: unwiredEffectJournal(),
+          effectSlot: 0,
+        },
+        evidence,
+      ),
+    );
+    const match = () => port.delegates.questionOwner?.(repeatedQuestion, 'owner-session');
+    await vi.waitFor(() => expect(match()?.current()).toBe(true));
+    clock.mockReturnValue(10000);
+    expect(match()?.current()).toBe(true);
+    clock.mockReturnValue(10001);
+    const stopped = expect(upper).rejects.toBeInstanceOf(ToolCancelledError);
+    expect(
+      (
+        await host.control({
+          id: lead.worker.id,
+          action: 'answer',
+          questionRevision: 1,
+          message: 'Left',
+        })
+      ).status,
+    ).toBe('refused');
+    await stopped;
+    await expect(lower).resolves.toEqual({ kind: 'skipped' });
+    expect(host.transcript(lead.worker.id).some((r) => r.role === 'answer')).toBe(false);
+    expect(host.transcript(leaf.worker.id).some((r) => r.role === 'answer')).toBe(false);
+  } finally {
+    clock.mockRestore();
+    await host.close();
+  }
+});

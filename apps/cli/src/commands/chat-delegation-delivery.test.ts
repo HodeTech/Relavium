@@ -37,6 +37,7 @@ import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { loadSessionActivity } from '../chat/session-activity.js';
+import { createAskUserPort } from '../chat/ask-user-port.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
@@ -97,6 +98,7 @@ async function openChat(
   racing = false,
   withdrawn = false,
   launches?: {
+    readonly questions?: boolean;
     readonly maxActive?: number;
     readonly adaptive?: boolean;
     readonly review?: import('../render/tui/native-prompt-channel.js').NativeChordPort['chord'];
@@ -114,6 +116,7 @@ async function openChat(
 ) {
   let childSequence = 0;
   const delegation = createDelegationPort();
+  const questions = launches?.questions ? createAskUserPort() : undefined;
   let accepted: number | undefined = AUTO_RISKS_VERSION;
   const acceptance = createAutoAcceptance({ initial: accepted, read: () => accepted });
   const authority = new StartingModeAuthority(
@@ -122,6 +125,7 @@ async function openChat(
     acceptance,
   );
   const built = await buildChatSession({
+    ...(questions ? { askUser: questions.delegate } : {}),
     ...(interactiveReports ? { noticeSurface: 'tui' as const } : {}),
     ...(withdrawn ? { startingMode: authority.explicit('auto') } : {}),
     operatorHomeDir: home,
@@ -164,6 +168,7 @@ async function openChat(
     undefined,
     launches?.inline === false ? FULLSCREEN_TRANSCRIPT_BOUND : INLINE_TRANSCRIPT_BOUND,
   );
+  questions?.bind(chat);
   let row = 0;
   const persister = createSessionPersister({
     usageStore: createSessionUsageStore(client.db),
@@ -3296,4 +3301,126 @@ it.each(
     }
   },
   12000,
+);
+
+it.each([
+  { inline: true, peer: true },
+  { inline: false, peer: true },
+  { inline: false, peer: false },
+])(
+  'preserves independent work after retiring a nested question · inline $inline peer $peer',
+  async ({ inline, peer }) => {
+    const question = {
+      questions: [
+        {
+          header: 'Path',
+          question: 'Which way?',
+          multiSelect: false,
+          options: [
+            { label: 'Left', description: 'First' },
+            { label: 'Right', description: 'Second' },
+          ],
+        },
+      ],
+    };
+    const ask = () => workerToolRound(['ask', 'ask_user', question]);
+    const root: LlmRequest[] = [];
+    const providers = scriptedResolver([ask(), textTurn('root summary')], 'openai', (request) =>
+      root.push(request),
+    );
+    const base = scriptedResolver([], 'openai');
+    const provider = base.resolveProvider('openai');
+    if (!provider) throw Error('Missing test provider');
+    const held = latch();
+    const requests: string[] = [];
+    const children: typeof base = {
+      ...base,
+      resolveProvider: () => ({
+        ...provider,
+        stream: async function* (request) {
+          const last = JSON.stringify(request.messages.at(-1));
+          requests.push(last);
+          if (requests.length === 1)
+            yield* workerToolRound(
+              [
+                'left',
+                'delegate_task',
+                {
+                  name: 'Asker',
+                  task: 'Need a direction',
+                  context: 'leaf-question',
+                  tools: ['ask_user'],
+                },
+              ],
+              ...(peer
+                ? [
+                    [
+                      'right',
+                      'delegate_task',
+                      {
+                        name: 'Reader',
+                        task: 'Return a finding',
+                        context: 'leaf-independent',
+                        tools: [],
+                      },
+                    ] satisfies [string, string, unknown],
+                  ]
+                : []),
+            );
+          else if (last.includes('leaf-question')) yield* ask();
+          else if (last.includes('leaf-independent')) {
+            await held.promise;
+            yield* textTurn('Reader independent finding');
+          } else if (last.includes('Which way?')) yield* ask();
+          else if (last.includes('Reader independent finding'))
+            yield* textTurn('Separate finding collected');
+          else yield* textTurn('Collecting');
+        },
+      }),
+    };
+    const { delegation, built, persister, handler, chat, close } = await openChat(
+      providers,
+      false,
+      false,
+      { inline, questions: true, children, maxActive: 3 },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['ask_user', 'delegate_task', 'delegation_control'],
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const tree = handler.reports?.activity?.delegations?.operator;
+      if (!tree) throw Error('Missing tree');
+      const status = () => tree.snapshot().workers.map((w) => [w.name, w.status]);
+      await vi.waitFor(() => expect(chat.getSnapshot().question).toBeDefined(), { timeout: 3000 });
+      const asker = tree.snapshot().workers.find((w) => w.name === 'Asker');
+      const stop = asker && tree.previewStop(asker.id);
+      if (!stop) throw Error('Missing stop');
+      expect(tree.confirmStop(stop)).toBe('requested');
+      await vi.waitFor(() => expect(chat.getSnapshot().question).toBeUndefined());
+      held.resolve();
+      if (peer)
+        await vi.waitFor(() => expect(status()).toContainEqual(['Reader', 'completed']), {
+          timeout: 2000,
+        });
+      await vi.waitFor(
+        () => expect(status()).toContainEqual(['Lead', peer ? 'completed' : 'failed']),
+        { timeout: 2000 },
+      );
+      expect(requests.filter((s) => s.includes('Which way?'))).toHaveLength(1);
+      expect(requests.filter((s) => s.includes('Reader independent finding'))).toHaveLength(
+        peer ? 1 : 0,
+      );
+      expect(
+        root.filter((r) => JSON.stringify(r.messages.at(-1)).includes('Which way?')),
+      ).toHaveLength(1);
+    } finally {
+      held.resolve();
+      await close();
+    }
+  },
 );
