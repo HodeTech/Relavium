@@ -1063,3 +1063,59 @@ it.each(['resume', 'stop', 'withdraw', 'timeout', 'overrun'] as const)(
     expect(usage.totalCostMicrocents).toBe(run.inspect().spent + (mode === 'resume' ? 13000 : 0));
   },
 );
+
+it.each(['hold', 'cutoff', 'current'] as const)(
+  'checks the final native binding before closing dispatch · %s',
+  async (mode) => {
+    const fetcher = vi.fn(() =>
+      Promise.resolve(
+        Response.json({
+          id: 'closing',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-haiku-4-5',
+          content: [{ type: 'text', text: 'wrong' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: {
+            input_tokens: 10,
+            output_tokens: 8,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+          },
+        }),
+      ),
+    );
+    const native = createAnthropicAdapter({ fetch: fetcher });
+    const reader = scriptedProvider([textTurn('member0 v2 ms 4 different')]);
+    let closing = false;
+    const binding = vi.fn(() => {
+      if (mode === 'cutoff') policy.time += 30000;
+      if (mode === 'hold') return run.hold('spending', true);
+      return true;
+    });
+    const { host, policy, root, store } = await fixture(
+      undefined,
+      undefined,
+      {
+        ...native,
+        stream: reader.stream.bind(reader),
+        credentialCurrent: () => !closing || binding(),
+      },
+      undefined,
+      512,
+    );
+    const run = start(host, 's member0 v2 ms 7 4');
+    await run.done;
+    const view = run.check?.preview();
+    if (!view || typeof view === 'string' || !run.check) throw Error('Missing review');
+    closing = true;
+    expect(run.check.confirm(view)).toBe(true);
+    await run.check.done;
+    expect(binding).toHaveReturnedWith(true);
+    expect(fetcher).toHaveBeenCalledTimes(mode === 'current' ? 1 : 0);
+    expect(run.inspect().check?.state).toBe(mode === 'current' ? 'unverified' : 'refused');
+    expect(run.check.confirm(view)).toBe(false);
+    expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(0);
+  },
+);

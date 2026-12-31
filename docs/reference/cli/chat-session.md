@@ -1833,7 +1833,10 @@ Approve before the displayed UTC cutoff. From approval the check has
 30 seconds, including route preparation and pauses. **Pause model
 check spending** holds an unsent call. **Resume model check spending**
 rechecks the original permission and time. **Stop model check** cancels
-outstanding work. A request already sent can still settle and cost money.
+outstanding work. Activity shows the active check's UTC cutoff and
+pause state. A request already sent can still settle and cost money.
+If a last-moment pause prevents a safe handoff, review a fresh proposal
+after a confirmed local refusal. An uncertain send cannot be repeated.
 An unverified reply leaves the original reader results in place. Declining keeps the local view. Agreement
 on a partial result leaves missing readings unresolved. Expiry,
 closing the chat or discarding the result removes live evidence.

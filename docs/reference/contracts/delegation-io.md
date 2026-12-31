@@ -777,7 +777,10 @@ a queued send. Approve strictly before the original expiry less 30
 seconds. Count the 30 seconds from approval, including host retention,
 route preparation and any spending hold. Honor the live hold before
 session entry and at physical dispatch. Recheck the packet, permit
-and deadline after release. Expiry, dismissal and stop fence future use. Account
+and deadline after release. Check available funds again after any late
+settlement. At the last synchronous handoff check the current request
+and hold after validating the connection. A newly observed hold at
+that point must refuse locally. Expiry, dismissal and stop fence future use. Account
 late charges and retain the permit through cleanup. A send or an
 uncertain effect consumes the single opportunity. Require fresh
 review after a proven local refusal.

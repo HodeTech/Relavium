@@ -119,7 +119,7 @@ function cutoff(ms: number, timeOnly = false) {
 function activityDetail(status: Status) {
   const check = status.check;
   if (check?.state === 'waiting')
-    return (check.held ? 'Paused to ' : 'Check to ') + cutoff(check.until, true);
+    return (check.held ? 'Paused ' : 'Check ') + cutoff(check.until, true);
   if (status.checkUsage?.busy) return 'Stopping model check';
   if (check?.state === 'refused') return 'No send · review again';
   if (status.checkUsage?.unconfirmed !== undefined) return 'Inspect check result';

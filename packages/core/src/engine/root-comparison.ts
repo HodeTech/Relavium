@@ -99,7 +99,7 @@ export async function executeRootCheck(
     }
   };
   const matches = (request: LlmRequest, destination: string) =>
-    destination === provider && check.current() && exactRootInput(check, request);
+    destination === provider && exactRootInput(check, request);
   const begin = money.beginUsageInvocation.bind(money);
   const outcome = await captureAgentTurnOutcome({
     ...params,
@@ -134,7 +134,8 @@ export async function executeRootCheck(
     },
     reviewedInput: {
       dispatchHold: check.dispatchHold,
-      allows: (request, destination) => handed === 0 && matches(request, destination),
+      allows: (request, destination) =>
+        handed === 0 && matches(request, destination) && check.current(),
       invoked: (request, destination) => {
         handed++;
         confirmed = handed === 1 && paid && matches(request, destination);

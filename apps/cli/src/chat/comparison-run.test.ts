@@ -35,6 +35,7 @@ const table = Array.from(
 function setup(
   options: {
     check?: RootCheckPort;
+    seats?: number;
     replacement?: string;
     gap?: string;
     bad?: string;
@@ -49,7 +50,7 @@ function setup(
   const tree = options.tree ?? new DelegationTree(2);
   const window = options.window ?? new ReviewWindow(2);
   const root = new BudgetGovernor({
-    budget: { max_cost_microcents: seat * 10, on_exceed: 'fail' },
+    budget: { max_cost_microcents: seat * (options.seats ?? 10), on_exceed: 'fail' },
     emit: () => Promise.resolve(),
   });
   let peak = 0;
@@ -1406,7 +1407,7 @@ it.each(
   'keeps reader results and final review separate · $surface $outcome',
   async ({ surface, outcome }) => {
     vi.useRealTimers();
-    const member = 'release-check-for-slow-responses';
+    const member = outcome === 'expired' ? 'm3' : 'release-check-for-slow-responses';
     const partial = outcome === 'partial';
     const held = outcome === 'complete' || outcome === 'expired';
     let shift = 0;
@@ -1428,7 +1429,9 @@ it.each(
     const wait = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const total = outcome === 'expired' ? 10 : 6;
     const probe = setup({
+      seats: total + 4,
       check: {
         ...consumer(execute),
         retain: async (work) => {
@@ -1439,8 +1442,14 @@ it.each(
       ...(partial ? { gap: member } : disputed ? { bad: member } : {}),
     });
     const run = ComparisonRun.start(
-      { ...probe.host, now: () => Date.now() + shift },
-      table.replace('m3', member),
+      {
+        ...probe.host,
+        quote: { ...probe.host.quote, attempts: total },
+        attemptMs: 20000,
+        now: () => Date.now() + shift,
+      },
+      table.replace('m3', member) +
+        Array.from({ length: total - 6 }, (_, i) => '\ns3 m' + (i + 6) + ' v1 ms 1 1').join(''),
     );
     if (!run) throw Error('Missing group');
     if (stopped) run.hold('starts', true);
@@ -1449,7 +1458,7 @@ it.each(
       ...new WorkerProjection().operator,
       comparison: {
         current: run,
-        maxReaders: 6 as const,
+        maxReaders: 20 as const,
         review: vi.fn(),
         confirm: vi.fn(),
         decide: vi.fn(),
@@ -1497,8 +1506,8 @@ it.each(
       await press('\u001b[1;5B');
       await visible('Independent readings');
       await select('comparison');
-      const supported = stopped ? 0 : partial || disputed ? 5 : 6;
-      const count = supported + '/6 supported';
+      const supported = stopped ? 0 : partial || disputed ? 5 : total;
+      const count = supported + '/' + total + ' supported';
       await visible(count);
       m.resize(101, 30);
       await m.settle();
@@ -1542,7 +1551,7 @@ it.each(
         expect(report.replaceAll(/\s/gu, '')).toContain(member);
         expect(execute).not.toHaveBeenCalled();
         await press(KEYS.enter);
-        await visible('Send all 6 rows with ' + supported + ' supported?');
+        await visible('Send all ' + total + ' rows with ' + supported + ' supported?');
         expect(execute).not.toHaveBeenCalled();
         await press(KEYS.ctrlY);
         if (held) {
@@ -1554,7 +1563,7 @@ it.each(
           await visible('Unsent only · ' + until);
           await visible('Paused · sent calls can still settle');
           await press(KEYS.escape);
-          await visible('Paused to ' + until);
+          await visible('Paused ' + until);
           expect(execute).not.toHaveBeenCalled();
           if (outcome === 'expired') {
             shift = 30000;
@@ -1563,7 +1572,7 @@ it.each(
             release();
             await visible('No send · review again');
             expect(execute).not.toHaveBeenCalled();
-            expect(run.inspect().spent).toBe(606);
+            expect(run.inspect().spent).toBe(101 * total);
             await press(KEYS.escape);
             await visible(draft);
             expect(m.submitted).toEqual([]);
