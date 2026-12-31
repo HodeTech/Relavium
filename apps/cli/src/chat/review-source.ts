@@ -1,5 +1,6 @@
 /** ADR-0278. Text explicitly supplied to the foreground operation.
  * No filesystem lookup, path expansion or implicit workspace snapshot. */
+import { reviewGrant } from './review-grant.js';
 import { z } from 'zod';
 import type { AdaptiveEvidence } from './adaptive-evidence.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
@@ -58,8 +59,9 @@ function exclusionsValid(paths: readonly string[]) {
 }
 
 export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, pages: unknown) {
+  const authorized = reviewGrant();
   if (
-    !owner.current() ||
+    !authorized(() => owner.current()) ||
     !metadata.safeParse(owner.project).success ||
     owner.project.length > 1024 ||
     !metadata.safeParse(owner.selector).success ||
@@ -103,7 +105,12 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
       return;
     for (const item of page.items) {
       const { id, path, version } = item;
-      if (entries.has(id) || !literal(path) || !owner.canRead(path, version, reader)) return;
+      if (
+        entries.has(id) ||
+        !literal(path) ||
+        !authorized(() => owner.canRead(path, version, reader))
+      )
+        return;
       const key = normalized(path);
       if (paths.has(key) || folders.has(key) || omitted.has(key)) return;
       for (let i = key.indexOf('/'); i >= 0; i = key.indexOf('/', i + 1)) {
@@ -119,16 +126,19 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
       entries.set(id, { id, path, version, text });
     }
   }
-  if (entries.size !== total || !owner.current()) return;
+  if (entries.size !== total) return;
   let released = false;
   const current = () => {
     if (released) return false;
     if (
-      !owner.current() ||
-      owner.project !== project ||
-      owner.selector !== selector ||
-      owner.excluded.length !== excluded.length ||
-      excluded.some((entry, i) => owner.excluded[i] !== entry)
+      !authorized(
+        () =>
+          owner.current() &&
+          owner.project === project &&
+          owner.selector === selector &&
+          owner.excluded.length === excluded.length &&
+          excluded.every((entry, i) => owner.excluded[i] === entry),
+      )
     ) {
       released = true;
       entries.clear();
@@ -137,7 +147,7 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
   };
   if (!current()) return;
   const retained = ({ path, version }: SuppliedMember) => {
-    if (owner.canRead(path, version, reader)) return true;
+    if (authorized(() => owner.canRead(path, version, reader))) return true;
     // A new source grant cannot revive old receipts for this capture.
     released = true;
     entries.clear();
@@ -152,13 +162,14 @@ export function captureSuppliedReview(owner: ReviewSourceOwner, reader: object, 
   });
   const eligible = (id: string, recipient: object) => {
     const entry = entries.get(id);
-    return (
-      !!entry &&
-      current() &&
-      retained(entry) &&
-      owner.canRead(entry.path, entry.version, recipient) &&
-      current()
-    );
+    if (!entry || !current() || !retained(entry)) return false;
+    try {
+      return owner.canRead(entry.path, entry.version, recipient) && current();
+    } catch {
+      // A worker check cannot revoke a different reader's permission.
+      // ReviewReads retires the affected receipt on any failed check.
+      return false;
+    }
   };
   return Object.freeze({
     inventory,

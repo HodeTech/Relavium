@@ -182,3 +182,28 @@ it('enforces reserved read bytes even with spare receipt capacity', () => {
   expect(pool.counts.bytes).toBe(6);
   pool.close();
 });
+
+it('invalidates only the unavailable consumer of a shared observation', () => {
+  const { reads } = setup(1);
+  const reader = {},
+    sibling = {},
+    equivalence = {};
+  let failed = false;
+  const handle = reads.observe('item-0', {
+    reader,
+    equivalence,
+    current: () => {
+      if (failed) throw Error('Unavailable');
+      return true;
+    },
+  });
+  const other = reads.observe('item-0', { reader: sibling, equivalence, current: () => true });
+  if (!handle || !other) throw Error('Missing read');
+  failed = true;
+  expect(reads.recheck('item-0')).toBe(1);
+  failed = false;
+  expect(reads.view(handle, reader)).toBeUndefined();
+  expect(reads.view(other, sibling)?.text).toBe('item 0');
+  expect(reads.counts.physical).toBe(1);
+  reads.close();
+});

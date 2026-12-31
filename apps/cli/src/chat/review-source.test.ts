@@ -133,3 +133,35 @@ it('retires old receipts when the originating reader loses access even after a n
   expect(capture.inventory.current()).toBe(false);
   pool.close();
 });
+
+it.each(['inventory', 'origin', 'worker'] as const)(
+  'retires the affected authority permanently if the %s check becomes unreadable',
+  (boundary) => {
+    const worker = {};
+    let inaccessible = false;
+    function permits(which: typeof boundary) {
+      if (inaccessible && which === boundary) throw Error('Unavailable');
+      return true;
+    }
+    const capture = captureSuppliedReview(
+      {
+        ...source,
+        current: () => permits('inventory'),
+        canRead: (_path, _version, target) => permits(target === root ? 'origin' : 'worker'),
+      },
+      root,
+      pages,
+    );
+    if (!capture) throw Error('Expected capture');
+    const reads = new ReviewReads(capture);
+    const handle = reads.observe('b', { reader: worker, current: () => true });
+    if (!handle) throw Error('Expected read');
+    inaccessible = true;
+    expect(reads.view(handle, worker)).toBeUndefined();
+    inaccessible = false;
+    expect(reads.view(handle, worker)).toBeUndefined();
+    expect(capture.inventory.current()).toBe(boundary === 'worker');
+    expect(!!capture.read('a', root)).toBe(boundary === 'worker');
+    reads.close();
+  },
+);

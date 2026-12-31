@@ -500,3 +500,27 @@ it('keeps a private derivative away from summary requests and public compaction'
     host.record.close();
   }
 });
+
+it.each(['root', 'review-worker'] as const)(
+  'retires the %s projection on failed revalidation',
+  (audience) => {
+    const { host, selected } = setup(audience);
+    let failed = false;
+    const view = captureReviewContext(
+      {
+        ...host,
+        authorized: () => {
+          if (failed) throw Error('Unavailable');
+          return true;
+        },
+      },
+      [selected],
+    );
+    if (view.state !== 'ready') throw Error('Missing capture');
+    failed = true;
+    expect(view.project(host.reader)).toBeUndefined();
+    failed = false;
+    expect(view.current()).toBe(false);
+    expect(view.project(host.reader)).toBeUndefined();
+  },
+);

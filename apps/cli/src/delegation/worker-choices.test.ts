@@ -1091,10 +1091,14 @@ it.each(['task', 'chat'] as const)(
       );
       expect(changed).toEqual({ state: 'held', reason: 'permission' });
       expect(forecasts).toBe(2);
+      expect(first.valid()).toBe(false);
+      expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
       expect(load).toHaveBeenCalled();
       expect(check()).toEqual({ state: 'held', reason: 'permission' });
     }
     end();
+    expect(choices.reviewPermission({ key }, true, mandate.turn)).toBeUndefined();
+    expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
     release();
     expect(check().state).toBe('inactive');
   },

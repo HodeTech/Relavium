@@ -65,12 +65,17 @@ export class ReviewReads {
   }
 
   #eligible(id: string, consumer: ReviewConsumer) {
-    return (
-      !this.#released &&
-      consumer.current() &&
-      this.#source.eligible(id, consumer.reader) &&
-      !this.#released
-    );
+    try {
+      return (
+        !this.#released &&
+        consumer.current() &&
+        this.#source.eligible(id, consumer.reader) &&
+        !this.#released
+      );
+    } catch {
+      // An unavailable consumer cannot keep this read alive.
+      return false;
+    }
   }
 
   observe(id: string, owner: ReviewConsumer) {

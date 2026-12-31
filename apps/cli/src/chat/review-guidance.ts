@@ -9,6 +9,7 @@ import {
 } from '@relavium/core';
 import { estimateTextTokens, type ToolDef } from '@relavium/llm';
 import { canonicalJson, sanitizeModelBoundText } from '@relavium/shared';
+import { reviewGrant } from './review-grant.js';
 import { LiveEvidence } from './live-evidence.js';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 import type { ActiveBody } from '../skills/active.js';
@@ -174,33 +175,33 @@ export function captureReviewContext(host: ReviewGuidance, selected: readonly Se
     sections.push(entry.frame);
     sectionTokens.push(entry.estimate);
   }
-  let expired = false;
-  const current = () => {
-    if (expired) return false;
-    const fresh =
-      host.enabled() &&
-      host.memory() &&
-      host.current() &&
-      host.reader === reader &&
-      host.audience === audience &&
-      host.windowTokens === windowTokens &&
-      host.reservedTokens === reservedTokens &&
-      JSON.stringify(host.targets) === scope &&
-      recordCurrent() &&
-      JSON.stringify(host.tools) === tools &&
-      host.active
-        .projection()
-        .filter((body) => accepted.has(body))
-        .every((body, index) => body === included[index]) &&
-      included.every((body) => {
-        const pin = accepted.get(body);
-        return (
-          eligible(body) && pin?.version === version(body) && pin.frame === frameActive(nonce, body)
-        );
-      });
-    if (!fresh) expired = true;
-    return fresh;
-  };
+  const authorized = reviewGrant();
+  const current = () =>
+    authorized(
+      () =>
+        host.enabled() &&
+        host.memory() &&
+        host.current() &&
+        host.reader === reader &&
+        host.audience === audience &&
+        host.windowTokens === windowTokens &&
+        host.reservedTokens === reservedTokens &&
+        JSON.stringify(host.targets) === scope &&
+        recordCurrent() &&
+        JSON.stringify(host.tools) === tools &&
+        host.active
+          .projection()
+          .filter((body) => accepted.has(body))
+          .every((body, index) => body === included[index]) &&
+        included.every((body) => {
+          const pin = accepted.get(body);
+          return (
+            eligible(body) &&
+            pin?.version === version(body) &&
+            pin.frame === frameActive(nonce, body)
+          );
+        }),
+    );
   if (!current()) return hold('changed');
   const capture: RequestContextCapture = Object.freeze({
     sections: Object.freeze(sections.map((value) => Object.freeze(markUntrusted(value)))),
