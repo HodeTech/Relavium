@@ -1,6 +1,6 @@
 # Relavium improvement plan after the experiments
 
-**Awaiting evidence · 2026-12-31** · [Program](README.md) · [Results](comparative-results.md) · [Glossary](../../../../glossary.md)
+**Retired · 2026-12-31** · [Program](README.md) · [Results](comparative-results.md) · [Glossary](../../../../glossary.md)
 
 Review the six studies together before selecting product changes.
 Stop and investigate any immediate safety or accounting issue when

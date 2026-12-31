@@ -1,6 +1,6 @@
 # Adaptive effort in a large engineering project
 
-**Planned · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
+**Retired · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
 
 ## Question
 

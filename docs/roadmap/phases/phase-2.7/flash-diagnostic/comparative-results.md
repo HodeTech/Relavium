@@ -1,6 +1,10 @@
 # Comparative results
 
-**In progress · 2026-12-31** · [Schedule](README.md) · [Methodology](methodology.md) · [Trial record](trial-record.md) · [Glossary](../../../../glossary.md)
+**Retired · 2026-12-31** · [Schedule](README.md) · [Methodology](methodology.md) · [Trial record](trial-record.md) · [Glossary](../../../../glossary.md)
+
+The schedule closed after the [operator stop](01-low-effort-challenge/launch.md). No comparison is admissible.
+
+## Original instructions (retired)
 
 Use this register to link each dated, independently reviewed study.
 Keep its per-group denominators and recorded failures accessible.

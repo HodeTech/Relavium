@@ -1,6 +1,14 @@
 # Incident experiment · Launch checkpoint
 
-**Running · 2026-12-31** · [Protocol](README.md) · [Run plan](run-plan.md) · [Glossary](../../../../../glossary.md)
+**Retired · 2026-12-31** · [Protocol](README.md) · [Run plan](run-plan.md) · [Glossary](../../../../../glossary.md)
+
+The operator stopped dispatch at 14:19:20 UTC. The final local
+tally for cohort two was 131 settled requests, zero unresolved,
+39 of 175 checkpoints and five of 25 whole jobs completed. No
+whole job met the exact rubric. Estimated spend including the
+17 earlier requests and two calibration calls was USD 0.47558299.
+The file below is the opening slice only. Do not resume this study.
+See the [replacement](../../experiments/README.md).
 
 Cohort two started at 14:07:49 UTC using the plan at `29665e0a3`.
 The [opening record](opening.json) contains only S0 and S1 of the

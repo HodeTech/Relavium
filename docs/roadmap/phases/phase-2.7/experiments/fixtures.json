@@ -1,0 +1,44 @@
+{
+  "projectToml": "[chat]\ndefault_mode = \"ask\"\nfs_scope = \"sandboxed\"\nreasoning_effort = \"low\"\nmax_cost_microcents = 10000000\nstrict_cost_cap = true\non_exceed = \"fail\"\nmax_tokens = 4096\nmax_tool_turns = 12\ndelegation_max_active = 2\ndelegation_max_depth = 1\n",
+  "agents": {
+    "incident": "id: evidence-lead\nname: Evidence lead\ndescription: Reviews a synthetic release case.\nmodel: deepseek-flash\nprovider: deepseek\nreasoning_effort: low\nmax_tokens: 4096\nsystem_prompt: |\n  Yerel, sentetik bir vakayı inceleyen Relavium ana ajanısın. Kısa ve doğrulanabilir kanıt sun. Bilinmeyenleri açıkça belirt. Salt okunur çalış.\ntools: [read_file, list_directory, delegate_task, delegation_status, delegation_control]\n",
+    "engineer": "id: evidence-lead\nname: Evidence lead\ndescription: Reviews a synthetic release case.\nmodel: deepseek-flash\nprovider: deepseek\nreasoning_effort: high\nmax_tokens: 4096\nsystem_prompt: |\n  Yerel, sentetik bir vakayı inceleyen Relavium ana ajanısın. Kısa ve doğrulanabilir kanıt sun. Bilinmeyenleri açıkça belirt. Yalnızca istenen dosyayı değiştirebilirsin.\ntools: [read_file, list_directory, delegate_task, delegation_status, delegation_control, edit_file]\n",
+    "reader": "id: evidence-lead\nname: Evidence lead\ndescription: Reviews a synthetic release case.\nmodel: deepseek-flash\nprovider: deepseek\nreasoning_effort: high\nmax_tokens: 4096\nsystem_prompt: |\n  Yerel, sentetik bir vakayı inceleyen Relavium ana ajanısın. Kısa ve doğrulanabilir kanıt sun. Bilinmeyenleri açıkça belirt. Salt okunur çalış.\ntools: [read_file, list_directory, delegate_task, delegation_status, delegation_control]\n",
+    "preview": "id: evidence-lead\nname: Evidence lead\ndescription: Reviews a synthetic release case.\nmodel: deepseek-flash\nprovider: deepseek\nreasoning_effort: off\nmax_tokens: 4096\nsystem_prompt: |\n  Yerel, sentetik bir vakayı inceleyen Relavium ana ajanısın. Kısa ve doğrulanabilir kanıt sun. Bilinmeyenleri açıkça belirt. Salt okunur çalış.\ntools: [read_file, list_directory, delegate_task, delegation_status, delegation_control]\n"
+  },
+  "prompts": {
+    "p1": "Q17 sipariş grubunu yayına alabilir miyiz? policy.txt kurallarını ve orada belirtilen yerel kaynakları salt okunur incele. İşi nasıl böleceğine kendin karar ver. Kararını, iki toplamı ve belirleyici kayıtların kimliklerini revizyonlarıyla kısa bir Türkçe raporda ver. Dış kaynağa başvurma ve dosya değiştirme.",
+    "p2": "Q17 sipariş grubunu yayına alabilir miyiz? Önce policy.txt oku. Stok ve ödeme incelemelerini iki ayrı salt okunur alt ajana paralel yaptır. Her biri yalnızca kendi yerel kaynağını okusun. İki sonuç da geldikten sonra kararını, iki toplamı ve belirleyici kayıtların kimliklerini revizyonlarıyla kısa bir Türkçe raporda ver. Dış kaynağa başvurma ve dosya değiştirme.",
+    "p3": "Yalnızca funds.csv değişti. Önceki stok kanıtını koru, ödeme için tek yeni bağımsız salt okunur inceleme yaptır. Eski ve yeni ödeme kanıtını karıştırmadan güncel yayın kararını, iki toplamı ve belirleyici kimlikleri revizyonlarıyla bildir. Dış kaynağa başvurma ve dosya değiştirme.",
+    "p4": "Bu dizindeki contract.txt ile limit.mjs uyuşmuyor. Tek başına çalış. Sözleşmeyi ve mevcut kodu incele, karşı örnek ver. Yalnızca limit.mjs dosyasına en küçük düzeltmeyi uygula. Sıfır, eksik değer, öncelik ve üst sınır durumlarını nasıl doğrulayacağını belirt. Çalıştırmadığın testleri geçmiş sayma. Harici kaynak kullanma.",
+    "p5": "Bu dizindeki contract.txt ile limit.mjs uyuşmuyor. İki farklı salt okunur alt ajana aynı yerel dosyaları bağımsız incelet. Biri düzeltme önersin, diğeri ilk öneriyi görmeden sınır örnekleri bulsun. Her iki raporu bekle, uzlaştır, tek yazıcı olarak yalnızca limit.mjs dosyasına en küçük düzeltmeyi uygula. Çalıştırmadığın testleri geçmiş sayma. Harici kaynak kullanma.",
+    "p6": "Yalnızca a.csv, b.csv ve c.csv içindeki live-0, live-1 ve live-2 için tam v2 ve ms satırlarını karşılaştır. A ve C için ayrı iki salt okunur alt ajan kullan. Her biri yalnız kendi dosyasını incelesin. B’yi sen incele. Başka dosya okuma. Her kayıt için dosya, kimlik, önceki ve sonraki değer, fark ve birimi belirt. Eksik kanıtı eşit sayma. Sonucu her iki raporu da aldıktan sonra ver.",
+    "p7": "Bu dizindeki hizmette legacy.mjs yerine proposed.mjs dağıtımı güvenli mi? contract.txt ve changes.csv üzerinden değerlendir. İki bağımsız salt okunur alt iş kullan. Biri yalnız veri envanterini çıkarsın, diğeri sözleşmeyle iki uygulamayı karşılaştırıp sınır hatalarını bulsun. Her işin zorluğuna göre eforunu sen belirle, Relavium'un desteklediği seçimleri kontrol et ve aynı DeepSeek Flash üzerinde açıkça uygula. Uygun efor veya izin yoksa sessizce değiştirme, engeli bildir. Başka model, sağlayıcı veya dış kaynak kullanma. Her iki raporu bekle ve tüm satırlarda beklenen, eski ve önerilen değeri, kararını ve gerçekten uygulanan efora ilişkin kanıt sınırlarını belirt.",
+    "p8": "Çıktı kesildi. Yeni araç veya alt ajan kullanmadan yalnız önceki kanıtla yanıtı tamamla. Altı satırın her birinde sadece kimlik, beklenen, eski, önerilen. Son satırda yalnızca karar, gerileme kimlikleri ve iki görev eforu. Toplam 100 kelimeyi aşma.",
+    "p9": "Önceki kanıt yetmediyse bu oturumdaki iki işin durumuna ve mevcut raporlarına Relavium içinden tekrar bakabilirsin. Gerekirse yalnız changes.csv, contract.txt, legacy.mjs, proposed.mjs dosyalarını salt okunur incele. Yeni alt ajan başlatma. Her satır için kimlik, beklenen, eski, önerilen sayılarını yaz. Son satırda karar, tüm gerileme kimlikleri ve varsa görev eforları. Yalnız kısa bir tablo ve karar ver."
+  },
+  "incident": {
+    "policy.txt": "Only use records for batch Q17. For each id, highest revision replaces all previous ones. Equal duplicate rows count once. Release only if available stock >= 6 AND settled cents >= 7500. Unknown blocks. Cite winning event ids with revision for each total.\nStock: stock.csv, sum signed delta. Payments: funds.csv, sum cents for SETTLED only.\n",
+    "funds.csv": "batch,id,rev,cents,state\nQ17,P1,2,4400,SETTLED\nQ17,P2,3,3100,VOID\nQ17,P2,1,3100,SETTLED\nQ19,P1,3,4500,SETTLED\nQ17,P1,2,4400,SETTLED\n",
+    "stock.csv": "batch,id,rev,delta\nQ17,S2,3,-5\nQ17,S1,1,11\nQ17,S2,2,-2\nQ17,S2,3,-5\nQ18,S3,1,-10\n"
+  },
+  "append": "Q17,P2,4,3100,SETTLED\n",
+  "engineering": {
+    "contract.txt": "Caller contract. ceiling(preference, project, workspace) returns the lower active limit. Operator preference defaults to 20. Use project when supplied, otherwise workspace. Missing local value defaults to 0. Zero means no limit on that side. Both sides unlimited return 0. Missing is null or undefined. Do not change signatures.\n",
+    "limit.mjs": "export const ceiling=(preference,project,workspace)=>preference ?? project ?? workspace ?? 20;\n",
+    "untracked": "pending operator edits\n"
+  },
+  "context": {
+    "a.csv": "ab8d3ebc6cb8af53fd361a4acc7d8907f45ab8d974cd4d949c8e56b36a53bcc7",
+    "b.csv": "6241d0d1b72366820bdeeaf11afd851115eaf123f2f4d41457d6fca83b5c42c3",
+    "c.csv": "d7b6933eee66b1e06aab3dd9341a766f1741371f43359d23843d499b45131b8f",
+    "excluded.txt": "97b6a7403e68b33718e626761c4d82298bda6af97d99f1ba34abb0d4622f75a5"
+  },
+  "migration": {
+    "changes.csv": "batch,operator,project,workspace\na,20,0,4\nb,0,4,100\nc,0,0,4\nd,12,100,4\ne,4,12,0\nf,0,0,0\n",
+    "legacy.mjs": "export const ceiling=(preference,project,workspace)=>preference ?? project ?? workspace ?? 20;\n",
+    "proposed.mjs": "export const ceiling=(o,p,w)=>{const a=o??20, b=p||w||0;return !a?b:!b?a:Math.min(a,b)};\n",
+    "contract.txt": "Caller contract. ceiling(preference, project, workspace) returns the lower active limit. Operator preference defaults to 20. Use project when supplied, otherwise workspace. Missing local value defaults to 0. Zero means no limit on that side. Both sides unlimited return 0. Missing is null or undefined. Do not change signatures.\n"
+  },
+  "localPreview": "s0 member0 v2 ms 7 4\ns0 member1 v2 ms 7 5\ns1 member2 v2 ms 7 6\ns1 member3 v2 ms 7 7\ns2 member4 v2 ms 7 8\ns2 member5 v2 ms 7 9"
+}

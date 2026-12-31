@@ -1,6 +1,6 @@
 # Low effort challenge
 
-**Running · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
+**Retired · 2026-12-31** · [Program](../README.md) · [Method](../methodology.md) · [Trial record](../trial-record.md) · [Glossary](../../../../../glossary.md)
 
 The [frozen run plan](run-plan.md) defines the roster, case, limits
 and scoring. The [offline fixture](study.json) includes the answer key.

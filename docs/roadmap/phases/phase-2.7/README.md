@@ -50,10 +50,10 @@ for the separate [workloads](flash-cases.jsonl), [graded observations](flash-res
 and [routing trials](flash-scope.jsonl). An accurate final decision
 can still conceal a missed service issue.
 
-The [six Flash experiments](experiments/README.md) extend that
-question to incident response, engineering, context, reusable workflows
-and effort selection. The [opening checkpoint](experiments/01-low-effort-challenge/launch.md)
-has no whole-job results.
+The [six product experiments](experiments/README.md) exercise Relavium
+through chat, host controls and the workflow engine. The operator
+stopped the [earlier adapter diagnostic](flash-diagnostic/README.md).
+It contributes no product observations.
 
 ### What remains before acceptance
 

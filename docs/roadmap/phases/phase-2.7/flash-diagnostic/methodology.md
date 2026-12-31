@@ -1,6 +1,6 @@
 # Experiment methodology
 
-**Planned · 2026-12-31** · [Schedule](README.md) · [Trial record](trial-record.md) · [Glossary](../../../../glossary.md)
+**Retired · 2026-12-31** · [Schedule](README.md) · [Trial record](trial-record.md) · [Glossary](../../../../glossary.md)
 
 ## Freeze a comparison
 

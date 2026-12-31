@@ -2408,7 +2408,7 @@ focused control. Keep the live Home job closed and do not resubmit.
 
 ### 2026-12-31 · O · Flash experiment design
 
-The [six protocols](experiments/README.md) are planned. Two reviewers
+The [six protocols](flash-diagnostic/README.md) are planned. Two reviewers
 examined `922a3080a..f896694ae`. The corrections at `7248e09d8` align
 first submissions and context checkpoints, isolate each seeded defect,
 bind the fixed policy to the original obligation and separate eligible
@@ -2416,9 +2416,9 @@ chat conversion from release priority and authored gate controls.
 Use a stale file confirmation on the portable graph.
 
 Two fresh reviewers examined `922a3080a..7248e09d8`. The corrected
-[method](experiments/methodology.md) isolates CLI history and
+[method](flash-diagnostic/methodology.md) isolates CLI history and
 distinguishes descriptive timing from performance qualification.
-The [adaptive study](experiments/06-adaptive-engineering/README.md)
+The [adaptive study](flash-diagnostic/06-adaptive-engineering/README.md)
 groups equivalent effort labels and checks every dispatch against
 the assigned policy separately from grading the quality of the choice.
 All seven Markdown checks passed. The six designs total 74 primary
@@ -2428,11 +2428,22 @@ qualification results, policy changes or closure of existing holds.
 ### 2026-12-31 · O · First experiment launched
 
 Two reviewers checked `ea02821c0`. Stop the first cohort after 17
-settled requests. The [corrected plan](experiments/01-low-effort-challenge/run-plan.md)
+settled requests. The [corrected plan](flash-diagnostic/01-low-effort-challenge/run-plan.md)
 at `80d126e0a` routes the late report to the right order range,
 equalizes output allowances and tightens specialist and tool checks.
 Two new reviewers confirmed the assignment, reference arrays, schedule
 and ceiling. Clarify shared notices and the job interrupted before
-dispatch at `29665e0a3`. The [opening replay](experiments/01-low-effort-challenge/launch.md)
+dispatch at `29665e0a3`. The [opening replay](flash-diagnostic/01-low-effort-challenge/launch.md)
 checks 40 new receipts in the first matched slice. Keep the three
 earlier Flash holds and installed Home investigation separate.
+
+### 2026-12-31 · O · Product experiments
+
+The operator stopped the [external diagnostic](flash-diagnostic/01-low-effort-challenge/launch.md).
+Retire the six model protocols. The [replacement](experiments/README.md)
+uses the interactive CLI, the local workflow command and named host
+controls. The [first pass](experiments/results.md) recorded two real
+edits in disposable projects, a denied independent update, a truncated
+migration report, operator-assisted recovery and 234 focused checks.
+Preserve the original failures and the [Home hold](qualification-results.md#home-receipt-reconciliation).
+No new policy or ADR.
