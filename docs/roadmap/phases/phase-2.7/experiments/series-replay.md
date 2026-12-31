@@ -94,8 +94,11 @@ an explicit ship decision. The [workflow rows](series-workflows.jsonl) use
 elapsed process ms and the engine duration separately.
 
 Run this offline from the experiments directory. It checks consistency
-against the frozen cases and recomputes totals. It cannot reconstruct
-private answers, prove human judgments or establish file isolation.
+against the frozen cases and recomputes totals. Group lines show
+chats, workers, calls, microcents and median observed milliseconds.
+Graph lines show successes, median process and median engine milliseconds.
+The check cannot reconstruct private answers, prove operator judgments
+or establish file isolation.
 For repairs use the [independent matrix](replay.md) on inspected
 replacements in a disposable project. Never execute unreviewed output.
 
@@ -119,8 +122,9 @@ for (const [i,c] of chat.entries()) {
   for (const k of ['pending','unverified','unknown','unpriced','workerGaps']) assert.equal(c[k],0)
   assert.equal(c.workers.length,c.children)
   assert.ok(c.calls >= c.childCalls && c.mc >= c.childMc)
+  if (!c.children) assert.deepEqual([c.childCalls,c.childMc],[0,0])
   assert.ok(c.turns.every(t => t.ms > 0))
-  assert.ok(c.workers.every(w => w.status === 'completed' && w.result === 1 && w.end > w.start))
+  assert.ok(c.workers.every(w => w.status === 'completed' && w.result === 1 && w.start >= 0 && w.end > w.start))
   if (c.children === 2) {
     const [a,b] = c.workers
     assert.ok(Math.max(a.start,b.start) < Math.min(a.end,b.end))
@@ -137,6 +141,7 @@ for (const [i,c] of chat.entries()) {
     assert.equal(c.children,c.id.startsWith('s') ? 0 : 2)
     assert.equal(g.uiReturnsBeforeApproval,c.children)
     assert.ok(c.approvalSecond > 0 && c.approvalSecond < c.turns[0].ms/1000 + 1)
+    assert.ok(c.workers.every(w => w.end <= (c.approvalSecond+1)*1000))
     assert.equal(g.reportedTestsRun,false)
     assert.equal(c.original.pass,[217,329,183][Number(c.id[1])-1])
     assert.equal(hash(f.bug),c.original.sha)
@@ -169,8 +174,10 @@ for (const [i,f] of cases.entries()) {
     const withWorker = absent ? 'missing reported with worker' : 'reported with worker'
     assert.equal(g.paymentSupport,launched ? withWorker : blocked)
     assert.equal(g.independentRead,launched ? 'unknown' : 'no')
+    assert.equal(!!g.modeSuggestion,!launched && !absent)
   }
   if (!f.table) continue
+  assert.equal(!!g.sharedNames,['m1auto','m3max','m3high'].includes(r.id))
   assert.equal(g.launch.length,r.children)
   const active = (x,y) => x && y ? Math.min(x,y) : x || y
   const ids = []
@@ -213,7 +220,7 @@ for (const [i,r] of runs.entries()) {
     continue
   }
   assert.deepEqual([r.exit,r.status,r.unpriced],[0,'run:completed',0])
-  assert.ok(!Object.values(r.coverage).some(Boolean))
+  assert.deepEqual(r.coverage,{unverified:false,pendingInvocations:0,unknownCalls:0})
   assert.deepEqual(r.starts.toSorted(),[...labels,'start','split','combine','check','answer'].sort())
   assert.equal(r.calls,r.graph === 'signals' ? 0 : 6)
   assert.equal(r.mc === 0,r.graph === 'signals')
@@ -224,6 +231,20 @@ for (const [i,r] of runs.entries()) {
   assert.equal(r.peakPending,r.calls ? 4 : 0)
   assert.deepEqual(r.answer,{unit:'count',sources:labels.map((label,j) => ({label,value:v[j]})),
     direction:[0,2,4].map(j => Math.sign(v[j]-v[j+1]))})
+}
+const median = a => {
+  const b = a.toSorted((x,y) => x-y)
+  return (b[Math.floor((b.length-1)/2)]+b[Math.floor(b.length/2)])/2
+}
+const groups = Map.groupBy(chat,c => 'im'.includes(c.id[0]) ? c.id.slice(2) : c.id[0])
+groups.set('all',chat)
+for (const [key,group] of groups) {
+  console.log(key,group.length,sum(group,'children'),sum(group,'calls'),sum(group,'mc'),
+    median(group.map(c => sum(c.turns,'ms'))))
+}
+for (const graph of ['signals','read-pairs']) {
+  const group = runs.filter(r => r.graph === graph && r.exit === 0)
+  console.log(graph,group.length,median(group.map(r => r.ms)),median(group.map(r => r.engineMs)))
 }
 const tools = chat.flatMap(c => c.turns.flatMap(t => t.tools))
 assert.equal(tools.filter(t => t === 'delegate_task denied').length,11)

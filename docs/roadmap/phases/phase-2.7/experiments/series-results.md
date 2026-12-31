@@ -12,7 +12,9 @@ A correct table can conceal an incomplete assignment.
 
 Relavium coordinated all work through the compiled CLI using the
 official DeepSeek Flash connection. The 29 fresh chats had 45 turns
-and 38 child sessions. All 38 completed with results available.
+and 38 child sessions. The series took about 24 minutes 41 seconds
+from first prompt to last observed answer, including workflow
+execution and time between chats. All 38 completed with results available.
 Eleven additional delegation calls were denied. The 299 chat calls
 include 98 child calls. The checked graph accounted for another 60
 model calls. The combined estimate was **0.19094491 USD for 359
@@ -106,13 +108,13 @@ preservation of operator work.
 
 Each pair started with identical source bytes, rights and project
 settings. The proposals were reviewed individually in Ask mode.
-Each team launched two overlapping workers at high effort. The
-operator opened both results from the base approval card with
+Each editor at high effort launched two overlapping workers.
+The operator opened both results from the base approval card with
 Ctrl+Down and saw **Returned to parent tool call** for each of the
 six. All six worker results were available before edit approval.
 This establishes tool delivery. The b2 answer asserted blindness.
-Neither full isolation of the two
-workers nor the contribution of each suggestion can be inferred.
+The receipts cannot establish full isolation or the contribution
+of each suggestion.
 
 | Fault | Original checks passed | Solo calls | Team calls | Solo USD | Team USD | Final result |
 |---|---:|---:|---:|---:|---:|---|

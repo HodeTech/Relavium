@@ -2532,3 +2532,18 @@ passed on the series and rejected 19 altered records in memory.
 A separate check of the s3 explanation returned 20 before and 50
 after for the cited input. The answer predicted 40. The 343-case
 matrix stands. No new paid request.
+
+### 2026-12-31 · O · Matched series review two
+
+Two fresh reviewers checked `f9c3edc3f..f574c9b1a`. Attribute the
+repair effort to the editor. Check exact workflow usage coverage,
+zero child usage without workers and worker completion before edit
+approval with one second of rounding tolerance. Print group counts
+and medians in the offline replay. All 27 altered receipts were
+rejected in separate in-memory checks. The unmodified series passed.
+Regeneration matched both graph digests, the companion, the
+manifest and all 158 final project files after accounting for
+planned inputs and approved edits. All 32 workflow invocations
+fell between c6 and m1auto. No chat sessions overlapped.
+The [actions](experiments/action-plan.md) remain proposals. No
+additional paid request, full suite, CI, Sonar or PR.
