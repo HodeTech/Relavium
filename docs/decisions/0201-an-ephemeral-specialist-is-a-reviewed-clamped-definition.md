@@ -73,3 +73,5 @@ The destination-only ordinary write approval cannot establish that an operator s
 definition. Until there is a separate operator-owned definition review, the model's persistent-save tool
 requires a human gate (not furnished by chat) and declares a tier-3 effect. An acting mode or an earlier
 model reply does not authorize persistence. See [delegation-io.md](../reference/contracts/delegation-io.md#saving-a-specialist).
+
+> Amended 2027-01-01: [ADR-0300](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) adds an optional single-read restriction to a temporary assignment. It can only narrow the live grant.
