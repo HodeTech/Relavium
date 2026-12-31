@@ -255,7 +255,10 @@ the comparison unavailable.
 
 Use the [shared suspension reader](../../../packages/shared/src/run-suspension.ts)
 to pair pauses and decisions across pages. Show the recorded interval
-for each gate in opening order and number its decision in event order.
+for each gate in order of first observation and number decisions in event
+order. Identify a missing opening explicitly. A timeout can approve
+only under the recorded approval policy. Reject conflicting grants,
+including any amount on an approval without an allowance.
 An authored approval and a budget decision have separate meanings.
 The budget authority and its companion events describe one pause.
 An approval permits a new agent attempt. A parked attempt cannot

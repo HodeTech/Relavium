@@ -187,7 +187,16 @@ function selected(db: Db, projectRoot: string, runId: string) {
     workflow.nodes.flatMap((n) => (n.type === 'human_gate' ? [[n.id, n.gate_type] as const] : [])),
   );
   const history = attemptHistory(types, steps, gates);
-  const pauses = recordedPauses(types);
+  const autoApproval = new Map(
+    workflow.nodes.flatMap((node) =>
+      node.type === 'human_gate' &&
+      node.timeout_action === 'approve' &&
+      node.timeout_ms !== undefined
+        ? [[node.id, node.timeout_ms] as const]
+        : [],
+    ),
+  );
+  const pauses = recordedPauses(types, autoApproval);
   let consistent = true;
   const loaded = readRunDetail({
     reader: {

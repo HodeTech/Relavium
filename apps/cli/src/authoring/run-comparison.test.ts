@@ -576,3 +576,37 @@ it.each(['no-restart', 'no-approval', 'rejected'] as const)(
     expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
   },
 );
+
+it.each([
+  'legacy amount',
+  'reject on timeout',
+  'non-approval timeout',
+  'contradicts definition',
+  'ordinary grant',
+] as const)('withholds unsupported decision evidence · %s', async (mode) => {
+  await seed(first);
+  if (mode === 'legacy amount') await seed(second, original, 'budget');
+  else if (mode === 'non-approval timeout' || mode === 'contradicts definition')
+    await twoApprovals(second, true);
+  else await gateHistory(second, 'ordered');
+  if (mode === 'contradicts definition') {
+    client.sqlite
+      .prepare(
+        "UPDATE runs SET workflow_definition_snapshot=json_set(workflow_definition_snapshot,'$.workflow.nodes[0].timeout_action','reject') WHERE id=?",
+      )
+      .run(second);
+  } else {
+    const patch =
+      mode === 'ordinary grant' || mode === 'legacy amount'
+        ? "'$.approvedAmountMicrocents',0"
+        : "'$.decidedBy','timeout'";
+    client.sqlite
+      .prepare(
+        'UPDATE run_events SET payload_json=json_set(payload_json,' +
+          patch +
+          ") WHERE run_id=? AND event_type='human_gate:resumed'",
+      )
+      .run(second);
+  }
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
