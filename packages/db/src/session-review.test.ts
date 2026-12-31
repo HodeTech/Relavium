@@ -204,3 +204,21 @@ it.each(['one', 'all'])('rolls back %s removal if the last local access check fa
   expect(checks).toBe(2);
   expect(reviews().inspect(owner.key)).toEqual(before);
 });
+
+it('rechecks the original authority on retry after a busy removal rolls back', () => {
+  const owner = reviews().create(access, scope, rows(1), 100000);
+  owner.close();
+  const before = reviews().inspect(owner.key);
+  let checks = 0;
+  const current = () => {
+    expect(history.sqlite.inTransaction).toBe(true);
+    checks++;
+    if (checks === 2) throw Object.assign(Error('Contended'), { code: 'SQLITE_BUSY' });
+    return checks === 1;
+  };
+  expect(() => reviews().remove(owner.key, before.revision, [1], current)).toThrow(
+    SessionArtifactError,
+  );
+  expect(checks).toBe(3);
+  expect(reviews().inspect(owner.key)).toEqual(before);
+});
