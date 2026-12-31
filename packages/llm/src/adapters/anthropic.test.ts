@@ -1311,6 +1311,37 @@ describe('AnthropicAdapter — stream edge cases', () => {
     expect(JSON.stringify(chunks)).not.toContain('99');
   });
 
+  it.each(['pause_turn', 'future_reason', 'end_turn', 'stop_sequence'])(
+    'preserves native finish certainty across %s',
+    async (reason) => {
+      const body =
+        ev('message_start', {
+          type: 'message_start',
+          message: { usage: { input_tokens: 10, output_tokens: 1 } },
+        }) +
+        ev('content_block_delta', {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'text_delta', text: 'partial' },
+        }) +
+        ev('message_delta', {
+          type: 'message_delta',
+          delta: { stop_reason: reason },
+          usage: { output_tokens: 3 },
+        }) +
+        ev('message_stop', { type: 'message_stop' }) +
+        '\n';
+      const adapter = createAnthropicAdapter({ fetch: () => Promise.resolve(sse(body)) });
+      const end = (await collect(adapter.stream(REQ, 'fixture'))).at(-1);
+      if (end?.type !== 'stop') throw Error('Missing stop');
+      expect(end.stopReason).toBe('stop');
+      expect(end.unconfirmedStop).toBe(
+        ['end_turn', 'stop_sequence'].includes(reason) ? undefined : true,
+      );
+      expect(JSON.stringify(end)).not.toContain(reason);
+    },
+  );
+
   it('accepts a heartbeat between final usage and message_stop', async () => {
     const body =
       ev('message_start', {

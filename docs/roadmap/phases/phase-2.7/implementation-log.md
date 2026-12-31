@@ -2927,3 +2927,39 @@ one skip, 92.44% lines and 85.73% branches). At the 200-row limit a
 duplicate now invalidates its earlier match in either order. The local
 API distinguishes unchecked, agreeing and disputed sections explicitly.
 The two table suites each passed six tests. This is development evidence.
+
+### Step 2 first review
+
+Three independent reviews of `2094894d9..212ddd5f3` covered execution,
+binding and operator paths. Verified corrections follow.
+
+- Require a confirmed finish. An adapter mapping a native pause or an
+  unfamiliar reason to a compatible stop now carries the distinction
+  through stream and nonstream ownership. Preserve usage and observed
+  settings. Test native and normalized results separately. Reject a
+  substituted human answer at dispatch and recovery. Keep a real
+  allowance pause and its approved call. Pin a required external
+  agent's schema in the node or inline its definition.
+- Check scalar paths, filter chains and null results at launch. Preserve
+  explicit defaults. Separate the identity of a stored tree from the
+  permission to start it anew. Keep cause and typed diagnostics in the
+  engine and expose only the safe remedy. Restore valid child files.
+- Show the refresh action early in the two-line Home notice. Restore a
+  draft only for an unsent answer, an uninterrupted view and a fresh,
+  identical, unexpired question. No replay. Distinguish a missing
+  answer from truncation and a visible answer on completed nodes in the
+  final report and human logs. Keep the machine format. Parse the exact
+  private parallel example and check all three required nodes.
+- Rotate L18 through every producer, including the change that restores
+  its eligibility. Record the [58 graph trials](qualification-results.md#workflow-and-decision-controls)
+  separately from the supplied-data check.
+
+The acceptance tools found stale complete-file test counts and a source
+manifest larger than 4,096 entries. Update the expected counts against
+the full suites. Raise the source-entry bound to 5,120. Preserve the
+byte limits, journal limits and proof requirements.
+
+After the corrections, core passed 7,692 tests with one skipped, LLM
+passed 3,334 with 11 skipped and authoring passed 117. The combined
+eleven-file CLI repeat passed 634 tests after correcting the Enter
+fixture in the new card test.

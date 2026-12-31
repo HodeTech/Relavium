@@ -137,6 +137,29 @@ describe('per-model request-capability gating (ADR-0071 amendment)', () => {
     return { oai, sent: () => sent };
   };
 
+  it('retains a future finish as unconfirmed on a compatible service', async () => {
+    const oai = createOpenAiAdapter({
+      baseURL: 'https://custom.example/v1',
+      fetch: () =>
+        Promise.resolve(
+          Response.json({
+            model: 'gpt-5.5',
+            choices: [
+              {
+                index: 0,
+                finish_reason: 'future_pause',
+                message: { role: 'assistant', content: 'partial' },
+              },
+            ],
+          }),
+        ),
+    });
+    await expect(oai.generate({ model: 'gpt-5.5', messages }, 'fixture')).resolves.toMatchObject({
+      stopReason: 'stop',
+      unconfirmedStop: true,
+    });
+  });
+
   it.each([
     ['other-model', 'assistant', 'error'],
     [undefined, 'assistant', 'error'],

@@ -1,4 +1,11 @@
-import { utf8ByteLength, type Agent, type Workflow, type WorkflowNode } from '@relavium/shared';
+import {
+  RelaviumError,
+  utf8ByteLength,
+  type Agent,
+  type Workflow,
+  type WorkflowNode,
+} from '@relavium/shared';
+import { WorkflowValidationError } from '../errors.js';
 import { parseWorkflow } from '../parser.js';
 import { parseAgent } from '../agent-parser.js';
 import { buildRunPlan } from '../dag.js';
@@ -90,6 +97,7 @@ function freeze<T>(value: T): T {
   return value;
 }
 const refusals = {
+  filter: 'Use json, length or default in workflow templates.',
   binding: 'Check the workflow templates and required text settings in each source.',
   cycle: 'A workflow references itself directly or through another child. Remove the cycle.',
   required: 'Map every required child input or give it a default.',
@@ -97,9 +105,12 @@ const refusals = {
   output: 'A mapped output is missing. Select a declared child output node.',
   type: 'A parent input and its child input need matching declared types.',
 } as const;
-export class CompositionRefusal extends Error {
-  constructor(readonly reason: keyof typeof refusals) {
-    super('Workflow composition refused. ' + refusals[reason]);
+export class CompositionRefusal extends RelaviumError {
+  constructor(
+    readonly reason: keyof typeof refusals,
+    options?: ErrorOptions,
+  ) {
+    super('Workflow composition refused. ' + refusals[reason], options);
   }
 }
 function requireMapping(condition: unknown, reason: keyof typeof refusals): asserts condition {
@@ -112,9 +123,12 @@ function check(condition: unknown, reason: string): asserts condition {
 function validateText(refs: readonly InterpolationReference[]) {
   for (const ref of refs) {
     check(
-      ref.kind !== 'secrets' &&
-        ref.filters.every((f) => ['json', 'length', 'default'].includes(f.name)),
+      ref.kind !== 'secrets' && !ref.filters.some((f) => f.name === 'read_file'),
       'Use local values without secrets or file reads.',
+    );
+    requireMapping(
+      ref.filters.every((f) => ['json', 'length', 'default'].includes(f.name)),
+      'filter',
     );
   }
 }
@@ -182,9 +196,17 @@ export function compositionAgents(plan: CompositionPlan): ReadonlyMap<string, Ag
 
 /** Expand each occurrence independently, in authored order. Replaying
  * recovery uses the same reader over retained, reauthorized bytes. */
+// Keep exact historical lookup independent of new admission checks.
+// A matching tree may resume. A fresh root must clear the whole graph.
+const retainedOnly = new WeakMap<CompositionPlan, CompositionRefusal>();
+export function freshCompositionIssue(plan: CompositionPlan) {
+  return retainedOnly.get(plan);
+}
+
 export async function admitComposition(
   root: CompositionSource,
   reader: CompositionReader,
+  intent: 'launch' | 'identify' = 'launch',
 ): Promise<CompositionPlan> {
   check(
     reader.interactive === true && (reader.producer === 'home' || reader.producer === 'run'),
@@ -263,8 +285,11 @@ export async function admitComposition(
     const graph = buildRunPlan(definition, { agents: compositionAgents(plan) });
     try {
       validateLaunchBindings(definition, graph);
-    } catch {
-      throw new CompositionRefusal('binding');
+    } catch (cause) {
+      if (!(cause instanceof WorkflowValidationError)) throw cause;
+      const issue = new CompositionRefusal('binding', { cause });
+      if (intent === 'launch') throw issue;
+      retainedOnly.set(plan, issue);
     }
     for (const vertex of graph.vertices.values()) {
       const { config } = vertex;
@@ -296,6 +321,8 @@ export async function admitComposition(
         'catalog' in target ? target.catalog : undefined,
       );
       checkMappings(node, definition, child.definition);
+      const issue = freshCompositionIssue(child);
+      if (issue && !retainedOnly.has(plan)) retainedOnly.set(plan, issue);
       calls.push({ nodeId: node.id, child });
     }
     admitted.set(plan, parents.length);

@@ -734,6 +734,7 @@ function decideResume(
       request.kind === 'media'
         ? MEDIA_RESUME_REFUSALS.liveLease
         : gateProgress(ctx, parked.checkpoint, parked.liveLease);
+    if (request.kind !== 'media') throw new GateOwnedBeforeSubmission(message);
     throw new CliError('run_owned_elsewhere', message);
   }
 
@@ -1088,14 +1089,18 @@ function readLiveLease(db: Db, runId: string, nowMs: number): RunLeaseSummary | 
 
 // Keep the holder and retry guidance a gate answer gets on losing the
 // engine's acquire (ADR-0079). Use the same snapshot as the early refusal.
+// Only the pre-dispatch lease check can attest that no answer was sent.
+export class GateOwnedBeforeSubmission extends CliError {
+  constructor(message: string) {
+    super('run_owned_elsewhere', message);
+  }
+}
+
 // A lease can renew, so this is the time to check again, not a promise.
 // A snapshot is advisory. Another process may already be advancing it.
 // A lost lease never licenses a replay and no draft or answer is echoed.
 function gateProgress(ctx: ResumeContext, checkpoint?: CheckpointState, lease?: RunLeaseSummary) {
-  const refresh =
-    ctx.deps.noticeSurface === 'tui'
-      ? 'Refresh the run in /workflows.'
-      : 'Refresh with ' + relaviumRunCommand('logs', ctx.runId) + '.';
+  const refresh = 'Refresh with ' + relaviumRunCommand('logs', ctx.runId) + '.';
   const pending = checkpoint?.pendingGates;
   const shown = pending
     ?.slice(0, 4)
@@ -1114,6 +1119,17 @@ function gateProgress(ctx: ResumeContext, checkpoint?: CheckpointState, lease?: 
       (pending.length > 4 ? ' …' : '') +
       '.'
     : 'Verify which decisions remain.';
+  if (ctx.deps.noticeSurface === 'tui') {
+    const count = pending ? ` · ${pending.length} pending` : '';
+    return [
+      `Refresh /workflows${count}.`,
+      lease ? gateOwnerNotice(lease, true) : undefined,
+      state,
+      'Answer only a gate still pending.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
   return [
     lease ? gateOwnerNotice(lease) : undefined,
     state,
@@ -1136,11 +1152,12 @@ function ownershipChanged(parked: ParkedRun, ctx: ResumeContext) {
   }
 }
 
-function gateOwnerNotice(lease: RunLeaseSummary): string {
+function gateOwnerNotice(lease: RunLeaseSummary, compact = false): string {
   const owner = /^[a-zA-Z0-9_-]{1,64}$/u.test(lease.ownerId)
     ? ` (held by ${redactSourceExcerpt(lease.ownerId)})`
     : '';
   const seconds = Math.max(0, Math.ceil((lease.expiresAt - Date.now()) / 1000));
+  if (compact) return `another process owns this run. Check again in ${String(seconds)}s.${owner}`;
   return `another process owns this run${owner} — check again in ${String(seconds)}s or when it finishes.`;
 }
 

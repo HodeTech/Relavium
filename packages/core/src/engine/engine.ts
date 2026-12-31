@@ -93,7 +93,7 @@ import {
 import { validateLaunchBindings } from '../interpolation/bindings.js';
 import { answerFailure } from './deliverable.js';
 import { buildRunPlan, type BuildRunPlanOptions } from '../dag.js';
-import { InterpolationError, WorkflowContextError } from '../errors.js';
+import { InterpolationError, WorkflowContextError, WorkflowValidationError } from '../errors.js';
 import {
   createWorkflowProvenance,
   type WorkflowProvenance,
@@ -111,7 +111,12 @@ import {
 import type { AgentPlanConfig, PlanVertex, RunPlan } from '../run-plan.js';
 import type { WorkflowDefinition } from '../parser.js';
 import { CompositionLane, type TreeAllowance } from './composition-lane.js';
-import { compositionAgents, isBoundComposition, type CompositionBinding } from './composition.js';
+import {
+  compositionAgents,
+  freshCompositionIssue,
+  isBoundComposition,
+  type CompositionBinding,
+} from './composition.js';
 import { resolveAndValidateWorkflowInputs } from './input-admission.js';
 import { verifyFrozenWorkflowContent, verifyResumeIdentity } from './resume-identity.js';
 import { EngineStateError } from './errors.js';
@@ -470,6 +475,27 @@ function bindMediaRecovery(
     readers.set(job.nodeId, reader);
   }
   return readers;
+}
+
+function assertPinnedAnswers(definition: WorkflowDefinition, plan: RunPlan) {
+  const inline = new Set(
+    definition.workflow.agents?.flatMap((agent) => ('id' in agent ? [agent.id] : [])),
+  );
+  for (const { config } of plan.vertices.values()) {
+    if (
+      config.kind === 'agent' &&
+      config.node.require_answer &&
+      !config.node.output_schema &&
+      !inline.has(config.node.agent_ref)
+    )
+      throw new WorkflowValidationError([
+        {
+          field: 'require_answer',
+          message:
+            'Inline the agent or put the required output schema on the node to preserve it on resume.',
+        },
+      ]);
+  }
 }
 
 /**
@@ -4778,6 +4804,22 @@ class RunExecution {
           break;
         }
         case 'paused':
+          if (
+            vertex.config.kind === 'agent' &&
+            vertex.config.node.require_answer &&
+            outcome.gate.isBudgetGate !== true
+          ) {
+            await this.#settleFailed(
+              vertex,
+              {
+                code: 'validation',
+                message: 'A human decision cannot replace a required agent answer.',
+                retryable: false,
+              },
+              attemptNumber,
+            );
+            break;
+          }
           await this.#settlePaused(vertex, outcome.gate);
           break;
         case 'media_job':
@@ -7613,6 +7655,10 @@ export class WorkflowEngine {
         ? { agents: compositionAgents(input.composition.plan), toolGrantsFinal: true }
         : input.planOptions,
     );
+    if (input.composition) {
+      const issue = freshCompositionIssue(input.composition.plan);
+      if (issue) throw issue;
+    } else assertPinnedAnswers(input.workflow, plan);
     validateLaunchBindings(input.workflow, plan);
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
@@ -8055,6 +8101,22 @@ export class WorkflowEngine {
               },
       ),
     );
+    await this.#releaseFenceOnThrow(input.runId, fence, () => {
+      if (!input.composition) assertPinnedAnswers(input.workflow, plan);
+      const required = (id: string) => {
+        const config = plan.vertices.get(id)?.config;
+        return config?.kind === 'agent' && config.node.require_answer;
+      };
+      if (
+        checkpoint.pendingGates.some((g) => !g.isBudgetGate && required(g.nodeId)) ||
+        checkpoint.pendingMediaJobs.some((j) => required(j.nodeId))
+      )
+        throw new EngineStateError(
+          'admission_record_unreadable',
+          'A pending human or media result cannot replace a required agent answer.',
+          { runId: input.runId },
+        );
+    });
     const restoredNodeDeadlineStarts = await this.#releaseFenceOnThrow(input.runId, fence, () =>
       held === undefined &&
       !((privateDecision || composed) && checkpoint.releasedDispatchBasis?.length)

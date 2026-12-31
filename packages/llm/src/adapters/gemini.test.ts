@@ -1663,6 +1663,17 @@ it.each([
   },
 );
 
+it('preserves the compatibility stop without confirming an unknown native finish', async () => {
+  const adapter = createGeminiAdapter({
+    transport: fakeTransport({
+      candidates: [{ finishReason: 'OTHER', content: { parts: [{ text: 'partial' }] } }],
+    }),
+  });
+  await expect(
+    adapter.generate({ model: 'gemini-2.5-flash', messages: [] }, 'fixture'),
+  ).resolves.toMatchObject({ stopReason: 'stop', unconfirmedStop: true });
+});
+
 it('rejects an exact one-shot result with an additional empty raw text part', async () => {
   const adapter = createGeminiAdapter({
     transport: fakeTransport({

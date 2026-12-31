@@ -14,6 +14,7 @@ import {
   createAbortController,
   createInMemoryEffectJournalStore,
   createInMemoryHost,
+  InMemoryRunStore,
   type TimerKind,
 } from './execution-host.js';
 import { createStandardNodeExecutor } from './node-handlers/dispatcher.js';
@@ -212,192 +213,230 @@ describe('independent dispatch-label evidence before and after synthesis', () =>
     'wrong-count',
     'wrong-order',
     'reinstate',
+    'restore-l18',
     'reverse',
     'corrected',
     'restored',
   ] as const;
   for (const width of [2, 4]) {
-    it.each(cases)('checks ' + width + ' returning branches · %s', async (variant) => {
-      const readers = Array.from({ length: width }, (_, i) => 'r' + String(i));
-      const voids = variant === 'reinstate' ? ['L03', 'L18'] : ['L03', 'L13', 'L18'];
-      const log = variant === 'corrected' ? manifest : prints;
-      const source = (variant === 'reverse' ? [...manifest].reverse() : manifest).map(
-        ({ id, zone }, index) => ({
-          id,
-          reader: 'r' + String(index % width),
-          version: 'v2',
-          disposition:
-            !voids.includes(id) && log.find((row) => row.id === id)?.zone !== zone
-              ? 'include'
-              : 'exclude',
-        }),
-      );
-      const key =
-        variant === 'reverse'
-          ? ['L20', 'L07', 'L02']
-          : variant === 'corrected'
-            ? []
+    const placements = cases.flatMap((variant) =>
+      Array.from(
+        {
+          length: [
+            'omit-void',
+            'duplicate',
+            'foreign',
+            'wrong-reader',
+            'stale',
+            'void',
+            'restore-l18',
+          ].includes(variant)
+            ? width
+            : 1,
+        },
+        (_, offset) => ({ variant, offset }),
+      ),
+    );
+    it.each(placements)(
+      'checks ' + width + ' returning branches · $variant · rotation $offset',
+      async ({ variant, offset }) => {
+        const readers = Array.from({ length: width }, (_, i) => 'r' + String(i));
+        const voids =
+          variant === 'restore-l18'
+            ? ['L03', 'L13']
             : variant === 'reinstate'
-              ? ['L02', 'L07', 'L13', 'L20']
-              : ['L02', 'L07', 'L20'];
-      const reprint =
-        variant === 'wrong-final'
-          ? ['L02', 'L07', 'L18']
-          : variant === 'wrong-order'
-            ? [...key].reverse()
-            : key;
-      const final = { count: variant === 'wrong-count' ? 2 : key.length, reprint };
-      const observations = source
-        .flatMap((row) => {
-          if (row.id !== 'L18') return [row];
-          switch (variant) {
-            case 'omit-void':
-              return [];
-            case 'duplicate':
-              return [row, row];
-            case 'foreign':
-              return [{ ...row, id: 'L21' }];
-            case 'wrong-reader':
-              return [{ ...row, reader: 'r0' }];
-            case 'stale':
-              return [{ ...row, version: 'v1' }];
-            case 'void':
-              return [{ ...row, disposition: 'include' }];
-            default:
-              return [row];
-          }
-        })
-        .reverse();
-      const pre = !['omit-void', 'duplicate', 'foreign', 'wrong-reader', 'stale', 'void'].includes(
-        variant,
-      );
-      const post = !['wrong-final', 'wrong-count', 'wrong-order'].includes(variant);
-      expect(verifyAssignedRecords({ count: 20, source, observed: observations }).state).toBe(
-        pre ? 'agrees' : 'disputed',
-      );
-      expect(
-        verifyAssignedRecords({ count: 20, source, final: { count: final.count, ids: reprint } })
-          .state,
-      ).toBe(post ? 'agrees' : 'disputed');
-      // Only fixture constants are authored here. Each node owns its reader
-      // identity. Do not trust the report to supply it or infer it from timing.
-      const verify = `(() => {
+              ? ['L03', 'L18']
+              : ['L03', 'L13', 'L18'];
+        const log = variant === 'corrected' ? manifest : prints;
+        const source = (variant === 'reverse' ? [...manifest].reverse() : manifest).map(
+          ({ id, zone }, index) => ({
+            id,
+            reader: 'r' + String((index + offset) % width),
+            version: 'v2',
+            disposition:
+              !voids.includes(id) && log.find((row) => row.id === id)?.zone !== zone
+                ? 'include'
+                : 'exclude',
+          }),
+        );
+        const key =
+          variant === 'restore-l18'
+            ? ['L02', 'L07', 'L18', 'L20']
+            : variant === 'reverse'
+              ? ['L20', 'L07', 'L02']
+              : variant === 'corrected'
+                ? []
+                : variant === 'reinstate'
+                  ? ['L02', 'L07', 'L13', 'L20']
+                  : ['L02', 'L07', 'L20'];
+        const reprint =
+          variant === 'wrong-final'
+            ? ['L02', 'L07', 'L18']
+            : variant === 'wrong-order'
+              ? [...key].reverse()
+              : key;
+        const final = { count: variant === 'wrong-count' ? 2 : key.length, reprint };
+        const observations = source
+          .flatMap((row) => {
+            if (row.id !== 'L18') return [row];
+            switch (variant) {
+              case 'omit-void':
+                return [];
+              case 'duplicate':
+                return [row, row];
+              case 'foreign':
+                return [{ ...row, id: 'L21' }];
+              case 'wrong-reader':
+                return [{ ...row, reader: 'r' + String((18 + offset) % width) }];
+              case 'stale':
+                return [{ ...row, version: 'v1' }];
+              case 'void':
+                return [{ ...row, disposition: 'include' }];
+              default:
+                return [row];
+            }
+          })
+          .reverse();
+        const pre = ![
+          'omit-void',
+          'duplicate',
+          'foreign',
+          'wrong-reader',
+          'stale',
+          'void',
+        ].includes(variant);
+        const post = !['wrong-final', 'wrong-count', 'wrong-order'].includes(variant);
+        expect(verifyAssignedRecords({ count: 20, source, observed: observations }).state).toBe(
+          pre ? 'agrees' : 'disputed',
+        );
+        expect(
+          verifyAssignedRecords({ count: 20, source, final: { count: final.count, ids: reprint } })
+            .state,
+        ).toBe(post ? 'agrees' : 'disputed');
+        // Only fixture constants are authored here. Each node owns its reader
+        // identity. Do not trust the report to supply it or infer it from timing.
+        const verify = `(() => {
  const expected=${JSON.stringify(source)};
  const rows=${JSON.stringify(readers)}.flatMap(reader=>run.outputs[reader].map(record=>({...record,reader})));
  return rows.length===expected.length && expected.every(a=>rows.some(b=>a.id===b.id && a.reader===b.reader && a.version===b.version && a.disposition===b.disposition))
  ? expected.filter(r=>r.disposition==='include').map(r=>r.id) : null;
  })()`;
-      const check = `(() => {
+        const check = `(() => {
  const ids=run.outputs.verify, result=run.outputs.summarize;
  return result.count===ids.length && JSON.stringify(result.reprint)===JSON.stringify(ids) ? result : null;
  })()`;
-      const agent = { type: 'agent', agent_ref: 'reader', require_answer: true };
-      const edge = (from: string, to: string) => ({ from, to });
-      const workflow = parseWorkflow(
-        JSON.stringify({
-          schema_version: '1.0',
-          workflow: {
-            id: 'labels',
-            agents: [
-              {
-                id: 'reader',
-                provider: 'anthropic',
-                model: 'claude-opus-4-8',
-                system_prompt: 'Return only the requested JSON.',
-              },
-            ],
-            nodes: [
-              { id: 'start', type: 'input' },
-              { id: 'split', type: 'parallel', parallel_of: readers },
-              ...readers.map((id) => {
-                const ids = new Set(source.filter((row) => row.reader === id).map((row) => row.id));
-                const packet = {
-                  manifest: manifest.filter((r) => ids.has(r.id)),
-                  prints: log.filter((r) => ids.has(r.id)),
-                  voids: voids.filter((i) => ids.has(i)),
-                };
-                return {
+        const agent = { type: 'agent', agent_ref: 'reader', require_answer: true };
+        const edge = (from: string, to: string) => ({ from, to });
+        const workflow = parseWorkflow(
+          JSON.stringify({
+            schema_version: '1.0',
+            workflow: {
+              id: 'labels',
+              agents: [
+                {
+                  id: 'reader',
+                  provider: 'anthropic',
+                  model: 'claude-opus-4-8',
+                  system_prompt: 'Return only the requested JSON.',
+                },
+              ],
+              nodes: [
+                { id: 'start', type: 'input' },
+                { id: 'split', type: 'parallel', parallel_of: readers },
+                ...readers.map((id) => {
+                  const ids = new Set(
+                    source.filter((row) => row.reader === id).map((row) => row.id),
+                  );
+                  const packet = {
+                    manifest: manifest.filter((r) => ids.has(r.id)),
+                    prints: log.filter((r) => ids.has(r.id)),
+                    voids: voids.filter((i) => ids.has(i)),
+                  };
+                  return {
+                    ...agent,
+                    id,
+                    prompt_template:
+                      id +
+                      ' Report each id, version v2 and disposition. Include nonvoid mismatches only. ' +
+                      JSON.stringify(packet),
+                    output_schema: observedSchema,
+                  };
+                }),
+                { id: 'join', type: 'merge', merge_strategy: 'concat' },
+                {
+                  id: 'verify',
+                  type: 'transform',
+                  transform: verify,
+                  output_schema: { type: 'array', items: { type: 'string' } },
+                },
+                {
                   ...agent,
-                  id,
+                  id: 'summarize',
                   prompt_template:
-                    id +
-                    ' Report each id, version v2 and disposition. Include nonvoid mismatches only. ' +
-                    JSON.stringify(packet),
-                  output_schema: observedSchema,
-                };
-              }),
-              { id: 'join', type: 'merge', merge_strategy: 'concat' },
-              {
-                id: 'verify',
-                type: 'transform',
-                transform: verify,
-                output_schema: { type: 'array', items: { type: 'string' } },
-              },
-              {
-                ...agent,
-                id: 'summarize',
-                prompt_template: 'Report reprint array and count {{run.outputs["verify"] | json}}',
-                output_schema: finalSchema,
-              },
-              { id: 'check', type: 'transform', transform: check, output_schema: finalSchema },
-              { id: 'release', type: 'output' },
-            ],
-            edges: [
-              edge('start', 'split'),
-              ...readers.map((id) => edge(id, 'join')),
-              edge('join', 'verify'),
-              edge('verify', 'summarize'),
-              edge('summarize', 'check'),
-              edge('check', 'release'),
-            ],
-          },
-        }),
-      );
-      const calls: string[] = [];
-      const script: LlmProvider = {
-        ...provider([]),
-        stream(request) {
-          const prompt = request.messages.find((m) => m.role === 'user')?.content[0];
-          if (prompt?.type !== 'text') throw new Error('No prompt');
-          const role = prompt.text.split(' ')[0];
-          if (!role) throw new Error('No role');
-          calls.push(role);
-          const reply =
-            role === 'Report'
-              ? final
-              : observations
-                  .filter((r) => r.reader === role)
-                  .map(({ id, version, disposition }) => ({ id, version, disposition }));
-          return streamOf([
-            { type: 'text_delta', text: JSON.stringify(reply) },
-            {
-              type: 'stop',
-              stopReason: 'stop',
-              usage: { kind: 'complete', usage: { inputTokens: 30, outputTokens: 80 } },
+                    'Report reprint array and count {{run.outputs["verify"] | json}}',
+                  output_schema: finalSchema,
+                },
+                { id: 'check', type: 'transform', transform: check, output_schema: finalSchema },
+                { id: 'release', type: 'output' },
+              ],
+              edges: [
+                edge('start', 'split'),
+                ...readers.map((id) => edge(id, 'join')),
+                edge('join', 'verify'),
+                edge('verify', 'summarize'),
+                edge('summarize', 'check'),
+                edge('check', 'release'),
+              ],
             },
-          ]);
-        },
-      };
-      const engine = new WorkflowEngine({
-        host: createInMemoryHost(),
-        executor: agentExecutor(() => script),
-      });
-      const events = await drain(engine.start({ workflow }));
-      assertGapFreeSeq(events);
-      expect(calls.sort(), JSON.stringify(events.filter((e) => e.type === 'node:failed'))).toEqual(
-        [...readers, ...(pre ? ['Report'] : [])].sort(),
-      );
-      expect(events.filter((e) => e.type === 'cost:updated')).toHaveLength(calls.length);
-      expect(
-        events.filter((e) => e.type === 'node:started' && e.nodeId === 'release'),
-      ).toHaveLength(pre && post ? 1 : 0);
-      if (!pre || !post)
-        expect(events.find((e) => e.type === 'node:failed')).toMatchObject({
-          nodeId: !pre ? 'verify' : 'check',
-          error: { code: 'validation' },
+          }),
+        );
+        const calls: string[] = [];
+        const script: LlmProvider = {
+          ...provider([]),
+          stream(request) {
+            const prompt = request.messages.find((m) => m.role === 'user')?.content[0];
+            if (prompt?.type !== 'text') throw new Error('No prompt');
+            const role = prompt.text.split(' ')[0];
+            if (!role) throw new Error('No role');
+            calls.push(role);
+            const reply =
+              role === 'Report'
+                ? final
+                : observations
+                    .filter((r) => r.reader === role)
+                    .map(({ id, version, disposition }) => ({ id, version, disposition }));
+            return streamOf([
+              { type: 'text_delta', text: JSON.stringify(reply) },
+              {
+                type: 'stop',
+                stopReason: 'stop',
+                usage: { kind: 'complete', usage: { inputTokens: 30, outputTokens: 80 } },
+              },
+            ]);
+          },
+        };
+        const engine = new WorkflowEngine({
+          host: createInMemoryHost(),
+          executor: agentExecutor(() => script),
         });
-      expect(events.at(-1)?.type).toBe(pre && post ? 'run:completed' : 'run:failed');
-    });
+        const events = await drain(engine.start({ workflow }));
+        assertGapFreeSeq(events);
+        expect(
+          calls.sort(),
+          JSON.stringify(events.filter((e) => e.type === 'node:failed')),
+        ).toEqual([...readers, ...(pre ? ['Report'] : [])].sort());
+        expect(events.filter((e) => e.type === 'cost:updated')).toHaveLength(calls.length);
+        expect(
+          events.filter((e) => e.type === 'node:started' && e.nodeId === 'release'),
+        ).toHaveLength(pre && post ? 1 : 0);
+        if (!pre || !post)
+          expect(events.find((e) => e.type === 'node:failed')).toMatchObject({
+            nodeId: !pre ? 'verify' : 'check',
+            error: { code: 'validation' },
+          });
+        expect(events.at(-1)?.type).toBe(pre && post ? 'run:completed' : 'run:failed');
+      },
+    );
   }
 });
 
@@ -514,6 +553,9 @@ workflow:
     '{{run.outputs["absent"] | json}}',
     '{{run.outputs["read"].[bad]}}',
     '{{inputs.missing}}',
+    '{{run.outputs["read"].answer}}',
+    '{{run.outputs["read"] | length | length}}',
+    '{{run.outputs["read"] | length | read_file}}',
     '{{inputs.missing | unknown}}',
     '{{ctx.absent | default()}}',
   ])('refuses an invalid binding before the first paid node · %s', (prompt) => {
@@ -565,6 +607,93 @@ workflow:
       ).toHaveLength(ok ? 1 : 0);
     },
   );
+
+  it('does not consume a compatible stop when a native pause or unknown reason was observed', async () => {
+    const events = await execute(definition(true), [
+      { type: 'text_delta', text: 'partial' },
+      { type: 'stop', stopReason: 'stop', unconfirmedStop: true, usage },
+    ]);
+    expect(events.find((e) => e.type === 'node:failed')).toMatchObject({
+      nodeId: 'read',
+      error: { code: 'validation' },
+      evidence: { send: 'received' },
+    });
+    expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'consumer')).toBe(false);
+  });
+  it('rejects a pending input substituted for a required agent at checkpoint recovery', async () => {
+    const workflow = definition(true);
+    const store = new InMemoryRunStore(JSON.stringify(workflow));
+    const host = createInMemoryHost({ store });
+    const runId = '11111111-2222-4333-8444-555555555555';
+    const workflowId = await store.resolveWorkflowId(workflow.workflow.id);
+    const base = { runId, timestamp: host.clock.now() };
+    const prefix: RunEvent[] = [
+      {
+        ...base,
+        sequenceNumber: 0,
+        type: 'run:started',
+        workflowId,
+        inputs: {},
+        executionMode: 'local',
+      },
+      { ...base, sequenceNumber: 1, type: 'node:started', nodeId: 'read', nodeType: 'agent' },
+      {
+        ...base,
+        sequenceNumber: 2,
+        type: 'human_gate:paused',
+        nodeId: 'read',
+        gateId: 'answer',
+        gateType: 'input',
+        message: 'Answer',
+      },
+      { ...base, sequenceNumber: 3, type: 'run:paused', gateIds: ['answer'], pendingGateCount: 1 },
+    ];
+    for (const event of prefix) await store.persistEvent(event);
+    const engine = new WorkflowEngine({
+      host,
+      executor: { execute: () => Promise.reject(new Error('unexpected dispatch')) },
+    });
+    await expect(
+      engine.resumeFromCheckpoint({
+        workflow,
+        runId,
+        gateId: 'answer',
+        decision: { decision: 'input_provided', payload: 'unverified', decidedBy: 'operator' },
+      }),
+    ).rejects.toThrow('A pending human or media result');
+    expect(store.eventsFor(runId)).toEqual(prefix);
+  });
+
+  it('requires an explicit node schema when the agent is resolved outside the frozen definition', async () => {
+    const external = (schema: string) => {
+      const base = definition(true, schema);
+      return parseWorkflow(JSON.stringify({ ...base, workflow: { ...base.workflow, agents: [] } }));
+    };
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: { execute: () => Promise.resolve({ kind: 'completed', output: null }) },
+    });
+    expect(() => engine.start({ workflow: external('') })).toThrow('Inline the agent');
+    const events = await drain(engine.start({ workflow: external(object) }));
+    expect(events.at(-1)?.type).toBe('run:failed');
+    expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'consumer')).toBe(false);
+  });
+  it('rejects a substituted input gate before the operator can answer', async () => {
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: {
+        execute: () =>
+          Promise.resolve({ kind: 'paused', gate: { gateType: 'input', message: 'Answer' } }),
+      },
+    });
+    const events = await drain(engine.start({ workflow: definition(true) }));
+    expect(events.some((e) => e.type === 'human_gate:paused')).toBe(false);
+    expect(events.at(-1)?.type).toBe('run:failed');
+    expect(events.find((e) => e.type === 'node:failed')).toMatchObject({
+      nodeId: 'read',
+      error: { code: 'validation' },
+    });
+  });
 
   it('keeps a literal system prompt, an intentional fallback and a valid output reference', async () => {
     const initial = definition(
@@ -1233,7 +1362,7 @@ workflow:
   );
 }
 
-function budgetWorkflow(onExceed: string): ReturnType<typeof parseWorkflow> {
+function budgetWorkflow(onExceed: string, required = false): ReturnType<typeof parseWorkflow> {
   return parseWorkflow(
     `schema_version: '1.0'
 workflow:
@@ -1253,6 +1382,7 @@ workflow:
       type: agent
       agent_ref: a
       prompt_template: 'go'
+      ${required ? 'require_answer: true' : ''}
   edges: []
 `,
   );
@@ -1522,38 +1652,41 @@ describe('AgentRunner resource governance end-to-end (ADR-0028, 1.AC)', () => {
     expect(events.some((e) => e.type === 'node:failed')).toBe(true);
   });
 
-  it('pauses, and exact allowance approval continues the deferred LLM call with its real output', async () => {
-    const engine = new WorkflowEngine({
-      host: createInMemoryHost(),
-      executor: agentExecutor(() => cheapProvider()),
-    });
-    const handle = engine.start({
-      workflow: budgetWorkflow('pause_for_approval'),
-      inputs: { text: 'x' },
-    });
-    const events: RunEvent[] = [];
-    for await (const event of handle.events) {
-      events.push(event);
-      if (event.type === 'budget:paused') {
-        const quote = event.allowanceQuote;
-        if (quote?.kind !== 'quoted' || quote.quote.amount.kind !== 'representable')
-          throw new Error('missing frozen safe allowance');
-        await engine.resume(handle.runId, event.gateId, {
-          decision: 'approved',
-          decidedBy: 'user-1',
-          approvedAmountMicrocents: quote.quote.amount.microcents,
-        });
+  it.each([false, true])(
+    'pauses, and exact allowance approval continues the deferred LLM call with its real output (required %s)',
+    async (required) => {
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost(),
+        executor: agentExecutor(() => cheapProvider()),
+      });
+      const handle = engine.start({
+        workflow: budgetWorkflow('pause_for_approval', required),
+        inputs: { text: 'x' },
+      });
+      const events: RunEvent[] = [];
+      for await (const event of handle.events) {
+        events.push(event);
+        if (event.type === 'budget:paused') {
+          const quote = event.allowanceQuote;
+          if (quote?.kind !== 'quoted' || quote.quote.amount.kind !== 'representable')
+            throw new Error('missing frozen safe allowance');
+          await engine.resume(handle.runId, event.gateId, {
+            decision: 'approved',
+            decidedBy: 'user-1',
+            approvedAmountMicrocents: quote.quote.amount.microcents,
+          });
+        }
       }
-    }
-    expect(events.at(-1)?.type).toBe('run:completed');
-    expect(events.some((e) => e.type === 'budget:paused')).toBe(true);
-    // Approval grants a governed dispatch and never completes the node with a decision object.
-    // The initial paused attempt and the approved attempt each start; the real model supplies output.
-    const nStarted = events.filter((e) => e.type === 'node:started' && e.nodeId === 'n');
-    expect(nStarted.length).toBe(2);
-    const nDone = events.find((e) => e.type === 'node:completed' && e.nodeId === 'n');
-    expect(nDone?.type === 'node:completed' ? nDone.output : undefined).toBe('ok');
-  });
+      expect(events.at(-1)?.type).toBe('run:completed');
+      expect(events.some((e) => e.type === 'budget:paused')).toBe(true);
+      // Approval grants a governed dispatch and never completes the node with a decision object.
+      // The initial paused attempt and the approved attempt each start; the real model supplies output.
+      const nStarted = events.filter((e) => e.type === 'node:started' && e.nodeId === 'n');
+      expect(nStarted.length).toBe(2);
+      const nDone = events.find((e) => e.type === 'node:completed' && e.nodeId === 'n');
+      expect(nDone?.type === 'node:completed' ? nDone.output : undefined).toBe('ok');
+    },
+  );
 
   it('fails the run when a paused budget gate is rejected', async () => {
     const engine = new WorkflowEngine({

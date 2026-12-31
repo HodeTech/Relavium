@@ -1,7 +1,7 @@
+import { deliveryReceipt } from '../render/workflow-remedy.js';
 import type { RunDetailRecord, StepSummaryRecord } from '@relavium/db';
 import {
   isCorruptRunEventError,
-  WorkflowAttemptEvidenceSchema,
   UsageCoverageFold,
   type CostAttemptSettledEvent,
   type NodeCompletedEvent,
@@ -894,22 +894,7 @@ export function recordedDelivery(
     log.groups.filter((g) => g.attemptNumber === ordinal).length !== 1
   )
     return {};
-  const checked = WorkflowAttemptEvidenceSchema.safeParse(end.evidence);
-  if (!checked.success) return {};
-  const { requestEvidence: adapter, send, delivery, stopReason } = checked.data;
-  return {
-    deliveryLines: [
-      'Response ' +
-        send +
-        ' / output ' +
-        (delivery ?? 'unknown') +
-        ' / finish ' +
-        (stopReason ?? 'unknown'),
-      adapter
-        ? 'Adapter effort ' + adapter.effort + ' / output limit ' + String(adapter.outputTokens)
-        : 'Adapter settings unknown',
-    ],
-  };
+  return deliveryReceipt(end.evidence);
 }
 
 export interface NodeRow {

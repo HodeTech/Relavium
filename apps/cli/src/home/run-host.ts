@@ -48,7 +48,7 @@ import {
   type PrepareRunRequest,
 } from '../run-core/prepare-run.js';
 import type { RunLifetime, RunTerminalView } from '../run-core/run-lifetime.js';
-import { resumeRun } from '../run-core/resume-run.js';
+import { GateOwnedBeforeSubmission, resumeRun } from '../run-core/resume-run.js';
 import { RunResources } from '../run-core/run-resources.js';
 import type { RendererCreationOwner } from '../commands/workflow-terminal.js';
 import { HostedRunLifetime, type HostedLegRetirement } from './hosted-run-lifetime.js';
@@ -173,7 +173,12 @@ export type HostedLaunch =
     }
   /** A resume found nothing to resume (the gate was already decided, or the run already ended). */
   | { readonly kind: 'settled'; readonly message: string }
-  | { readonly kind: 'refused'; readonly reason: HostedRefusal; readonly message: string };
+  | {
+      readonly kind: 'refused';
+      readonly reason: HostedRefusal;
+      readonly message: string;
+      readonly gateUnsubmitted?: true;
+    };
 
 /** How one leg ended: view state for the Home, never an exit code ([ADR-0139] §3, §6). */
 export interface HostedLegEnd {
@@ -994,6 +999,14 @@ export class RunHost {
       if (!stopped && !moved) lifetime.failure(cause);
       await this.#release(leg, resources);
       if (moved) return refused('directory_changed', PROJECT_DIRECTORY_CHANGED);
+      if (!stopped && kind === 'resume' && cause instanceof GateOwnedBeforeSubmission) {
+        return {
+          kind: 'refused',
+          reason: 'rejected',
+          message: this.#faultMessage(cause),
+          gateUnsubmitted: true,
+        };
+      }
       if (!stopped) return refused('rejected', this.#faultMessage(cause));
       return refused('stopped', kind === 'resume' ? HOSTED_RESUME_CANCELLED : HOSTED_START_STOPPED);
     } finally {

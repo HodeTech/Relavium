@@ -16,7 +16,7 @@ export const PRIVATE_WORKFLOW_GUIDE = {
     message_template: 'Approve {{run.outputs["step"]}}?',
   },
   parallel:
-    'For parallel work (paralel) copy this graph exactly. Adapt only input names and prompts. Use one writer in agents with tools: [] and the chosen provider and model. Leave parallel_of in place without adding split edges. For sequential work omit split and join.',
+    'For parallel work (paralel) keep the split, join and required answers in this example. Adapt input names and prompts. Use one writer in agents with tools: [] and the chosen provider and model. Leave parallel_of in place without adding split edges. For sequential work omit split and join.',
   parallelGraph: {
     nodes: [
       { id: 'start', type: 'input' },
@@ -25,12 +25,14 @@ export const PRIVATE_WORKFLOW_GUIDE = {
         id: 'first',
         type: 'agent',
         agent_ref: 'writer',
+        require_answer: true,
         prompt_template: 'Find dates in {{inputs.text}}',
       },
       {
         id: 'second',
         type: 'agent',
         agent_ref: 'writer',
+        require_answer: true,
         prompt_template: 'Find places in {{inputs.text}}',
       },
       { id: 'join', type: 'merge', merge_strategy: 'concat' },
@@ -38,6 +40,7 @@ export const PRIVATE_WORKFLOW_GUIDE = {
         id: 'report',
         type: 'agent',
         agent_ref: 'writer',
+        require_answer: true,
         prompt_template: 'Combine {{run.outputs["first"]}} and {{run.outputs["second"]}}',
       },
       { id: 'result', type: 'output' },

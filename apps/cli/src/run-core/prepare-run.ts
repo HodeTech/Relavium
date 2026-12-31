@@ -21,6 +21,7 @@ import {
 } from '../authoring/private-run-source.js';
 import { inspectMarkedTextProfile, verifiedOfficialTextRoute } from './marked-text-facts.js';
 
+import { freshCompositionIssue } from '@relavium/core';
 import {
   createClosedRunHandle,
   type EffectCorrelation,
@@ -702,6 +703,7 @@ export async function prepareRun(
     const prices = readUserPricingOverlay(history.db);
     const inventory = deps.providers ?? createProviderResolver(deps.io.env);
     const reviewed = await readCompositionTree({
+      identifyRetained: true,
       cwd: deps.global.cwd,
       homeDir,
       source: source.path,
@@ -759,6 +761,8 @@ export async function prepareRun(
         );
       } else if (answer !== 'new') reopen = answer;
     }
+    const issue = freshCompositionIssue(reviewed.plan);
+    if (issue && !reopen && !closing) throw new CliError('invalid_invocation', issue.message);
     const card = treeReview(reviewed, inputs, prices, config.maxTokensEstimate);
     const selection =
       closing?.card ??

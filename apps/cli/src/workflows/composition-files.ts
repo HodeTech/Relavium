@@ -22,6 +22,7 @@ export interface CompositionRequest {
   readonly interactive: boolean;
   readonly maxTokensEstimate?: number | undefined;
   readonly route: CompositionReader['route'];
+  readonly identifyRetained?: boolean;
 }
 
 function retained(plan: CompositionPlan): unknown {
@@ -52,20 +53,24 @@ export async function readCompositionTree(request: CompositionRequest) {
       COMPOSITION_LIMITS.bytes,
     );
     if (root.text !== request.text) throw new Error('changed source');
-    const plan = await admitComposition(root, {
-      interactive,
-      producer,
-      route,
-      read: (from, target, remaining) => {
-        const name =
-          'catalog' in target
-            ? files.lookup(target.catalog)
-            : resolve(dirname(from.location), 'file' in target ? target.file : target.agent);
-        return Promise.resolve(
-          files.read(name, 'agent' in target ? 'agent' : 'workflow', remaining),
-        );
+    const plan = await admitComposition(
+      root,
+      {
+        interactive,
+        producer,
+        route,
+        read: (from, target, remaining) => {
+          const name =
+            'catalog' in target
+              ? files.lookup(target.catalog)
+              : resolve(dirname(from.location), 'file' in target ? target.file : target.agent);
+          return Promise.resolve(
+            files.read(name, 'agent' in target ? 'agent' : 'workflow', remaining),
+          );
+        },
       },
-    });
+      request.identifyRetained ? 'identify' : 'launch',
+    );
     const snapshotJson = canonicalJson({
       version: 3,
       project,

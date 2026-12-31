@@ -1232,7 +1232,13 @@ async function* streamChunks(
   const stopReason: StopReason = state.blocked
     ? 'content_filter'
     : mapStopReason(state.finishReason, state.hasToolCalls);
-  yield { type: 'stop', stopReason, ...evidence, usage: state.usage.evidence };
+  yield {
+    type: 'stop',
+    stopReason,
+    ...(stopReason === 'stop' && state.finishReason !== 'STOP' ? { unconfirmedStop: true } : {}),
+    ...evidence,
+    usage: state.usage.evidence,
+  };
 }
 
 // --- Generative media (Imagen, sync) ---------------------------------------------------------
@@ -1535,6 +1541,12 @@ export function createGeminiAdapter(deps: GeminiAdapterDeps = {}): LlmProvider {
             : unexpectedEnd
               ? 'error'
               : mapStopReason(candidate?.finishReason, hasToolCalls),
+          ...(!blocked &&
+          !unexpectedEnd &&
+          mapStopReason(candidate?.finishReason, hasToolCalls) === 'stop' &&
+          candidate?.finishReason !== 'STOP'
+            ? { unconfirmedStop: true }
+            : {}),
           usage,
           ...evidence,
           raw: response,

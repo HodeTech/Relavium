@@ -93,6 +93,12 @@ describe('private draft preview', () => {
     for (const graph of [guide.parallelGraph, approval]) {
       const text = JSON.stringify({ schema_version: '1.0', workflow: { ...workflow, ...graph } });
       const candidate = preparePrivateDraft('workflow', text, options());
+      if (graph === guide.parallelGraph)
+        expect(
+          parseWorkflow(candidate.draft.content)
+            .workflow.nodes.filter((node) => node.type === 'agent' && node.require_answer)
+            .map((node) => node.id),
+        ).toEqual(['first', 'second', 'report']);
       expect(
         parseWorkflow(candidate.draft.content).workflow.nodes.map((node) => node.type),
       ).toEqual(graph.nodes.map((node) => node.type));

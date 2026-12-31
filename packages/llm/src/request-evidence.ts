@@ -5,7 +5,22 @@ export { LlmRequestEvidenceSchema, type LlmRequestEvidence };
 export type RequestEvidenceFields = { readonly requestEvidence?: LlmRequestEvidence };
 
 /** Optional diagnostics from a custom adapter must never erase valid usage or run accessors. */
-export function ownRequestEvidenceFields(terminal: object): RequestEvidenceFields {
+export function ownRequestEvidenceFields(
+  terminal: object,
+): RequestEvidenceFields & { readonly unconfirmedStop?: true } {
+  let marker: PropertyDescriptor | undefined;
+  try {
+    marker = Object.getOwnPropertyDescriptor(terminal, 'unconfirmedStop');
+  } catch {
+    return { unconfirmedStop: true };
+  }
+  const settings = ownSettings(terminal);
+  return marker && (!('value' in marker) || marker.value !== undefined)
+    ? { ...settings, unconfirmedStop: true }
+    : settings;
+}
+
+function ownSettings(terminal: object): RequestEvidenceFields {
   try {
     const descriptor = Object.getOwnPropertyDescriptor(terminal, 'requestEvidence');
     const value: unknown = descriptor?.value;

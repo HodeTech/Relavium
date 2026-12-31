@@ -202,6 +202,7 @@ export type {
 // (clock / ids / persistence / abort) are injected via ExecutionHost.
 export {
   CompositionRefusal,
+  freshCompositionIssue,
   admitComposition,
   compositionAgents,
   COMPOSITION_LIMITS,

@@ -10,6 +10,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { freshCompositionIssue } from '@relavium/core';
+import { RelaviumError } from '@relavium/shared';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readCompositionTree, type CompositionRequest } from './composition-files.js';
 
@@ -78,6 +80,7 @@ it.each([
   ['output', 'declared child output'],
   ['type', 'matching declared types'],
   ['binding', 'workflow templates'],
+  ['filter', 'Use json'],
 ] as const)('identifies a nested %s fault without disclosing a source', async (kind, message) => {
   const p = project();
   const original = p.request({
@@ -97,6 +100,14 @@ it.each([
       p.childDoc.replace('"nodes":', '"inputs":[{"name":"count","type":"number"}],"nodes":'),
     );
   }
+  if (kind === 'filter')
+    writeFileSync(
+      p.child,
+      p.childDoc.replace(
+        '"agent_ref":"leaf"',
+        '"agent_ref":"leaf","prompt_template":"{{inputs.title | bogus}}"',
+      ),
+    );
   if (kind === 'binding')
     writeFileSync(
       p.child,
@@ -109,6 +120,10 @@ it.each([
   const attempt = readCompositionTree({ ...original, text });
   await expect(attempt).rejects.toThrow(message);
   await expect(attempt).rejects.not.toThrow(/private|main\.relavium|leaf\.agent/u);
+  if (kind === 'binding') {
+    const retained = await readCompositionTree({ ...original, text, identifyRetained: true });
+    expect(freshCompositionIssue(retained.plan)).toBeInstanceOf(RelaviumError);
+  }
   writeFileSync(p.child, p.childDoc);
   expect((await readCompositionTree(p.request())).current()).toBe(true);
 });

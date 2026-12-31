@@ -1019,11 +1019,57 @@ describe('ordinary text at a parked gate', () => {
 });
 
 describe('the run after a submitted value', () => {
+  const enter = { return: true };
   const input = gate('typed', { gateType: 'input', accepts: ['input_provided', 'rejected'] });
   const words = (card: RunCard, nowMs = 0) =>
     projectRunCard(state(card), { columns: 80, rows: 24, nowMs })
       .rows.map((row) => row.text)
       .join(' ');
+  it.each(['same', 'changed', 'unreadable', 'uncertain', 'expired'] as const)(
+    'keeps a local draft only after an unsubmitted lease refusal and a fresh matching question (%s)',
+    async (mode) => {
+      let clock = 0;
+      const current =
+        mode === 'expired' ? { ...input, expiresAt: '2026-10-01T00:00:00.000Z' } : input;
+      const resume = vi.fn<RunCardDeps['resume']>(() =>
+        Promise.resolve<HostedLaunch>({
+          kind: 'refused',
+          reason: 'rejected',
+          message:
+            'Refresh /workflows · 2 pending. another process owns this run. Check again in 30s. ' +
+            'x'.repeat(160),
+          ...(mode === 'uncertain' ? {} : { gateUnsubmitted: true }),
+        }),
+      );
+      const card = createRunCard({
+        runId: RUN,
+        gates: [current],
+        resume,
+        painted: () => true,
+        guard: OFF,
+        wallClock: () => clock,
+        reread: () =>
+          mode === 'unreadable'
+            ? undefined
+            : mode === 'changed'
+              ? [{ ...current, message: 'Changed' }]
+              : [current],
+      });
+      card.input('', enter);
+      card.paste('private typed answer');
+      card.input('', enter);
+      expect(state(card).field).toBeUndefined();
+      clock = Date.parse('2026-10-02T00:00:00Z');
+      await flush();
+      expect(state(card).field?.editor.text).toBe(
+        mode === 'same' ? 'private typed answer' : undefined,
+      );
+      expect(words(card)).toContain('/workflows');
+      expect(state(card).notice).not.toContain('private typed answer');
+      expect(resume).toHaveBeenCalledOnce();
+      card.dispose();
+    },
+  );
   it.each(['taken_over', 'uncertain', 'retained', 'completed', 'paused'] as const)(
     'uses the verified %s outcome',
     async (status) => {

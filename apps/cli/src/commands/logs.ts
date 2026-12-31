@@ -2,6 +2,7 @@ import { incident } from '../diagnostics/source.js';
 import { LogReceipt } from '../history/log-receipt.js';
 import { displayRunId, relaviumRunCommand } from '../render/run-command-text.js';
 import { interactiveReport } from '../process/terminal-display.js';
+import { deliveryReceipt } from '../render/workflow-remedy.js';
 import { shellPark } from '../render/run-result.js';
 import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -759,6 +760,10 @@ function usageDetail(event: RunEvent): string {
 /** The event-type-specific tail of a log line — secret-free (the engine masks before persistence). */
 function detailOf(event: RunEvent, showUsage: boolean): string {
   switch (event.type) {
+    case 'node:completed': {
+      const lines = deliveryReceipt(event.evidence).deliveryLines;
+      return lines ? ' — ' + lines.join(' · ') : '';
+    }
     case 'human_gate:paused':
       return ` — gate ${event.gateId} (${event.gateType})`;
     case 'human_gate:resumed':

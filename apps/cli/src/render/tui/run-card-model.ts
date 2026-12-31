@@ -393,6 +393,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     fallback: readonly RunCardGate[],
     message: string,
     previous?: RunCardGate,
+    draft?: GateInput,
   ): void => {
     const current = readCurrent(reason, fallback);
     // A lagging read cannot reopen the resolved gate. An unavailable
@@ -430,6 +431,15 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     publish({
       gates,
       cursor,
+      ...(draft &&
+      !draft.overdue &&
+      previous &&
+      next &&
+      acceptsText(next) &&
+      sameGate(next, previous) &&
+      !deadlinePassed(next.expiresAt, wallClock())
+        ? { field: draft }
+        : {}),
       phase: gates.length ? 'open' : empty,
       notice:
         !gates.length && reason === 'paused'
@@ -445,9 +455,14 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     submittedFrame: RunCardSnapshot,
     gate: RunCardGate,
     message: string,
+    unsubmitted: boolean,
   ): void => {
     // A re-read that landed meanwhile saw the gate still pending (the answer had not been recorded): keep what it read.
-    refresh('refused', snapshot === submittedFrame ? before.gates : snapshot.gates, message, gate);
+    const unchanged = snapshot === submittedFrame;
+    // Never keep an uncertain submission or reconstruct text from a host message.
+    const draft = unsubmitted && unchanged && deps.reread ? before.field : undefined;
+    refresh('refused', unchanged ? before.gates : snapshot.gates, message, gate, draft);
+    if (snapshot.field) lock.sync();
   };
 
   /** The host took the answer: the leg started, or there was nothing to answer and the host says what the log holds. */
@@ -534,7 +549,14 @@ export function createRunCard(deps: RunCardDeps): RunCard {
       .catch((): HostedLaunch => SEND_FAILED)
       .then((launch) => {
         if (disposed) return;
-        if (launch.kind === 'refused') reopen(before, submittedFrame, gate, launch.message);
+        if (launch.kind === 'refused')
+          reopen(
+            before,
+            submittedFrame,
+            gate,
+            launch.message,
+            launch.gateUnsubmitted === true && decision.decision === 'input_provided',
+          );
         else accepted(launch, gate, decision);
       });
   };

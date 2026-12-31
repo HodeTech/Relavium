@@ -1301,6 +1301,7 @@ function readReasoningContent(delta: unknown): string | undefined {
 interface OpenAiStreamState {
   reasoningOpen: boolean;
   stopReason: StopReason;
+  unconfirmedStop?: true;
   /** True once a terminal `finish_reason` is seen — a stream that ends without one was truncated. */
   sawTerminal: boolean;
   /** True once the provider streamed a refusal (delta.refusal) — the stop normalizes to content_filter. */
@@ -1379,6 +1380,7 @@ function foldChatChunk(
     closeReasoning(state, out);
     state.sawTerminal = true;
     state.stopReason = state.refused ? 'content_filter' : mapStopReason(finish);
+    if (state.stopReason === 'stop' && finish !== 'stop') state.unconfirmedStop = true;
     // OpenAI has no per-tool end event — every tracked tool finalizes at finish_reason.
     for (const id of state.toolIdByIndex.values()) {
       out.push({ type: 'tool_call_end', id });
@@ -1543,6 +1545,7 @@ async function* streamChunks(
     type: 'stop',
     ...evidence,
     stopReason: state.stopReason,
+    ...(state.unconfirmedStop ? { unconfirmedStop: true } : {}),
     usage: finalUsage,
   };
 }
@@ -1813,6 +1816,12 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
             : unexpectedEnd
               ? 'error'
               : mapStopReason(choice?.finish_reason),
+          ...(!refused &&
+          !unexpectedEnd &&
+          mapStopReason(choice?.finish_reason) === 'stop' &&
+          choice?.finish_reason !== 'stop'
+            ? { unconfirmedStop: true }
+            : {}),
           usage,
           raw: completion,
         };

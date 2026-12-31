@@ -912,6 +912,10 @@ describe('a continue takes the run`s lease as a gate answer does, and fails clos
       expect(refused).toMatchObject({ kind: 'refused', reason: 'rejected' });
       const message = refused.kind === 'refused' ? refused.message : '';
       expect(message).toContain('another process owns this run');
+      if (yaml !== MEDIA_ONLY) {
+        expect(refused).toMatchObject({ gateUnsubmitted: true });
+        expect(message.slice(0, 70)).toContain('Refresh /workflows');
+      } else expect(refused).not.toHaveProperty('gateUnsubmitted');
       expect(message).toContain('someone-else');
       // A refusal before a leg starts is that leg's own: it is shown, and no safety fact or exit class outlives it (the same for both).
       expect(r.registry.observations.exitCode()).toBe(0);

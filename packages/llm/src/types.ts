@@ -353,6 +353,8 @@ export const LlmResultSchema = z
   .object({
     content: z.array(ContentPartSchema), // text + any tool_call/media parts
     stopReason: StopReasonSchema,
+    // ADR-0301. The compatibility stop is not a confirmed normal terminal.
+    unconfirmedStop: z.literal(true).optional(),
     requestEvidence: LlmRequestEvidenceSchema.optional(),
     usage: UsageEvidenceSchema,
     // INTERNAL diagnostic only — the raw provider response, for debugging / the escape hatch.
@@ -444,6 +446,8 @@ export const StreamChunkSchema = z
     z.object({
       type: z.literal('stop'),
       stopReason: StopReasonSchema,
+      // ADR-0301. The compatibility stop is not a confirmed normal terminal.
+      unconfirmedStop: z.literal(true).optional(),
       requestEvidence: LlmRequestEvidenceSchema.optional(),
       usage: UsageEvidenceSchema,
     }),

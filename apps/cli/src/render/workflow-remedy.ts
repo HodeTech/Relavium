@@ -1,4 +1,4 @@
-import type { WorkflowAttemptEvidence } from '@relavium/shared';
+import { WorkflowAttemptEvidenceSchema, type WorkflowAttemptEvidence } from '@relavium/shared';
 
 // A received answer can fail independently of a healthy route. Check
 // outstanding effects and uncertain usage first on either host.
@@ -13,4 +13,24 @@ export function deliveryRemedy(evidence: WorkflowAttemptEvidence | undefined): s
   if (evidence?.stage === 'validation' && evidence.delivery === 'refused')
     return 'Answer refused. Review the request before continuing.';
   return undefined;
+}
+
+// Keep completed attempts comparable on the live, history and shell surfaces.
+export function deliveryReceipt(evidence: unknown): { deliveryLines?: readonly string[] } {
+  const checked = WorkflowAttemptEvidenceSchema.safeParse(evidence);
+  if (!checked.success) return {};
+  const { requestEvidence: adapter, send, delivery, stopReason } = checked.data;
+  return {
+    deliveryLines: [
+      'Response ' +
+        send +
+        ' / output ' +
+        (delivery ?? 'unknown') +
+        ' / finish ' +
+        (stopReason ?? 'unknown'),
+      adapter
+        ? 'Adapter effort ' + adapter.effort + ' / output limit ' + String(adapter.outputTokens)
+        : 'Adapter settings unknown',
+    ],
+  };
 }

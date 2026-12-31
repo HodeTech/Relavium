@@ -49,3 +49,21 @@ An older strict reader refuses the new declaration. Review compatibility
 before saving or launching. Require a reader supporting this declaration.
 Preserve the original file without stripping the requirement on downgrade. The guarantee does not prove the facts in a
 reply. Check identities, ownership, constraints and provenance separately.
+
+### Clarification · 2027-01-01 · Review of terminal and restart evidence
+
+A canonical stop can be a compatibility fallback for an unknown native
+reason. Preserve that neutral result for older consumers. Mark an
+unconfirmed stop explicitly inside the provider seam and withhold
+positive terminal evidence. Do not store raw provider reasons. A custom
+adapter reporting a normal stop remains responsible for that assertion.
+
+A budget hold can redispatch the node. A human answer cannot replace a
+required agent answer. Refuse such a pause and incompatible retained
+waits. For ordinary graphs, put the agent supplying a required inherited
+schema in the definition or declare the schema on the node. An external
+registry alone cannot preserve it under the
+[existing resume identity check](0083-input-admission-and-a-resume-that-verifies-its-own-identity.md).
+A reviewed tree already binds its files. Keep exact retained tree
+identification independent of fresh template checks. Apply the latter
+before a new tree starts, even when an older run could be reopened.

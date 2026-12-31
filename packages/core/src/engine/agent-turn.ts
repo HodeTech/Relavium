@@ -974,15 +974,18 @@ function observeTerminal(
   usage: TurnUsageAccumulator,
   terminal: {
     readonly stopReason: StopReason;
+    readonly unconfirmedStop?: true | undefined;
     readonly requestEvidence?: LlmRequestEvidence | undefined;
   },
 ): void {
   usage.response = {
     stage: 'generation',
     send: 'received',
-    ...(STOP_REASONS.includes(terminal.stopReason)
-      ? { stopReason: terminal.stopReason }
-      : { delivery: 'malformed' }),
+    ...(terminal.unconfirmedStop && terminal.stopReason === 'stop'
+      ? {}
+      : STOP_REASONS.includes(terminal.stopReason)
+        ? { stopReason: terminal.stopReason }
+        : { delivery: 'malformed' }),
     ...(terminal.requestEvidence === undefined
       ? {}
       : { requestEvidence: terminal.requestEvidence }),

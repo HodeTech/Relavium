@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../workflow-remedy.js';
 import type { GateNotice as GateIdentity } from '../run-result.js';
 import {
   collectDurableMediaHandles,
@@ -39,6 +40,7 @@ import { glyph, plainFormInForce, wordOf } from './glyphs.js';
 export type NodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'retrying';
 
 export interface NodeView {
+  readonly deliveryLines?: readonly string[] | undefined;
   readonly nodeId: string;
   readonly status: NodeStatus;
   /** The engine node type (`agent`, `condition`, …), when known from `node:started`. */
@@ -331,7 +333,11 @@ function reduceNodeCompleted(base: RunViewState, event: NodeCompletedEvent): Run
   );
   return {
     ...base,
-    ...withNode(base, event.nodeId, { status: 'completed', durationMs: event.durationMs }),
+    ...withNode(base, event.nodeId, {
+      status: 'completed',
+      durationMs: event.durationMs,
+      deliveryLines: deliveryReceipt(event.evidence).deliveryLines,
+    }),
     ...(produced.length === 0
       ? {}
       : { producedMedia: appendProducedMedia(base.producedMedia, produced) }),

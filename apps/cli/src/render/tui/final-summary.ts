@@ -159,6 +159,9 @@ export function renderFinalSummary(state: RunViewState, notice?: RecordingNotice
         continue;
       }
       lines.push(finalNodeRow(id, node, summary, plain));
+      if (node.status === 'completed' && node.nodeType === 'agent') {
+        for (const line of node.deliveryLines ?? []) lines.push('    ' + line);
+      }
     }
 
     // The run's media deliverables — the durable handle per produced artifact (never bytes), attributed to its
