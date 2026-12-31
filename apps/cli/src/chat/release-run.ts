@@ -48,6 +48,14 @@ interface Balance {
   readonly paid: number;
   readonly conservative: number;
 }
+export interface ReleasePriority {
+  readonly section: string;
+  readonly revision: number;
+  readonly generation: number;
+  readonly until: number;
+  readonly before: readonly string[];
+  readonly after: readonly string[];
+}
 interface Port {
   readonly balance: () => Balance;
   readonly storage: ActiveReleaseStorage | undefined;
@@ -301,6 +309,7 @@ export class ReleaseRun {
   #storageFailed = false;
   #fenced = false;
   #stopped = false;
+  #priority: { view: ReleasePriority; reviewed: Balance } | undefined;
   #repair: { view: ReleaseRepair; reviewed: Balance } | undefined;
   constructor(port: Port, book: ReleaseBook, funds: Funds) {
     this.#port = port;
@@ -331,6 +340,7 @@ export class ReleaseRun {
     return this.#done;
   }
   #changed() {
+    this.#priority = undefined;
     this.#repair = undefined;
     for (const signal of [...this.#wake]) signal();
     try {
@@ -422,6 +432,59 @@ export class ReleaseRun {
       spendingHeld: this.#spending,
       startsHeld: this.#pause,
     };
+  }
+  #orderable() {
+    if (!this.#busy || !this.#pause || this.#stopped || !this.#visible() || !this.#funds.current())
+      return;
+    const state = this.#book.inspect(this.#now());
+    if (
+      state.moved ||
+      state.service.length < 2 ||
+      !this.#port.fitsTime(state.ceiling - state.attempts)
+    )
+      return;
+    return state;
+  }
+  priority(section: string) {
+    this.#priority = undefined;
+    const state = this.#orderable();
+    if (!state) return;
+    const selected = state.service.find((row) => row.section === section);
+    if (!selected || selected === state.service[0]) return;
+    const describe = (row: typeof selected) => row.section + ' / ' + row.role + ' / ' + row.subject;
+    const view = Object.freeze({
+      section,
+      revision: state.revision,
+      generation: state.generation,
+      until: this.#port.deadline,
+      before: Object.freeze(state.service.map(describe)),
+      after: Object.freeze(
+        [selected, ...state.service.filter((item) => item !== selected)].map(describe),
+      ),
+    });
+    this.#priority = { view, reviewed: this.#port.balance() };
+    return view;
+  }
+  cancelPriority(view: ReleasePriority) {
+    if (this.#priority?.view === view) this.#priority = undefined;
+  }
+  prioritize(view: ReleasePriority) {
+    const pending = this.#priority;
+    if (!pending || pending.view !== view) return false;
+    const state = this.#orderable();
+    if (
+      !state ||
+      this.#priority !== pending ||
+      state.generation !== view.generation ||
+      !isDeepStrictEqual(this.#port.balance(), pending.reviewed)
+    ) {
+      this.cancelPriority(view);
+      return false;
+    }
+    this.#priority = undefined;
+    if (!this.#book.prioritize(view.section, view.revision, this.#now())) return false;
+    this.#changed();
+    return true;
   }
   branch(section: string, state: 'active' | 'paused' | 'stopped') {
     if (

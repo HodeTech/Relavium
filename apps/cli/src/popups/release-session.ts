@@ -1,7 +1,7 @@
 import { releaseProgress, releaseAttempt } from './release-progress.js';
 import type { ReleasePartial, ReleaseRepair } from '@relavium/core';
 import type { ReleaseHost, ReleaseView } from '../chat/release-host.js';
-import type { ReleaseRun } from '../chat/release-run.js';
+import type { ReleaseRun, ReleasePriority } from '../chat/release-run.js';
 import { formatTimestamp, formatUsdExact } from '../render/notation.js';
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext } from './popup-host.js';
@@ -125,7 +125,11 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
         deliberateEnter: true,
         id: s.startsHeld ? 'resume-starts' : 'starts',
         label: s.startsHeld ? 'Resume starts' : 'Pause new readers',
-        detail: 'Active readers can still spend',
+        detail: s.startsHeld
+          ? s.spendingHeld
+            ? 'New spending remains paused'
+            : 'Resumes the current service order'
+          : 'Active readers can spend. Wait to reorder',
       },
       {
         deliberateEnter: true,
@@ -135,6 +139,31 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
       },
       { id: 'stop', label: 'Stop remaining work' },
     );
+    if (s.startsHeld) {
+      const next = s.service[0];
+      const canMove = !s.moved && s.service.length > 1;
+      rows.push({
+        id: 'rotation',
+        label: next ? 'Next ready section · ' + next.section : 'Section priority',
+        detail: s.running
+          ? 'Wait for active readers to finish'
+          : s.moved
+            ? 'Order updated · one move per rotation'
+            : canMove
+              ? 'Choose a later ready section to move first'
+              : 'No later ready section in this rotation',
+      });
+      if (canMove)
+        for (const { section, subject } of s.service.slice(1)) {
+          const index = s.sections.findIndex((item) => item.section === section);
+          rows.push({
+            id: 'priority/' + section,
+            label: 'Prioritize ' + sectionName(index, section),
+            detail: 'Preview · ' + subject,
+            enterVerb: 'review',
+          });
+        }
+    }
     for (const [index, { section, state, pending }] of s.sections.entries()) {
       const name = sectionName(index, section);
       if (state === 'stopped') continue;
@@ -256,6 +285,7 @@ export function openRelease(
   let action:
     | { readonly stop: string | undefined; readonly generation: number }
     | { readonly discard: number }
+    | ReleasePriority
     | ReleaseRepair
     | ReleasePartial
     | undefined;
@@ -300,15 +330,17 @@ export function openRelease(
             ? offer?.storage && step === summary
               ? 'Allow local storage of the reviewed originals and results?'
               : 'Start the reviewed readers?'
-            : action && 'discard' in action
-              ? 'Discard the live evidence?'
-              : action && 'stop' in action
-                ? action.stop === undefined
-                  ? 'Stop all remaining readers?'
-                  : 'Stop section ' + action.stop + '?'
-                : action && 'pending' in action
-                  ? 'Authorize up to ' + action.required + ' total starts?'
-                  : 'Accept the listed omissions?';
+            : action && 'before' in action
+              ? 'Move ' + action.section + ' first? Keep starts paused.'
+              : action && 'discard' in action
+                ? 'Discard the live evidence?'
+                : action && 'stop' in action
+                  ? action.stop === undefined
+                    ? 'Stop all remaining readers?'
+                    : 'Stop section ' + action.stop + '?'
+                  : action && 'pending' in action
+                    ? 'Authorize up to ' + action.required + ' total starts?'
+                    : 'Accept the listed omissions?';
         child.discardNotices();
         child.setContent(step, report([text]), [], false);
         if (!child.armReviewedChord()) child.close('No action taken.');
@@ -318,6 +350,11 @@ export function openRelease(
       const id = row.id;
       const state = run.inspect();
       reportMode = id === 'summary' || id === 'cost' ? id : undefined;
+      if (id === 'rotation')
+        return show(child, detail, [
+          'One move per rotation. Pause new readers and let active readers finish.',
+          'Only ready sections still awaiting their turn can move. Resume starts separately.',
+        ]);
       if (id === 'summary') return show(child, detail, statusLines(state));
       if (id === 'cost') return show(child, detail, releaseProgress(state).detail);
       if (id.startsWith('read/') || id.startsWith('gap/') || id.startsWith('finding/')) {
@@ -344,6 +381,39 @@ export function openRelease(
         run.branch(section, id.startsWith('pause/') ? 'paused' : 'active');
         child.setContent(live, dashboard(run.inspect()));
         return;
+      }
+      if (id.startsWith('priority/')) {
+        const view = run.priority(id.slice('priority/'.length));
+        if (!view) {
+          child.setContent(live, dashboard(run.inspect()));
+          return child.notify('Order unavailable. Check holds and time left.');
+        }
+        action = view;
+        return show(child, decision, [
+          'Move ' + view.section + ' first in the remaining rotation?',
+          state.operation + ' · generation ' + view.generation + ' · revision ' + view.revision,
+          'Ready now',
+          ...view.before,
+          'Proposed order',
+          ...view.after,
+          'Keep this order in later rotations. One turn per eligible section.',
+          'Keep all ' +
+            state.verified +
+            ' verified results. No added or retired work. Recheck selection stays in inventory order.',
+          'Same recipient · ' +
+            state.provider +
+            ' / ' +
+            state.model +
+            ' · ' +
+            state.effort +
+            ' effort.',
+          'No extra allowance. Up to ' +
+            formatUsdExact(state.remainingExposure) +
+            ' remaining. Timing change unknown.',
+          'Deadline ' +
+            formatTimestamp(view.until) +
+            '. All pauses stay in force. Resume starts separately.',
+        ]);
       }
       if (id.startsWith('stop/')) {
         const section = id.slice(5);
@@ -461,10 +531,12 @@ export function openRelease(
       const applied =
         'stop' in choice
           ? run.stopRemaining(choice.generation, choice.stop)
-          : allowed &&
-            ('pending' in choice
-              ? run.approve(choice, choice.required)
-              : run.acceptPartial(choice));
+          : 'before' in choice
+            ? run.prioritize(choice)
+            : allowed &&
+              ('pending' in choice
+                ? run.approve(choice, choice.required)
+                : run.acceptPartial(choice));
       child.setContent(live, dashboard(run.inspect()));
       child.goToStep(live);
       if (!applied) child.notify('The terms changed. No action taken.');
@@ -473,6 +545,7 @@ export function openRelease(
       if (from === launch && to !== live) return child.close('No readers started.');
       if (from === live && to !== decision && to !== detail) return child.close();
       if (from === decision) {
+        if (action && 'before' in action) run?.cancelPriority(action);
         action = undefined;
         child.setContent(decision, report([]));
       }
@@ -485,6 +558,7 @@ export function openRelease(
     },
     chordDenied: (child) => child.close('Cancelled. No action taken.'),
     closed: () => {
+      if (action && 'before' in action) run?.cancelPriority(action);
       for (const stop of cleanup.splice(0)) stop();
       if (offer) owner.discard();
     },

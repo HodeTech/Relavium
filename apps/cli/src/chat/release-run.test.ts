@@ -12,7 +12,7 @@ import { highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
 import { ReleaseHost } from './release-host.js';
 import { releaseInput } from './release-input.js';
-import { reviewRelease, type ReleaseContext } from './release-run.js';
+import { reviewRelease, type ReleaseContext, type ReleaseRun } from './release-run.js';
 
 it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ sections, fail }))))(
   'checks $sections release sections with a post-admission fifth-read fault $fail',
@@ -1688,3 +1688,196 @@ it('coalesces the first progress frames promptly and bounds later updates', asyn
     vi.useRealTimers();
   }
 });
+
+it.each(['home', 'chat'] as const)(
+  'reviews an exact change of release priority without spending · %s',
+  async (origin) => {
+    const { context, input, requests, tree, receipts, store, root } = await rig(3);
+    const host = new ReleaseHost(context, () => input);
+    const r = reportRig();
+    r.host.bindPageRows(() => 7);
+
+    const show = () => {
+      r.show();
+      r.clock.advance(2300);
+    };
+    const enter = () => {
+      show();
+      r.press('', { return: true });
+      show();
+    };
+    try {
+      const offer = host.review();
+      const run = offer && host.confirm(offer);
+      if (!run) throw Error('No release');
+      expect(run.hold('starts', true)).toBe(true);
+      const parent = r.host.openForUser({
+        id: 'activity',
+        title: 'Activity',
+        origin,
+        steps: [{ name: 'Release', content: { kind: 'list', rows: [releaseRow(host)] } }],
+      });
+      if (!parent.opened) throw Error('No Activity');
+      show();
+      openRelease(parent.context, origin, host, () => true);
+      show();
+      const preview = (arm: boolean) => {
+        r.press('', { home: true });
+        for (let i = 0; i < 24; i++) {
+          const frame = r.host.getSnapshot().frame;
+          if (frame && highlightedRow(frame)?.id === 'priority/s2') break;
+          r.press('', { downArrow: true });
+        }
+        enter();
+        expect(r.words()).toContain('Move s2 first');
+        expect(r.words()).toContain('s2 / source / s2-c0');
+        expect(r.words()).toContain('No extra allowance');
+        if (!arm) return;
+        const page = r.content();
+        if (page.kind !== 'report') throw Error('No order');
+        for (let i = 0; i < page.lines.length; i++) {
+          show();
+          r.press('', { downArrow: true });
+        }
+        enter();
+        expect(r.words()).toContain('Keep starts paused');
+      };
+      preview(false);
+      r.press('', { escape: true });
+      show();
+      expect(run.inspect().moved).toBe(false);
+      expect(requests).toHaveLength(0);
+      preview(true);
+      r.press('y', { ctrl: true });
+      show();
+      expect(r.words()).toContain('Next ready section · s2');
+      expect(run.inspect()).toMatchObject({ moved: true, startsHeld: true, attempts: 0 });
+      expect(tree.active).toBe(0);
+      expect(requests).toHaveLength(0);
+      expect(run.hold('starts', false)).toBe(true);
+      await run.done;
+      const status = run.inspect();
+      expect(status.history.slice(0, 3).map((row) => row.section)).toEqual(['s2', 's0', 's1']);
+      expect(receipts[0]).toMatch(/^s2-/u);
+      expect(requests).toHaveLength(60);
+      expect(status).toMatchObject({
+        complete: true,
+        attempts: 30,
+        reads: 150,
+        selected: ['s0-c1', 's1-c2', 's2-c3'],
+      });
+      expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
+        status.microcents,
+      );
+    } finally {
+      r.host.dispose();
+      await host.close();
+    }
+  },
+);
+
+it('invalidates changed release priority terms under overlapping holds', async () => {
+  const { preview, policy, requests } = await rig(2);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing review');
+  cleanups.push(() => run.close());
+  run.hold('spending', true);
+  expect(run.priority('s1')).toBeUndefined();
+  run.hold('starts', true);
+  const first = run.priority('s1');
+  if (!first) throw Error('Missing priority');
+  expect(run.prioritize({ ...first })).toBe(false);
+  run.hold('starts', false);
+  run.hold('starts', true);
+  expect(run.prioritize(first)).toBe(false);
+  const second = run.priority('s1');
+  if (!second) throw Error('Missing priority');
+  run.cancelPriority(second);
+  expect(run.prioritize(second)).toBe(false);
+  const last = run.priority('s1');
+  if (!last) throw Error('Missing priority');
+  policy.connection = false;
+  expect(run.prioritize(last)).toBe(false);
+  await run.done;
+  expect(requests).toHaveLength(0);
+  expect(run.inspect()).toMatchObject({ attempts: 0, reason: 'withdrawn', service: [] });
+});
+
+it('reopens 186 committed readers by original position after a priority move', async () => {
+  const { context, input, client, root, requests, store, tree } = await rig(20);
+  const access = {
+    sessionId: root.sessionId,
+    project: 'a'.repeat(64),
+    recipient: 'b'.repeat(64),
+    current: () => true,
+    permits: () => true,
+    now: context.host.now,
+  };
+  const scope: { live?: ReleaseRun } = {};
+  let held = false;
+  const offer = reviewRelease(
+    {
+      ...context,
+      storage: { db: client.db, access },
+      publish: () => {
+        if (!held && scope.live?.inspect().attempts === 186) {
+          held = true;
+          scope.live.hold('starts', true);
+        }
+      },
+    },
+    input,
+  );
+  if (!offer?.view.storage) throw Error('Missing storage decision');
+  const run = offer.confirm(offer.view, offer.view.storage);
+  if (!run) throw Error('No readers');
+  cleanups.push(() => run.close());
+  scope.live = run;
+  run.hold('starts', true);
+  const move = run.priority('s19');
+  if (!move || !run.prioritize(move)) throw Error('No priority choice');
+  run.hold('starts', false);
+  await vi.waitFor(
+    () =>
+      expect(run.inspect()).toMatchObject({
+        startsHeld: true,
+        running: 0,
+        verified: 186,
+        captured: 186,
+      }),
+    { timeout: 30000 },
+  );
+  run.stop();
+  await run.done;
+  await run.close();
+  expect(tree.active).toBe(0);
+  const cost = store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents;
+  const [entry] = recoveryHistory(client.db, access).list();
+  if (!entry) throw Error('No stored review');
+  for (let pass = 0; pass < 2; pass++) {
+    const view = recoveryHistory(client.db, access).inspect(entry.key);
+    expect(view).toMatchObject({ attempts: 186, cost, uncertain: 0 });
+    expect(view.report).toMatchObject({ supported: 186, observations: 930, complete: false });
+    expect(view.report.results.slice(186)).toEqual(
+      Array.from({ length: 14 }, (_, i) => ({
+        position: 187 + i,
+        state: 'unstarted',
+      })),
+    );
+    expect(view.report.unchecked).toHaveLength(14);
+    expect(view.evidence(172)).toMatchObject({ assignment: 1, target: 172 });
+    expect(view.evidence(181)).toMatchObject({ target: 176 });
+    expect(view.affected(176)).toEqual([176, 181]);
+    expect(requests).toHaveLength(372);
+  }
+  const reader = recoveryHistory(client.db, access);
+  const before = reader.inspect(entry.key);
+  expect(reader.remove(entry.key, before.revision, before.affected(176), () => true)).toBe(true);
+  const after = reader.inspect(entry.key);
+  expect(after.report.supported).toBe(184);
+  expect(after.evidence(181)).toBeUndefined();
+  expect(after.evidence(182)).toMatchObject({ target: 2 });
+  expect(after.cost).toBe(cost);
+  expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(cost);
+  expect(requests).toHaveLength(372);
+}, 60000);
