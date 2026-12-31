@@ -150,14 +150,27 @@ it('excludes unrelated procedures, missing grants, incomplete methods and mismat
 it.each(['root', 'review-worker'] as const)(
   'checks actual %s requests separately from the answer',
   async (audience) => {
-    for (const index of [0, 1, 2]) {
+    const relevant = 'Test 9, 10 and 11 before deciding.';
+    const irrelevant = 'Check heading capitalization.';
+    for (const index of [0, 1, 2, 'none', 'relevant', 'irrelevant'] as const) {
       const { host, selected, active } = setup(audience);
       const clause = 'local duration < 10 s';
       const lines = ['First example', 'Last example'];
-      lines.splice(index, 0, clause);
-      const rule = method(lines.join('\n'));
-      active.push(rule);
-      const projection = captureReviewContext(host, [{ ...selected, body: rule }]);
+      if (typeof index === 'number') lines.splice(index, 0, clause);
+      const optional = typeof index === 'string';
+      const boundary = method(relevant, 'boundary');
+      const headings = method(irrelevant, 'headings');
+      const rule = optional
+        ? index === 'irrelevant'
+          ? headings
+          : boundary
+        : method(lines.join('\n'));
+      if (optional) active.push(boundary, headings);
+      else active.push(rule);
+      const projection = captureReviewContext(
+        host,
+        index === 'none' ? [] : [{ ...selected, body: rule, mandatory: !optional }],
+      );
       if (projection.state !== 'ready') throw new Error(projection.reason);
       const requests: LlmRequest[] = [];
       const events: SessionStreamEvent[] = [];
@@ -211,7 +224,7 @@ it.each(['root', 'review-worker'] as const)(
           '10 sınırı geçer mi?',
         ].entries()) {
           const start = events.length;
-          await session.sendMessage(question);
+          await session.sendMessage(optional ? clause + '\n' + question : question);
           const end = events.at(-1);
           if (end?.type === 'session:turn_completed') expect(end.error).toBeUndefined();
           expect(end).toMatchObject({
@@ -219,7 +232,10 @@ it.each(['root', 'review-worker'] as const)(
             stopReason: 'stop',
           });
           const request = requests[n];
-          expect(JSON.stringify(request?.messages)).toContain(clause);
+          const messages = JSON.stringify(request?.messages);
+          expect(messages).toContain(clause);
+          expect(messages.includes(relevant)).toBe(index === 'relevant');
+          expect(messages.includes(irrelevant)).toBe(index === 'irrelevant');
           expect(JSON.stringify(request?.messages)).toContain('PRIVATE_BOUNDARY');
           expect(JSON.stringify(request)).not.toContain('EXCLUDED_SKILL');
           expect(request?.system).not.toContain('PRIVATE_BOUNDARY');
