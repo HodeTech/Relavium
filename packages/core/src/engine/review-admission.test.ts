@@ -121,6 +121,30 @@ it('rejects invalid scope before obtaining a quote', () => {
     ).state,
   ).toBe('eligible');
 });
+it('requires a new review when regrouping the same inventory and retains the admitted scope', () => {
+  const proposal = { ...plan, positions: [job('first'), job('second')] };
+  const original = assessReview(proposal, host);
+  if (original.state !== 'eligible') throw Error('Missing original admission');
+  proposal.generation++;
+  proposal.positions.splice(0, 2, { ...first, members: ['first', 'second'] });
+  const quote = vi.fn(host.quote);
+  const unchanged = (value: ReviewPlan) =>
+    value.generation === original.plan.generation && value.positions.length === 2;
+  expect(assessReview(proposal, { ...host, reviewed: unchanged, quote })).toEqual({
+    state: 'held',
+    reason: 'scope',
+  });
+  expect(quote).not.toHaveBeenCalled();
+  expect(assessReview(proposal, { ...host, quote })).toMatchObject({
+    state: 'eligible',
+    plan: proposal,
+    summary: { positions: 1, observations: 2 },
+  });
+  expect(quote).toHaveBeenCalledTimes(1);
+  expect(original.plan).toEqual(plan);
+  expect(original.summary).toMatchObject({ positions: 2, observations: 2 });
+});
+
 it('does not reuse a task permission across assignments or a repair', () => {
   const task = () => ({ scope: 'task' as const, permission, estimate, validThrough: 30 });
   expect(assessReview(plan, { ...host, quote: task })).toEqual({

@@ -213,14 +213,20 @@ it.each(['before', 'during', 'after'])(
       allocations.settle(claim, true);
     }
     const sent = when === 'before' ? undefined : allocations.claim(spare);
-    if (sent && when === 'after') allocations.settle(sent, true);
+    if (when !== 'before') expect(sent).toBeDefined();
+    if (sent && when === 'after') expect(allocations.settle(sent, true)).toBe(true);
     expect(allocations.record('s1-c1', 2, 'different')).toBe(true);
     expect(allocations.record('s1-c1', 2, 'equal')).toBe(false);
     expect(allocations.claim(spare, 21)).toBeUndefined();
     const view = allocations.inspect();
-    expect(view.differences).toHaveLength(21);
-    expect(view.targets).toHaveLength(20);
-    expect(view.displaced).toHaveLength(sent ? 1 : 0);
+    const firsts = plan.sections.map((section) => section.id + '-c1');
+    const differences = ['s0-c1', 's0-c2', ...firsts.slice(1)];
+    expect(view.differences).toEqual(differences);
+    expect(view.targets.map((target) => target.member)).toEqual(firsts);
+    expect(view.displaced).toEqual(sent ? [spare] : []);
+    expect(view.running).toEqual(when === 'during' ? ['s0-c2'] : []);
+    expect(view.uncovered).toEqual(when === 'after' ? ['s1-c1'] : ['s0-c2', 's1-c1']);
+    expect(view.remaining).toBe(sent ? 0 : 1);
     const fresh = view.due[0];
     if (fresh?.member !== 's1-c1') throw Error('Missing displaced target');
     if (sent) {
@@ -229,7 +235,18 @@ it.each(['before', 'during', 'after'])(
       expect(allocations.inspect().checked).toContain('s0-c2');
       expect(allocations.inspect().uncovered).toEqual(['s1-c1']);
     }
-    expect(allocations.claim(fresh, sent ? 21 : 20)).toBeDefined();
+    const grant = allocations.claim(fresh, sent ? 21 : 20);
+    if (!grant) throw Error('New target unavailable under the approved limit');
+    expect(allocations.claim(fresh, 21)).toBeUndefined();
+    expect(allocations.settle(grant, true)).toBe(true);
+    expect(allocations.inspect()).toMatchObject({
+      remaining: 0,
+      running: [],
+      due: [],
+      checked: sent ? differences : firsts,
+      displaced: sent ? [spare] : [],
+      uncovered: sent ? [] : ['s0-c2'],
+    });
   },
 );
 
