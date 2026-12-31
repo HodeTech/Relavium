@@ -817,12 +817,18 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as co
         expect(results.map((r) => r?.current())).toEqual([false, false, false, false]);
         expect(exchange.inspect(operator)?.exposures).toBe(2);
       }
-      if (mode === 'current' || mode === 'busy') {
+      if (mode === 'current') {
         retired = 'p1';
         expect(results.map((r) => r?.current())).toEqual([true, false, true, true]);
         retired = '';
         expect(exchange.inspect(operator)).toMatchObject({ stale: ['p1'], exposures: 2 });
         expect(results[1]?.current()).toBe(false);
+      }
+      if (mode === 'busy') {
+        expect(results.map((r) => r?.current())).toEqual([true, true, true, true]);
+        expect(exchange.inspect(operator)?.stale).toEqual([]);
+      }
+      if (mode === 'current' || mode === 'busy') {
         exchange.withdraw(producer, 'member0', 1);
         expect(results.map((r) => r?.current())).toEqual([true, false, false, true]);
         expect(exchange.inspect(operator)?.stale).toEqual(['p1', 'p2']);
