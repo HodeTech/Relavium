@@ -174,6 +174,33 @@ describe('buildMediaEngineWiring (2.S — the shared run/gate media wiring)', ()
       ).toBeUndefined();
     });
 
+    it('distinguishes absent chat facts from invalid capabilities without reflecting catalog values', () => {
+      const warnings: string[] = [];
+      const store = createModelCatalogStore(client.db, dbDeps);
+      const resolve = buildMediaEngineWiring(client.db, '/home/u', '/proj', EMPTY_CONFIG, (line) =>
+        warnings.push(line),
+      ).workflowModelCatalog;
+      const model = (modelId: string, capabilities?: Record<string, unknown>) =>
+        store.upsert({
+          providerId,
+          modelId,
+          displayName: 'test',
+          contextWindowTokens: 4096,
+          maxOutputTokens: 4096,
+          ...(capabilities ? { capabilities } : {}),
+        });
+      model('deepseek-v4-flash');
+      model('text', CHAT_TEXT_CAPABILITY_FLAGS);
+      expect(resolve('deepseek-v4-flash')).toBeUndefined();
+      expect(resolve('text')?.media.surface).toBe('chat');
+      expect(warnings).toEqual([]);
+      model('legacy', { tools: 'PRIVATE' });
+      for (let i = 0; i < 10; i++) expect(resolve('legacy')).toBeUndefined();
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('Refresh');
+      expect(warnings[0]).not.toContain('PRIVATE');
+    });
+
     it('defers (undefined) for a row whose capabilities fail CapabilityFlagsSchema — never throws', () => {
       // Seed a model with an explicit empty `capabilities: {}` (no required flags) so the test is self-contained,
       // not coupled to the beforeEach row's default. `safeParse({})` fails ⇒ the projection must defer, not throw.

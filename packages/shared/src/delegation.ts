@@ -257,6 +257,8 @@ export type DelegatedTaskOutput = z.infer<typeof DelegatedTaskOutputSchema>;
 /** A live or settled worker, as `/activity` and `delegation_status` read it. */
 export const DelegationSnapshotSchema = DelegationReceiptSchema.extend({
   status: DelegationStatusSchema,
+  /** Host setting for an authorized live worker. Does not attest provider execution. */
+  hostLaunchEffort: z.enum(REASONING_EFFORTS).optional(),
   endedAt: z.number().int().nonnegative().optional(),
   elapsedMs: z.number().int().nonnegative(),
   costMicrocents: z.number().int().nonnegative(),

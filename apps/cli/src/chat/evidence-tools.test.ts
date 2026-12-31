@@ -331,6 +331,46 @@ it('keeps an automatic turn from directing the same child but permits the next a
   expect(() => send('other')).toThrow();
   finish();
 });
+it.each(['unchanged', 'rise', 'stale', 'missing'])(
+  'rechecks a payment assignment after the %s change without lending the stock report',
+  (change) => {
+    const { tools, liveEvidence: live, ctx } = setup();
+    const finish = live.work.begin('user');
+    const launch = vi.fn();
+    const proposal = action('delegate_task', { name: 'payment', task: 'Review ' + change });
+    const key = 'inherit';
+    let approved = false;
+    live.grants.bind(
+      (entry, purpose, target) =>
+        purpose === 'turn' ||
+        (approved &&
+          entry.source === 'model-discovery' &&
+          purpose === 'delegate' &&
+          target === key),
+    );
+    live.protect([{ id: 'reader', revision: 1, source: 'model-discovery' }]);
+    const attempt = () => {
+      tools.context(proposal, ctx, live);
+      launch();
+    };
+    try {
+      expect(attempt).toThrow(ToolDeniedByUserError);
+      expect(launch).not.toHaveBeenCalled();
+      approved = true;
+      attempt();
+      approved = false;
+      expect(attempt).toThrow(ToolDeniedByUserError);
+      approved = true;
+      live.protect([{ id: 'stock', revision: 1, source: 'worker-result' }]);
+      expect(attempt).toThrow(ToolDeniedByUserError);
+      expect(launch).toHaveBeenCalledOnce();
+      expect(tools.context(action('delegation_status'), ctx, live)).toBe(ctx);
+    } finally {
+      finish();
+    }
+  },
+);
+
 it('does not widen a network result into a worker grant or a mixed report into a choice', () => {
   const { tools, liveEvidence: live, ctx } = setup();
   const finish = live.work.begin('user');
@@ -350,8 +390,16 @@ it('does not widen a network result into a worker grant or a mixed report into a
   const metadata = live.current();
   if (!metadata) throw new Error('Missing scope');
   expect(send()).toBe(ctx);
+  const denial = () => {
+    try {
+      send();
+      return undefined;
+    } catch (error) {
+      return error instanceof ToolDeniedByUserError ? error.denialClass : undefined;
+    }
+  };
   current = false;
-  expect(() => send()).toThrow();
+  expect(denial()).toBe('stale_transfer');
   expect(live.allows(metadata, 'turn', 'main', 'test')).toBe(false);
   current = true;
   const follow = () =>
@@ -363,6 +411,7 @@ it('does not widen a network result into a worker grant or a mixed report into a
   expect(follow()).toBe(ctx);
   live.grants.restrictToChat();
   expect(live.current()).toEqual(metadata);
+  expect(denial()).toBe('transfer');
   expect(live.restricted()).toBe(true);
   expect(() => follow()).toThrow(ToolDeniedByUserError);
   expect(() => send()).toThrow();

@@ -13,7 +13,7 @@ import { byCodeUnit, RelaviumError } from '@relavium/shared';
 
 import type { ErrorCode, ManagedCommandProgress } from '@relavium/shared';
 
-import type { ToolDenialClass, ToolId } from './types.js';
+import type { DispatchDenialClass, ToolId } from './types.js';
 import { markEffectAttentionError } from './effect-attention-marker.js';
 
 export { ToolDispatchError } from './dispatch-error.js';
@@ -91,7 +91,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
   /** Why the dispatch was denied — a stable label, never an authored value. */
   readonly reason: ToolApprovalDenyReason;
   /** Which fixed text the model is shown (ADR-0117 §2). Always `user` for the wiring-fault reasons. */
-  readonly denialClass: ToolDenialClass;
+  readonly denialClass: DispatchDenialClass;
   /** The explanation the host supplied (the user's typed words, or the mode's fixed label). Untrusted display text. */
   readonly explanation: string | undefined;
   readonly networkStop:
@@ -113,7 +113,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     reason: ToolApprovalDenyReason,
     message: string,
     detail?: {
-      readonly denialClass?: ToolDenialClass;
+      readonly denialClass?: DispatchDenialClass;
       readonly explanation?: string;
       readonly networkStop?: 'search_limit' | 'search_stopped' | 'page_limit' | 'page_access';
       readonly steer?: 'file_ops_use_typed_tools';

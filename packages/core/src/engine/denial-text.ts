@@ -1,4 +1,4 @@
-import type { ToolDenialClass } from '../tools/types.js';
+import type { DispatchDenialClass } from '../tools/types.js';
 
 /**
  * The model-facing text of a refusal that returns to the model
@@ -53,7 +53,7 @@ export function boundedExplanation(text: string | undefined): string | undefined
 
 /** The fixed tool-result text for one refusal class, with the host's bounded explanation where it adds one. */
 export function denialResultText(
-  denialClass: ToolDenialClass,
+  denialClass: DispatchDenialClass,
   explanation: string | undefined,
   steer?: 'file_ops_use_typed_tools',
   /** A run with no person that refused an action it names (ADR-0174 §3.5): the `unavailable` text then carries the host's fixed reason. */
@@ -69,6 +69,14 @@ export function denialResultText(
         (steer === 'file_ops_use_typed_tools'
           ? ' For future authorized file operations use make_directory, move_file or delete_file.'
           : '')
+      );
+    case 'transfer':
+    case 'stale_transfer':
+      return (
+        (denialClass === 'transfer'
+          ? 'Sharing this evidence with the requested destination has not been reviewed.'
+          : 'The evidence or recipient approval is no longer current.') +
+        ' Nothing was sent or changed by this action. Do not retry or suggest switching modes. Use only current results. Keep required independent review pending. Ask the operator to inspect Activity and review a fresh assignment.'
       );
     case 'mode':
       return (

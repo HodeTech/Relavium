@@ -10,7 +10,7 @@ import { countWorkers } from '../delegation/worker-counts.js';
 import type { HostedActivityPort } from '../home/hosted-activity.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
-import { formatElapsed } from '../render/notation.js';
+import { formatElapsed, formatWorkerCost } from '../render/notation.js';
 import type { PopupListRow } from './frame-model.js';
 
 export const refreshControl = { key: 'r', verb: 'refresh' };
@@ -325,10 +325,17 @@ export class ActivityTree {
   }
   rows(): PopupListRow[] {
     const op = this.#operator;
+    // Compare only summaries already visible on this bounded page. Similar
+    // wording alone cannot establish that two workers did the same job.
+    const briefs = new Set<string>();
+    const shared = new Set<string>();
     const names = new Set<string>();
     const duplicates = new Set<string>();
     for (const worker of this.#visible) {
       const name = clipLine(flowLine(worker.name), 16);
+      const task = flowLine(worker.task).trim();
+      if (task && briefs.has(task)) shared.add(task);
+      briefs.add(task);
       if (names.has(name)) duplicates.add(name);
       names.add(name);
     }
@@ -352,6 +359,12 @@ export class ActivityTree {
         branch && !open ? String(worker.descendants.current) + ' hidden' : '',
         condition,
         op?.alert?.(worker.id)?.reason ?? '',
+        ...(worker.status === 'completed'
+          ? [worker.resultAvailable ? 'report ready' : 'no report']
+          : []),
+        ...(worker.effort ? ['host ' + worker.effort] : []),
+        ...(shared.has(flowLine(worker.task).trim()) ? ['same task summary'] : []),
+        clipLine(flowLine(worker.task), 32),
         family,
         formatElapsed(liveWorkerElapsed(worker)),
       ]
@@ -364,6 +377,7 @@ export class ActivityTree {
         id: 'delegate:' + worker.id,
         label,
         detail,
+        ...(worker.costMicrocents > 0 ? { estimate: formatWorkerCost(worker).full } : {}),
         tag: state,
         enterVerb: 'inspect',
         controls,

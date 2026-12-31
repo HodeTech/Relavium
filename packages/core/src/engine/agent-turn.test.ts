@@ -1742,6 +1742,31 @@ describe('runAgentTurn — tool loop', () => {
       ]);
     });
 
+    it.each(['transfer', 'stale_transfer'] as const)(
+      'stops an identical %s refusal without claiming a mode decision',
+      async (denialClass) => {
+        const registry = stubRegistry(() => {
+          throw new ToolDeniedByUserError('echo', 'user_rejected', 'SECRET', {
+            denialClass,
+            explanation: 'PRIVATE',
+          });
+        });
+        const params = baseParams(
+          scriptedProvider('anthropic', [
+            toolUseTurn('first'),
+            toolUseTurn('second'),
+            toolUseTurn('third'),
+          ]),
+          { registry, limits: { ...chatLimits, maxToolCorrections: 5 } },
+        );
+        await expect(runAgentTurn(params)).rejects.toMatchObject({ code: 'tool_denied' });
+        const results = failedSummaries(params);
+        expect(results).toHaveLength(2);
+        expect(results[0]).toContain('independent review pending');
+        expect(results[0]).not.toMatch(/PRIVATE|SECRET|current mode|user declined/u);
+      },
+    );
+
     it('lets a model that keeps calling denied tools end the turn on the correction budget', async () => {
       const registry = stubRegistry(() => {
         throw new ToolDeniedByUserError('echo', 'user_rejected', 'denied', { denialClass: 'mode' });

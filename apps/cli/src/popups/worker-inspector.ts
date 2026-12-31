@@ -117,6 +117,7 @@ function facts(
       String(row.errors) +
       ' errors',
     'Refusal count unknown. A successful call can return a refusal.',
+    'Provider effort unverified. See host requests below.',
     'Worker usage only. Root totals already include this work.',
   ];
 }

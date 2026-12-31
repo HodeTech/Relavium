@@ -1843,7 +1843,11 @@ function toolFailureMessage(
         role: 'tool',
         content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
       },
-      withholdArguments: paused || feedback !== undefined,
+      withholdArguments:
+        paused ||
+        feedback !== undefined ||
+        (err instanceof ToolDeniedByUserError &&
+          (err.denialClass === 'transfer' || err.denialClass === 'stale_transfer')),
       // Only a local Web stop or a rejected result count can supply this feedback.
       // An error receipt could also mean a server responded and restricts a resumed chat.
       outcome: err.code === 'tool_denied' || feedback !== undefined ? 'denied' : 'error',
@@ -2027,7 +2031,7 @@ async function dispatchToolCalls(
   slotBase: number,
   history: SessionToolHistoryEntry[],
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
-  denied: Map<string, boolean>,
+  denied: Map<string, boolean | 'transfer'>,
   previouslyStopped: number,
   usage: ToolObservations,
 ): Promise<{
@@ -2109,7 +2113,11 @@ async function dispatchToolCalls(
         throw new BatchRefusal(call.name, batchRefusal);
       }
       const repeatKey = invocationKey(call);
-      if (repeatKey !== undefined && denied.has(repeatKey)) {
+      if (
+        repeatKey !== undefined &&
+        denied.has(repeatKey) &&
+        denied.get(repeatKey) !== 'transfer'
+      ) {
         if (denied.get(repeatKey)) {
           refusal = 'declined';
           if (id !== undefined) observeRepeatedWriteDenial(params.dispatchContext, id, call.name);
@@ -2223,6 +2231,19 @@ async function dispatchToolCalls(
         recordDispatchedCallOrThrow(history, () =>
           sessionToolHistoryEntry(params, id, name, call, recordedPart, [], failure.outcome),
         );
+      }
+      // Recheck authority on dispatch. An identical transfer denied twice in one
+      // turn must not purchase another model round. Never cache an approval.
+      if (
+        err instanceof ToolDeniedByUserError &&
+        (err.denialClass === 'transfer' || err.denialClass === 'stale_transfer')
+      ) {
+        const key = invocationKey(call);
+        if (key !== undefined) {
+          if (denied.get(key) === 'transfer')
+            throw new AgentTurnError('tool_denied', deniedResultText(err), false);
+          denied.set(key, 'transfer');
+        }
       }
       results.push(failure.message);
       correctable = true;
@@ -2533,7 +2554,7 @@ async function dispatchToolUseTurn(
    */
   slotBase: number,
   history: SessionToolHistoryEntry[],
-  denied: Map<string, boolean>,
+  denied: Map<string, boolean | 'transfer'>,
   usage: ToolObservations,
 ): Promise<{ budget: CorrectionBudget; slotBase: number }> {
   const toolCalls = turnContent.filter((p): p is ToolCallPart => p.type === 'tool_call');
@@ -3799,7 +3820,7 @@ async function driveAgentTurn(
     usage.toolHistory = toolHistory; // a failed outcome reads the settled history from here (ADR-0119)
     /** Invocations the user declined this turn — an identical repeat is refused without prompting (ADR-0117 §3). */
     // The value records whether this invocation was a declined file publication.
-    const deniedInvocations = new Map<string, boolean>();
+    const deniedInvocations = new Map<string, boolean | 'transfer'>();
 
     // The tool rounds this turn may DISPATCH before the next one needs an answer (ADR-0136 §2). `toolTurn` below is the
     // number of rounds already dispatched; the check sits where the model asks for another, BEFORE it runs, so a limit

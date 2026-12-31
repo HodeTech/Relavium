@@ -811,6 +811,8 @@ export type ToolApprovalDecision =
 
 /** The closed set of refusals an approval hook can report ([ADR-0117](../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md)). */
 export type ToolDenialClass = ApprovalDenialClass;
+/** Host policy at dispatch, separate from a person's approval decision. */
+export type DispatchDenialClass = ToolDenialClass | 'transfer' | 'stale_transfer';
 
 /**
  * The host-injected interactive consent hook. MUST be secret-free and SHOULD honor the `AbortSignal` (an

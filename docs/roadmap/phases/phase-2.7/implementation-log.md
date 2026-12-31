@@ -2592,3 +2592,22 @@ defensive regression. Queued replacements stop after an empty result
 and the earlier report remains readable. The relevant worker, cost,
 media and admission tests passed 334 cases. Session, history and
 persister tests passed 244. No model requests.
+
+### 2026-12-31 · O · Campaign corrections · 2 · Transfer and launch evidence
+
+The protected worker and discovery cases differ. A model choice
+alone cannot authorize delegation of an earlier worker report.
+Keep grants unchanged. Return a fixed transfer reason, withhold
+arguments and stop repeated identical rejections after rechecking
+authority. See [ADR-0117](../../../decisions/0117-a-denied-tool-call-returns-to-the-model.md).
+The bounded page shows cost per worker, report presence and overlapping
+task summaries. An effort setting carries no provider attestation.
+
+The catalog store uses an empty object for absent capability metadata.
+Reproduced the warning path without an account. Treat this chat case as
+unknown. Retain a fixed diagnostic for malformed facts once per model and
+provider. No media capability was added. The historical invalid rows
+were not retained, so their precise shape remains unknown.
+The first popup width run caught an overlong label. After correction
+155 tests passed in seven files, including 29 pool cases. The eight
+controlled transport cases passed. No paid service was contacted.

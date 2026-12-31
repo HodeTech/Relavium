@@ -369,6 +369,10 @@ describe('the delegation host (2.6.N)', () => {
       const launch = await host.delegateTask({ name: 'Specialist', task: 'Inspect the workspace' });
       expect(launch.status).toBe('accepted');
       expect(built[0]?.agent.reasoning_effort).toBe('off');
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      expect(await host.status([launch.worker.id], 0)).toMatchObject([
+        { worker: { hostLaunchEffort: 'off', status: 'running', resultAvailable: false } },
+      ]);
       effort = 'high';
       const nested = built[0]?.options.delegation;
       if (nested === undefined)

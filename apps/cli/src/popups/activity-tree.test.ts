@@ -132,6 +132,30 @@ describe('Activity worker inspection', () => {
     },
   );
 
+  it('shows each host assignment, its own cost and missing reports across a 20-worker page', () => {
+    const { projection, owner, port } = arrange();
+    for (let i = 0; i < 20; i++)
+      projection.register(
+        {
+          ...worker(String(i)),
+          task: i < 2 ? 'stock' : 'part ' + String(i),
+          status: 'completed',
+          costMicrocents: i + 1,
+          costComplete: true,
+          resultAvailable: i !== 1,
+        },
+        undefined,
+        owner,
+      );
+    const page = new ActivityTree(port).rows();
+    expect(page).toHaveLength(20);
+    expect(page.filter((item) => item.detail?.includes('same task summary'))).toHaveLength(2);
+    expect(page.filter((item) => item.detail?.includes('report ready'))).toHaveLength(19);
+    const missing = page.find((item) => item.id === 'delegate:1');
+    expect(missing?.detail).toContain('no report');
+    expect(missing?.detail).toContain('host off');
+    expect(missing?.estimate).toContain('0.00000002');
+  });
   it('keeps duplicate-name labels with their worker across order changes and suffix collisions', () => {
     const first = 'alpha-123456';
     const second = 'beta-123456';

@@ -29,12 +29,21 @@ const local = new Set<string>([
   'delegation_status',
 ]);
 
-function refuse(tool: string): never {
+function refuse(tool: string, evidence: LiveEvidence): never {
+  const scope = evidence.current();
+  // A live parent with no permission to transfer can still inspect its
+  // own report. A revoked parent must not rely on that earlier approval.
+  let stale = true;
+  try {
+    stale = !evidence.available() || (!!scope && !evidence.grants.allows(scope, 'turn'));
+  } catch {
+    /* An unavailable proof cannot grant access. */
+  }
   throw new ToolDeniedByUserError(
     tool,
     'user_rejected',
     'Worker evidence cannot be shared by this action.',
-    { denialClass: 'mode' },
+    { denialClass: stale ? 'stale_transfer' : 'transfer' },
   );
 }
 
@@ -80,7 +89,7 @@ export class EvidenceTools {
       answer.card.owner.current()
     )
       return withRelayCard(ctx, answer.card);
-    return refuse(call.name);
+    return refuse(call.name, evidence);
   }
   #restricted(
     call: Call,
@@ -93,7 +102,7 @@ export class EvidenceTools {
       if (parsed.success && evidence.mayDelegate(parsed.data.choice?.key ?? 'inherit')) return ctx;
     }
     if (this.#governed.has(call.name))
-      return reviewsEvidence(ctx.approval?.confirm, evidence) ? ctx : refuse(call.name);
+      return reviewsEvidence(ctx.approval?.confirm, evidence) ? ctx : refuse(call.name, evidence);
 
     if (local.has(call.name)) return ctx;
     const turn = ctx.askUserTurn;
@@ -130,7 +139,7 @@ export class EvidenceTools {
       };
     }
     if (call.name === 'delegation_control') return this.#control(call, ctx, evidence, restricted);
-    return refuse(call.name);
+    return refuse(call.name, evidence);
   }
   context(call: Call, ctx: Context, evidence: LiveEvidence): Context {
     // Preserve the registry's provider-executed and grant denials.
@@ -163,9 +172,9 @@ export class EvidenceTools {
       network &&
       ['delegate_task', 'invoke_agent', 'run_workflow', 'author_workflow'].includes(call.name)
     )
-      return refuse(call.name);
+      return refuse(call.name, evidence);
     if (evidence.work.adaptive && call.name === 'run_workflow') {
-      return ctx.adaptive === evidence.work.adaptive ? ctx : refuse(call.name);
+      return ctx.adaptive === evidence.work.adaptive ? ctx : refuse(call.name, evidence);
     }
     const restricted = evidence.restricted() || (network && call.name === 'delegation_control');
     if (

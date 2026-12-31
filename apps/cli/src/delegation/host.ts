@@ -4067,6 +4067,18 @@ export class DelegationHost {
     read?.contributing?.(worker.id, worker.revision);
     this.#pendingQuestion(worker);
     const snapshot = forModel ? this.#snapshot(worker) : this.#activitySnapshot(worker);
+    // Only the same authorized status reader gets an already bound host
+    // setting. No connection, catalog choice, or provider execution claim.
+    if (
+      forModel &&
+      worker.built &&
+      !worker.taskOnly &&
+      worker.source === 'ephemeral' &&
+      worker.agent.reasoning_effort &&
+      worker.status !== 'stopped' &&
+      this.#visible(worker, inspectRoutes())
+    )
+      snapshot.hostLaunchEffort = worker.agent.reasoning_effort;
     if (snapshot.questionRevision !== undefined)
       read?.question?.(worker.id, snapshot.questionRevision);
     // Stop preserves a previous answer for local inspection only. A

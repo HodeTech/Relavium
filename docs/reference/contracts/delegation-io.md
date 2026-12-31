@@ -91,6 +91,14 @@ correction. Use the reason to decide what to do next. A
 `delegation_status` lookup can succeed with individual refusals in
 its list.
 
+A transfer refusal happens before the delegate runs. The parent
+receives a fixed explanation for missing review or stale authority.
+Reading a model list cannot share a worker report. Keep required
+independent work pending. Inspect existing evidence in Activity,
+then review a fresh assignment using only its approved inputs.
+Switching modes cannot confer a grant. A second identical blocked
+transfer ends the turn under [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md).
+
 ## Status and control
 
 `delegation_status({ ids?, wait_ms? })` returns one result per selected worker:
@@ -184,6 +192,15 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   and the observed tier on the latest 64 physical requests. The
   inspector shows the count of earlier requests omitted from this
   view. All attempts still count toward the ledger.
+
+  A current, authorized ephemeral worker status may include
+  `hostLaunchEffort`. A missing field means unknown. The host withholds
+  it on task-only, stopped or unavailable assignments. This is the
+  bound host setting. Provider execution remains unverified.
+  Activity shows the task summary, reported cost, host setting and
+  report availability separately. Matching summaries on a page are
+  a prompt to check for overlap. They never cancel requested work.
+  Verify the returned evidence before counting an obligation complete.
 
   The model list reports distinct supported effort settings and known
   adapter aliases. `reasoning` is `required`, `optional` or `unknown`.
