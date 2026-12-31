@@ -202,6 +202,7 @@ function activityReport(lines: readonly string[]): PopupContent {
 }
 
 const fixedIssues = {
+  expired: 'The idle storage limit removed the fixed copy from this chat.',
   linked: 'This follow-up depends on a previous conversation.',
   session: 'A live choice, retry, answer or missing assignment requires fresh review.',
   scope: 'A fixed run cannot preserve narrower access, optional work or a continuation.',

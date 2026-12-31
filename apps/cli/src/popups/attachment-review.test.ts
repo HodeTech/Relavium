@@ -295,6 +295,7 @@ it.each([
   ['session', 'live choice'],
   ['validation', 'models and limits'],
   ['stale', 'permission is no longer available'],
+  ['expired', 'storage limit'],
 ] as const)(
   'explains an unavailable fixed copy in Activity without selecting a worker · %s',
   async (fixedIssue, detail) => {

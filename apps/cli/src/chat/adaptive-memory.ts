@@ -25,7 +25,7 @@ export interface ProjectRecord {
   readonly brief: string;
   readonly contexts: readonly ProjectContext[];
   readonly fixed?: { readonly yaml: string; readonly current: () => boolean };
-  readonly fixedIssue?: 'linked' | 'session' | 'scope' | 'validation';
+  readonly fixedIssue?: 'linked' | 'session' | 'scope' | 'validation' | 'expired';
 }
 export type ProjectSelection =
   | {
@@ -112,6 +112,7 @@ export class ProjectMemory {
       const rows = this.#results;
       this.ledger.park(row, bytes, () => {
         row.brief = '';
+        if (row.fixed) row.fixedIssue = 'expired';
         delete row.fixed;
         if (this.#selection?.row === row && this.#selection.mode === 'save') this.#expire();
         for (const key of keys) {

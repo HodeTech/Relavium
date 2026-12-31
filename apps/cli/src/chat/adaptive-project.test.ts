@@ -1094,7 +1094,8 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   expect(release).toBeDefined();
   for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
   expect(await memory.fresh(id, 1)).toBe(true);
-  expect(memory.actions('entry')).toMatchObject({ brief: '', fixed: false });
+  expect(memory.actions('entry')).toMatchObject({ brief: '', fixed: false, fixedIssue: 'expired' });
+  expect(memory.actions('entry')?.select('', 'save')).toBe(false);
   release?.();
   expect(memory.result(id, 1)).toBeUndefined();
   expect(retention.usage.held).toBe(0);

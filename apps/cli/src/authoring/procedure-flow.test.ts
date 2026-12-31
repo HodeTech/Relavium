@@ -1,5 +1,7 @@
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import { reopenPortableComparison } from './portable-procedure.test-support.js';
+import { parseReportLine } from '../popups/report-port.js';
+import { reportRig } from '../popups/report.test-support.js';
 import { ReleaseHost } from '../chat/release-host.js';
 import { rig as releaseRig, cleanups, trialInventory } from '../chat/release-run.test-support.js';
 import { repeatQuestions } from './repeat-question.js';
@@ -185,9 +187,43 @@ it.each(['home', 'chat'] as const)(
     const file = join(cwd, '.relavium', 'workflows', id + '.relavium.yaml');
     const cases = join(cwd, '.relavium', 'workflows', id + '.relavium.cases.json');
     const run = () => runAuthoringFlow(port, origin, false, 'procedure');
-    const operation = runAuthoringFlow(port, origin);
+    let operation: Promise<unknown> | undefined;
+    const failure = vi.fn();
     try {
-      await choose('Review and rehearse a workflow');
+      if (origin === 'chat') {
+        const popup = reportRig();
+        const line = parseReportLine('/create');
+        if (!line) throw Error('Missing create entry');
+        popup.open(
+          {
+            create: port,
+            workOwner: {
+              enter: <T>(work: () => Promise<T>) => {
+                const pending = work();
+                operation = pending;
+                return pending;
+              },
+              failure,
+            },
+          },
+          line,
+        );
+        const list = popup.content();
+        if (list.kind !== 'list') throw Error('Missing create choices');
+        const position = list.rows.findIndex(
+          (row) => row.label === 'Review and rehearse a workflow',
+        );
+        expect(position).toBeGreaterThanOrEqual(0);
+        for (let index = 0; index <= position; index++) {
+          popup.show();
+          popup.clock.advance(2500);
+          popup.press('', index === position ? { return: true } : { downArrow: true });
+        }
+        expect(operation).toBeDefined();
+      } else {
+        operation = runAuthoringFlow(port, origin);
+        await choose('Review and rehearse a workflow');
+      }
       await wait('select');
       expect(readOperator).toHaveBeenCalledTimes(1);
       const config = join(home, '.relavium', 'config.toml');
@@ -261,6 +297,7 @@ it.each(['home', 'chat'] as const)(
       }
       await choose('Close review');
       await operation;
+      expect(failure).not.toHaveBeenCalled();
       await reopenPortableComparison(root, id, file, cases);
       const second = 'next-comparison';
       const companion = suppliedExamples('compare', second);
