@@ -185,3 +185,22 @@ it('isolates damaged headers, makes page progress and handles repeated withdrawa
   expect(store.remove(healthy.key, store.inspect(healthy.key).revision, [1])).toBe(false);
   owner.close();
 });
+
+it.each(['one', 'all'])('rolls back %s removal if the last local access check fails', (mode) => {
+  const owner = reviews().create(access, scope, rows(2), 100000);
+  const child = bind(1);
+  owner.begin(1, 0, 1, child);
+  owner.capture(1, 1, child, 'original');
+  owner.close();
+  const before = reviews().inspect(owner.key);
+  let checks = 0;
+  const current = () => {
+    expect(history.sqlite.inTransaction).toBe(true);
+    return ++checks === 1;
+  };
+  expect(() =>
+    reviews().remove(owner.key, before.revision, mode === 'all' ? undefined : [1], current),
+  ).toThrow(SessionArtifactError);
+  expect(checks).toBe(2);
+  expect(reviews().inspect(owner.key)).toEqual(before);
+});

@@ -446,7 +446,14 @@ export function createSessionReviewStore(db: Db, now: () => number) {
         return { entries, next: candidates.length > 20 ? candidates[19]?.operation : undefined };
       });
     },
-    remove(key: ReviewKey, revision: string, withdraw?: readonly number[]) {
+    // The host supplies a synchronous read-only guard. Recheck it under
+    // the write lock on every retry and roll back if authority changed.
+    remove(
+      key: ReviewKey,
+      revision: string,
+      withdraw?: readonly number[],
+      current?: () => boolean,
+    ) {
       return write((tx) => {
         requireVisibleSession(tx, key.sessionId);
         if (
@@ -459,14 +466,19 @@ export function createSessionReviewStore(db: Db, now: () => number) {
           return false;
         const h = header(tx, key);
         const view = snapshot(tx, key);
+        const check = () => {
+          if (current && !current()) denied();
+        };
         if (view.revision !== revision) denied();
+        check();
         if (!withdraw) {
-          return (
+          const removed =
             tx
               .delete(sets)
               .where(and(eq(sets.operation, h.operation), eq(sets.reader, 2)))
-              .run().changes === 1
-          );
+              .run().changes === 1;
+          check();
+          return removed;
         }
         if (
           !withdraw.length ||
@@ -483,6 +495,7 @@ export function createSessionReviewStore(db: Db, now: () => number) {
           setSlot(tx, h, { ...s, childRunId: null, payload: null, state: 'withdrawn' });
           setPosition(tx, h, { ...p, requirement: null, pending: null });
         }
+        check();
         return removed;
       });
     },
