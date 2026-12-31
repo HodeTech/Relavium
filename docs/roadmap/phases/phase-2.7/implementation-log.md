@@ -2271,3 +2271,14 @@ Extend the [review instructions](#review-instructions-for-the-integrated-change)
 through `6e76c55bd`. Check the provider requests against the measured
 definitions, distinguish model extraction from local decisions and
 verify that a reused origin cannot restore a stale result.
+
+### 2026-12-31 · 7 · Method and peer trials
+
+[Plan](implementation-plan.md#7--actual-guidance-and-cooperation)
+at `da3e0aa7d`, code at `e341d6b71`. Ran 111 focused tests in
+comparison-host, review-guidance and review-method-trial with one
+worker. Scoped TypeScript diagnostics, ESLint and Prettier passed.
+See [D](qualification-results.md#d--delivered-methods-on-flash) and
+[J](qualification-results.md#j--matched-peer-readings-on-flash)
+for the paid results and calibration limits. All connection handling
+remains outside tracked tests. No public admission change.

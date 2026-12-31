@@ -4475,3 +4475,99 @@ contingency slots for an unexpected correction cycle would bring
 that to USD 2.876. No such cycle was observed. The controller
 checks receipts after each launch. It cannot impose an account
 limit. The paid study is closed.
+
+### D · Delivered methods on Flash
+
+Use the [method fixture](../../../../apps/cli/src/chat/review-method-trial.test-support.ts)
+and its offline test at `e341d6b71`. On 2026-12-31 use the CLI
+version 0.2.0 build definition for the local source driver on macOS
+arm64 and Node 22.23.1. Verify installed catalog authority and the
+official connection. For each cell create a new AgentSession with the
+scoped CLI context port, empty tools and synthetic private record.
+Use DeepSeek Flash with effort off, output limit 96 and a 30-second
+timer. No ordinary delegation, live repository skill or parent transfer.
+
+Run the 32 cells in randomized order. Four tasks per row, three
+ordered probes each. Check mandatory text in user messages, optional
+method and note presence, excluded version, effort, output bound and
+empty tool offer on the quoted request. Require one priced event and
+normal completion. Cache reads were zero. The following is the repeat
+using the unmodified native adapter.
+
+| Role | Method | Correct probes | Input | Output | Microcents | Total ms |
+|---|---|---:|---:|---:|---:|---:|
+| Root | Mandatory | 12 | 1338 | 28 | 21750 | 2282 |
+| Root | Explicit | 12 | 1828 | 28 | 29100 | 2116 |
+| Root | Automatic | 12 | 1528 | 28 | 24600 | 2430 |
+| Root | With note | 12 | 2480 | 28 | 38880 | 2478 |
+| Worker | Mandatory | 12 | 1330 | 28 | 21630 | 2041 |
+| Worker | Explicit | 12 | 1841 | 28 | 29295 | 1987 |
+| Worker | Automatic | 12 | 1486 | 28 | 23970 | 1993 |
+| Worker | With note | 12 | 2427 | 28 | 38085 | 2381 |
+
+The first exposure used the same contexts and a stream observer
+at the seam. All 96 probes passed in 32 priced calls for 228,225
+microcents. Keep that first result separate. The observer changes
+native method identity, so use the repeat for dispatch accounting.
+Both roles correctly suggested latency and abstained on capacity,
+two conflicting margin versions and duration without a file reader.
+Explicit selection used the known project version except on duration.
+Zero extra rounds. No quality gain on these four tasks. Their simple
+rules do not justify automatic activation.
+
+### J · Matched peer readings on Flash
+
+At `e341d6b71` use the [peer fixture](../../../../apps/cli/src/chat/review-peer-trial.test-support.ts)
+with the CLI chat builder, real persister and separate temporary
+project and root per arm. Use the same platform and route as D,
+provider default effort, 512 output tokens and two reserved calls
+of 400,000 microcents each. Seal all five initial readings before
+revising a case. Randomize both orders independently. Each of the
+eight sets had nine priced calls, no unknown settlement, zero cache
+reads and no parent call. Verify the supplied value and comparison
+before grading against the independently fixed instrument value.
+A rejected response fails the trial.
+
+Correct a shared error in the first workload. In the second start
+correct and then introduce the same calibration error at two distinct
+sources. Disabled keeps the initial reading. Private uses a fresh
+isolated call on the same input without a previous answer. Fresh
+uses the blind instrument. Challenge returns an actual question to
+the publisher before a new measurement. In the owner control the
+owner publishes its own independently checked originals directly.
+No transitive forwarding, blind message or model verdict travels.
+The publication is prescribed. This tests use of a correction,
+not whether the model would discover or propose one.
+
+| Workload | Arm | Corrected | Introduced | Final errors | Total microcents | Added microcents | Revision ms |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Correction | Disabled | 0 | 0 | 4 | 19260 | 0 | 4 |
+| Correction | Private | 0 | 0 | 4 | 39300 | 20340 | 2734 |
+| Correction | Fresh | 4 | 0 | 0 | 39900 | 19980 | 2834 |
+| Correction | Challenge | 4 | 0 | 0 | 38880 | 19620 | 2499 |
+| Correction | Owner | 4 | 0 | 0 | 34020 | 17280 | 2677 |
+| Common error | Disabled | 0 | 0 | 0 | 21900 | 0 | 4 |
+| Common error | Private | 0 | 0 | 0 | 38520 | 19320 | 2568 |
+| Common error | Fresh | 0 | 0 | 0 | 38520 | 20520 | 2753 |
+| Common error | Challenge | 0 | 4 | 4 | 35820 | 17760 | 2595 |
+| Common error | Owner | 0 | 4 | 4 | 37260 | 16860 | 2859 |
+
+Private agreement supplied no new support in all eight cases.
+Each addressed case exposed one reader before revision. Each of
+the 16 prior checks became stale on publication within 0.025–0.130 ms
+through inspection. Exclude the reverse question from the reader
+count. No other arm received a publication. The [contrary copy
+controls](#j--deepseek-corrections-and-contrary-copies) still reject
+disagreement and repeated origins. Two faulty instruments that agree
+are a distinct risk. Retain independent review. Neither sharing
+policy meets the promotion criteria.
+
+Before these matched groups, two separate calibration starts on
+different values stopped at the provider boundary. The observer
+replaced the native stream method and lost its dispatch identity.
+An offline native reproduction refused before fetch. Both real
+attempts remain unknown. Do not retry them or assume zero cost.
+The corrected groups used fresh inputs and the original method.
+The three completed batches (32, 32 and 72 calls) total 798,915
+microcents, or USD 0.00798915 at local prices. Keep both unresolved
+starts reserved separately, as well as the [earlier study](#o--deepseek-usage-reconciliation).
