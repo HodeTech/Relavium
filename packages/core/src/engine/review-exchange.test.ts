@@ -161,9 +161,8 @@ it.each([
       const meter = { ...table, member: 'meter', origin: 'meter' };
       const duplicate = { ...table, member: 'copy' };
       if (evidence === 'duplicate') return [table, duplicate];
-      // Keep both corroborating measurements to isolate the effect of dissent.
-      if (evidence === 'conflict') return [table, meter, { ...duplicate, value: copy }];
-      return [table, meter];
+      // Only the copy's value changes between preview and delivery.
+      return [table, meter, evidence === 'conflict' ? { ...duplicate, value: copy } : duplicate];
     },
   });
   const publish = (revision: number) =>
@@ -174,6 +173,7 @@ it.each([
   if (!applied || !queued) throw Error('Missing original reading');
   expect(exchange.send(actor(1), applied)).toMatchObject({ value, unit: 'ms' });
   expect(exchange.use(actor(1), applied, ['1-limit'])).toBe(true);
+  expect(exchange.retained(actor(1), applied, '1-limit')).toBe(true);
   expect(exchange.preview(actor(2), queued)).toMatchObject({ value });
   evidence = 'conflict';
   expect(exchange.send(actor(2), queued)).toBeUndefined();
@@ -194,6 +194,8 @@ it.each([
   expect(exchange.send(actor(1), replacement)).toMatchObject({ value });
   expect(exchange.inspect(operator)?.stale).toEqual(['1-limit']);
   expect(exchange.use(actor(1), replacement, ['1-limit'])).toBe(true);
+  expect(exchange.retained(actor(1), replacement, '1-limit')).toBe(true);
+  expect(exchange.retained(actor(1), applied, '1-limit')).toBe(false);
   expect(exchange.inspect(operator)).toMatchObject({ exposures: 2, stale: [] });
   expect(exchange.pending(actor(3))).toEqual([]);
   exchange.close();
