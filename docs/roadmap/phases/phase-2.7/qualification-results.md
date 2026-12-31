@@ -4487,6 +4487,10 @@ scoped CLI context port, empty tools and synthetic private record.
 Use DeepSeek Flash with effort off, output limit 96 and a 30-second
 timer. No ordinary delegation, live repository skill or parent transfer.
 
+Both audience labels used a standalone session in these two
+batches. Neither bound the worker to a plan. See the later admission
+check before interpreting the worker figures.
+
 Run the 32 cells in randomized order. Four tasks per row, three
 ordered probes each. Check mandatory text in user messages, optional
 method and note presence, excluded version, effort, output bound and
@@ -4533,8 +4537,11 @@ correct and then introduce the same calibration error at two distinct
 sources. Disabled keeps the initial reading. Private uses a fresh
 isolated call on the same input without a previous answer. Fresh
 uses the blind instrument. Challenge returns an actual question to
-the publisher before a new measurement. In the owner control the
-owner publishes its own independently checked originals directly.
+the publisher before the prescribed second report. In the owner
+control the owner publishes its own report directly. The fixture
+assigns one scalar to two synthetic origin IDs. These model two
+instruments with shared calibration. There is no independent physical
+acquisition. Both addressed arms receive the same prescribed values.
 No transitive forwarding, blind message or model verdict travels.
 The publication is prescribed. This tests use of a correction,
 not whether the model would discover or propose one.
@@ -4571,3 +4578,67 @@ The corrected groups used fresh inputs and the original method.
 The three completed batches (32, 32 and 72 calls) total 798,915
 microcents, or USD 0.00798915 at local prices. Keep both unresolved
 starts reserved separately, as well as the [earlier study](#o--deepseek-usage-reconciliation).
+
+### D · Admitted worker on new measurements
+
+At `2d2d6ffe8` run the last four [tasks](../../../../apps/cli/src/chat/review-method-trial.test-support.ts)
+with both roles and all variants, independently shuffled. These
+change all thresholds and the equality decisions from the first four.
+Use the [same profile](#d--delivered-methods-on-flash). Keep the
+foreground identity for root. For the dedicated review worker
+admit a one-position independent plan and claim one seat on the
+actual model. Use the lease itself as reader. Recheck its reservation
+through use. Refuse the root's access to the worker projection and
+release the seat after checking the decisions. This uses a real
+in-memory review session with an admitted worker and host-approved
+synthetic sources. It gives ordinary chat workers no access.
+
+The 32 priced calls returned 96 correct decisions with no extra round
+or cache read. Each row has four calls, 28 output tokens and 12 correct
+decisions. All automatic choices and abstentions matched the labels.
+The check requires the exact final user text, ordered selected versions
+and omission identity. The offline companion also checks the received
+measurement sequence.
+
+| Role | Method | Input | Microcents | Total ms |
+|---|---|---:|---:|---:|
+| Root | Mandatory | 1328 | 21600 | 1981 |
+| Root | Explicit | 1794 | 28590 | 2323 |
+| Root | Automatic | 1492 | 24060 | 1952 |
+| Root | With note | 2468 | 38700 | 2358 |
+| Worker | Mandatory | 1338 | 21750 | 1955 |
+| Worker | Explicit | 1801 | 28695 | 2203 |
+| Worker | Automatic | 1491 | 24045 | 2131 |
+| Worker | With note | 2412 | 37860 | 1964 |
+
+The extra trial cost 225,300 microcents. Keep mandatory guidance.
+The optional method and repeated text cost more without a detected
+gain. This comparison cannot justify selecting a method automatically
+in an unrelated project.
+
+### J · Separate origin table and call deadlines
+
+At `2d2d6ffe8` repeat the [same eight sets](#j--matched-peer-readings-on-flash)
+with the second origin supplied by a separately fixed table. Both
+origins are synthetic. A dissenting table entry blocked delivery
+before a call in the offline control. The call timer now ends at
+settlement, leaving the reviewed lifetime in charge of subsequent
+inspection. Wrong integer, reversed verdict and missing value each
+failed verification after a priced scripted answer.
+
+All 72 real calls settled. The error transitions, unchanged readings,
+prior exposure counts and stale sets matched the first table exactly.
+Publication through stale inspection took 0.029–0.165 ms. In order
+of disabled, private, fresh, challenge and owner, costs in microcents
+were 19,080, 38,820, 37,440, 40,980 and 40,020 for correction and
+20,100, 45,900, 37,200, 37,980 and 38,700 for common error. The
+second set cost 356,220 microcents. Hold both addressed policies.
+
+Across Step 7 the local priced total was 1,380,435 microcents for
+240 requests. After each failed calibration the next batch stopped
+for investigation. The first inspected the failed ledger and
+instrumentation. The second reproduced the observer failure with
+offline fetch. The batch driver retained each failed five-arm
+reservation in full (ten slots of 400,000 each, one uncertain
+attempt per batch). Including both holds gives USD 0.09380435
+against the renewed USD 20 limit. No actual invoice is implied.

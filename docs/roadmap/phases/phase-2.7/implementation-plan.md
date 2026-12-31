@@ -1517,8 +1517,8 @@ Keep the final integrated checks in Actions until development is complete.
 
 Use the CLI capture, session and physical provider boundary on fresh,
 synthetic fixtures. Keep paid operation outside the checked-in tests.
-Use the existing official DeepSeek Flash connection. Reject unknown
-billing before another batch. Use independent fresh readers and no
+Use the existing official DeepSeek Flash connection. Stop on unknown
+billing and use the investigation and reservation rule below. Use independent fresh readers and no
 project context, operator files, tools or durable user history. Save
 only scalar scores and usage from the isolated project.
 

@@ -961,7 +961,7 @@ decisions. Start at the [child factory](../../../apps/cli/src/delegation/session
 - [x] Interleave two sibling updates and a stale root update. Show independent
   records, reject the wrong owner, preserve unresolved facts through
   compaction and leave no unapproved project file or reusable grant.
-- [ ] For root and eligible workers compare no optional skill, an independently
+- [x] For root and eligible workers compare no optional skill, an independently
   chosen correct skill and automatic selection on the same held-out tasks.
   Keep mandatory guidance in every arm. Include no-match, conflicting versions
   and an unavailable tool. Measure selection errors separately from method
@@ -1758,7 +1758,7 @@ decision. Use [cooperation patterns](../../analysis/agent-workflow-improvement/c
   both readers' affected conclusions. Keep the blind reviewer isolated
   throughout. If its own original source changes, revalidate that source
   separately without revealing the correction or the other verdicts.
-- [ ] At matched extra budget compare private revision, a fresh independent
+- [x] At matched extra budget compare private revision, a fresh independent
   review, a directed challenge and an owner relay. Commit each initial
   verdict first. Count wrong-to-right changes, right-to-wrong changes
   and agreement without new support. Apply the [promotion criteria](#promotion-criteria)

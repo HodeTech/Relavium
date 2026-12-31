@@ -2282,3 +2282,14 @@ See [D](qualification-results.md#d--delivered-methods-on-flash) and
 [J](qualification-results.md#j--matched-peer-readings-on-flash)
 for the paid results and calibration limits. All connection handling
 remains outside tracked tests. No public admission change.
+
+### 2026-12-31 · 7 · First review corrections
+
+Two independent reviews of `b149d5136..9cefaba62` identified
+the reader admission, ordered input, version, peer timeout, origin
+and negative control gaps. The separate security review found no
+shipping change or unapproved authority. See `2d2d6ffe8` and the
+[new worker measurements](qualification-results.md#d--admitted-worker-on-new-measurements)
+and [repeated peer checks](qualification-results.md#j--separate-origin-table-and-call-deadlines).
+Nine targeted checks passed, with changed-file diagnostics, ESLint
+and Prettier. Both original calibration failures remain recorded.
