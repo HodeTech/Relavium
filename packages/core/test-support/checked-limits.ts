@@ -126,3 +126,35 @@ export function checkedLimits(language?: 'en' | 'tr') {
     },
   };
 }
+
+/** The second paid study adds one worked example. Keep the earlier
+ * definition reproducible and the two entry points on the same prompt. */
+export function workedLimitPair(language: 'en' | 'tr') {
+  const graph = checkedLimits(language);
+  const reader = extractionAgent(language);
+  const introduction =
+    language === 'en'
+      ? ' Use exactly this JSON shape. Example only. '
+      : ' Tam olarak bu JSON biçimini kullan. Sadece örnek. ';
+  const example =
+    'guide override duration <= 27 ms → {"profile":"override","subject":"duration","comparison":"<=","value":27,"unit":"ms","span":"guide override duration <= 27 ms"}';
+  const session = {
+    ...reader,
+    system_prompt: reader.system_prompt + introduction + example,
+    temperature: 0,
+    max_tokens: 256,
+  };
+  return {
+    session,
+    graph: {
+      ...graph,
+      workflow: {
+        ...graph.workflow,
+        agents: [session],
+        nodes: graph.workflow.nodes.map((node) =>
+          node.type === 'agent' ? { ...node, retry: { max: 1, backoff: 'linear' } } : node,
+        ),
+      },
+    },
+  };
+}

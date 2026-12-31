@@ -6,7 +6,7 @@ import { beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { scriptProvider } from '../../test-support/scripted-comparison.js';
-import { checkedLimits } from '../../test-support/checked-limits.js';
+import { checkedLimits, workedLimitPair } from '../../test-support/checked-limits.js';
 import { group } from '../../test-support/review-group.js';
 import type { ReviewLease } from './review-pool.js';
 import { buildRunPlan } from '../dag.js';
@@ -493,13 +493,19 @@ it('runs 200 separate sessions on four seats through a route outage and a slow c
 // transform verifies the original clause. A human choice stays separate.
 const limitGraph = parseWorkflow(JSON.stringify(checkedLimits()));
 
-it.each([
+const pairedCases = [
   ['equal', '<=', '<=', 'same'],
+  ['equal strict', '<', '<', 'same'],
   ['converted', '<', '<', 'same'],
   ['strict first', '<', '<=', 'review'],
   ['strict second', '<=', '<', 'review'],
   ['threshold', '<=', '<=', 'review'],
   ['override', '<=', '<=', 'gap'],
+  ['missing guide', 'missing', '<', 'gap'],
+] as const;
+
+const originalCases = [
+  ...pairedCases,
   ['bare', '<=', '<', 'gap'],
   ['unsupported', '<=', '<', 'gap'],
   ['wrong source', '<=', '<', 'gap'],
@@ -510,9 +516,41 @@ it.each([
   ['tr', '<=', 'missing', 'gap'],
   ['tr', 'missing', '<', 'gap'],
   ['en', 'missing', '<', 'gap'],
-] as const)(
-  'verifies the effective authored limit and actual gate for %s',
-  async (fault, left, right, expected) => {
+] as const;
+
+it.each(['en', 'tr'] as const)('keeps both worked readers on the measured %s profile', (locale) => {
+  const { session, graph } = workedLimitPair(locale);
+  expect(AgentSchema.parse(session)).toMatchObject({
+    provider: 'deepseek',
+    model: 'deepseek-flash',
+    temperature: 0,
+    max_tokens: 256,
+    reasoning_effort: 'off',
+    tools: [],
+    memory: { type: 'none' },
+  });
+  expect(session.system_prompt).toContain('guide override duration <= 27 ms');
+  expect(graph.workflow.agents).toEqual([session]);
+  expect(graph.workflow.nodes.filter((n) => n.type === 'agent')).toMatchObject([
+    { id: 'documented', retry: { max: 1 } },
+    { id: 'actual', retry: { max: 1 } },
+  ]);
+});
+
+it.each([
+  ...originalCases.map(([fault, left, right, expected]) => ({
+    fault,
+    left,
+    right,
+    expected,
+    worked: undefined,
+  })),
+  ...(['en', 'tr'] as const).flatMap((worked) =>
+    pairedCases.map(([fault, left, right, expected]) => ({ fault, left, right, expected, worked })),
+  ),
+])(
+  'verifies the effective authored limit and actual gate for $fault ($worked)',
+  async ({ fault, left, right, expected, worked }) => {
     const guide =
       left === 'missing' ? 'guide local duration 10 s' : 'guide local duration ' + left + ' 10 s';
     const profile = fault === 'override' ? 'override' : 'local';
@@ -565,8 +603,12 @@ it.each([
         },
       }),
     });
-    const locale = fault === 'en' || fault === 'tr' ? fault : undefined;
-    const workflow = locale ? parseWorkflow(JSON.stringify(checkedLimits(locale))) : limitGraph;
+    const locale = worked ?? (fault === 'en' || fault === 'tr' ? fault : undefined);
+    const workflow = locale
+      ? parseWorkflow(
+          JSON.stringify(worked ? workedLimitPair(worked).graph : checkedLimits(locale)),
+        )
+      : limitGraph;
     const handle = engine.start({ workflow, inputs: { guide, observed } });
     const trace: RunEvent[] = [];
     for await (const event of handle.events) {
@@ -605,6 +647,7 @@ it.each([
         );
         expect(request.tools?.length ?? 0).toBe(0);
         expect(request.model).toBe('deepseek-flash');
+        if (worked) expect(request.system).toContain(workedLimitPair(worked).session.system_prompt);
       }
     if (locale && terminal?.type === 'run:completed')
       expect(terminal.outputs['answer']).not.toHaveProperty('decision');
