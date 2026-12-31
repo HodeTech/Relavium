@@ -720,3 +720,34 @@ is observational. Keep its account charge unknown. Stop a failing route
 on uncertain settlement, unavailable permission or unreported usage.
 Keep real trials separate from offline tests, with no automatic rerun
 or change to the approval status of group work.
+
+### Remaining group 3 · Gate evidence and checked limits
+
+Inspect only the two accepted historical runs. Use the shared suspension
+reader to relate budget and authored decisions to their exact pauses.
+Show recorded intervals and decision order. Do not sum overlapping
+delays, attribute them to a person, reveal a decision payload or treat
+an incomplete interval as zero. Keep disallowed histories unavailable.
+Exercise legacy IDs, changed decisions, stopped and timed-out work,
+retries, missing events, a reversed clock and the two approval orders.
+Retain full-graph rehearsal after an independence change.
+
+The [first live arm](#live-limit-readings) failed on boundary decisions.
+Keep its result. For a distinct follow-up on the same account use the
+same five operator pairs in English and Turkish. Keep the same two
+entry points. Ask the model for the exact source and five fields only.
+Compute decisions for 9, 10 and 11 seconds from the checked record.
+Compare each clause with its actual source and check both producer
+labels before classification. Require review on either strictness
+change, agreement on the matching pairs and an explicit evidence gap
+on a missing operator. Use separate scripted tests of the actual approval
+and negative controls. The paid graph reports that a decision is needed
+without granting an exception. This is a new protocol on known cases,
+with no promotion claim or estimate of unseen accuracy.
+
+Use at most 40 additional DeepSeek readings under the same data,
+provider, rate and stop rules as the first arm. Allow up to 768 input
+tokens for the structural descriptor and 384 output tokens per reading,
+estimated at most $0.027648 at the higher rates. Refuse unresolved
+usage. Keep the SubQ refusal until the original catalog owner supplies
+the missing limit. Store only aggregate statistics in this record.

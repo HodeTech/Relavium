@@ -1548,3 +1548,26 @@ cover `0abbb5e86` and `6b611a587`. Reviewed through `fc97d5cda`.
   A provider changing a prerequisite synchronously must identify the
   retired lease. No observer can infer an unreported external change.
   Integrated tests remain separate.
+
+### 2026-12-31 · Remaining group 2 · Release priority and recovery
+
+Reviewed [ADR-0294](../../../decisions/0294-reorder-ready-sections-within-a-release-rotation.md)
+before implementation. Clarified the unserved suffix, the wrap past
+an unavailable tail and the review lifetime. Decision at `1547b3492`.
+[Controls](qualification-results.md#il--priority-and-interruption)
+at `202290a2e`, `4d97fb310` and `f55d31f52`.
+
+- First independent engine and Activity reviews at `061cd4c45` plus a
+  separate D64 sitting. Reproduced incomplete guidance under overlapping
+  holds. Separated the deadline to resume from live expiry. Clarified
+  later rotations, destination and keyboard confirmation. Checked every
+  retained assignment against a distinct charge. Eighteen selected tests
+  passed at `18f29f7d5` and `aa45c31e9`.
+- Two new reviewers reproduced aging hold details and a cutoff during
+  the balance read. `68ea076b5` uses one final time for the move, updates
+  open details and keeps section numbers visible ahead of long names.
+  Sixteen related cases passed, including the two renderers at 80×24.
+- The cumulative review found a stale frame before the next publication.
+  It could display a proposal after the dispatch cutoff. A final check
+  already refused the action. An immediate snapshot failed before adding
+  the same validity check at display and input.
