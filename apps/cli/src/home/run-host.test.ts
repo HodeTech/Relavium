@@ -66,7 +66,14 @@ import { hostedRunHeld } from '../history/session-writer.js';
 import { createHostedActivityPort } from './hosted-activity.js';
 import { RunResources } from '../run-core/run-resources.js';
 import type { CliIo } from '../process/io.js';
-import { captureIo } from '../test-support.js';
+import { captureIo, parseNdjson } from '../test-support.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { RunEventSchema } from '@relavium/shared';
+import { isCorruptRunEventError } from '@relavium/db';
+import { readHistoryCheckpoint } from '../engine/checkpointer.js';
+import { toUserFacing } from '../process/errors.js';
+import { EXIT_CODES } from '../process/exit-codes.js';
 import { WORKFLOW_SOURCE_CHANGED, workflowSourceDigest } from '../run-core/source-digest.js';
 import {
   PROJECT_DIRECTORY_CHANGED,
@@ -2165,4 +2172,286 @@ workflow:
     }
   },
   WAIT_MS,
+);
+
+// The CLI and Home must recover the same pair of independent decisions
+// even when each has a different connection and the YAML has since changed.
+async function parkPair() {
+  const { gateCommand } = await import('../commands/gate.js');
+  const cwd = realpathSync(root);
+  const path = join(cwd, 'two-decisions.db');
+  client.sqlite.close();
+  client = createClient(path);
+  runMigrations(client.db);
+  const initial = rig({}, cwd);
+  const slug = 'two-decisions';
+  const workflow = writeWorkflow(
+    slug + '.relavium.yaml',
+    procedureDraft(suppliedExamples('joint-approval', slug), slug),
+  );
+  const parked = await started(initial.host.start({ workflow, rawInputs: {} }));
+  await initial.host.close();
+  expect(parked.handedOff).toBe(true);
+  const { runId } = parked;
+  const reader = () => createRunHistoryReader(client.db);
+  const events = () => reader().loadRunEvents(runId);
+  const pending = () =>
+    readHistoryCheckpoint(reader(), runId)
+      ?.pendingGates.map((g) => g.gateId)
+      .sort();
+  const answers = () => events().filter((e) => e.type === 'human_gate:resumed');
+  const allowed = () => events().filter((e) => e.type === 'node:started' && e.nodeId === 'allowed');
+  const pauses = events().filter((e) => e.type === 'human_gate:paused');
+  const gate = (node: string) => {
+    const pause = pauses.find((e) => e.nodeId === node);
+    if (!pause) throw Error('Missing decision');
+    return pause.gateId;
+  };
+  expect(gate('a')).not.toBe(gate('b'));
+  expect(pending()).toEqual([gate('a'), gate('b')].sort());
+  expect(answers()).toEqual([]);
+  expect(allowed()).toEqual([]);
+  const open = () => {
+    if (client.sqlite.open) client.sqlite.close();
+    client = createClient(path);
+    return rig({ homeDir: initial.home }, cwd).host;
+  };
+  const home = (host: RunHost, node: string, approve: boolean) =>
+    host.resume({
+      kind: 'human',
+      runId,
+      gate: gate(node),
+      decision: approve ? approvalDecision() : rejectionDecision(),
+    });
+  async function shell(node: string, approve: boolean) {
+    const capture = captureIo();
+    const other = createClient(path);
+    try {
+      const code = await gateCommand(
+        { runId, gate: gate(node), ...(approve ? { approve: true } : { reject: true }) },
+        {
+          io: capture.io,
+          global: { cwd, configPath: undefined, verbosity: 'normal', json: true, color: false },
+          invocation: invocationFixture().invocation,
+          openDb: () => ({ db: other.db, close: () => {} }),
+        },
+      );
+      const output = parseNdjson(capture.out()).map((e) => RunEventSchema.parse(e));
+      if (output.length) {
+        expect(output.at(-1)?.type).toBe(
+          code === EXIT_CODES.gatePaused ? 'run:paused' : 'run:completed',
+        );
+        expect(output.filter((e) => e.type === 'human_gate:resumed')).toMatchObject([
+          { runId, nodeId: node, decision: approve ? 'approved' : 'rejected' },
+        ]);
+        const durable = events();
+        for (const event of output) expect(durable).toContainEqual(event);
+      } else {
+        expect(code).toBe(EXIT_CODES.success);
+        expect(capture.err()).not.toBe('');
+      }
+      return { code, output };
+    } finally {
+      other.sqlite.close();
+    }
+  }
+  function verify(a: boolean, b: boolean) {
+    expect(answers()).toHaveLength(2);
+    for (const [id, approve] of Object.entries({ a, b })) {
+      const answer = answers().find((e) => e.nodeId === id);
+      expect(answer).toMatchObject({
+        runId,
+        nodeId: id,
+        decision: approve ? 'approved' : 'rejected',
+        decidedBy: 'cli',
+      });
+      expect(answer?.gateId ?? gate(id)).toBe(gate(id));
+    }
+    expect(allowed()).toHaveLength(a && b ? 1 : 0);
+    expect(events().at(-1)).toMatchObject({
+      type: 'run:completed',
+      totalCostMicrocents: 0,
+      outputs: { answer: { value: a && b ? 'YES' : 'NO' } },
+    });
+    expect(pending()).toEqual([]);
+  }
+  writeFileSync(workflow, procedureDraft(suppliedExamples('compare', slug), slug));
+  return {
+    cwd,
+    dir: initial.home,
+    runId,
+    workflow,
+    events,
+    pending,
+    gate,
+    answers,
+    allowed,
+    open,
+    home,
+    shell,
+    verify,
+  };
+}
+
+it.each(
+  [true, false].flatMap((a) =>
+    [true, false].flatMap((b) => ['a', 'b', 'concurrent'].map((order) => ({ a, b, order }))),
+  ),
+)(
+  'coordinates parked Home and JSON answers $a / $b in order $order',
+  async ({ a, b, order }) => {
+    const pair = await parkPair();
+    let host = pair.open();
+    try {
+      if (order === 'concurrent') {
+        const [home, shell] = await Promise.allSettled([
+          pair.home(host, 'a', a),
+          pair.shell('b', b),
+        ]);
+        if (home.status === 'rejected') throw home.reason;
+        if (home.value.kind === 'started') await home.value.ended;
+        if (shell.status === 'rejected')
+          expect(shell.reason).toMatchObject({ code: 'run_owned_elsewhere' });
+        else expect([EXIT_CODES.gatePaused, EXIT_CODES.success]).toContain(shell.value.code);
+        expect(pair.answers().length).toBeGreaterThan(0);
+        for (const [id, value] of Object.entries({ a, b })) {
+          if (pair.answers().some((e) => e.nodeId === id)) continue;
+          expect(pair.allowed()).toEqual([]);
+          expect(pair.pending()).toEqual([pair.gate(id)]);
+          await host.close();
+          host = pair.open();
+          if (id === 'a') await started(pair.home(host, id, value));
+          else expect((await pair.shell(id, value)).code).toBe(EXIT_CODES.success);
+        }
+      } else {
+        const first = order === 'a' ? 'a' : 'b';
+        const next = first === 'a' ? 'b' : 'a';
+        if (first === 'a') expect((await started(pair.home(host, 'a', a))).handedOff).toBe(true);
+        else expect((await pair.shell('b', b)).code).toBe(EXIT_CODES.gatePaused);
+        await host.close();
+        host = pair.open();
+        expect(pair.answers()).toMatchObject([{ nodeId: first }]);
+        expect(pair.allowed()).toEqual([]);
+        expect(pair.pending()).toEqual([pair.gate(next)]);
+        const before = pair.events();
+        for (const choice of [true, false]) {
+          expect((await pair.shell(first, choice)).output).toEqual([]);
+          expect((await pair.home(host, first, choice)).kind).toBe('settled');
+        }
+        expect(pair.events()).toEqual(before);
+        if (next === 'b') expect((await pair.shell(next, b)).code).toBe(EXIT_CODES.success);
+        else await started(pair.home(host, next, a));
+      }
+      pair.verify(a, b);
+      const done = pair.events();
+      for (const id of ['a', 'b']) {
+        expect((await pair.shell(id, true)).output).toEqual([]);
+        expect((await pair.home(host, id, false)).kind).toBe('settled');
+      }
+      if (order === 'a' && a && b) {
+        const fresh = await started(
+          host.start({
+            workflow: pair.workflow,
+            rawInputs: { al: '1', ar: '2', bl: '0', br: '0', cl: '2', cr: '1' },
+          }),
+        );
+        expect(fresh.runId).not.toBe(pair.runId);
+        expect(createRunHistoryReader(client.db).loadRunEvents(fresh.runId).at(-1)).toMatchObject({
+          type: 'run:completed',
+          outputs: { answer: { direction: [-1, 0, 1] } },
+        });
+      }
+      expect(pair.events()).toEqual(done);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it(
+  'declines damaged parked evidence through both clients without advancing',
+  async () => {
+    const pair = await parkPair();
+    const host = pair.open();
+    try {
+      const pause = pair.events().find((e) => e.type === 'human_gate:paused');
+      if (!pause) throw Error('Missing gate');
+      client.sqlite
+        .prepare("UPDATE run_events SET payload_json='unreadable' WHERE run_id=? AND seq=?")
+        .run(pair.runId, pause.sequenceNumber);
+      const rows = () =>
+        client.sqlite
+          .prepare('SELECT * FROM run_events WHERE run_id=? ORDER BY seq')
+          .all(pair.runId);
+      const before = rows();
+      expect((await pair.home(host, 'a', true)).kind).toBe('refused');
+      const error: unknown = await pair.shell('b', true).catch((cause: unknown) => cause);
+      expect(isCorruptRunEventError(error)).toBe(true);
+      expect(toUserFacing(error).exitCode).toBe(EXIT_CODES.workflowFailed);
+      expect(rows()).toEqual(before);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it.each(['uncommitted', 'committed', 'parked'])(
+  'recovers a killed decision writer · %s',
+  async (boundary) => {
+    const pair = await parkPair();
+    client.sqlite.close();
+    const child = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../commands/fixtures/gate-interruption.mjs', import.meta.url)),
+        pair.runId,
+        pair.gate('a'),
+        boundary,
+      ],
+      {
+        cwd: pair.cwd,
+        encoding: 'utf8',
+        timeout: WAIT_MS,
+        killSignal: 'SIGKILL',
+        env: {
+          PATH: process.env['PATH'] ?? '',
+          HOME: pair.dir,
+          USERPROFILE: pair.dir,
+          TMPDIR: pair.cwd,
+          NO_COLOR: '1',
+        },
+      },
+    );
+    expect(child.error).toBeUndefined();
+    expect(child.stdout, child.stderr).toBe(boundary);
+    if (process.platform !== 'win32') expect(child.signal).toBe('SIGKILL');
+    const missing = boundary === 'uncommitted';
+    const first = pair.open();
+    const before = pair.events();
+    const expected = missing ? [pair.gate('a'), pair.gate('b')].sort() : [pair.gate('b')];
+    expect(pair.pending()).toEqual(expected);
+    expect(pair.allowed()).toEqual([]);
+    expect(pair.answers()).toHaveLength(missing ? 0 : 1);
+    await first.close();
+    const host = pair.open();
+    try {
+      expect(pair.events()).toEqual(before);
+      expect(pair.pending()).toEqual(expected);
+      // Simulate expiry of the abandoned writer's lease, never steal a live one.
+      expect(
+        client.sqlite.prepare('UPDATE run_leases SET expires_at=0 WHERE run_id=?').run(pair.runId)
+          .changes,
+      ).toBe(1);
+      if (missing) await started(pair.home(host, 'a', false));
+      else expect((await pair.shell('a', false)).output).toEqual([]);
+      expect(pair.allowed()).toEqual([]);
+      expect((await pair.shell('b', true)).code).toBe(EXIT_CODES.success);
+      pair.verify(!missing, true);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS * 2,
 );
