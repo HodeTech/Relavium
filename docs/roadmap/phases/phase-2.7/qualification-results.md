@@ -1,6 +1,6 @@
 # Phase 2.7 qualification results
 
-> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Qualification matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Promotion criteria](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
+> Review checkpoint · 2027-01-01 · [Workspace](README.md) · [Qualification matrix](../phase-2.7-agent-workflow-coordination.md#qualification-matrix) · [Promotion criteria](../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
 
 Use one entry per claim and tested configuration. Keep controlled,
 real-model and packaged evidence distinguishable. Record the evaluation
@@ -5292,3 +5292,31 @@ questions, unreadable state and uncertain submissions. The
 [host](../../../../apps/cli/src/home/run-host-media-resume.test.ts)
 distinguishes an early busy refusal from an acquisition race. Human
 focus, keyboard and speech results still require participants.
+
+### U2-09 · Matching preflight to interpolation
+
+On the build from `6351528d6`, compare [fresh admission](../../../../packages/core/src/interpolation/bindings.ts)
+with the [ordinary resolver](../../../../packages/core/src/interpolation/resolve.ts)
+using actual values accepted by the [strict schema compiler](../../../../packages/core/src/output-schema.ts).
+Each workflow has an ordinary reader, one writer and a single edge.
+No provider, file read or dispatch is involved. The following finite
+comparison supplements the [engine controls](../../../../packages/core/src/engine/agent-runner.e2e.test.ts)
+that actually execute the workflows with scripted responses.
+
+| Dimension | Values |
+|---|---|
+| 12 schema and witness pairs | Number with 1. Nullable number in each of the two forms with 1 and null. A mixed scalar enumeration with 1, "x", true and null. Constant false. Text with a letter and an empty string. A closed object with numeric id, present and absent. The same required id with a number. The required id on a nullable object with the object and null. Numeric arrays with at most two items of lengths 0, 1 and 2. The same with at least one item at lengths 1 and 2. A single-element array of closed objects with required numeric id |
+| 7 paths relative to the reader output | Whole value, `.id`, `.missing`, `[0]`, `[0].id`, `[1]`, `[2]` |
+| 8 ordered filter chains | None, `json`, `length`, `default("ok")`, `default("ok")` then `length`, `default(1)` then `length`, `json` then `length`, `length` then `json` |
+
+For every combination parse the graph, build the plan and call
+`validateLaunchBindings`. Separately verify each witness with
+`outputSchemaMiss` and resolve the writer's same prompt using
+`resolveTemplate`. A valid witness must prevent a static refusal.
+Count a static admission with no resolving witness separately.
+
+**Result.** Among 672 prompts and 1,288 concrete resolutions, 240
+prompts had a resolving witness and were admitted. The other 432 were
+refused. No discrepancy in either direction in this set. This check
+does not generalize to arbitrary schemas, conditional survivors, custom
+expressions or a reference to the wrong source with the right type.

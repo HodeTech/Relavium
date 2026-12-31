@@ -1,6 +1,6 @@
 # Phase 2.7 implementation log
 
-> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Implementation plan](implementation-plan.md) · [Review standard](../../../standards/code-review.md)
+> Review checkpoint · 2027-01-01 · [Workspace](README.md) · [Implementation plan](implementation-plan.md) · [Review standard](../../../standards/code-review.md)
 
 Append a dated entry for each meaningful implementation checkpoint.
 Describe the actual change and preserve failed attempts. Link later
@@ -3026,3 +3026,116 @@ Additional corrections and verification cover the following cases.
   same five-second bound as its unlock. Keep billing first and include
   the tool remedy in the same bounded line. The three-file rerun passed
   64 tests, including the two colour settings.
+
+### Step 2 · Further independent checks
+
+The two review rounds on `212ddd5f3` and `e29a518e0` led to
+`e29a518e0` and `b14d90f28`. Further cumulative checks continued
+after the restart correction in `f5d41bc63`.
+
+| Reviewed through | Observation and correction | Recheck |
+|---|---|---|
+| `f5d41bc63` | Two readers were charged by the scripted transport before predictable merge paths failed. A required reply filtered by the provider could be reported as invalid JSON. `a8311dc0a` checks merge kinds and limits, preserves explicit policy refusal before parsing and keeps it fatal for a custom executor | 248 core tests passed. Filtered empty, partial and valid JSON retain the reason when live receipts are hidden. No retry or consumer. Ordinary workflows retain their previous behavior |
+| `a8311dc0a` | The two nullable declarations disagreed on a valid fallback. Some literal types, guaranteed fields and merge elements lost their type. Ten new tests failed before the correction. `6351528d6` uses declared types, required keys, minimum lengths and fixed branch order in one pass shared with child admission | 267 tests passed across the engine and composition suites. The [additional comparison](qualification-results.md#u2-09--matching-preflight-to-interpolation) checks 672 templates against the resolver. No false refusal in that set |
+
+Two broader CLI runs also surfaced an unexpected exit 9. A focused
+trace tied the scheduled exit to the test that intentionally fails an
+engine build after opening an MCP connection. At `f59044e83` the test
+uses the existing invocation fixture, advances its clock to the exit
+deadline and asserts the exit code and a single close. Production timers
+are unchanged. The run, picker and failure-screen files passed together
+(158 tests). The subsequent CI attempt overlapped the new merge test
+table. TypeScript caught a tuple callback requiring a fourth argument
+on three-field rows. Destructure the supplied tuple and keep the
+optional profile explicit.
+
+### Integrated disposition
+
+The two implementation steps are recorded on `development`. This is a
+development qualification. Keep [the exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+open. The [action register](remaining-action-plan.md#development-disposition--2027-01-01)
+separates changes to the product from the evidence needed to promote it.
+
+The independent package coverage repeat used a single worker during
+corrections. It passed 15,479 tests in 578 files with 13 skips. Package
+line and branch coverage from that run were 95.46% and 92.02% for core,
+96.77% and 92.61% for LLM and 97.38% and 93.08% for MCP. It overlapped
+source edits. Do not report it as a measurement of the final commit.
+The CLI bootstrap, CLI, media packaging, overflow capture, budget
+replay and reviewer evaluation checks also passed in separate runs.
+
+**Review decision.** A fresh complete D64 review of
+`2094894d9..6351528d6` and a separate defensive review each reported
+zero remaining blockers, high or medium findings. The independent
+reviewer restarted a required structured false across an approval with
+a single provider call in both display modes. Three filtered reply
+shapes retained their fatal code. Other probes covered nullable merged
+values, an impossible path and a correct final list with missing or
+duplicate observations. The separate sitting also ran 227 selected
+offline tests. These are probes and targeted reruns. Do not add them
+to the workspace total.
+
+**Authoring boundary.** Bind later readers to the actual producer.
+An [output node](../../../reference/shared-core/node-types.md#outputnode)
+is a terminal destination. The lower-level graph reader still permits
+an outgoing edge from it. In an independent control with a reader,
+an intermediate output and a writer, a bad property on that output
+failed after one simulated call. The direct bad reader reference failed
+at admission. Keep this unsupported graph out of the preflight claim.
+Changing graph compatibility for historical files would require a
+separate decision.
+
+**Verification at `6351528d6`.** The workspace lint and type checks
+passed. All six shared packages passed their tests. A separate
+`pnpm coverage --dir packages --maxWorkers=1` run on the reviewed code
+passed the local thresholds. Both runs reported 15,526 passes and 13
+skips in 578 files. The two runs cover the same tests.
+
+| Package | Passed | Skipped | Lines | Branches |
+|---|---:|---:|---:|---:|
+| Shared | 2,228 | 1 | 94.00% | 88.55% |
+| LLM | 3,338 | 11 | 96.77% | 92.62% |
+| DB | 1,690 | 0 | 89.59% | 90.50% |
+| Core | 7,774 | 1 | 95.48% | 92.02% |
+| Authoring | 118 | 0 | 95.45% | 90.73% |
+| MCP | 378 | 0 | 97.38% | 93.08% |
+
+Separate inspection rechecked the SDK boundary, engine imports, unchanged
+package manifests, strict types, changed source formatting, Markdown links
+and the [public example](../../../reference/contracts/workflow-yaml-spec.md#agent-node).
+Replaying both controlled reader samples reproduced their counts and timing
+order. The 24 gate databases matched the recorded decisions and terminal
+branches. The campaign checks still find 90 settled development jobs,
+269 calls, 61 chat children and 11 workflow readers in the second UAT.
+No paid job was submitted in these two implementation steps.
+
+**CLI exception.** The integrated `pnpm run ci` pass through
+`6351528d6` stopped in the CLI tests with 40,668 passes, 114 skips and
+one failure. The [200 direct returns](../../../../apps/cli/src/commands/coordination-delivery.test-support.ts)
+in reverse order, width eight, inline mode, observed 63 terminal
+receipts when waiting for 64. The 20-second wait elapsed. The earlier
+run of this file passed. Six subsequent isolated repetitions of the
+same row passed. The entire file then passed (234 tests). There is no
+proof of the original cause or an uninterrupted green workspace run.
+
+At `137c5d40b` add a bounded sample on failure only. Keep the same
+assertions, waits and cleanup. In two isolated, test-only fault controls,
+hold the scripted response at position 136 until the next gate, then
+in a separate run omit only the 64th terminal observation. Both failed
+at 63 of 64 as intended. The first lacked capture and enqueue. The
+second reached both and had a last observed state of ready. Neither
+identifies the original incident. Two independent reviews found one
+label issue. At `1b4363857`, name the observation `enqueueCalled`.
+Calling the inbox does not prove insertion.
+
+**Package boundary.** Local package smoke and map checks require
+all eight validated native targets. Both available source and dist
+manifests declared `development-current` for Darwin arm64. The
+[push run for the reviewed product](https://github.com/HodeTech/Relavium/actions/runs/53056053690)
+published seven native inventories in attempt one. The [Intel macOS
+job](https://github.com/HodeTech/Relavium/actions/runs/53056053690/job/164290026163)
+failed creating the artifact after five requests timed out. The native
+profile ran. The required delivery is missing. Preserve the hold until
+a complete matching inventory passes the ordinary assembly, archive
+and installation checks. No alternate binary, combined cross-run set,
+remote retry or publication was used.

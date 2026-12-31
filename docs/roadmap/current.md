@@ -16,7 +16,7 @@ trials on the current revision. The [phase plan](phases/cli-native-distribution.
 still governs acceptance. Public installation remains on npm 0.2.0.
 Production signing, publishing and a website switch remain pending.
 
-**Agent and workflow coordination · Under review on `development` · 2026-12-31.**
+**Agent and workflow coordination · Under review on `development` · 2027-01-01.**
 [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
 [record of eight steps and their reviews](phases/phase-2.7/README.md#review-checkpoint).
 The [campaign corrections](phases/phase-2.7/campaign-follow-up.md)
@@ -25,8 +25,12 @@ local evidence checks and workflow review. Two UAT receipts remain
 unresolved. Keep the paid campaign paused.
 The [second UAT](phases/phase-2.7/uat-2/results-2026-12-31.md) recorded
 90 development submissions, including a completed workflow with an empty
-required answer. The [proposed action plan](phases/phase-2.7/remaining-action-plan.md)
-also covers a separate [direct chat response limit](phases/phase-2.7/delegation-turn-limit.md).
+required answer. The [action register](phases/phase-2.7/remaining-action-plan.md#development-disposition--2027-01-01)
+tracks two further implementation steps. Direct chat can explain a refused
+response and request one successful read per child. Workflow authors can
+require a confirmed answer and check reader coverage separately. Keep
+the [measured development profiles](phases/phase-2.7/qualification-results.md#2027-01-01--direct-and-reviewed-readers)
+separate from live and installed acceptance.
 The [installed replay](phases/phase-2.7/qualification-results.md#o--independent-installed-replay)
 covers both CLI hosts with scripted readers. Keep larger reviews,
 directed exchange and editing in their tested profiles. Workflow

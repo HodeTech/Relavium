@@ -1,6 +1,6 @@
 # Phase 2.7 implementation workspace
 
-> Under review on `development` · 2026-12-31 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
+> Under review on `development` · 2027-01-01 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
 Start with the [six implementation steps](implementation-plan.md#delivery-sequence)
 and [two qualification steps](implementation-plan.md#remaining-qualification-on-development--2026-12-31).
@@ -12,6 +12,12 @@ Use the [remaining action plan](remaining-action-plan.md) to trace the
 UAT findings to corrections, retests and the [open exit checks](remaining-action-plan.md#closure-crosswalk).
 The [twenty-worker chat investigation](delegation-turn-limit.md) separates
 a response-width refusal from the earlier Home cleanup failure.
+See the [two follow-up steps](implementation-plan.md#remaining-action-plan--2027-01-01),
+[implementation and corrections](implementation-log.md#2027-01-01--remaining-work-on-development)
+and [current dispositions](remaining-action-plan.md#development-disposition--2027-01-01).
+The [reader trials](qualification-results.md#2027-01-01--direct-and-reviewed-readers)
+and [competing gate processes](qualification-results.md#u2-10--separate-shell-processes-with-identical-questions)
+are development evidence.
 
 ## Review checkpoint
 

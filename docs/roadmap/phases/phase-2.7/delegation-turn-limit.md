@@ -1,6 +1,26 @@
 # Twenty workers and a response limit
 
-> 2026-12-31 · Investigation and proposed work · [Phase action plan](remaining-action-plan.md) · [Workspace](README.md)
+> Incident reviewed 2026-12-31 · Development update 2027-01-01 · [Phase action plan](remaining-action-plan.md) · [Workspace](README.md)
+
+## Development update
+
+The [decision](../../../decisions/0300-bound-a-direct-reader-and-explain-a-rejected-reply.md)
+keeps the response limit at 16. The earlier history still establishes
+zero registered workers. Its refused call count remains unknown.
+A [controlled replay](implementation-log.md#step-1-verification) deliberately
+requested 20 calls in one response after a directory lookup. It showed
+both counts on reopen, retained that lookup and started zero workers.
+
+A separate [direct assignment check](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+used scripted model replies and real child sessions on isolated files.
+Two replies with ten launches each produced twenty distinct children
+and twenty returns per host configuration. The
+[one-read requirement](../../../reference/contracts/delegation-io.md#one-read-per-assignment)
+is opt-in per direct assignment. It cannot make a planner request
+twenty workers or verify the facts in their answers. There is no new
+batch tool. Keep the [live and installed checks](#d4--prove-the-original-user-outcome)
+open. The incident and proposed experiments below preserve the original
+evidence and success criteria.
 
 ## Incident and impact
 
@@ -243,12 +263,13 @@ example cannot qualify a default. This direct chat case and the
 [Home receipt incident](qualification-results.md#home-receipt-reconciliation)
 need separate passing evidence.
 
-## Guidance while the correction is pending
+## Operator guidance
 
 Check `/activity`, `/details` and `/cost` for accepted, live or uncertain
 work before continuing. This history shows no children. In a fresh
 authorized test, request small groups across separate replies, count
 other tools too and collect the accepted results before closing. Stop
-on any uncertainty. This can avoid the response limit but gives no
-guarantee of exactly one call per child. Preserve earlier results and
-avoid restarting the full task when a partial group already exists.
+on any uncertainty. On this development version confirm `single_read`
+on each direct assignment. Earlier versions and ordinary tool grants
+cannot enforce exactly one read. Preserve earlier results and avoid
+restarting the full task when a partial group already exists.

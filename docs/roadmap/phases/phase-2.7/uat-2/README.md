@@ -1,6 +1,6 @@
 # Phase 2.7 user acceptance · UAT 2
 
-> In progress · 2026-12-31 · First development block recorded · Acceptance held
+> In progress · 2027-01-01 · Development controls repeated · Acceptance held
 
 ## Execution status
 
@@ -15,6 +15,12 @@ the study design. No visible development job counts as an unseen trial.
 The [phase action plan](../remaining-action-plan.md) assigns corrections
 and retests for U2-01 through U2-12. The [direct delegation incident](../delegation-turn-limit.md)
 is a separate observation outside the study population.
+
+The [workflow and decision checks](../qualification-results.md#workflow-and-decision-controls)
+and [24 separate shell trials](../qualification-results.md#u2-10--separate-shell-processes-with-identical-questions)
+record follow-up results. The [two reader samples](../qualification-results.md#recheck-after-the-second-reader-review)
+use scripted providers. These records add zero submissions to the
+locked population. Keep the original 90 outcomes intact.
 
 ## Study questions
 

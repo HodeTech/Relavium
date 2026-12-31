@@ -1,6 +1,6 @@
 # Phase 2.7 — Agent and workflow coordination
 
-> Status: [Controlled implementation under review](phase-2.7/README.md#review-checkpoint) · Product Phase 1 · Updated 2026-12-31 · Qualification open
+> Status: [Controlled implementation under review](phase-2.7/README.md#review-checkpoint) · Product Phase 1 · Updated 2027-01-01 · Qualification open
 
 **Related** — [Live execution order](../current.md) · [Phase index](../README.md#phase-index) ·
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
@@ -17,6 +17,9 @@ to three reviewed changes. They preserve the release hold.
 The [remaining action plan](phase-2.7/remaining-action-plan.md) maps
 both UAT campaigns and the [twenty-worker chat refusal](phase-2.7/delegation-turn-limit.md)
 to the outstanding workstream and exit checks.
+The [development update](phase-2.7/remaining-action-plan.md#development-disposition--2027-01-01)
+records two implementation steps, the [new decisions](phase-2.7/decision-register.md#uat-follow-up--2027-01-01)
+and the limits of the controlled results.
 
 ## Goal
 

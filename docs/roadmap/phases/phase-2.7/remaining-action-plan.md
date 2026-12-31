@@ -1,6 +1,6 @@
 # Phase 2.7 remaining work and acceptance plan
 
-> Proposed on 2026-12-31 · Under review on `development` at `bb520508aff7c48ce080d1c0d50493e25ea547ac` · [Workspace](README.md) · [Incident analysis](delegation-turn-limit.md)
+> Proposed on 2026-12-31 · Baseline on `development` at `bb520508aff7c48ce080d1c0d50493e25ea547ac` · [Workspace](README.md) · [Incident analysis](delegation-turn-limit.md)
 
 **First protect the answer and the receipts.** A successful process can
 leave the user without a deliverable. Successful discovery can leave the
@@ -15,6 +15,28 @@ remaining work. Existing defaults, spending permissions, completed checks
 and Phase 3 prerequisites stay in force. Owners below
 are proposed engineering responsibilities. Each package needs a named
 implementer, independent reviewer and evidence owner when scheduled.
+
+## Development disposition · 2027-01-01
+
+The [two implementation steps](implementation-plan.md#remaining-action-plan--2027-01-01)
+and their [review log](implementation-log.md#2027-01-01--remaining-work-on-development)
+preserve the original requirements below. Read this table before
+selecting a new job. No automatic routing or spending default changes.
+The [canonical exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+retains nine open checks. Three more workstream checks belong to L and O.
+
+| Unit | Delivered or checked locally | What still prevents acceptance |
+|---|---|---|
+| R0 | Retain the original failure, the new controls and the two campaign populations separately. [Ledger and replay](uat-2/execution-record.md#recheck-the-retained-counts-offline) | Each replacement needs its own candidate, authority, independent key and denominator. A controlled repeat cannot repair a historical score |
+| R1 | [Step 1](implementation-log.md#step-1-independent-recheck) checks late settlement, interrupted reads, handoff, physical completion and inspection under a spending hold | Keep slot 29 and the installed Home stall on separate holds. No authoritative new settlement or proven original cause. Preserve both reserves. No replay for a missing receipt |
+| R2 | [Required answers and decisions](qualification-results.md#workflow-and-decision-controls) distinguish an execution, its receipt, its data and the business action. Revalidate stored required answers before continuing | New guarantee is opt-in. Each critical domain still needs an independent rule and its own qualified live outcome. Do not treat a nonempty answer as correct |
+| R3 | [Direct and reviewed readers](qualification-results.md#2027-01-01--direct-and-reviewed-readers) distinguish the 16-call response limit from team capacity. Check 20 additional direct returns on each host | The reported transcript cannot establish its rejected count. Scripted two-reply launches do not certify autonomous live planning or synthesis |
+| R4 | [U2-01 through U2-12](qualification-results.md#workflow-and-decision-controls) and [24 shell trials](qualification-results.md#u2-10--separate-shell-processes-with-identical-questions) cover delivery, examples, binding, labels and current decisions | Observed adapter settings cannot establish internal provider effort or resource parity. The business controls test declared rules. Keep unseen variants and independent grading open |
+| R5 | Development build, release-input checks and the [operator protocol](operator-study.md) | Assemble and verify a release-complete archive with its provenance. Install and check the same bytes on supported platforms before claiming installed parity |
+| R6 | [Both sets of controlled 20, 100 and 200 trials](qualification-results.md#recheck-after-the-second-reader-review) retain separate raw records. [Admission](../../../../packages/core/src/engine/review-admission.test.ts) distinguishes 199 and 200 from refused 201, 256 and 257 | A fresh eligible twenty on the actual artifact precedes larger live cohorts. Risk, recovery, independent checks and fresh starts have their own denominators |
+| R7 | [Graph checks](qualification-results.md#workflow-and-decision-controls), [typed bindings](qualification-results.md#u2-09--matching-preflight-to-interpolation), nested admission, gate recovery and [handoff](qualification-results.md#u2-10--separate-shell-processes-with-identical-questions) | Installed M1–M6 and the [12 engineering projects](uat-2/engineering-projects.md) require their registered hosts, workspaces and checks. No ordinary test earns an integration pilot result |
+| R8 | Keep 29 original submissions, 90 UAT 2 development submissions and the locked groups distinct | 1,939 outstanding original slots and 440 groups of five new submissions remain separate. Require independent curation, two blinded graders and adjudication. At least eight people are needed for L |
+| R9 | [Integrated checks](implementation-log.md#integrated-disposition) and compatibility controls on development | Retain release, cross-platform, human and independent reproduction gates. Recheck CI and Sonar on the reviewed candidate before promotion |
 
 ## Decision summary
 

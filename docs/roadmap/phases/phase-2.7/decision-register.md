@@ -1,6 +1,6 @@
 # Phase 2.7 decision register
 
-> Review checkpoint · 2026-12-31 · [Workspace](README.md) · [Phase decision questions](../phase-2.7-agent-workflow-coordination.md#decisions-before-implementation) · [ADR index](../../../decisions/README.md)
+> Review checkpoint · 2027-01-01 · [Workspace](README.md) · [Phase decision questions](../phase-2.7-agent-workflow-coordination.md#decisions-before-implementation) · [ADR index](../../../decisions/README.md)
 
 Use this file to track the effect of a decision on implementation. Keep
 the decision itself in its [canonical record](../../../standards/documentation-style.md#7-adrs-english-madr).
@@ -153,3 +153,19 @@ distinguishes transfer refusal from a mode restriction.
 [ADR-0299](../../../decisions/0299-verify-declared-tables-before-relying-on-a-summary.md)
 keeps declared checks in the private editor. A calculation supplies
 no independent review or launch authority.
+
+### UAT follow-up · 2027-01-01
+
+The [action register](remaining-action-plan.md#development-disposition--2027-01-01)
+links the following decisions to tests and outstanding qualifications.
+
+| Decision | Impact on this candidate | Preserved boundary |
+|---|---|---|
+| [ADR-0300](../../../decisions/0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) and the dated amendments to ADR-0119 and ADR-0201 | A direct specialist can have a single-read allowance. A new width refusal can retain both counts | Ordinary tool grants and capacity are unchanged. No group launch, automatic retry or reconstruction of older counts |
+| [ADR-0301](../../../decisions/0301-require-a-usable-text-answer-before-workflow-consumption.md) and its clarifications | Check fresh bindings before execution. Guard consumption and recheck stored evidence on an explicit required answer | Preserve ordinary empty results, existing checkpoint identity and the live JSON projection. No substitution of a human response for the agent |
+| [ADR-0302](../../../decisions/0302-check-assigned-records-before-accepting-a-final-list.md) | Compare supplied observations and final selections separately against a local assignment | No change to data custody, dispatch or transfer. A match does not prove who collected the supplied records |
+
+Earlier workflow, provider, grant, spending, publication and integration
+decisions remain in force. Keep a new group tool, automatic expansion
+and general workflow recovery outside this change. Neither a clean
+review nor a controlled measurement promotes a new default.
