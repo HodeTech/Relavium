@@ -670,3 +670,30 @@ Use two fresh review rounds for the combined change. Keep the open
 open until their evidence exists. Run integrated verification on
 GitHub Actions after the implementation and reviews finish. No
 further local test runs for this increment.
+
+## Remaining work on development · 2026-12-31
+
+At `e5e8a3783` the [workstreams](../phase-2.7-agent-workflow-coordination.md#workstreams)
+still have 65 open checks and the exit gate has nine. Keep the existing
+six delivery steps and use the following review groups for the remaining
+work. A checked subcase does not close a broader criterion.
+
+| Review group | Open checks at intake | Owners, actions and rejecting controls |
+|---|---|---|
+| 1 · Admission through final use | B 3, C 2, D 6, E 4, F 3, G 11, H 3 | Follow a permission from its original owner to the pool, live projection and physical use. Keep the reviewed identity on a task choice and detect revocation between assignments. Carry prerequisite restrictions through capture, reconciliation, inspection and consumption. Exercise expiry, lost notifications, withdrawal during repair, late answers, saturation, exact affected membership, independent branches and limits. Keep direct reports, supplied comparisons and live workspace observations distinct. |
+| 2 · Operation and recovery | I 3, J 3, K 4, L 8 | Trace release allocations and actual reader grants into Activity, retained evidence and both operator paths. Add an explicit, reviewed change in service order within existing fair service. Preserve the original deadline, holds, selection order, cost ceiling and history. Reject stale choices, cancellation and competing grants. Check delayed work, missing observations and reopening separately. |
+| 3 · Workflow evidence and acceptance | M 11, O 4, exit 9 | Follow both example and historical comparison through their real readers. Distinguish changed bindings, decisions, recorded delays, interrupted or unobserved paths and actual output. Exercise admission, changed examples, decision order, lost evidence and disable paths. Reconcile the remaining matrix with the evidence at its original scope. |
+
+Keep [N](../phase-2.7-agent-workflow-coordination.md#p27-n) and A as
+regression controls. Use the existing [decisions](decision-register.md)
+for these repairs. No new provider route, recipient, resumed group,
+workflow format or durable permission. Review any new decision before
+using it. Keep the installed profile and the separate
+[operator study](operator-study.md) distinct from scripted controls.
+
+Commit each group on `development`. Run only related tests with one
+worker. Have independent reviewers inspect that revision, correct
+confirmed findings, then repeat with fresh reviewers. Record limits
+and revisions in the [log](implementation-log.md). Reserve integrated
+tests, CI, Sonar and pull request updates for the end. Live spending
+and human results require their own evidence.
