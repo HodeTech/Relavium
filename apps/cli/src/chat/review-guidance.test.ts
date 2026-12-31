@@ -9,7 +9,7 @@ import {
   unwrapUntrusted,
   type SessionStreamEvent,
 } from '@relavium/core';
-import { ToolDefSchema, type LlmRequest } from '@relavium/llm';
+import { estimateTextTokens, ToolDefSchema, type LlmRequest } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { captureSuppliedReview } from './review-source.js';
 import { ReviewReads } from './review-reads.js';
@@ -29,8 +29,8 @@ const method = (description: string, origin = 'project') =>
       rootKey: origin,
       ledgerPath: 'limits/SKILL.md',
       relPath: 'limits/SKILL.md',
-      sha256: '1'.repeat(64),
-      realDigest: '2'.repeat(64),
+      sha256: (origin === 'operator' ? '5' : '1').repeat(64),
+      realDigest: (origin === 'operator' ? '6' : '2').repeat(64),
     },
     description,
     4096,
@@ -778,6 +778,7 @@ it.each(
   async ({ role, subject, unit, threshold, operator, passes, selection }) => {
     const premise = { member: 'guide', version: 'v1', profile: 'local', subject, unit };
     const clause = ['local', subject, operator, String(threshold), unit].join(' ');
+    const sizes = new Map<string, { bytes: number; tokens: number }>();
     for (const arm of ['none', 'explicit', 'automatic', 'extra'] as const) {
       const { host, body, second, active, selected } = setup(role);
       const instruction = (path: string, text: string) =>
@@ -794,7 +795,8 @@ it.each(
           text,
           4096,
         );
-      const rule = instruction('guide/AGENTS.md', clause);
+      const rule = instruction('guide/AGENTS.md', 'REQUIRED_RULE ' + clause);
+      expect(second.sha256).not.toBe(body.sha256);
       const redundant = instruction('guide/part/AGENTS.md', 'ADDITIONAL_NOTE ' + clause);
       active.push(rule, redundant);
       const catalog: ReviewGuidance = {
@@ -885,18 +887,41 @@ it.each(
           expect(checkReviewLimit({ ...premise, clause }, probe, answer).state).toBe('verified');
         }
         expect(requests).toHaveLength(3);
+        const measures = { bytes: 0, tokens: 0 };
         for (const request of requests) {
           const wire = JSON.stringify(request);
-          expect(wire).toContain(clause);
+          measures.bytes += Buffer.byteLength(wire);
+          measures.tokens += estimateTextTokens(wire);
+          expect(
+            JSON.stringify(request.messages.filter((message) => message.role === 'user')),
+          ).toContain(rule.text);
+          expect(request.system).not.toContain(rule.text);
           expect(wire.includes(body.text)).toBe(withMethod);
           expect(wire.includes('ADDITIONAL_NOTE')).toBe(arm === 'extra');
           expect(wire).not.toContain(second.text);
           expect(request.tools ?? []).toHaveLength(0);
         }
+        sizes.set(arm, measures);
+        for (const end of events.filter((e) => e.type === 'session:turn_completed'))
+          expect(end.tokensUsed).toMatchObject({ input: 10, output: 5 });
       } finally {
         session.cancel();
         host.record.close();
       }
     }
+    const none = sizes.get('none'),
+      explicit = sizes.get('explicit'),
+      extra = sizes.get('extra');
+    if (!none || !explicit || !extra) throw Error('Missing measurements');
+    for (const field of ['bytes', 'tokens'] as const) {
+      expect(extra[field]).toBeGreaterThan(explicit[field]);
+      if (subject === 'cache') expect(explicit[field]).toBe(none[field]);
+      else expect(explicit[field]).toBeGreaterThan(none[field]);
+    }
+    expect(sizes.get('automatic')).toEqual(selection === 'suggested' ? explicit : none);
+    if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1')
+      process.stdout.write(
+        JSON.stringify({ role, subject, arms: Object.fromEntries(sizes) }) + '\n',
+      );
   },
 );

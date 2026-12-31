@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import {
   markUntrusted,
   type SessionDeps,
-  type ReviewRecord,
+  ReviewRecord,
+  type ReviewRecordOwner,
   type RequestContextCapture,
 } from '@relavium/core';
 import { estimateTextTokens, type ToolDef } from '@relavium/llm';
@@ -51,6 +52,102 @@ export interface ReviewGuidance {
 const hold = (
   reason: 'unavailable' | 'changed' | 'missing' | 'scope' | 'conflict' | 'tools' | 'space',
 ) => ({ state: 'held', reason }) as const;
+
+// Consent follows the specific instruction and each included source.
+// Equal bytes and filesystem identity do not transfer a path's grant.
+const subject = (item: InstructionSubject) => [
+  item.rootKey,
+  item.ledgerPath,
+  item.path,
+  item.layer,
+  item.includedFrom,
+];
+const version = (body: ActiveBody, requiredTools?: readonly string[]) =>
+  JSON.stringify([
+    subject(body),
+    body.kind,
+    body.relPath,
+    body.sha256,
+    body.realDigest,
+    requiredTools,
+    body.included.map((item) => [subject(item.subject), item.sha256, item.realDigest]),
+  ]);
+
+/** One finite set of instruction dependencies per private record. Reconcile
+ * on every read or update, including a fresh projection with nothing
+ * selected. An unrelated source retains its facts across a reload. A
+ * retired dependency requires a new review, even if the file returns. */
+export function instructionReviewRecord(
+  owner: ReviewRecordOwner,
+  active: ReviewGuidance['active'],
+  authorized: ReviewGuidance['authorized'],
+  dependencies: readonly { member: string; body: ActiveBody }[],
+) {
+  if (
+    !dependencies.length ||
+    dependencies.length > 32 ||
+    new Set(dependencies.map((item) => item.member)).size !== dependencies.length
+  )
+    throw Error('Invalid instruction dependencies.');
+  const reader = owner.reader;
+  const bindings = new Map(
+    dependencies.map(
+      ({ member, body }) =>
+        [
+          member,
+          {
+            identity: version(body),
+            digest: body.sha256,
+            live: reviewGrant(),
+          },
+        ] as const,
+    ),
+  );
+  const retired = new Set<string>();
+  const record: ReviewRecord = new ReviewRecord({
+    get reader() {
+      return owner.reader;
+    },
+    get objective() {
+      return owner.objective;
+    },
+    remaining: () => owner.remaining(),
+    resolve: (prior, next) => owner.resolve(prior, next),
+    rechecked: (prior, next) => owner.rechecked?.(prior, next) === true,
+    current: () => {
+      if (!owner.current() || owner.reader !== reader) return false;
+      const versions = new Map<string, ActiveBody | undefined>();
+      try {
+        for (const item of active.projection()) {
+          const key = version(item);
+          versions.set(key, versions.has(key) ? undefined : item);
+        }
+      } catch {
+        // Missing inventory cannot renew the earlier source grants.
+        versions.clear();
+      }
+      for (const [member, binding] of bindings) {
+        if (retired.has(member)) continue;
+        if (
+          !binding.live(() => {
+            const item = versions.get(binding.identity);
+            return !!item && completeReviewBody(item) && authorized(item, reader);
+          })
+        ) {
+          retired.add(member);
+          record.changed(member, undefined);
+        }
+      }
+      return true;
+    },
+    supported: (fact) =>
+      fact.sources.every((source) => {
+        const binding = bindings.get(source.member);
+        return !binding || (!retired.has(source.member) && source.version === binding.digest);
+      }) && owner.supported(fact),
+  });
+  return record;
+}
 
 export function captureReviewContext(host: ReviewGuidance, selected: readonly Selection[]) {
   try {
@@ -120,25 +217,6 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
     reason: 'space' | 'missing' | 'tools';
   }[] = [];
   const accepted = new Map<ActiveBody, { frame: string; estimate: number; version: string }>();
-  // Consent follows the specific instruction and each included source.
-  // Equal bytes and filesystem identity do not transfer a path's grant.
-  const subject = (item: InstructionSubject) => [
-    item.rootKey,
-    item.ledgerPath,
-    item.path,
-    item.layer,
-    item.includedFrom,
-  ];
-  const version = (body: ActiveBody, requiredTools?: readonly string[]) =>
-    JSON.stringify([
-      subject(body),
-      body.kind,
-      body.relPath,
-      body.sha256,
-      body.realDigest,
-      requiredTools,
-      body.included.map((item) => [subject(item.subject), item.sha256, item.realDigest]),
-    ]);
   const sources = new Set<ActiveBody>();
   const targets = new Set(host.targets);
   let procedure = false;

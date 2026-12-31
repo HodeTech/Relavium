@@ -11,8 +11,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resolveConfig } from '../config/resolve.js';
 import { readNestedInstruction } from '../instructions/discover.js';
-import { ReviewRecord } from '@relavium/core';
-import { captureReviewContext, type ReviewGuidance } from './review-guidance.js';
+import {
+  AgentSession,
+  ReviewRecord,
+  unwrapUntrusted,
+  createAbortController,
+  type SessionStreamEvent,
+} from '@relavium/core';
+import { AgentSchema, SessionContextSchema } from '@relavium/shared';
+import { scriptedProvider, textTurn } from './test-support.js';
+import {
+  captureReviewContext,
+  instructionReviewRecord,
+  reviewContextPort,
+  type ReviewGuidance,
+} from './review-guidance.js';
 import { savedInstructionConsent, InstructionLedger } from '../instructions/ledger.js';
 import { InstructionLoader, type InstructionConsentDelegate } from '../instructions/loader.js';
 import { instructionsOptionFor } from '../instructions/options.js';
@@ -492,31 +505,74 @@ it.each(['edit', 'withdraw'] as const)(
     const { session, actor, confirm } = await open();
     session.setDeferNested(() => true);
     const reader = {};
-    const record = new ReviewRecord({
-      reader,
-      objective: 'Check both components',
+    const authorized: ReviewGuidance['authorized'] = (item, owner) =>
+      owner === reader && item.path === 'components/account/AGENTS.md';
+    const unrelated = {};
+    const siblingRecord = new ReviewRecord({
+      reader: unrelated,
+      objective: 'Check other component',
       current: () => true,
-      remaining: () => 4,
+      remaining: () => 1,
       resolve: () => false,
-      supported: () => true,
+      supported: () => false,
     });
-    const guidance: ReviewGuidance = {
-      reader,
-      audience: 'review-worker',
-      record,
-      targets: ['account'],
+    const shared = {
       active: actor,
       enabled: () => true,
       memory: () => true,
       instructions: () => true,
       skills: () => false,
-      authorized: (item, owner) => owner === reader && item.path === 'components/account/AGENTS.md',
       current: () => session.canCapture(),
       method: () => undefined,
       tools: [],
       windowTokens: 32000,
       reservedTokens: 2048,
     };
+    const isolated = captureReviewContext(
+      {
+        ...shared,
+        record: siblingRecord,
+        reader: unrelated,
+        targets: ['other'],
+        audience: 'review-worker',
+        authorized: () => false,
+      },
+      [],
+    );
+    if (isolated.state !== 'ready') throw Error(isolated.reason);
+    const sent: string[] = [];
+    const provider = scriptedProvider([textTurn('Independent check')], 'anthropic', (request) =>
+      sent.push(JSON.stringify(request)),
+    );
+    const agent = AgentSchema.parse({
+      id: 'other',
+      model: 'claude-haiku-4-5',
+      provider: provider.id,
+      system_prompt: 'Read the other component.',
+    });
+    const events: SessionStreamEvent[] = [];
+    const worker = new AgentSession({
+      sessionId: 'other',
+      agentRef: agent.id,
+      agent,
+      context: SessionContextSchema.parse({ workingDir: cwd, fsScopeTier: 'sandboxed' }),
+      deps: {
+        ...reviewContextPort(isolated, unrelated, { ...agent, current: shared.current }),
+        resolveProvider: () => provider,
+        keyFor: () => 'fixture',
+        tools: [],
+        registry: {
+          has: () => false,
+          list: () => [],
+          dispatch: () => Promise.reject(Error('Unexpected tool')),
+        },
+        newAbortController: createAbortController,
+        sleep: () => Promise.resolve(),
+        reserveEffectTurnKey: () => 1,
+        emit: (e) => events.push(e),
+      },
+    });
+    let record: ReviewRecord | undefined;
     try {
       const start = actor.projection();
       const pending = await session.touchFile(touched, true);
@@ -525,15 +581,13 @@ it.each(['edit', 'withdraw'] as const)(
       ]);
       expect(confirm).not.toHaveBeenCalled();
       expect(actor.projection()).toEqual(start);
-      const sibling = {
-        id: 'other',
-        kind: 'observation',
-        text: 'Independent check',
-        sources: [{ member: 'other', version: 'v1' }],
-      };
-      expect(
-        record.apply(reader, { base: 0, put: [sibling], resolved: [], next: 'Check account' }),
-      ).toBe('applied');
+      worker.start();
+      await worker.sendMessage('Check the other component');
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).not.toContain('Guidance of account');
+      expect(events.at(-1)).toMatchObject({ type: 'session:turn_completed', stopReason: 'stop' });
+      expect(confirm).not.toHaveBeenCalled();
+      expect(actor.projection()).toEqual(start);
       actor.commitIdle(1);
       actor.prepareTurn();
       const offer = await session.offerDeferred();
@@ -545,6 +599,46 @@ it.each(['edit', 'withdraw'] as const)(
       actor.commitIdle(2);
       const [body] = actor.projection();
       if (!body) throw Error('Missing approved source');
+      record = instructionReviewRecord(
+        {
+          reader,
+          objective: 'Check both components',
+          current: shared.current,
+          remaining: () => 4,
+          resolve: () => false,
+          supported: (fact) =>
+            fact.sources.every(
+              (item) =>
+                (item.member === 'account' && item.version === body.sha256) ||
+                (item.member === 'other' && item.version === 'v1'),
+            ),
+        },
+        actor,
+        authorized,
+        [{ member: 'account', body }],
+      );
+      const guidance: ReviewGuidance = {
+        ...shared,
+        reader,
+        record,
+        targets: ['account'],
+        audience: 'root',
+        authorized,
+      };
+      const sibling = {
+        id: 'other',
+        kind: 'observation',
+        text: events
+          .filter((e) => e.type === 'agent:token')
+          .map((e) => e.token)
+          .join(''),
+        sources: [{ member: 'other', version: 'v1' }],
+      };
+      expect(sibling.text).toBe('Independent check');
+      expect(
+        record.apply(reader, { base: 0, put: [sibling], resolved: [], next: 'Check account' }),
+      ).toBe('applied');
+      expect(record.view(unrelated)).toBeUndefined();
       const decision = {
         id: 'account',
         kind: 'observation',
@@ -574,18 +668,32 @@ it.each(['edit', 'withdraw'] as const)(
       expect(actor.projection()).toEqual([]);
       expect(view.project(reader)).toBeUndefined();
       expect(captureReviewContext(guidance, [selection]).state).toBe('held');
-      record.changed('account', undefined);
+
       expect(record.view(reader)).toMatchObject({
         revision: 3,
         facts: [sibling],
         outstanding: ['account'],
       });
+      expect(record.apply(reader, { base: 3, put: [decision], resolved: [], next: 'Repeat' })).toBe(
+        'unsupported',
+      );
+      const fresh = captureReviewContext(guidance, []);
+      if (fresh.state !== 'ready') throw Error(fresh.reason);
+      const projection = fresh.project(reader)?.sections.map(unwrapUntrusted).join(' ');
+      expect(projection).toContain('Independent check');
+      expect(projection).toContain('account');
+      expect(projection).not.toContain('Account premise');
+      expect(projection).not.toContain('Guidance of account');
+      expect(projection).not.toContain('New rule.');
+      expect(isolated.current()).toBe(true);
       const another = await session.touchFile(touched, true);
       expect(another?.activated).toEqual([]);
       if (change === 'edit') expect(another?.deferred).toMatchObject([{ queued: true }]);
       expect(view.project(reader)).toBeUndefined();
     } finally {
-      record.close();
+      worker.cancel();
+      siblingRecord.close();
+      record?.close();
     }
   },
 );
