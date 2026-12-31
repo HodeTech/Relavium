@@ -1,7 +1,7 @@
 import { assessReview } from './review-admission.js';
 import { ReviewGrouping } from './review-grouping.js';
 import type { LlmProvider, LlmRequest } from '@relavium/llm';
-import { AgentSchema, SessionContextSchema, type RunEvent } from '@relavium/shared';
+import { AgentSchema, canonicalJson, SessionContextSchema, type RunEvent } from '@relavium/shared';
 import { beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -141,17 +141,28 @@ async function investigate(
   model = 'claude-opus-4-8',
   charges?: number[],
 ) {
-  const requests: LlmRequest[] = [];
-  const events: SessionStreamEvent[] = [];
-  const provider = scriptProvider(requests, () => response);
   const agent = AgentSchema.parse({
     id: 'review',
-    provider: provider.id,
+    provider: 'anthropic',
     model,
     system_prompt: Array.isArray(inputs)
       ? 'Compare each supplied reading to its baseline in milliseconds.'
       : 'Compare supplied values in seconds from left to right.',
   });
+  const question = JSON.stringify({ unit: Array.isArray(inputs) ? 'ms' : 'seconds', inputs });
+  return (await readOnce(agent, sessionId, question, response, charges)).answer;
+}
+
+async function readOnce(
+  agent: ReturnType<typeof AgentSchema.parse>,
+  sessionId: string,
+  question: string,
+  response: unknown,
+  charges?: number[],
+) {
+  const requests: LlmRequest[] = [];
+  const events: SessionStreamEvent[] = [];
+  const provider = { ...scriptProvider(requests, () => response), id: agent.provider };
   const session = new AgentSession({
     sessionId,
     agentRef: agent.id,
@@ -176,13 +187,14 @@ async function investigate(
       },
     },
   });
-  const question = JSON.stringify({ unit: Array.isArray(inputs) ? 'ms' : 'seconds', inputs });
   try {
     session.start();
     await session.sendMessage(question);
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.model).toBe(model);
-    expect(requests[0]?.messages.at(-1)?.content).toContainEqual(
+    const [request] = requests;
+    if (!request) throw Error('Missing one-shot request');
+    expect(request.model).toBe(agent.model);
+    expect(request.messages.at(-1)?.content).toContainEqual(
       expect.objectContaining({ type: 'text', text: question }),
     );
     expect(events.at(-1)).toMatchObject({ type: 'session:turn_completed', stopReason: 'stop' });
@@ -191,7 +203,7 @@ async function investigate(
       .map((e) => e.token)
       .join('');
     const answer: unknown = JSON.parse(text);
-    return answer;
+    return { answer, request };
   } finally {
     session.cancel();
   }
@@ -518,24 +530,47 @@ const originalCases = [
   ['en', 'missing', '<', 'gap'],
 ] as const;
 
-it.each(['en', 'tr'] as const)('keeps both worked readers on the measured %s profile', (locale) => {
-  const { session, graph } = workedLimitPair(locale);
-  expect(AgentSchema.parse(session)).toMatchObject({
-    provider: 'deepseek',
-    model: 'deepseek-flash',
-    temperature: 0,
-    max_tokens: 256,
-    reasoning_effort: 'off',
-    tools: [],
-    memory: { type: 'none' },
-  });
-  expect(session.system_prompt).toContain('guide override duration <= 27 ms');
-  expect(graph.workflow.agents).toEqual([session]);
-  expect(graph.workflow.nodes.filter((n) => n.type === 'agent')).toMatchObject([
-    { id: 'documented', retry: { max: 1 } },
-    { id: 'actual', retry: { max: 1 } },
-  ]);
-});
+// Frozen from the synthetic launch inputs, before any schema defaults.
+async function fingerprint(definition: unknown) {
+  const bytes = new TextEncoder().encode(canonicalJson(definition));
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+it.each([
+  [
+    'en',
+    '4ba536c67558aa5045e7431705657a503c68e1b6a2ee8cb35c53f938b768a0c9',
+    'f40463238be8559022df6d15b49eb5ff0b6f5305ecd5c3d97f82a8dec9e07986',
+  ],
+  [
+    'tr',
+    'bac5581125db140031e8787d22f8bcd26d8651cf32fb91c9409807a11b748919',
+    'e674db122b3a96c3adf17516744668b2d63944a8a30a71247572ceb0abe7ab82',
+  ],
+] as const)(
+  'keeps both worked readers on the measured %s profile',
+  async (locale, sessionHash, graphHash) => {
+    const { session, graph } = workedLimitPair(locale);
+    expect(await fingerprint(session)).toBe(sessionHash);
+    expect(await fingerprint(graph)).toBe(graphHash);
+    expect(AgentSchema.parse(session)).toMatchObject({
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      temperature: 0,
+      max_tokens: 256,
+      reasoning_effort: 'off',
+      tools: [],
+      memory: { type: 'none' },
+    });
+    expect(session.system_prompt).toContain('guide override duration <= 27 ms');
+    expect(graph.workflow.agents).toEqual([session]);
+    expect(graph.workflow.nodes.filter((n) => n.type === 'agent')).toMatchObject([
+      { id: 'documented', retry: { max: 1 } },
+      { id: 'actual', retry: { max: 1 } },
+    ]);
+  },
+);
 
 it.each([
   ...originalCases.map(([fault, left, right, expected]) => ({
@@ -565,8 +600,8 @@ it.each([
       unit,
     ].join(' ');
     const requests: LlmRequest[] = [];
-    const provider = scriptProvider(requests, (request) => {
-      const text = JSON.stringify(request.messages);
+    const locale = worked ?? (fault === 'en' || fault === 'tr' ? fault : undefined);
+    const reading = (text: string) => {
       if (text.includes(guide))
         return {
           subject: 'duration',
@@ -584,7 +619,11 @@ it.each([
         ...(fault === 'invalid' ? {} : { comparison: fault === 'forged' ? left : right }),
         span: fault === 'bare' ? '10' : fault === 'wrong source' ? guide : observed,
       };
-    });
+    };
+    const provider: LlmProvider = {
+      ...scriptProvider(requests, (request) => reading(JSON.stringify(request.messages))),
+      id: locale ? 'deepseek' : 'anthropic',
+    };
     const engine = new WorkflowEngine({
       host: createInMemoryHost(),
       executor: createStandardNodeExecutor({
@@ -603,7 +642,6 @@ it.each([
         },
       }),
     });
-    const locale = worked ?? (fault === 'en' || fault === 'tr' ? fault : undefined);
     const workflow = locale
       ? parseWorkflow(
           JSON.stringify(worked ? workedLimitPair(worked).graph : checkedLimits(locale)),
@@ -647,7 +685,33 @@ it.each([
         );
         expect(request.tools?.length ?? 0).toBe(0);
         expect(request.model).toBe('deepseek-flash');
-        if (worked) expect(request.system).toContain(workedLimitPair(worked).session.system_prompt);
+        if (worked) {
+          const { session } = workedLimitPair(worked);
+          const clause = JSON.stringify(request.messages).includes(guide) ? guide : observed;
+          const source = clause === guide ? 'documented' : 'actual';
+          const output = trace.find(
+            (event) => event.type === 'node:completed' && event.nodeId === source,
+          );
+          if (output?.type !== 'node:completed') throw Error('Missing reader result');
+          const single = await readOnce(
+            AgentSchema.parse(session),
+            source,
+            clause,
+            reading(clause),
+          );
+          expect(single.answer).toEqual(output.output);
+          for (const actual of [request, single.request]) {
+            expect(actual.system).toBe(session.system_prompt);
+            expect(actual.maxTokens).toBe(256);
+            expect(actual.temperature).toBe(0);
+            expect(actual.tools ?? []).toEqual([]);
+            expect(actual.messages).toEqual([
+              { role: 'user', content: [{ type: 'text', text: clause }] },
+            ]);
+          }
+          expect(single.request.responseFormat).toBeUndefined();
+          expect(request.responseFormat?.type).toBe('json');
+        }
       }
     if (locale && terminal?.type === 'run:completed')
       expect(terminal.outputs['answer']).not.toHaveProperty('decision');
