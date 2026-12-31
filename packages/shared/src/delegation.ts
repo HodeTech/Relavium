@@ -401,6 +401,8 @@ export type WorkerChoice = z.infer<typeof WorkerChoiceSchema>;
 
 export const EphemeralAgentSpecSchema = z
   .object({
+    /** ADR-0300. One authorized read in a fresh, non-continuable assignment. */
+    single_read: z.boolean().optional(),
     choice: WorkerChoiceSchema.optional(),
     /** A short operator-facing name; the saved agent's id is derived from it. */
     name: z.string().min(1).max(DELEGATION_NAME_MAX_CHARS),
@@ -413,7 +415,14 @@ export const EphemeralAgentSpecSchema = z
     /** Requested tool ids; the host clamps them to the parent's grant and the read-only delegation floor. */
     tools: z.array(z.string().min(1).max(64)).max(32).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (spec) =>
+      !spec.single_read || (spec.tools?.length === 1 && isDelegableReadTool(spec.tools[0] ?? '')),
+    {
+      message: 'single_read requires exactly one read-only tool',
+    },
+  );
 export type EphemeralAgentSpec = z.infer<typeof EphemeralAgentSpecSchema>;
 
 /** The closed set of tools a delegated worker may use before a dedicated consent design exists (2.6.N). */

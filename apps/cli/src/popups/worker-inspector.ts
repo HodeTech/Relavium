@@ -377,19 +377,44 @@ export function inspectWorker(
                 (omittedRequests === 1 ? ' earlier request omitted' : ' earlier requests omitted'),
             ]
           : []),
-        ...attempts.flatMap(({ purpose, effort, ordinal, model, provider, revision }) => [
-          ...(model && provider
-            ? block(
-                'Assignment ' + String(revision ?? 'unknown') + ' · Request ' + String(ordinal),
-                displayText(provider + ' / ' + model),
-              )
-            : []),
-          ...wrapRows(
-            'Request ' + String(ordinal) + ' · ' + purpose + ' · Client effort ' + effort,
-            POPUP_TEXT_COLUMNS,
-          ),
-          '  Provider setting unverified',
-        ]),
+        ...attempts.flatMap(
+          ({
+            purpose,
+            effort,
+            ordinal,
+            model,
+            provider,
+            revision,
+            maxTokens,
+            stopReason,
+            controls,
+          }) => [
+            ...(model && provider
+              ? block(
+                  'Assignment ' + String(revision ?? 'unknown') + ' · Request ' + String(ordinal),
+                  displayText(provider + ' / ' + model),
+                )
+              : []),
+            ...wrapRows(
+              'Request ' + String(ordinal) + ' · ' + purpose + ' · Client effort ' + effort,
+              POPUP_TEXT_COLUMNS,
+            ),
+            maxTokens
+              ? '  Client output limit · ' + maxTokens + ' tokens'
+              : '  Client output limit not recorded',
+            '  Terminal · ' + (stopReason ?? 'unconfirmed'),
+            ...(controls
+              ? [
+                  '  Adapter effort · ' + controls.effort,
+                  '  Adapter output limit · ' +
+                    (controls.outputTokens === 'omitted'
+                      ? 'omitted'
+                      : controls.outputTokens + ' tokens'),
+                ]
+              : ['  Adapter settings unavailable']),
+            '  Provider setting unverified',
+          ],
+        ),
         ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
         ...(evidence
           ? facts(evidence, parent, attempts.length > 0, op?.launchEffort?.(id))

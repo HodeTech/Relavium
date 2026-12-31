@@ -1509,7 +1509,9 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
         expect(blocked).not.toHaveBeenCalled();
         expect(requests).toHaveLength(4);
         for (const request of requests.slice(2))
-          expect(JSON.stringify(request.messages.at(-1))).toContain('Nothing was run');
+          expect(JSON.stringify(request.messages.at(-1))).toContain(
+            'Nothing was sent or changed by this action. Do not retry or suggest switching modes.',
+          );
       } finally {
         built.session.cancel();
         await built.closeMcp?.();

@@ -145,7 +145,12 @@ export function limitSource(
   return '';
 }
 
-export function turnAdvice(message?: string, cap?: number, advice?: TurnAdvice) {
+export function turnAdvice(
+  message?: string,
+  cap?: number,
+  advice?: TurnAdvice,
+  width?: import('@relavium/shared').SessionInterruption['responseLimit'],
+) {
   const review =
     advice?.host === 'plain'
       ? 'Check the turn limits before another invocation.'
@@ -162,6 +167,17 @@ export function turnAdvice(message?: string, cap?: number, advice?: TurnAdvice) 
   // These failures all share turn_limit. Only name the configured ceiling
   // if the engine reported that exact stop. Never echo the diagnostic.
   const active = 'The session is still active. ';
+  if (
+    width &&
+    Number.isSafeInteger(width.requested) &&
+    Number.isSafeInteger(width.allowed) &&
+    width.allowed > 0 &&
+    width.requested > width.allowed
+  ) {
+    const inspect =
+      advice?.host === 'plain' ? 'Check earlier results' : 'Check /activity for earlier work';
+    return `${width.requested} tool calls in one reply (limit ${width.allowed}). None from that reply ran. ${inspect} before continuing in smaller groups. The session is still active.`;
+  }
   const limit = advice?.toolRounds;
   if (limit !== undefined && message === `agent exceeded the ${limit}-round tool-call limit`)
     return (

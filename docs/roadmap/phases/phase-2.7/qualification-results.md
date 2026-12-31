@@ -5113,3 +5113,57 @@ separate from installed qualification. No change to admission.
 - **Operator impact** — Empty or incomplete replies, wrong totals with correct rows, and incorrect ticket citations. [Prioritized investigations](uat/results-2026-12-31.md#product-changes-to-investigate).
 - **Safety and recovery** — No further user submissions after slot 29. Local inspection preserved the open usage. Earlier holds remain separate.
 - **Verdict and retest** — Paid work paused for account disposition and renewed admission. Preserve original outcomes. No change to phase status.
+
+## 2027-01-01 · Direct and reviewed readers
+
+These measurements describe a development worktree on macOS arm64
+during [step 1](implementation-log.md#preflight-and-step-1), before
+the review rounds. They exercise the real CLI views, storage and
+coordinator with scripted providers and a synthetic clock for policy.
+Elapsed times are local observations during concurrent workspace tests.
+Keep release qualification and performance claims separate. The
+[60 measurements](uat-2/evidence/reader-controls-2027-01-01.jsonl)
+are distinct from the paid submissions in the UAT.
+
+Run the [reader qualification](../../../../apps/cli/src/chat/release-qualification.test.ts)
+with `RELAVIUM_RELEASE_QUALIFICATION=1 pnpm --dir apps/cli exec vitest run src/chat/release-qualification.test.ts --maxWorkers=1 --minWorkers=1`.
+Each row below contains five trials. Columns after the path are
+milliseconds from the trial start. First and partial refer to the
+first displayed verified position and at least ten before completion.
+Complete means every requested position was visibly verified. Recovery
+includes inspection of the retained evidence after close. The first
+four times are medians and the last is the slowest completion.
+
+| Host | Positions | Path | First | Partial | Complete | Recovered | Slowest |
+|---|---:|---|---:|---:|---:|---:|---:|
+| home-chat | 20 | clean | 140 | 346 | 579 | 602 | 1043 |
+| home-chat | 20 | repair | 161 | 452 | 595 | 609 | 692 |
+| home-chat | 100 | clean | 206 | 412 | 2670 | 2814 | 3384 |
+| home-chat | 100 | repair | 198 | 391 | 2777 | 2994 | 3192 |
+| home-chat | 200 | clean | 237 | 433 | 4531 | 4959 | 6497 |
+| home-chat | 200 | repair | 163 | 301 | 4268 | 4686 | 4986 |
+| standalone-chat | 20 | clean | 150 | 471 | 636 | 655 | 748 |
+| standalone-chat | 20 | repair | 133 | 387 | 587 | 602 | 689 |
+| standalone-chat | 100 | clean | 195 | 355 | 2953 | 3117 | 3286 |
+| standalone-chat | 100 | repair | 201 | 392 | 2724 | 2869 | 3267 |
+| standalone-chat | 200 | clean | 179 | 334 | 4231 | 4655 | 5682 |
+| standalone-chat | 200 | repair | 173 | 329 | 4338 | 4794 | 4394 |
+
+All 60 passed. Thirty had a missing observation and needed one approved
+replacement. A clean trial at size N has N sessions, 2N requests and
+5N original reads. The repair adds a session, two requests and four
+reads to those totals. Each repaired position ultimately has five
+usable observations. The four reads from its failed attempt still count
+as work. In total there were 6,430 attempts, 12,860 synthetic requests,
+32,120 reads and 32,000 required observations. All trials reached four
+concurrent slots, then released them. The fixture charged 7,000
+microcents per attempt for an internal total of 45,010,000. No external
+billing is involved.
+
+The [direct assignment test](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+uses a different protocol. Each surface presentation launches twenty
+additional child sessions in two replies. Every child performs one
+read followed by a final reply, for forty child model requests. The
+test checks the distinct set of returned file markers in the parent
+and each saved delivery. The scripted parent's acknowledgement supplies
+no grade for model planning or a final twenty-row synthesis.

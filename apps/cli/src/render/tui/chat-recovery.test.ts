@@ -176,6 +176,17 @@ it('shows the effective round ceiling only for a matching engine stop', () => {
   expect(stop(2)).not.toMatch(/Tool rounds · 3|lower limit/u);
 });
 
+it('reports refused reply width independently from earlier calls and hides diagnostics', () => {
+  const responseLimit = { requested: 20, allowed: 16 };
+  const hint = errorRecoveryHint('turn_limit', 'sensitive', { responseLimit, toolsRan: true });
+  expect(hint).toContain('20 tool calls in one reply (limit 16). None from that reply ran.');
+  expect(hint).toContain('Repeating the request');
+  expect(hint).not.toMatch(/sensitive|settings/u);
+  expect(
+    errorRecoveryHint('turn_limit', 'sensitive', { responseLimit, advice: { host: 'plain' } }),
+  ).not.toContain('/activity');
+});
+
 it('warns against repeating actions after tools completed before a limit', () => {
   expect(
     errorRecoveryHint(

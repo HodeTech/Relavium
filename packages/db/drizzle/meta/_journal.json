@@ -533,6 +533,13 @@
       "when": 1798687282184,
       "tag": "0075_checked_event_predecessor",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1798751389759,
+      "tag": "0076_response_width",
+      "breakpoints": true
     }
   ]
 }

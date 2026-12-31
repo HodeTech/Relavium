@@ -1643,3 +1643,37 @@ attempt per input and USD 0.024 per graph. Reject this graph as a
 portable example workflow. Do not widen the converter. Check the
 same saved files after evaluation. A live run on this authored graph
 cannot qualify automatic conversion to a model-backed graph.
+
+## Remaining action plan · 2027-01-01
+
+The maintainer has delegated implementation decisions for the
+[remaining work](remaining-action-plan.md) on `development`. Keep the
+review checkpoints within two integrated code steps. Use
+a preflight review of the design, then two independent cumulative
+reviews per committed step, followed by a separate security sitting for
+each sensitive change. The phase and UAT inventories keep their original
+denominators.
+
+**Preflight.** The document review at `bb520508a` identified four
+boundaries that affect implementation. A single requested tool name
+currently permits multiple calls. The interruption marker cannot store
+a free-form diagnostic. The registered review path can still prepare
+workers after a usage hold. Shell JSON deliberately omits workflow
+attempt evidence before persistence. [ADR-0300](../../../decisions/0300-bound-a-direct-reader-and-explain-a-rejected-reply.md)
+and [ADR-0301](../../../decisions/0301-require-a-usable-text-answer-before-workflow-consumption.md)
+settle the new guarantees. The second reading tightened rejected reads,
+empty structured values, old readers and JSON compatibility. The
+[earlier profile holds](remaining-action-plan.md#r1--reconcile-usage-and-diagnose-incomplete-cleanup)
+remain distinct. No new provider, dependency, branch, remote push or
+publication is needed.
+
+| Step and scope | Integration and evidence |
+|---|---|
+| 1 · B–L · Direct delegation and review lifecycle | R0, R1, R3 and worker evidence in R4. Extend the shared assignment and interruption contracts, engine response check, store and migration, then the CLI launch, session dispatch and live/restored views. Test the width, grant, count and truncation controls, usage stop before new claims, safe inspection and delayed teardown. Keep settlement independent of visible cancellation. Review the committed change and any corrections before step 2 |
+| 2 · A, C, H, L–O · Verified outcomes and operating limits | R2 and remaining R4, then R5–R9 on eligible profiles. Start with shared and engine completion, binding, coverage and composition checks. Wire authoring, gate decisions and operator guidance. Test valid, missing, truncated and contradictory data, changed bindings, competing decisions, disabled paths and replay. Exercise packaged and controlled qualifications separately and record unavailable external evidence against the [closure criteria](remaining-action-plan.md#closure-crosswalk) |
+
+Run focused negative and restored controls before the workspace checks.
+Use a bounded local test pool. Keep integration measurements and the two
+review rounds for each step in the [log](implementation-log.md). Recover
+prior ordinary behavior through the existing profile without dropping
+usage, a pending decision or a person's files.

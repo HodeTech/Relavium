@@ -3,6 +3,8 @@ import type {
   DelegationResult,
   DelegationSnapshot,
   DelegationTranscriptEntry,
+  LlmRequestEvidence,
+  StopReason,
   ReasoningEffort,
 } from '@relavium/shared';
 import { countWorkers } from './worker-counts.js';
@@ -116,6 +118,9 @@ export interface LaunchEffort {
   readonly source: 'catalog' | 'inherited' | 'review' | 'choice' | 'default';
 }
 export interface WorkerAttempt {
+  stopReason?: StopReason;
+  controls?: LlmRequestEvidence;
+  maxTokens?: number;
   ordinal: number;
   purpose: string;
   effort: string;

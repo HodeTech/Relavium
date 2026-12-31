@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createClient, createSessionUsageStore } from '@relavium/db';
 import { compareCodeUnits } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
+import { UsageStop } from './usage-stop.js';
 import { rig, cleanups, trialInventory } from './release-run.test-support.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
@@ -1007,6 +1008,31 @@ it('leaves the root free after a configuration getter fails at confirmation', as
   await run.close();
 });
 
+it('stops a fresh release from spending when uncertainty arises after preview', async () => {
+  const { context, input, requests } = await rig(1);
+  const parent = context.host.parentUsage;
+  if (!parent) throw Error('Missing parent');
+  const usageStop = new UsageStop(() => ({
+    unverified: false,
+    unknownCalls: 0,
+    pendingInvocations: 0,
+  }));
+  const guarded = { ...context, host: { ...context.host, parentUsage: { ...parent, usageStop } } };
+  const offer = reviewRelease(guarded, input);
+  if (!offer) throw Error('Missing preview');
+  expect(offer.current()).toBe(true);
+  usageStop.hold();
+  expect(offer.current()).toBe(false);
+  expect(offer.confirm(offer.view)).toBeUndefined();
+  expect(reviewRelease(guarded, input)).toBeUndefined();
+  const capture = vi.fn(() => input);
+  const blocked = new ReleaseHost(guarded, capture);
+  cleanups.push(() => blocked.close());
+  expect(blocked.review()).toBeUndefined();
+  expect(capture).not.toHaveBeenCalled();
+  expect(requests).toHaveLength(0);
+});
+
 it('keeps an unpriced dispatch distinct from zero requests before the final join', async () => {
   const { context, input, requests, policy } = await rig(1);
   policy.missingUsage = true;
@@ -1042,6 +1068,28 @@ it('keeps an unpriced dispatch distinct from zero requests before the final join
     expect(requests).toHaveLength(1);
     const status = run.inspect();
     expect(status).toMatchObject({ running: 1, requests: 0, busy: true });
+    await vi.waitFor(() =>
+      expect(run.inspect().pendingReaders).toMatchObject([
+        { assignment: 1, phase: 'joining', stopping: true },
+      ]),
+    );
+    const trace = run.timing(1);
+    expect(structuredClone(status)).toEqual(status);
+    expect(trace.map((item) => item.phase)).toEqual(
+      expect.arrayContaining([
+        'claimed',
+        'building',
+        'registered',
+        'admission',
+        'invoked',
+        'cancel requested',
+        'joining',
+      ]),
+    );
+    expect(trace.at(-1)?.phase).toBe('joining');
+    expect(trace.every(({ at }, index) => at >= (trace[index - 1]?.at ?? 0))).toBe(true);
+    expect(releaseAttempt(run.inspect(), 1, trace)?.join(' ')).toContain('ms · joining');
+    expect(releaseProgress(run.inspect()).detail.join(' ')).toContain('stop requested · joining');
     expect(releaseProgress(status).summary[0]?.detail).toBe('Recorded calls 0');
     expect(releaseProgress(status).detail.join(' ')).toContain(
       '0 calls recorded · settlement uncertain',
@@ -1057,6 +1105,12 @@ it('keeps an unpriced dispatch distinct from zero requests before the final join
   await run.done;
   await vi.waitFor(() => expect(host.current).toBeUndefined());
   expect(releaseRow(host).detail).toContain('provider usage');
+  expect(
+    run
+      .timing(1)
+      .map((item) => item.phase)
+      .slice(-4),
+  ).toEqual(['joined', 'closing', 'settling', 'released']);
   expect(requests).toHaveLength(1);
 });
 

@@ -15,7 +15,28 @@ export const releaseProcedure = [
   'On any unavailable reading return only available observations and the verdict incomplete.',
 ].join(' ');
 
+export type ReaderPhase =
+  | 'claimed'
+  | 'invoked'
+  | 'last token'
+  | 'cancel requested'
+  | 'joined'
+  | 'committed'
+  | 'released'
+  | 'building'
+  | 'registered'
+  | 'admission'
+  | 'reading'
+  | 'answering'
+  | 'receiving'
+  | 'accounting'
+  | 'stopping'
+  | 'joining'
+  | 'closing'
+  | 'settling';
+
 interface Reader {
+  readonly phase?: (phase: ReaderPhase) => void;
   readonly session: DelegationSessionFactoryOptions;
   readonly sources: ReleaseInput;
   readonly agent: AgentDefinition;
@@ -78,7 +99,13 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     if (!uncertain) reader.uncertain();
     uncertain = true;
   };
+  let receiving = false;
   const off = child.handle.subscribe((event) => {
+    if (event.type === 'agent:token' && !failed) {
+      if (!receiving) reader.phase?.('receiving');
+      receiving = true;
+      reader.phase?.('last token');
+    }
     if (event.type === 'agent:token' && !failed && child.liveEvidence?.attempts.length === 2) {
       if (body.length + event.token.length > 8192) failed = true;
       else body += event.token;
@@ -94,6 +121,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     ) {
       usageComplete = !!event.usageCoverage && isUsageCoverageComplete(event.usageCoverage);
       if (event.type === 'cost:updated') {
+        reader.phase?.('accounting');
         microcents = event.cumulativeCostMicrocents;
         reader.acknowledged(microcents);
         if (event.priced === false) markUnknown();
@@ -113,10 +141,12 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     const owner = child.bindWorkerUsage(reader.worker, () => lease.generation);
     if (!owner) throw Error('Missing release owner.');
     reader.begin(owner);
+    reader.phase?.('registered');
     child.liveEvidence.bindReleaseReader(
       () => scope.current() && reader.dispatchable(),
       agent.reasoning_effort,
       reader.wait,
+      () => reader.phase?.('invoked'),
     );
     signal.addEventListener('abort', stop, { once: true });
     signal.throwIfAborted();
@@ -137,9 +167,19 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     // Keep the subscription through the join. A failed cleanup cannot
     // erase already observed calls, cost or reads, or skip later cleanup.
     for (const finish of [
-      stop,
-      () => child.whenHostSafeToClose(),
-      off,
+      () => {
+        reader.phase?.('stopping');
+        stop();
+      },
+      async () => {
+        reader.phase?.('joining');
+        await child.whenHostSafeToClose();
+        reader.phase?.('joined');
+      },
+      () => {
+        reader.phase?.('closing');
+        off();
+      },
       () => child.closeMcp?.(),
       () => child.closeOutputStore?.(),
     ]) {
@@ -151,6 +191,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       }
     }
   }
+  reader.phase?.('settling');
   const requests = child.liveEvidence?.attempts.length ?? 0;
   if (requests && !usageComplete) markUnknown();
   let answer: unknown;

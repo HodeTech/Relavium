@@ -28,7 +28,7 @@ import type { GovernorWiring } from './session-host.js';
 import { forecastReviewCost } from '../delegation/review-cost.js';
 import { sharedWindow } from './comparison-host.js';
 import type { ReleaseInput } from './release-input.js';
-import { runReleaseReader, releaseProcedure } from './release-reader.js';
+import { runReleaseReader, releaseProcedure, type ReaderPhase } from './release-reader.js';
 
 type Reserve = NonNullable<GovernorWiring['reserveRelease']>;
 type Funds = NonNullable<ReturnType<Reserve>>;
@@ -90,6 +90,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const positions = plan.sections.length * 10 + (tests ? 2 : 0);
   if (
     !original ||
+    parent?.usageStop?.stopped() ||
     !parent?.bindChild ||
     parent.sessionId !== original.sessionId ||
     !original.rootCap ||
@@ -191,6 +192,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const initial = balance();
   const quote = (assignments: number, expires: number, reviewed: Balance, renewal?: object) => {
     if (
+      parent.usageStop?.stopped() ||
       !active() ||
       !source.current() ||
       !fits(assignments) ||
@@ -234,6 +236,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     view,
     current: () =>
       !consumed &&
+      !parent.usageStop?.stopped() &&
       (!recovery || recovery.current()) &&
       host.now() >= now &&
       host.now() < reviewBy &&
@@ -280,6 +283,10 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       }
       const funds = quote(positions, expires, initial);
       if (!funds) return;
+      if (parent.usageStop?.stopped()) {
+        funds.release();
+        return;
+      }
       let storage: ActiveReleaseStorage | undefined;
       try {
         if (recovery && consent) storage = recovery.activate(consent);
@@ -327,6 +334,12 @@ export class ReleaseRun {
   readonly #id = randomUUID();
   readonly #port: Port;
   readonly #book: ReleaseBook;
+  // Bounded by active readers. Never persist paths, model content or clock origins.
+  readonly #phases = new Map<ReleaseLease, { phase: ReaderPhase; since: number; start: number }>();
+  // At most one short trace per admitted attempt, including a replacement.
+  // Use one clock origin so different attempts can be compared without wall time.
+  readonly #origin = performance.now();
+  readonly #timings = new Map<number, { phase: ReaderPhase; at: number }[]>();
   readonly #active = new Map<ReleaseLease, AbortController>();
   readonly #acknowledged = new Map<ReleaseLease, { requests: number; microcents: number }>();
   readonly #wake = new Set<() => void>();
@@ -412,6 +425,10 @@ export class ReleaseRun {
     this.stop('withdrawn');
     return false;
   }
+  /** Copy only the selected attempt. The shared progress frame remains inert. */
+  timing(assignment: number) {
+    return this.#timings.get(assignment)?.map(({ phase, at }) => ({ phase, at })) ?? [];
+  }
   evidence(assignment: number) {
     if (!this.#visible()) return;
     return this.#book.evidence(assignment, this.#now());
@@ -433,23 +450,36 @@ export class ReleaseRun {
     this.#changed();
     return true;
   }
+  // Spending permission can disappear independently of access to earlier evidence.
+  #usageStopped() {
+    return this.#port.host.parentUsage?.usageStop?.stopped() === true;
+  }
   inspect() {
     this.#visible();
     const now = this.#now();
     const status = this.#book.progress(now);
     const repairBefore = this.#port.resumeBefore(status.ceiling + 1 - status.attempts);
     const repairExpired = status.canRepair && now >= repairBefore;
+    const measured = performance.now();
+    const pendingReaders = Array.from(this.#phases, ([lease, item]) => ({
+      assignment: lease.assignment,
+      phase: item.phase,
+      stopping: this.#active.get(lease)?.signal.aborted === true,
+      elapsedMs: Math.max(0, Math.floor(measured - item.start)),
+      phaseMs: Math.max(0, Math.floor(measured - item.since)),
+    }));
     let { requests, microcents } = status;
     for (const update of this.#acknowledged.values()) {
       requests += update.requests;
       microcents += update.microcents;
     }
     return {
+      pendingReaders,
       ...status,
       recipient: status.canRepair ? this.#port.recipient : undefined,
       repairBefore,
       repairExpired,
-      canRepair: status.canRepair && !repairExpired,
+      canRepair: status.canRepair && !repairExpired && !this.#usageStopped(),
       requests,
       microcents,
       provider: this.#port.agent.provider,
@@ -521,6 +551,7 @@ export class ReleaseRun {
     const offer = this.#addition;
     if (
       !offer ||
+      this.#usageStopped() ||
       offer.view !== view ||
       this.#stopped ||
       !this.#busy ||
@@ -699,6 +730,7 @@ export class ReleaseRun {
     this.#port.source.release();
   }
   repair() {
+    if (this.#usageStopped()) return;
     if (this.#busy || this.#stopped || !this.#visible()) return;
     this.#repair = undefined;
     const view = this.#book.repair(this.#now());
@@ -710,6 +742,7 @@ export class ReleaseRun {
     if (this.#repair?.view === view) this.#repair = undefined;
   }
   repairCurrent(view: ReleaseRepair) {
+    if (this.#usageStopped()) return false;
     const pending = this.#repair;
     if (
       !pending ||
@@ -726,6 +759,7 @@ export class ReleaseRun {
     if (
       this.#busy ||
       this.#stopped ||
+      this.#usageStopped() ||
       !this.#repair ||
       view !== this.#repair.view ||
       total !== view.required
@@ -738,7 +772,11 @@ export class ReleaseRun {
     const funds = this.#port.reserve(view.pending, this.#funds.renewal, reviewed);
     if (!funds) return false;
     const now = this.#now();
-    if (!(now < this.#port.resumeBefore(view.pending)) || !this.#book.approve(view, total, now)) {
+    if (
+      this.#usageStopped() ||
+      !(now < this.#port.resumeBefore(view.pending)) ||
+      !this.#book.approve(view, total, now)
+    ) {
       funds.release();
       return false;
     }
@@ -757,6 +795,10 @@ export class ReleaseRun {
         const state = this.#book.inspect(this.#now());
         if (!this.#visible()) {
           this.stop('withdrawn');
+          break;
+        }
+        if (this.#usageStopped()) {
+          this.stop('uncertain');
           break;
         }
         if (state.reason || this.#stopped || !this.#funds.current()) {
@@ -799,9 +841,11 @@ export class ReleaseRun {
             const controller = new AbortController();
             this.#active.set(lease, controller);
             const work = this.#execute(lease, controller).finally(() => {
+              this.#phases.delete(lease);
               this.#active.delete(lease);
               pending.delete(work);
               tree.release();
+              this.#record(lease, 'released');
               this.#changed();
             });
             pending.add(work);
@@ -835,9 +879,30 @@ export class ReleaseRun {
       this.#changed();
     }
   }
+  #record(lease: ReleaseLease, phase: ReaderPhase) {
+    const trace = this.#timings.get(lease.assignment);
+    if (!trace) return;
+    const at = Math.max(0, Math.floor(performance.now() - this.#origin));
+    const last = trace.at(-1);
+    if (last?.phase === phase) {
+      if (phase === 'last token') last.at = at;
+    } else if (trace.length < 48) trace.push({ phase, at });
+  }
   async #execute(lease: ReleaseLease, controller: AbortController) {
     const { host, deadline, agent, source, price, perRequest, window } = this.#port;
     const pair = this.#funds.assignments[this.#index++];
+    const start = performance.now();
+    const phase = (value: ReaderPhase) => {
+      if (!this.#active.has(lease)) return;
+      this.#record(lease, value);
+      if (value !== 'last token' && this.#phases.get(lease)?.phase !== value)
+        this.#phases.set(lease, { phase: value, start, since: performance.now() });
+    };
+    this.#timings.set(lease.assignment, []);
+    this.#record(lease, 'claimed');
+    const cancel = () => this.#record(lease, 'cancel requested');
+    controller.signal.addEventListener('abort', cancel, { once: true });
+    phase('building');
     const expire = () => controller.abort();
     const deadlineTimer = setTimeout(expire, Math.max(0, deadline - this.#now()));
     let remaining = turnMs;
@@ -848,6 +913,7 @@ export class ReleaseRun {
     let registered = false;
     const current = () =>
       !this.#stopped &&
+      !this.#usageStopped() &&
       !controller.signal.aborted &&
       this.#port.current() &&
       this.#book.current(lease, this.#now()) &&
@@ -879,6 +945,7 @@ export class ReleaseRun {
     try {
       if (!pair) throw Error('Missing release reservation.');
       receipt = await runReleaseReader({
+        phase,
         session: host,
         begin: (child) => {
           if (!current() || !this.#visible(lease)) throw Error('Reader withdrawn.');
@@ -919,6 +986,7 @@ export class ReleaseRun {
         uncertain: () => this.stop('uncertain'),
         pressure: () => window.throttle(this.#now()),
         preEgress: async (info) => {
+          phase('admission');
           if (
             !current() ||
             info.route !== 'text' ||
@@ -959,7 +1027,13 @@ export class ReleaseRun {
             });
             if (acquired.state === 'ready') {
               permit = acquired.permit;
-              return ticket.preEgress(info);
+              const admission = await ticket.preEgress(info);
+              if (!current()) {
+                admission?.release();
+                throw Error('Reader admission changed.');
+              }
+              phase(calls === 1 ? 'reading' : 'answering');
+              return admission;
             }
             if (acquired.state === 'review' || acquired.state === 'expired')
               throw Error('Review the release route.');
@@ -972,6 +1046,7 @@ export class ReleaseRun {
     } finally {
       clearTimeout(timer);
       clearTimeout(deadlineTimer);
+      controller.signal.removeEventListener('abort', cancel);
       if (permit)
         window.release(
           permit,
@@ -1002,6 +1077,7 @@ export class ReleaseRun {
         if (verdict) {
           try {
             this.#port.storage.settle(lease, receipt, verdict);
+            this.#record(lease, 'committed');
             committed = true;
           } catch {
             /* Keep the prior commit and fence the group below. */

@@ -1882,21 +1882,22 @@ usage marker. This grants no resume or mutation authority.
 **Implemented in migration `0021` (MVP-3c).** An interrupted turn
 ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md);
 [contract](../contracts/agent-session-spec.md#interrupted-turns--adr-0119)) ends with a `role: 'system'` row
-whose `content` is empty and whose typed `interruption` field is stored in two nullable columns of
+whose `content` is empty and whose typed `interruption` field is stored in nullable columns of
 `session_messages`:
 
 | Column | Type | Rule |
 |---|---|---|
 | `interruption_reason` | text | `CHECK` in (`aborted`, `failed`, `denied`, `turn_limit`); only on a `role = 'system'` row; `NULL` on every other row and whenever `compaction_dropped_through_sequence` is set |
 | `interruption_code` | text | the closed `ErrorCode` taxonomy; present **iff** the reason is `failed` |
+| `response_requested` / `response_allowed` | integer | Migration 0076. Both absent or the [verified width](../contracts/agent-session-spec.md#interrupted-turns--adr-0119). The store validates the pair on read and write |
 | (shape) | — | an interruption row also has empty `content_parts` (`NULL` or `'[]'`): the database refuses text in the structured body, not only the schema (the denormalised `content` column is not constrained; the row loader refuses text there) |
 
 The row carries no text, tool name, argument or result. It is not a content part: the strict session-only
-content union below is unchanged. `SessionMessage.interruption` is `{ reason, code? }`, strict, and the store
-refuses a row that violates the column rules at its boundary as well as in the database. Existing rows are
+content union below is unchanged. `SessionMessage.interruption` is strict. Migration 0076 adds the pair without rebuilding the table.
+The row loader refuses incomplete counts or counts on another row kind. Existing rows are
 `NULL`; there is no backfill.
 
-**The migration is hand-written and additive.** Two `ALTER TABLE … ADD COLUMN` statements, each carrying its own
+**Migration 0021 is hand-written and additive.** Two `ALTER TABLE … ADD COLUMN` statements, each carrying its own
 column `CHECK`; the cross-column rules (a `failed` reason iff a code; a reason only on a `system` row without a
 compaction marker) are column constraints (the cross-column shape rule is attached to `interruption_code`, the later of the two added columns, because it names both), which SQLite accepts on `ADD COLUMN`. A
 generated table rebuild was rejected: it would drop the ADR-0104 triggers on `session_messages`, move the table's

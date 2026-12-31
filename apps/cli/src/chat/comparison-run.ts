@@ -36,6 +36,7 @@ export interface ComparisonCall {
   readonly signal: AbortSignal;
 }
 export interface ComparisonPort {
+  readonly usageStopped?: () => boolean;
   readonly check?: RootCheckPort;
   readonly quote: ReviewQuote;
   readonly tree: Pick<DelegationTree, 'admit' | 'release'>;
@@ -103,6 +104,7 @@ export class ComparisonRun {
     const reader = Object.freeze({});
     const { quote, residents, attemptMs, deadline } = host;
     if (
+      host.usageStopped?.() ||
       !host.current() ||
       !Number.isSafeInteger(deadline) ||
       deadline <= now ||
@@ -163,8 +165,9 @@ export class ComparisonRun {
         lanes.push({ id: job.id, branch: row.section, route: quote.provider, mayAsk: false });
       }
       const pool = new ReviewPool(admitted, lanes);
+      if (host.usageStopped?.()) return;
       funds = host.reserve(quote);
-      if (!funds || !host.current() || !inventory.current()) return;
+      if (!funds || host.usageStopped?.() || !host.current() || !inventory.current()) return;
       const run = new ComparisonRun(host, reader, source, pool, funds, now);
       started = true;
       run.wake();
@@ -538,6 +541,10 @@ export class ComparisonRun {
         this.stop('time remaining');
         return;
       }
+      if (host.usageStopped?.()) {
+        this.stop('usage unknown');
+        return;
+      }
       if (!this.#funds.current()) {
         this.stop('budget');
         return;
@@ -622,6 +629,7 @@ export class ComparisonRun {
     let outcome: 'success' | 'cancelled' | 'uncertain' = 'cancelled';
     const current = () =>
       !this.#stopped &&
+      !host.usageStopped?.() &&
       !control.signal.aborted &&
       this.#eligible() &&
       this.#last < expires &&

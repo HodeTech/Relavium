@@ -5,6 +5,9 @@ import { randomBytes } from 'node:crypto';
 
 import {
   type AbortSignalLike,
+  type LlmRequestEvidence,
+  LlmRequestEvidenceSchema,
+  type StopReason,
   type SessionDerivative,
   SessionEvidenceInputSchema,
   type SessionEvidenceFrame,
@@ -66,6 +69,7 @@ export class LiveEvidence implements SessionOriginBinding {
     current: () => boolean,
     effort: string | undefined,
     hold: () => Promise<void> | undefined,
+    invoked?: () => void,
   ) {
     if (
       this.#releaseReader ||
@@ -77,6 +81,7 @@ export class LiveEvidence implements SessionOriginBinding {
     )
       throw new Error('This session already has an owner.');
     this.#releaseReader = { current, effort };
+    this.#privateInvoked = invoked;
     this.#dispatchHold = hold;
   }
   bindPrivateAgent(
@@ -186,16 +191,29 @@ export class LiveEvidence implements SessionOriginBinding {
     effort: string | undefined,
     model?: string,
     provider?: string,
+    maxTokens?: number,
   ) {
     this.#used.push({
       ordinal: ++this.#invocations,
       purpose,
       effort: effort ?? 'default',
+      ...(maxTokens !== undefined && Number.isSafeInteger(maxTokens) && maxTokens > 0
+        ? { maxTokens }
+        : {}),
       ...(model && provider ? { model, provider } : {}),
       ...(this.#revision ? { revision: this.#revision() } : {}),
     });
     if (this.#used.length > 64) this.#used.shift();
     this.#privateInvoked?.();
+  }
+  terminalObserver() {
+    const attempt = this.#used.at(-1);
+    if (!attempt) return;
+    return (stopReason: StopReason, controls?: LlmRequestEvidence) => {
+      attempt.stopReason = stopReason;
+      const parsed = LlmRequestEvidenceSchema.safeParse(controls);
+      if (parsed.success) attempt.controls = parsed.data;
+    };
   }
   get attempts() {
     return this.#used.map((row) => ({ ...row }));

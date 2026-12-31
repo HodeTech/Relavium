@@ -407,12 +407,17 @@ later turn). A refusal the adapter reports as a *stop reason* rather than an err
 empty answer) is a completed turn and is kept, as it was before this increment.
 
 **Rows.** `user → (assistant(tool_call) → tool)* → system(interruption)`. The terminal row is `role: 'system'`
-with empty `content` and the typed field `interruption?: { reason, code? }` (strict; only on a `system` row,
+with empty `content` and the typed field `interruption?: { reason, code?, responseLimit? }` (strict; only on a `system` row,
 never with `compaction`; `code` present iff `reason` is `failed`). The tool structure is ADR-0095 §1's; only
 dispatched calls are recorded, and a call in flight at the interruption is recorded with outcome `cancelled` and
 `resultBytes: 0`. A user row with structural rows and no terminal row is a **crash remnant** and keeps today's
 rollback. The interruption row's sequence is the turn's boundary slot; `resumableSessionMessages` yields the user
-message only. The database stores the field as `interruption_reason` / `interruption_code`
+message only. On a verified response width refusal,
+[ADR-0300](../../decisions/0300-bound-a-direct-reader-and-explain-a-rejected-reply.md)
+permits `responseLimit` only for `turn_limit`. Both numbers are positive
+safe integers and `requested` exceeds `allowed`. Do not derive them
+from past calls, streamed text or an error message. Older markers and
+other limits retain their existing meaning. Store the pair atomically
 ([database schema](../shared-core/database-schema.md#interruption-rows--adr-0119)).
 
 **Request grammar.** The turn's user message is followed, in a separate text part that begins with a blank line, by
@@ -713,7 +718,7 @@ interface SessionMessage {
   content: SessionContentPart[];          // session-only durable union: structural tools, handle-only media, signature-less reasoning
   modelId?: string;                       // canonical model id for an assistant turn (fallback-aware; mirrors session_messages.model_id)
   compaction?: { droppedThroughSequence: number };  // ADR-0062: present ONLY on a role:'system' compaction/trim boundary marker — the durable seq through which older messages are superseded (mirrors session_messages.compaction_dropped_through_sequence)
-  interruption?: { reason: 'aborted' | 'failed' | 'denied' | 'turn_limit'; code?: ErrorCode };  // ADR-0119: present ONLY on the empty-content role:'system' terminal row of a retained interrupted turn; code iff reason is 'failed' (mirrors session_messages.interruption_reason / interruption_code)
+  interruption?: { reason: 'aborted' | 'failed' | 'denied' | 'turn_limit'; code?: ErrorCode; responseLimit?: { requested: number; allowed: number } };  // ADR-0119: present ONLY on the empty-content role:'system' terminal row of a retained interrupted turn; code iff reason is 'failed' (mirrors session_messages.interruption_reason / interruption_code)
   record?: SessionRecord;                 // ADR-0148 §6: present ONLY on a content-free role:'system' record row (empty content, never with compaction or interruption) — see "Record rows" below (mirrors session_messages.record_kind / record_from / record_to / record_microcents)
   timestamp: string;                      // ISO 8601
 }

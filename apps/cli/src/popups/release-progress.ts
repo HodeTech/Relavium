@@ -25,7 +25,7 @@ export function releaseProgress(s: ReleaseStatus) {
   const failedReads = first?.settlement?.missing ?? [];
   const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
   const next = s.unknownExposure
-    ? 'Check /cost before retrying'
+    ? 'Check /cost. Do not retry.'
     : s.storageFailed
       ? 'Inspect committed results'
       : s.reason
@@ -112,6 +112,19 @@ export function releaseProgress(s: ReleaseStatus) {
           'Do not repeat a request until you know its outcome.',
         ]
       : []),
+    ...s.pendingReaders.map(
+      (reader) =>
+        'Reader ' +
+        reader.assignment +
+        ' · ' +
+        (reader.stopping ? 'stop requested · ' : '') +
+        reader.phase +
+        ' ' +
+        reader.phaseMs +
+        ' ms · total ' +
+        reader.elapsedMs +
+        ' ms',
+    ),
     'Original plan · ' +
       (s.primary - (s.testsAdded ? 2 : 0)) +
       ' fixed and up to ' +
@@ -163,7 +176,11 @@ export function releaseProgress(s: ReleaseStatus) {
   return { lead, summary, ordered, detail, attempts, next, needed, spare };
 }
 
-export function releaseAttempt(s: ReleaseStatus, n: number) {
+export function releaseAttempt(
+  s: ReleaseStatus,
+  n: number,
+  timing: ReturnType<ReleaseRun['timing']> = [],
+) {
   const row = s.history.find((r) => r.attempt === n);
   if (!row) return;
   const m = row.settlement;
@@ -189,5 +206,6 @@ export function releaseAttempt(s: ReleaseStatus, n: number) {
     ...(gap(row)
       ? ['Affects ' + row.affected + ' positions. The gap cannot support a complete answer.']
       : []),
+    ...timing.map(({ phase, at }) => '+' + at + ' ms · ' + phase),
   ];
 }

@@ -45,6 +45,7 @@ export interface DelegationSessionFactoryOptions {
 export function createDelegationSessionFactory(options: DelegationSessionFactoryOptions): (
   agent: AgentDefinition,
   child: {
+    readonly singleRead?: import('./single-read.js').SingleRead;
     readonly maxCostMicrocents: number | undefined;
     readonly modelDeployment?: ReviewedModelDeployment;
     readonly onListenerError: (note: string) => void;
@@ -87,6 +88,7 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       uuid: options.uuid,
       ...(child.askUser === undefined ? {} : { askUser: child.askUser }),
       ...(child.delegation === undefined ? {} : { delegation: child.delegation }),
+      ...(child.singleRead && { singleRead: child.singleRead }),
       disableMcp: true,
       outputStoreFactory: () => Promise.resolve(undefined),
       onListenerError: child.onListenerError,

@@ -320,7 +320,13 @@ export interface AgentTurnParams {
     verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
     readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
     check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>): boolean;
-    invoked?(effort: LlmRequest['reasoningEffort'], model: string, provider: string): void;
+    terminalObserver?(): import('./session-evidence.js').TerminalObserver | undefined;
+    invoked?(
+      effort: LlmRequest['reasoningEffort'],
+      model: string,
+      provider: string,
+      maxTokens?: number,
+    ): void;
   };
   readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
   /**
@@ -958,6 +964,9 @@ function observeTerminal(
       ? {}
       : { requestEvidence: terminal.requestEvidence }),
   };
+  if (usage.response.stopReason)
+    usage.terminal?.(usage.response.stopReason, usage.response.requestEvidence);
+  usage.terminal = undefined;
 }
 
 function observeStreamChunk(chunk: StreamChunk, usage: TurnUsageAccumulator): void {
@@ -2060,6 +2069,10 @@ async function dispatchToolCalls(
   // sequential, one `await` per call, because each takes the next effect-journal slot.
   if (toolCalls.length > ADMISSION_CEILINGS.toolCallsPerResponse) {
     usage.response.cause = 'response_call_limit';
+    usage.responseLimit = {
+      requested: toolCalls.length,
+      allowed: ADMISSION_CEILINGS.toolCallsPerResponse,
+    };
     throw new AgentTurnError(
       'turn_limit',
       `the model requested ${toolCalls.length} tool calls in one response, its limit of ${ADMISSION_CEILINGS.toolCallsPerResponse}`,
@@ -2669,6 +2682,7 @@ export type CapturedAgentTurnOutcome =
        * (ADR-0119). The session does not retain such a turn.
        */
       readonly toolHistoryUncertain?: true;
+      readonly responseLimit?: ResponseLimit;
       readonly toolStop?: ToolStop;
       /** `true` when the provider returned at least one non-error chunk: it accepted the request (ADR-0119). */
       readonly contentReceived?: true;
@@ -2895,6 +2909,7 @@ export async function captureAgentTurnOutcome(
       engaged: acc.engaged,
       ...(acc.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: knownUsage,
+      ...(acc.responseLimit && { responseLimit: acc.responseLimit }),
       ...(acc.toolStop === undefined ? {} : { toolStop: acc.toolStop }),
       ...(acc.toolHistory === undefined ? {} : { toolHistory: [...acc.toolHistory] }),
       ...(acc.toolHistory !== undefined && uncertainHistories.has(acc.toolHistory)
@@ -2956,15 +2971,20 @@ function attachPublicTurnAccounting(
   }
 }
 
+type ResponseLimit = NonNullable<
+  NonNullable<SessionTurnCompletedEvent['interruption']>['responseLimit']
+>;
 type ToolStop = NonNullable<SessionTurnCompletedEvent['toolStop']>;
 type ToolObservations = Pick<
   TurnUsageAccumulator,
-  'completedNetworkRequest' | 'toolStop' | 'response'
+  'completedNetworkRequest' | 'toolStop' | 'response' | 'responseLimit'
 >;
 
 /** The one canonical per-turn accounting accumulator, independent of failure classification. */
 interface TurnUsageAccumulator {
+  terminal?: import('./session-evidence.js').TerminalObserver | undefined;
   response: WorkflowAttemptEvidence;
+  responseLimit?: ResponseLimit;
   toolStop?: ToolStop;
   deliveryUncertain?: true;
   unknownCalls?: number;
@@ -3561,8 +3581,14 @@ async function driveAgentTurn(
       : {
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
             (params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts)?.invoked?.();
-            params.evidence?.invoked?.(request.reasoningEffort, request.model, info.provider);
+            params.evidence?.invoked?.(
+              request.reasoningEffort,
+              request.model,
+              info.provider,
+              request.maxTokens,
+            );
             params.reviewedInput?.invoked(request, info.provider);
+            usage.terminal = params.evidence?.terminalObserver?.();
             params.onRequestInvoked?.({
               offered: request.tools?.map(({ name }) => name) ?? [],
               totalTokens:

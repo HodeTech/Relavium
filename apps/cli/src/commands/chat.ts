@@ -8740,6 +8740,7 @@ export function makePlainPrinter(
             : errorRecoveryHint(event.error.code, event.error.message, {
                 ...(memoryPolicy === undefined ? {} : { memoryPolicy }),
                 advice: { host: 'plain' },
+                responseLimit: event.interruption?.responseLimit,
                 toolsRan,
               })
           : undefined;

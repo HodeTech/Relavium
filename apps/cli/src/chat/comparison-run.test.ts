@@ -32,6 +32,16 @@ const table = Array.from(
   { length: 6 },
   (_, i) => 's' + Math.floor(i / 2) + ' m' + i + ' v1 ms 1 ' + (i === 2 ? 2 : 1),
 ).join('\n');
+it('refuses to reserve a comparison when the root usage stop is active', () => {
+  const { host, requests } = setup();
+  const reserve = vi.fn(host.reserve);
+  expect(
+    ComparisonRun.start({ ...host, reserve, usageStopped: () => true }, table),
+  ).toBeUndefined();
+  expect(reserve).not.toHaveBeenCalled();
+  expect(requests).toHaveLength(0);
+});
+
 function setup(
   options: {
     check?: RootCheckPort;
@@ -578,6 +588,22 @@ function consumer(execute: RootCheckPort['execute']): RootCheckPort {
     retain: (work) => work(),
   };
 }
+it('keeps the verified readings but withdraws a paid closing check on a usage stop', async () => {
+  const execute = vi.fn<RootCheckPort['execute']>();
+  const { host, requests } = setup({ check: consumer(execute) });
+  let held = false;
+  const run = ComparisonRun.start({ ...host, usageStopped: () => held }, table);
+  if (!run) throw Error('Missing comparison');
+  await vi.advanceTimersByTimeAsync(200);
+  const view = preview(run);
+  held = true;
+  expect(run.check?.confirm(view)).toBe(false);
+  expect(run.check?.preview()).toContain('Inspect the readings locally');
+  expect(requests).toHaveLength(6);
+  expect(execute).not.toHaveBeenCalled();
+  run.close();
+});
+
 function preview(run: ComparisonRun) {
   const view = run.check?.preview();
   if (!view || typeof view === 'string') throw new Error(view ?? 'No check');

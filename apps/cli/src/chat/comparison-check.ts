@@ -104,6 +104,8 @@ export class ComparisonCheck {
   }
   preview(): CheckPreview | string {
     this.discard();
+    if (this.host.usageStopped?.())
+      return 'Usage unconfirmed. Inspect the readings locally and check /cost. Do not retry.';
     if (this.#closed || this.busy || this.#claim || !this.authorized())
       return 'This model check is unavailable.';
     if (!this.#fits()) return 'Less than 30 seconds remain. Inspect the readings locally.';
@@ -186,6 +188,10 @@ export class ComparisonCheck {
     this.#release();
   }
   confirm(view: CheckPreview) {
+    if (this.host.usageStopped?.()) {
+      this.discard();
+      return false;
+    }
     if (!view || view !== this.#pending || this.#closed || this.busy || this.#claim) return false;
     this.discard();
     const start = this.host.now();
@@ -229,7 +235,8 @@ export class ComparisonCheck {
     const { window, now, deadline } = host;
     const { id, user, ceiling, provider, model, inputBound } = view;
     const live = () => {
-      if (this.#closed || control.signal.aborted || !this.authorized()) return;
+      if (this.#closed || control.signal.aborted || !this.authorized() || host.usageStopped?.())
+        return;
       const fresh = this.select(id);
       return fresh && fresh.user === user && !control.signal.aborted ? fresh : undefined;
     };

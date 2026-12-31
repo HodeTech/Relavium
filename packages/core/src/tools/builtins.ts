@@ -29,6 +29,7 @@ import {
   REASONING_EFFORTS,
 } from '@relavium/shared';
 import { z } from 'zod';
+import { ADMISSION_CEILINGS } from '../limits.js';
 import { modelInquiryParameters } from './adaptive-workflow.js';
 
 import {
@@ -1601,12 +1602,16 @@ const listWorkflowsTool = defineBuiltin({
 
 const delegateTaskTool = defineBuiltin({
   id: 'delegate_task',
-  description:
-    'Start one bounded, read-only specialist for an independent task. The specialist has its own context and cannot approve actions or widen your grant. When the host wires the relay it may ask you a question that you put to the person; when depth remains it may start its own workers inside the same shared tree. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.',
+  description: `Start one bounded, read-only specialist for an independent task. At most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. For larger requests use separate replies and check each launch receipt. The specialist has its own context and cannot approve actions or widen your grant. When the host wires the relay it may ask you a question that you put to the person; when depth remains it may start its own workers inside the same shared tree. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.`,
   args: EphemeralAgentSpecSchema,
   llmVisibleParams: {
     type: 'object',
     properties: {
+      single_read: {
+        type: 'boolean',
+        description:
+          'For exactly one tool call per worker, set true and supply exactly one allowed read tool in tools. No questions, child delegation, retries or follow-ups.',
+      },
       choice: {
         type: 'object',
         description:

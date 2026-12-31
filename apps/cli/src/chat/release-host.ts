@@ -19,6 +19,7 @@ export class ReleaseHost {
   readonly #listeners = new Set<() => void>();
   #pending: { source: ReleaseInput; offer: Offer; view: ReleaseView } | undefined;
   #active: ReleaseRun | undefined;
+  #joining: { run: ReleaseRun; done: Promise<boolean> } | undefined;
   #expired: string | undefined;
   #storageFailed = false;
   #lastCostUncertain = false;
@@ -114,7 +115,13 @@ export class ReleaseHost {
   review(save = false) {
     this.discard();
     const session = this.context.host.parentUsage?.sessionId;
-    if (!session || this.#active || this.#closed) return;
+    if (
+      !session ||
+      this.#active ||
+      this.#closed ||
+      this.context.host.parentUsage?.usageStop?.stopped()
+    )
+      return;
     let source: ReleaseInput | undefined;
     try {
       source = this.capture(session, this.context.host.cwd);
@@ -192,8 +199,21 @@ export class ReleaseHost {
       if (!this.#active) pending.source.release();
     }
   }
-  async dismiss(active: ReleaseRun) {
-    if (active !== this.#active) return false;
+  dismiss(active: ReleaseRun): Promise<boolean> {
+    if (active !== this.#active) return Promise.resolve(false);
+    if (this.#joining?.run === active) return this.#joining.done;
+    // Publish can synchronously reenter dismissal. Install the join first
+    // while still fencing new work in this turn.
+    const done = Promise.resolve()
+      .then(() => this.#dismiss(active))
+      .finally(() => {
+        if (this.#joining?.run === active) this.#joining = undefined;
+      });
+    this.#joining = { run: active, done };
+    active.stop('withdrawn');
+    return done;
+  }
+  async #dismiss(active: ReleaseRun) {
     clearInterval(this.#watch);
     // The last physical join can outlive the evidence. Refresh Activity
     // now while retaining ownership and refusing another launch.

@@ -178,7 +178,7 @@ it.each(cases)(
         await visible('Review cost uncertain');
         await visible('Attempt 4 · generation');
         press(KEYS.escape);
-        await visible('Check /cost before retrying');
+        await visible('Check /cost. Do not retry.');
         await visible('Charges may increase');
         expect(selected()).toBe('read/4');
         await visible('unknown exposure');

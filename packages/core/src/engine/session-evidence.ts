@@ -1,6 +1,8 @@
 import type { FallbackPlanEntry, LlmMessage, LlmRequest } from '@relavium/llm';
 import {
   type AbortSignalLike,
+  type LlmRequestEvidence,
+  type StopReason,
   SessionEvidenceInputSchema,
   type SessionDerivative,
   type SessionEvidenceInput,
@@ -13,6 +15,7 @@ import { AgentTurnError, EVIDENCE_UNAVAILABLE } from './agent-turn.js';
 
 type Scope = SessionEvidenceScope;
 type Purpose = 'turn' | 'summary';
+export type TerminalObserver = (stop: StopReason, controls?: LlmRequestEvidence) => void;
 
 /** ADR-0245. The host owns live authority and samples this same binding in
  * the synchronous persistence sink. A tool may tighten it before returning
@@ -31,11 +34,14 @@ export interface LiveEvidence {
     request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>,
   ): boolean | undefined;
   summaryEffort?(): LlmRequest['reasoningEffort'];
+  /** Bind only to the request just registered. No synthetic terminal on failure. */
+  terminalObserver?(): TerminalObserver | undefined;
   invoked?(
     purpose: Purpose,
     effort: LlmRequest['reasoningEffort'],
     model: string,
     provider: string,
+    maxTokens?: number,
   ): void;
   /** The live host may intersect its own opaque restrictions. Missing
    * authority never falls back to a broader audience. */
@@ -214,8 +220,17 @@ export class EvidenceProjection {
 
   /** Sample a newly protected tool result before measuring its round. Once
    * observed, the restriction cannot be relaxed by another callback. */
-  invoked(effort: LlmRequest['reasoningEffort'], model: string, provider: string) {
-    this.archive.host.invoked?.(this.purpose, effort, model, provider);
+  invoked(
+    effort: LlmRequest['reasoningEffort'],
+    model: string,
+    provider: string,
+    maxTokens?: number,
+  ) {
+    this.archive.host.invoked?.(this.purpose, effort, model, provider, maxTokens);
+  }
+
+  terminalObserver(): TerminalObserver | undefined {
+    return this.archive.host.terminalObserver?.();
   }
 
   get dispatchHold() {

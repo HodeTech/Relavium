@@ -25,6 +25,23 @@ effect-journal identity of its own: a relayed `ask_user` question, and its own d
 depth level remains. Direct write, command, egress and MCP tools stay out until a child has a durable effect
 identity (see [What is not in this increment](#what-is-not-in-this-increment)).
 
+## One read per assignment
+
+[ADR-0300](../../decisions/0300-bound-a-direct-reader-and-explain-a-rejected-reply.md)
+adds `single_read: true` to `delegate_task`. Name exactly one
+granted read tool in `tools`. A single tool name on its own still allows
+multiple calls. The host checks the actual wired tool and debits the
+allowance at dispatch. Success needs one complete read, a complete answer
+and settled usage. Missing, extra, denied, failed, truncated or uncertain
+work cannot produce a successful result. The parent still has to check
+the answer against the source. Keep this assignment isolated from relay,
+descendants, continuation and saving.
+
+A model reply admits at most 16 calls across all tools. For twenty
+additional workers, send separate replies within live capacity. Check
+accepted IDs and delivery before closing the task. Rejection dispatches
+nothing in that reply. Earlier replies may already have started workers.
+
 ## Operator requests
 
 [ADR-0282](../../decisions/0282-review-child-work-and-retain-eligible-results.md)

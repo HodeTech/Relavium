@@ -169,7 +169,9 @@ it('protects the unowned starter from a prepared predecessor writer and a fresh 
     const takeover = old.sqlite.prepare(
       "INSERT INTO run_leases (run_id,owner_id,generation,expires_at,created_at,updated_at) VALUES ('root','other',1,2,1,1)",
     );
-    apply(70, 71);
+    // Keep the prepared statements from 0069, then use today's writer
+    // only on today's schema (including checked event predecessors).
+    apply(70, batch.length);
     const current = fixture(client, root);
     await current.start();
     next = createClient(path);

@@ -118,7 +118,9 @@ function historyBoundary(region: Region, withheld: boolean, hasSummary: boolean)
       };
 }
 
-function interruptedLabel({ reason }: SessionInterruption) {
+function interruptedLabel({ reason, responseLimit }: SessionInterruption) {
+  if (responseLimit)
+    return `Reply blocked · ${responseLimit.requested} tool calls (limit ${responseLimit.allowed}) · none from that reply ran`;
   if (reason === 'aborted') return 'Interrupted by you';
   if (reason === 'failed') return 'Interrupted · failed';
   return reason === 'denied' ? 'Interrupted · denied' : 'Interrupted · limit';

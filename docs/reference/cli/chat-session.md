@@ -416,6 +416,25 @@ For price changes and request limits, review the selected connection in
 `/models`. If a charge remains unconfirmed, compare `/cost` with the
 provider account before sending again. Check any earlier tool effects too.
 
+## Inspect a partial group
+
+If a reply requests too many tool calls, check the requested and allowed
+counts when present. No call in that reply started. Check Activity and
+the [worker results](../contracts/delegation-io.md#one-read-per-assignment)
+for earlier replies before asking for the missing work. On resume the
+marker preserves the refusal. It grants no permission to retry.
+
+The worker inspector separates requested effort and token limits from
+the terminal stop reason and the adapter's recorded effort and output
+cap. Missing observations stay unknown. An omitted setting does not
+confirm a provider default. A request is no proof of provider behavior. A pending
+review shows the reader position and the last observed phase. Inspect an
+attempt for elapsed milliseconds from the local review start. Up to 48
+transitions per attempt stay in memory. Invocation is a client observation.
+A sum of durations across concurrent readers is not elapsed time. Stopping
+can take time while readers return and usage settles. Inspect the pending
+work before closing or starting a replacement.
+
 ## The multi-turn loop
 
 Between turns both chat hosts offer [`/settings`](settings.md) for operator preferences and effective limits.
@@ -487,6 +506,8 @@ permissions. Review the active tools and sharing scope first. If
 evidence is missing, review a separate read of just the affected
 source. Keep any independent check outstanding until it returns.
 
+In Settings, turn on **Stop on unknown usage** for subsequent chats.
+The global file offers the same control.
 Set `stop_on_unknown_usage = true` in global `[preferences]` before
 opening chat to stop further model starts when usage is uncertain
 ([ADR-0298](../../decisions/0298-stop-chat-spending-on-unknown-usage.md)).

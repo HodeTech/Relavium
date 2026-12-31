@@ -1,3 +1,4 @@
+import { SingleRead } from './single-read.js';
 import { USAGE_HOLD } from '../render/usage-summary.js';
 import { SiblingWaits, type WaitTarget, type WaitMember } from './sibling-wait.js';
 import {
@@ -32,6 +33,7 @@ import {
   DELEGATION_NOTE_MAX_CHARS,
   DELEGATION_RESULT_MAX_CHARS,
   DELEGATION_WORKER_TIMEOUT_MS,
+  isDelegableReadTool,
   isUsageCoverageComplete,
   ownAnswerIssue,
   type Agent,
@@ -147,6 +149,7 @@ export interface DelegatedChildSession {
 export type DelegationSessionFactory = (
   agent: AgentDefinition,
   options: {
+    readonly singleRead?: SingleRead;
     readonly maxCostMicrocents: number | undefined;
     readonly modelDeployment?: ReviewedModelDeployment;
     readonly onListenerError: (note: string) => void;
@@ -363,6 +366,7 @@ interface LaunchInput {
   readonly task: DelegatedTaskInput;
   readonly selection?: WorkerRoute;
   readonly isolated?: true;
+  readonly singleRead?: SingleRead;
   readonly role?: string;
   readonly requested: readonly string[] | undefined;
   readonly omitted: readonly string[];
@@ -407,6 +411,7 @@ interface Worker {
   /** The model-authored role, kept as DATA for the first user message (never the child's system prompt). */
   readonly role?: string;
   readonly isolated?: true;
+  readonly singleRead?: SingleRead;
   readonly startedAt: number;
   waitingMs: number;
   idleMs: number;
@@ -1411,6 +1416,15 @@ export class DelegationHost {
   ): Promise<DelegationLaunch> {
     let claim: WorkerRoute | undefined;
     try {
+      const tool = spec.tools?.[0];
+      if (
+        spec.single_read &&
+        (spec.tools?.length !== 1 ||
+          !tool ||
+          !isDelegableReadTool(tool) ||
+          !this.#options.parentTools.includes(tool))
+      )
+        return refusal('Choose exactly one permitted read tool for a single-read assignment.');
       const proposed = this.#proposeWorker(spec);
       if (spec.choice && !proposed)
         return refusal('The current host does not offer model selection.');
@@ -1437,7 +1451,8 @@ export class DelegationHost {
         agent: built.agent,
         ...(handoff ? { handoff } : {}),
         ...(selection ? { selection } : {}),
-        ...(isolated ? { isolated: true as const } : {}),
+        ...(isolated || spec.single_read ? { isolated: true as const } : {}),
+        ...(spec.single_read && tool ? { singleRead: new SingleRead(tool) } : {}),
         source: 'ephemeral',
         ...(spec.choice?.effort ? { requestedEffort: spec.choice.effort } : {}),
         name: built.agent.name ?? spec.name,
@@ -2045,6 +2060,7 @@ export class DelegationHost {
     await Promise.resolve();
     const worker = this.#workers.get(id);
     if (worker === undefined) return refusal(`No delegated worker has id '${id}'.`);
+    if (worker.singleRead) return refusal('A single-read assignment cannot be saved for reuse.');
     if (worker.source !== 'ephemeral')
       return refusal('Only a one-off specialist can be saved; a catalog agent is already a file.');
     if (worker.status !== 'completed' || worker.settling === true)
@@ -2322,8 +2338,8 @@ export class DelegationHost {
       requested: input.requested,
       admitted: input.agent.tools ?? [],
       depth: this.#depth + 1,
-      maxDepth: this.#maxDepth,
-      relayWired: !input.agent.fallback_chain?.length && this.#canRelay(),
+      maxDepth: input.singleRead ? this.#depth + 1 : this.#maxDepth,
+      relayWired: !input.singleRead && !input.agent.fallback_chain?.length && this.#canRelay(),
       parent: this.#options.parentTools,
     });
     const worker: Worker = {
@@ -2336,6 +2352,7 @@ export class DelegationHost {
       ...(input.handoff ? { handoff: input.handoff } : {}),
       ...(input.selection ? { selection: input.selection } : {}),
       ...(input.isolated ? { isolated: true as const } : {}),
+      ...(input.singleRead && { singleRead: input.singleRead }),
       reducedGrant: input.requested?.some((id) => !grant.granted.includes(id)) === true,
       revision: 1,
       turns: 0,
@@ -2430,7 +2447,9 @@ export class DelegationHost {
     return {
       status: 'accepted',
       worker: { ...receipt, status: 'starting' },
-      note: launchNote(input.source, input.omitted, grant, !!input.selection),
+      note:
+        (worker.singleRead ? 'Single read required. ' : '') +
+        launchNote(input.source, input.omitted, grant, !!input.selection),
     };
   }
 
@@ -2464,7 +2483,9 @@ export class DelegationHost {
             ? undefined
             : this.#options.childMaxCostMicrocents;
         const childMayDelegate =
-          !worker.agent.fallback_chain?.length && worker.depth < this.#maxDepth;
+          !worker.singleRead &&
+          !worker.agent.fallback_chain?.length &&
+          worker.depth < this.#maxDepth;
         const childPort = childMayDelegate ? createDelegationPort() : undefined;
         const askUser: AskUserDelegate | undefined = !worker.grant.relay
           ? undefined
@@ -2486,6 +2507,7 @@ export class DelegationHost {
             'Model choice expired. Review worker permissions in Activity or check Models.',
           );
         const building = this.#options.buildSession(worker.agent, {
+          ...(worker.singleRead && { singleRead: worker.singleRead }),
           maxCostMicrocents: childCap,
           ...((worker.source === 'ephemeral' || this.#depth > 0) && deployment !== undefined
             ? { modelDeployment: deployment }
@@ -2535,6 +2557,11 @@ export class DelegationHost {
         }
       };
       bindEvidence();
+      if (
+        worker.singleRead &&
+        (built.wiredTools?.length !== 1 || built.wiredTools[0] !== worker.singleRead.tool)
+      )
+        throw new CliError('invalid_invocation', 'The single read tool is unavailable.');
       const usageOwner = built.bindWorkerUsage?.(
         worker.id,
         () => worker.revision,
@@ -2558,6 +2585,9 @@ export class DelegationHost {
         worker,
         workerBoundaries(worker.grant, worker.wiredTools) +
           '\n\n' +
+          (worker.singleRead
+            ? 'Use the one granted read tool exactly once, then return its result. No retries.\n\n'
+            : '') +
           renderDelegatedTask(task, worker.role),
       );
     } catch (cause) {
@@ -3398,6 +3428,24 @@ export class DelegationHost {
           return;
         }
         const bounded = boundedResult(worker.assistantText);
+        if (
+          worker.singleRead &&
+          (!worker.singleRead.complete ||
+            worker.built?.liveEvidence?.attempts.at(-1)?.stopReason !== 'stop' ||
+            worker.calls !== 1 ||
+            worker.successes !== 1 ||
+            event.deliveryUncertain ||
+            !workerUsage(worker).complete ||
+            worker.unpriced ||
+            event.stopReason !== 'stop' ||
+            bounded.truncated)
+        ) {
+          const reason =
+            'One complete read and a final answer were required. Check Activity before continuing.';
+          worker.lastTurn = { status: 'failed', error: reason };
+          this.#appendTranscript(worker, { role: 'error', text: reason });
+          return;
+        }
         worker.lastTurn = {
           status: 'completed',
           result: bounded.result,
@@ -3450,7 +3498,7 @@ export class DelegationHost {
     }
     if (turn.status === 'failed') {
       this.#fail(worker, turn.error);
-      if (displayText(worker.assistantText).trim()) {
+      if (!worker.singleRead && displayText(worker.assistantText).trim()) {
         const bounded = boundedResult(worker.assistantText);
         worker.result = bounded.result;
         worker.truncated = bounded.truncated;

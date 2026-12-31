@@ -267,6 +267,22 @@ describe('the read-only delegation floor', () => {
 });
 
 describe('an ephemeral specialist spec', () => {
+  it('requires a single explicit read tool only for a single-read assignment', () => {
+    const spec = { name: 'Reader', task: 'Report the title.', single_read: true };
+    for (const tools of [
+      undefined,
+      [],
+      ['shell'],
+      ['read_file', 'read_file'],
+      ['read_file', 'list_directory'],
+    ]) {
+      expect(EphemeralAgentSpecSchema.safeParse({ ...spec, tools }).success).toBe(false);
+    }
+    for (const tool of DELEGABLE_READ_TOOLS) {
+      expect(EphemeralAgentSpecSchema.safeParse({ ...spec, tools: [tool] }).success).toBe(true);
+    }
+    expect(EphemeralAgentSpecSchema.safeParse({ ...spec, single_read: false }).success).toBe(true);
+  });
   it('accepts a named task with an optional role and requested tools', () => {
     const parsed = EphemeralAgentSpecSchema.parse({
       name: 'Risk reviewer',

@@ -156,6 +156,7 @@ function stoppedTurn(
 /** The per-turn summary shown after a completed assistant turn. */
 export interface TurnSummary {
   readonly advice?: import('./chat-recovery.js').TurnAdvice;
+  readonly responseLimit?: import('@relavium/shared').SessionInterruption['responseLimit'];
   readonly recovery?: StopDetails;
   readonly toolStop?: TurnCompletedEvent['toolStop'];
   readonly incomplete?: TurnComponents;
@@ -1139,6 +1140,7 @@ function reduceTurnCompleted(
         : { errorCode: event.error.code, errorMessage: event.error.message }),
     });
     const summary: TurnSummary = {
+      ...(event.interruption?.responseLimit && { responseLimit: event.interruption.responseLimit }),
       ...(event.error && advice ? { advice } : {}),
       ...(stage && (event.error || event.stopReason === 'aborted')
         ? { recovery: stoppedTurn(event, stage, base.liveToolCalls) }

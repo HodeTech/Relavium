@@ -82,6 +82,8 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
     return 'Choose the exact member to replace if missing.';
   const original = delegation.comparisonPolicy();
   const parent = host.parentUsage;
+  if (parent?.usageStop?.stopped())
+    return 'Usage unconfirmed. Check /cost and provider usage. Do not repeat the request.';
   const budget = parent?.governor;
   const reserve = budget?.reserveReview;
   if (!ctx.enabled() || !original || !parent?.bindChild || parent.sessionId !== original.sessionId)
@@ -180,7 +182,7 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
   };
   const activate = (repair: boolean) => {
     const start = host.now();
-    if (start < now || start >= view.expires || !current()) return;
+    if (start < now || start >= view.expires || !current() || parent.usageStop?.stopped()) return;
     const agent: AgentDefinition = {
       id: 'comparison-reader',
       provider,
@@ -219,6 +221,7 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
     const quota = sharedWindow(provider, start, start + 300000);
     const window = quota.window;
     const port: ComparisonPort = {
+      ...(parent.usageStop && { usageStopped: parent.usageStop.stopped }),
       ...(check ? { check } : {}),
       quote: { provider, model, perAttempt, attempts: count + Number(repair), close: 0 },
       tree,

@@ -1178,6 +1178,18 @@ describe('operator Settings', () => {
       expect(test.stored()?.preferences).toEqual({ [field]: true });
     },
   );
+  it('makes the unknown usage stop an operator choice for new chats', () => {
+    const test = rig('delegation');
+    for (let i = 0; i < 10 && test.rows().highlighted !== 'preferences.stop_on_unknown_usage'; i++)
+      test.key('', DOWN);
+    expect(test.rows().highlighted).toBe('preferences.stop_on_unknown_usage');
+    expect(test.stored()?.preferences?.stop_on_unknown_usage).toBeUndefined();
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.stop_on_unknown_usage).toBe(true);
+    test.key('', ENTER);
+    expect(test.stored()?.preferences?.stop_on_unknown_usage).toBe(false);
+  });
+
   it('edits token budgets before money and reviews one operator value at a time', () => {
     const test = rig('delegation');
     expect(test.rows().all).toEqual([
@@ -1187,6 +1199,7 @@ describe('operator Settings', () => {
       'Worker cost budget Off',
       'Live workers 20',
       'Delegation depth 3',
+      'Stop on unknown usage Off',
       'Workflow examples Off',
       'Rehearse workflow examples Off',
       'Compare workflow runs Off',
@@ -1943,6 +1956,7 @@ describe('operator Settings', () => {
     ['command timeout', 'preferences.command_timeout_seconds'],
     ['reset settings', 'restore'],
     ['delegation', 'preferences.chat_max_total_tokens'],
+    ['stop on unknown usage', 'preferences.stop_on_unknown_usage'],
     ['compare workflow runs', 'preferences.workflow_comparison'],
     ['workflow history comparison', 'preferences.workflow_comparison'],
     ['rehearse workflow', 'preferences.workflow_rehearsal'],

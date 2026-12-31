@@ -2700,3 +2700,85 @@ The CLI type check, core and current-host CLI builds and seven
 documentation link tests passed. No full suite, CI, Sonar, paid
 submission or publication. Keep [qualification](campaign-follow-up.md#qualification)
 separate from this correction record.
+
+## 2027-01-01 · Remaining work on development
+
+### Preflight and step 1
+
+The [integrated plan](implementation-plan.md) starts at `bb520508a`.
+The [action inventory](remaining-action-plan.md) and the second UAT
+are now recorded at `f7a72a2b5`. Replaying the [sanitized records](uat-2/execution-record.md)
+matched all 90 submitted jobs against 102 registrations, including route,
+profile, input identity and all 269 calls. The locked 440 groups still
+have five held entries each. Keep the two previous investigations
+[separate](remaining-action-plan.md#r1--reconcile-usage-and-diagnose-incomplete-cleanup).
+
+Three design reviews covered the chat, reviewed readers and workflow
+paths. They distinguished a tool grant from a dispatch count, usage
+settlement from physical close and a finished run from a usable answer.
+The follow-up reading of [ADR-0300](../../../decisions/0300-bound-a-direct-reader-and-explain-a-rejected-reply.md)
+and [ADR-0301](../../../decisions/0301-require-a-usable-text-answer-before-workflow-consumption.md)
+at `7474c48c0` preserved strict legacy readers and the JSON projection.
+No change to provider routing, dependencies or automatic expansion.
+
+The width control failed at 17 and 20 before the correction. It now
+stores both counts on the retained interruption, keeps earlier work
+and dispatches none of that reply. The paired 15 and 16 controls stay
+admissible. The [single-read assignment](../../../reference/contracts/delegation-io.md#one-read-per-assignment)
+control runs real child sessions with scripted provider responses. In
+each renderer, two replies launch ten plus ten distinct children. Each
+of twenty local files reaches its own child. Both the parent request
+and the saved delivery state must account for all twenty markers.
+A separate control covers absent, extra and failed reads. A missing
+terminal and a length stop after seemingly complete text both withhold
+the answer. The worker inspector distinguishes invocation, observed
+stop and the adapter's report. An unrelated regression test was still
+checking the former generic refusal. The stronger test checks the
+specific transfer denial, no retry, no private service diagnostic in
+the refusal and no additional recipient. These
+observations measure plumbing. They do not establish that a model
+will plan twenty launches or correctly synthesize the returned facts.
+
+A delayed physical join made the unpriced request visible as unresolved
+while the recorded request counter was still zero. The test releases
+that join only after inspecting the blocked reader and confirming
+that replacement work is unavailable. Inspection keeps local elapsed
+times and closed phase names. It does not identify the cause of the
+earlier Home delay or supply a missing settlement.
+
+The cold baseline exposed a stale composition migration test. Keep
+prepared predecessor statements from 0069, upgrade through the current
+migration, then exercise the current writer. The 0026 upgrade control
+likewise seeds the actual earlier row shape before using today's writer.
+The same controls still check old data, rejected writes and recovery.
+
+### Step 1 verification
+
+The [controlled reader record](qualification-results.md#2027-01-01--direct-and-reviewed-readers)
+covers the separate release procedure. The original Turkish request
+also runs with one prior directory lookup followed by a single
+over-wide launch reply. Both restored displays keep one earlier tool
+row and report twenty requested, sixteen allowed and zero new workers.
+The rejected task bodies are absent. Those numbers belong to this
+reproduction. The original rejected reply's count remains unknown.
+
+The workspace pass found stale expectations, a clipped cost warning,
+and a progress object that could no longer be cloned. Keep timing
+inspection off that snapshot. The short stop warning keeps both the
+no-retry action and potential additional charges visible at 80 by 24.
+Settings now exposes the previously file-only global preference. A
+new chat reads a reset as explicitly off over earlier settings. The
+method trial's session now uses the host deadline timer and the
+portable local rehearsal has an explicit no-provider wiring check.
+
+The first complete CLI sweep overlapped corrections. It reported
+40,581 passing, 114 skipped and 18 failures across eleven files.
+All eleven affected files passed on fresh runs after correction.
+The complete workspace result belongs to the later integrated revision.
+The seven builds, workspace lint and types, isolated tool checks, CLI
+smoke, overflow capture, budget replay and a separate bootstrap rerun
+passed. The first bootstrap run returned exit 1 on invalid import during
+a concurrent build. Direct repetition returned the expected 2. No
+causal claim is made. Both package smoke and source map controls
+stopped at `INCOMPLETE`. All five local native inventories inspected
+were Darwin arm64 development inputs. The installed matrix stays open.

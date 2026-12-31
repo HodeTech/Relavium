@@ -891,6 +891,7 @@ export class AgentSession {
          */
         readonly toolHistoryUncertain?: boolean;
         readonly toolStop?: SessionTurnCompletedEvent['toolStop'];
+        readonly responseLimit?: SessionInterruption['responseLimit'];
         /**
          * `true` once the provider returned any non-error chunk: it ACCEPTED the request. A turn that ended before that —
          * a refusal under any error code (overflow, a content filter, a validation error, a token-per-minute 429), a
@@ -1692,7 +1693,10 @@ export class AgentSession {
     if (code === 'context_overflow' && (this.#failedTurnAccounting?.toolHistory?.length ?? 0) === 0)
       return undefined;
     if (code === 'tool_denied') return { reason: 'denied' };
-    if (code === 'turn_limit') return { reason: 'turn_limit' };
+    if (code === 'turn_limit') {
+      const width = this.#failedTurnAccounting?.responseLimit;
+      return { reason: 'turn_limit', ...(width && { responseLimit: width }) };
+    }
     return { reason: 'failed', code };
   }
 
@@ -1720,6 +1724,7 @@ export class AgentSession {
       this.#emitTurnCompleted(stopReason, tokensUsed, error);
       return;
     }
+    if (parsed.data.responseLimit) Object.freeze(parsed.data.responseLimit);
     const kept: SessionInterruption = Object.freeze({ ...parsed.data });
     try {
       if (this.#foreground?.settle()) toolHistory = structuralHistory(toolHistory);
@@ -3468,6 +3473,7 @@ export class AgentSession {
       usage: outcome.usage,
       // ADR-0119: a failure before the first tool round never created a history, which means "none dispatched".
       toolHistory: outcome.toolHistory ?? [],
+      responseLimit: outcome.responseLimit,
       toolStop: outcome.toolStop,
       ...(outcome.toolHistoryUncertain === true ? { toolHistoryUncertain: true } : {}),
       ...(outcome.contentReceived === true ? { contentReceived: true } : {}),
@@ -3511,6 +3517,7 @@ export class AgentSession {
             // retry restarts the engine's tool ordinals, so the two lists could not be merged by id if that ever
             // changed: should the first attempt ever have dispatched a call, the turn cannot vouch for its list.
             toolHistory: retry.toolHistory ?? [],
+            responseLimit: retry.responseLimit,
             toolStop: retry.toolStop,
             // Overflow recovery only runs when the first attempt returned no content, so the retry decides it.
             ...(outcome.contentReceived === true || retry.contentReceived === true

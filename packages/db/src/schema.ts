@@ -1494,6 +1494,9 @@ export const sessionMessages = sqliteTable(
     // other row. Additive nullable columns; CHECK-constrained so a forged value cannot be stored (see the checks below).
     interruptionReason: text('interruption_reason'),
     interruptionCode: text('interruption_code'),
+    // ADR-0300. Both or neither, checked by the interruption schema on write and read.
+    responseRequested: integer('response_requested'),
+    responseAllowed: integer('response_allowed'),
     // ADR-0148 §6: present ONLY on a RECORD row (role='system', empty content) — a content-free fact about the session: an
     // effective mode change (`mode_change`: from → to, two different closed modes) or a released estimate (`cost_release`: the
     // durable amount in micro-cents). NULL on every other row. Additive nullable columns, CHECK-constrained like the interruption's.

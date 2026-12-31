@@ -372,6 +372,38 @@ describe('which turns are retained (ADR-0119 §1)', () => {
     expect(text).toContain('a tool call was refused and the turn ended');
   });
 
+  it.each([
+    [15, 15],
+    [16, 16],
+    [17, 0],
+    [20, 0],
+  ])(
+    'checks all %i calls before dispatch and retains only bounded evidence',
+    async (width, expected) => {
+      const { session, events, requests } = rig([
+        callsTurn([{ id: 'earlier', name: 'read_file' }]),
+        callsTurn(
+          Array.from({ length: width }, (_, i) => ({ id: 'read-' + i, name: 'read_file' })),
+        ),
+        textTurn('after'),
+      ]);
+      session.start();
+      await session.sendMessage('inspect');
+      const [terminal] = terminals(events);
+      expect(terminal?.toolHistory).toHaveLength(1 + expected);
+      if (expected) {
+        expect(terminal?.interruption).toBeUndefined();
+      } else {
+        expect(terminal?.interruption).toEqual({
+          reason: 'turn_limit',
+          responseLimit: { requested: width, allowed: 16 },
+        });
+        await session.sendMessage('inspect the stop');
+        expect(textOf(requests.at(-1)?.messages[0])).toContain(width + ' tool calls');
+      }
+    },
+  );
+
   it('retains the within-turn tool-round limit as turn_limit', async () => {
     const { session, events, requests } = rig(
       [
@@ -684,7 +716,10 @@ describe('which turns are retained (ADR-0119 §1)', () => {
     await session.sendMessage('read everything at once');
     const [terminal] = terminals(events);
     expect(terminal).toMatchObject({ error: { code: 'turn_limit' } });
-    expect(terminal?.interruption).toEqual({ reason: 'turn_limit' });
+    expect(terminal?.interruption).toEqual({
+      reason: 'turn_limit',
+      responseLimit: { requested: 64, allowed: 16 },
+    });
     // The ceiling is checked before the first dispatch, so no call ran and none is listed.
     expect(terminal?.toolHistory).toEqual([]);
   });

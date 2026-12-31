@@ -366,7 +366,7 @@ export function openRelease(
   let inspectedRow: string | undefined;
   let reportMode: 'summary' | 'cost' | 'rotation' | number | undefined;
   function attemptLines(status: Status, n: number) {
-    const lines = releaseAttempt(status, n);
+    const lines = releaseAttempt(status, n, run?.timing(n));
     if (!lines) return;
     const result = run?.evidence(n);
     if (result)

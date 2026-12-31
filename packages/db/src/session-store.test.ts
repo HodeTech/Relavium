@@ -103,6 +103,21 @@ afterEach(() => {
 });
 
 describe('SessionStore (1.X) — persist + resume', () => {
+  it('retains the rejected response counts and rejects inconsistent pairs', () => {
+    store.createSession(makeSession());
+    const interruption = {
+      reason: 'turn_limit',
+      responseLimit: { requested: 20, allowed: 16 },
+    } as const;
+    store.appendMessage(makeMessage(0));
+    store.appendMessage(makeMessage(1, { role: 'system', content: [], interruption }));
+    expect(store.loadFull('sess-1')?.messages[1]?.interruption).toEqual(interruption);
+    client.sqlite.exec(
+      'UPDATE session_messages SET response_allowed = NULL WHERE response_requested = 20',
+    );
+    expect(() => store.loadFull('sess-1')).toThrow();
+  });
+
   it('round-trips a session and its ordered transcript (the resume path)', () => {
     store.createSession(makeSession({ title: 'My chat' }));
     store.appendMessage(makeMessage(0, { content: [{ type: 'text', text: 'hello' }] }));

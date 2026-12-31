@@ -139,6 +139,7 @@ type EditableFields = {
     | 'prompt_cache'
     | 'chat_max_cost_microcents'
     | 'chat_max_total_tokens'
+    | 'stop_on_unknown_usage'
     | 'delegation_max_active'
     | 'delegation_max_depth'
     | 'delegation_child_max_cost_microcents'
@@ -353,6 +354,17 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     kind: 'count',
     default: 3,
     bounds: { min: 1, max: 3, suggested: 3 },
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'stop_on_unknown_usage',
+    label: 'Stop on unknown usage',
+    detail:
+      'Block new model requests in a chat and its workers if a usage receipt is missing. Active requests can still finish. Check /cost before continuing.',
+    kind: 'toggle',
+    default: false,
     timing: 'chat',
   },
   {

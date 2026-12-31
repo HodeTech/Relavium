@@ -615,7 +615,9 @@ describe('session structure through the real CLI host and SQLite', () => {
       expect(query).toHaveBeenCalledTimes(Number(!share));
       if (!share)
         for (const request of after.slice(1))
-          expect(JSON.stringify(request.messages.at(-1))).toContain('Nothing was run');
+          expect(JSON.stringify(request.messages.at(-1))).toContain(
+            'Nothing was sent or changed by this action. Do not retry or suggest switching modes.',
+          );
     },
   );
 
@@ -720,7 +722,9 @@ describe('session structure through the real CLI host and SQLite', () => {
     expect(JSON.stringify(requests[0]?.messages)).toContain('First ordinary reply');
     expect(requests[0]?.tools?.some((tool) => tool.name === 'delegate_task')).toBe(true);
     expect(blocked).not.toHaveBeenCalled();
-    expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).toContain('Nothing was run');
+    expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).toContain(
+      'Nothing was sent or changed by this action. Do not retry or suggest switching modes.',
+    );
   });
 
   it('persists resolved MCP structure with exact per-call attempt joins and no raw strings', async () => {

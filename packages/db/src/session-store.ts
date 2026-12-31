@@ -312,6 +312,8 @@ export function toSessionMessageRow(
     // ADR-0119: NULL for every row but an interruption row; the closed reason (+ the closed code for 'failed').
     interruptionReason: m.interruption?.reason ?? null,
     interruptionCode: m.interruption?.code ?? null,
+    responseRequested: m.interruption?.responseLimit?.requested ?? null,
+    responseAllowed: m.interruption?.responseLimit?.allowed ?? null,
     // ADR-0148 §6: NULL for every row but a record row; the closed kind and the fields of that kind, each in its own column.
     recordKind: m.record?.kind ?? null,
     recordFrom: m.record?.kind === 'mode_change' ? m.record.from : null,
@@ -354,9 +356,13 @@ function recordOf(
 export function fromSessionMessageRow(
   row: Omit<SessionMessageRow, 'userDisplayText'>,
 ): SessionMessage {
-  // ADR-0119: a code with no reason is the one malformed interruption shape that would otherwise vanish without a
-  // signal (the object below is built only when a reason exists), so it is refused here like every other forgery.
-  if (row.interruptionReason === null && row.interruptionCode !== null)
+  // The interruption object is built only with a reason. Refuse stray fields before they disappear.
+  if (
+    row.interruptionReason === null &&
+    (row.interruptionCode !== null ||
+      row.responseRequested !== null ||
+      row.responseAllowed !== null)
+  )
     throw new SessionMessageBoundaryError('message_invalid');
   const candidate = {
     id: row.id,
@@ -374,6 +380,11 @@ export function fromSessionMessageRow(
       : {
           interruption: {
             reason: row.interruptionReason,
+            ...(row.responseRequested === null && row.responseAllowed === null
+              ? {}
+              : {
+                  responseLimit: { requested: row.responseRequested, allowed: row.responseAllowed },
+                }),
             ...(row.interruptionCode === null ? {} : { code: row.interruptionCode }),
           },
         }),
@@ -776,6 +787,8 @@ export function createSessionStore(db: Db): SessionStore {
         compactionDroppedThroughSequence: sessionMessages.compactionDroppedThroughSequence,
         interruptionReason: sessionMessages.interruptionReason,
         interruptionCode: sessionMessages.interruptionCode,
+        responseRequested: sessionMessages.responseRequested,
+        responseAllowed: sessionMessages.responseAllowed,
         // ADR-0148 §6. Named here or read back as absent: this is an EXPLICIT column list (a newer column an older list does not name
         // is not read at all, which is how an older binary reads a record row: as an inert system row).
         recordKind: sessionMessages.recordKind,

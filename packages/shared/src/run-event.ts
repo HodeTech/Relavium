@@ -143,9 +143,25 @@ export type SessionInterruptionReason = z.infer<typeof SessionInterruptionReason
  * interruption row the persister writes. A code on any other reason, or a `failed` without one, is refused.
  */
 export const SessionInterruptionSchema = z
-  .object({ reason: SessionInterruptionReasonSchema, code: ErrorCodeSchema.optional() })
+  .object({
+    reason: SessionInterruptionReasonSchema,
+    code: ErrorCodeSchema.optional(),
+    responseLimit: z
+      .object({
+        requested: z.number().int().positive().safe(),
+        allowed: z.number().int().positive().safe(),
+      })
+      .strict()
+      .optional(),
+  })
   .strict()
   .superRefine((interruption, ctx) => {
+    const width = interruption.responseLimit;
+    if (width && (interruption.reason !== 'turn_limit' || width.requested <= width.allowed))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'only an over-wide response carries both counts',
+      });
     const failed = interruption.reason === 'failed';
     if (failed !== (interruption.code !== undefined)) {
       ctx.addIssue({

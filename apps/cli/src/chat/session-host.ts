@@ -363,6 +363,8 @@ export interface BuildChatSessionOptions {
    */
   readonly variables?: Record<string, string>;
   readonly invocationInputs?: Readonly<Record<string, string>>;
+  /** A one-use allowance supplied by the worker owner. */
+  readonly singleRead?: import('../delegation/single-read.js').SingleRead;
   /** A reviewed reader shares pressure with other local chats. */
   readonly onReviewPressure?: () => void;
   /** One-shot callers disable only unused after-turn work; active authored summary permission survives. */
@@ -732,6 +734,7 @@ type SessionRuntimeOptions = Pick<
   | 'oneShot'
   | 'delegationParent'
   | 'onReviewPressure'
+  | 'singleRead'
   | 'maxTokensEstimate'
   | 'deadlineTimer'
   | 'now'
@@ -1230,6 +1233,7 @@ function buildSessionRuntime(
               toolId,
               governed,
             );
+          opts.singleRead?.dispatch(toolId);
         },
       })
       .catch((error: unknown) => {
@@ -1237,6 +1241,7 @@ function buildSessionRuntime(
         throw error;
       })
       .finally(() => pending?.close());
+    opts.singleRead?.result(outcome.events.result.success, outcome.truncated);
     const publishCompletion = () => {
       const coverage = toolUndoOutcome(outcome.output);
       const summary =
@@ -1955,7 +1960,7 @@ function buildSessionRuntime(
       toolChoice?.offered(offered);
     },
     adaptiveWorkflow: () => liveEvidence.work.adaptive,
-    checkToolBatch: (calls) => liveEvidence.work.check(calls),
+    checkToolBatch: (calls) => opts.singleRead?.check(calls) ?? liveEvidence.work.check(calls),
     ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing, liveEvidence.work),
     ...(network
       ? {

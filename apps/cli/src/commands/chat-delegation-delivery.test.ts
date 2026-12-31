@@ -64,6 +64,7 @@ import {
 } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
 import { projectFixture } from '../chat/adaptive-fixture.test-support.js';
+import { restoreSessionTranscript } from '../chat/restored-transcript.js';
 import { deliveryBaseline } from './coordination-delivery.test-support.js';
 import { createChatLineHandler } from './chat.js';
 
@@ -773,6 +774,85 @@ it.each([true, false])(
   },
 );
 
+it.each(['exact', 'none', 'twice', 'later', 'missing', 'unterminated', 'length'])(
+  'checks a real isolated single read · %s',
+  async (mode) => {
+    const tool = 'read_file';
+    const read = (id: string): [string, string, unknown] => [
+      id,
+      tool,
+      { path: mode === 'missing' ? 'missing.txt' : 'one.txt' },
+    ];
+    writeFileSync(join(cwd, 'one.txt'), 'original');
+    const calls: LlmRequest[] = [];
+    const provider = scriptedResolver(
+      [
+        workerToolRound([
+          'launch',
+          'delegate_task',
+          {
+            name: 'Inspector',
+            task: 'Read one.txt exactly once',
+            tools: [tool],
+            single_read: true,
+          },
+        ]),
+        textTurn('requested'),
+        textTurn('received'),
+      ],
+      'openai',
+    );
+    const rounds: StreamChunk[][] = [];
+    if (mode === 'twice') rounds.push(workerToolRound(read('a'), read('b')));
+    else if (mode !== 'none') rounds.push(workerToolRound(read('a')));
+    if (mode === 'later') rounds.push(workerToolRound(read('b')));
+    const reply: StreamChunk[] = [{ type: 'text_delta', text: 'received original' }];
+    if (mode !== 'unterminated')
+      reply.push({
+        type: 'stop',
+        stopReason: mode === 'length' ? 'length' : 'stop',
+        usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+        requestEvidence: { effort: 'omitted', outputTokens: 333 },
+      });
+    rounds.push(reply);
+    const { built, handler, persister, close } = await openChat(provider, false, true, {
+      inline: true,
+      children: scriptedResolver(rounds, 'openai', (request) => calls.push(request)),
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('Create one worker to read one.txt exactly once.');
+      const host = handler.delegationHost;
+      await vi.waitFor(
+        () => expect(host?.list()[0]?.status).toBe(mode === 'exact' ? 'completed' : 'failed'),
+        { timeout: 3000 },
+      );
+      const worker = host?.list()[0];
+      if (!worker || !host) throw Error('Missing worker');
+      expect(worker.grant).toMatchObject({ granted: [tool], relay: false, remainingDepth: 0 });
+      expect(calls[0]?.tools?.map((t) => t.name)).toEqual([tool]);
+      const [status] = await host.status([worker.id], 0);
+      if (status?.status !== 'ok') throw Error('Missing worker status');
+      if (mode === 'exact') {
+        const attempts = host.operator.attempts?.(worker.id);
+        expect(attempts).toHaveLength(2);
+        expect(attempts?.[0]?.stopReason).toBe('tool_use');
+        expect(attempts?.[1]).toMatchObject({
+          stopReason: 'stop',
+          controls: { effort: 'omitted', outputTokens: 333 },
+        });
+        expect(attempts?.[1]?.maxTokens).toBe(calls[1]?.maxTokens);
+      }
+      if (mode === 'exact') expect(status?.result).toContain('received original');
+      else expect(status?.result).toBeUndefined();
+      expect((await host.save(worker.id, 'project')).status).toBe('refused');
+    } finally {
+      await close();
+    }
+  },
+);
+
 it.each([true, false])(
   'an empty status read allows the first worker in the same turn (inline %s)',
   async (inline) => {
@@ -1003,6 +1083,167 @@ it.each(['restricted', 'recheck', 'changed'] as const)(
       );
       expect(transcript.findLast((entry) => entry.role === 'assistant')?.text).toContain(
         mode === 'recheck' ? 'Observed a nested manifest. Scan partial.' : 'Absence unverified.',
+      );
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.each([false, true])(
+  'returns twenty distinct single reads in two model replies · inline %s',
+  async (inline) => {
+    const reports = Array.from(
+      { length: 20 },
+      (_, i) => 'read-marker-' + String(i).padStart(2, '0') + '-end',
+    );
+    const roots: LlmRequest[] = [];
+    const children: LlmRequest[] = [];
+    const requests = reports.map((report, i): [string, string, unknown] => {
+      const path = 'row-' + i + '.txt';
+      writeFileSync(join(cwd, path), report);
+      return [
+        'direct-' + i,
+        'delegate_task',
+        {
+          name: 'examiner-' + i,
+          task: 'Read ' + path + ' and return the exact contents.',
+          single_read: true,
+          tools: ['read_file'],
+        },
+      ];
+    });
+    const root = scriptedResolver(
+      [
+        workerToolRound(...requests.slice(0, 10)),
+        workerToolRound(...requests.slice(10)),
+        textTurn('Awaiting receipts.'),
+        ...reports.map(() => textTurn('Recorded.')),
+      ],
+      'openai',
+      (r) => roots.push(r),
+    );
+    let builtCount = 0;
+    const { built, handler, persister, close } = await openChat(root, false, true, {
+      inline,
+      children: root,
+      maxActive: 20,
+      childBuilder: async (options) => {
+        const n = builtCount++;
+        const payload = reports[n];
+        if (!payload) throw Error('unexpected extra worker');
+        return buildChatSession({
+          ...options,
+          providers: scriptedResolver(
+            [
+              workerToolRound(['read-' + n, 'read_file', { path: 'row-' + n + '.txt' }]),
+              textTurn(payload),
+            ],
+            'openai',
+            (r) => children.push(r),
+          ),
+        });
+      },
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine(
+        '20 alt ajan oluştur. Her biri tek bir araç çağrısıyla kendi satırını okuyup sonucunu döndürsün.',
+      );
+      const host = handler.delegationHost;
+      if (!host) throw Error('Missing host');
+      const list = host.list();
+      expect(new Set(list.map((row) => row.id)).size).toBe(20);
+      await vi.waitFor(
+        () => expect(host.list().filter((row) => row.status === 'completed')).toHaveLength(20),
+        { timeout: 8000 },
+      );
+      await vi.waitFor(
+        () => {
+          const consumed = JSON.stringify(roots.at(-1)?.messages ?? []);
+          expect(reports.filter((report) => consumed.includes(report))).toEqual(reports);
+          for (const worker of list) {
+            expect(host.operator.delivery?.(worker.id, 1)).toContain('frame saved');
+          }
+        },
+        { timeout: 8000 },
+      );
+      const deliveries = await host.status(
+        list.map((row) => row.id),
+        0,
+      );
+      expect(
+        deliveries.map((row) => (row.status === 'ok' ? row.result : undefined)).sort(),
+      ).toEqual(reports);
+      expect(children).toHaveLength(40);
+      for (const [i, report] of reports.entries()) {
+        expect(
+          children.filter((r) => JSON.stringify(toolOutput(r, 'read-' + i) ?? '').includes(report)),
+        ).toHaveLength(1);
+      }
+      expect(roots[0]?.tools?.find((t) => t.name === 'delegate_task')?.description).toContain(
+        '16 tool calls',
+      );
+    } finally {
+      await close();
+    }
+  },
+  15000,
+);
+
+it.each([false, true])(
+  'retains discovery but dispatches no part of a wide reply · inline %s',
+  async (inline) => {
+    const sent: LlmRequest[] = [];
+    const requests = Array.from({ length: 20 }, (_, i): [string, string, unknown] => [
+      'rejected-' + i,
+      'delegate_task',
+      {
+        name: 'Reader',
+        task: 'Private rejected task ' + i,
+        tools: ['read_file'],
+        single_read: true,
+      },
+    ]);
+    const provider = scriptedResolver(
+      [workerToolRound(['prior', 'list_directory', { path: '.' }]), workerToolRound(...requests)],
+      'openai',
+      (r) => sent.push(r),
+    );
+    const { built, handler, persister, close } = await openChat(provider, false, true, {
+      inline,
+      children: provider,
+      maxActive: 20,
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine(
+        'benim için 20 subagent oluşturur musun? hepsi birer tool call yapıp sonucu geri dönsün',
+      );
+      expect(sent).toHaveLength(2);
+      const discovery = toolOutput(sent[1], 'prior');
+      expect(discovery).toMatchObject({ type: 'tool_result', toolCallId: 'prior' });
+      expect(discovery).not.toMatchObject({ isError: true });
+      expect(handler.delegationHost?.list()).toHaveLength(0);
+      const messages = store.loadMessages(built.sessionId);
+      expect(messages.at(-1)?.interruption).toEqual({
+        reason: 'turn_limit',
+        responseLimit: { requested: 20, allowed: 16 },
+      });
+      expect(messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+      expect(JSON.stringify(messages)).not.toContain('Private rejected task');
+      const restored = restoreSessionTranscript({
+        messages,
+        memory: undefined,
+        transcriptBound: inline ? INLINE_TRANSCRIPT_BOUND : FULLSCREEN_TRANSCRIPT_BOUND,
+        readDisplay: () => new Map(),
+      });
+      expect(JSON.stringify(restored)).toContain(
+        inline
+          ? 'one reply requested 20 tool calls (limit 16). No calls from that reply ran.'
+          : '20 tool calls (limit 16) · none from that reply ran',
       );
     } finally {
       await close();

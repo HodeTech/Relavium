@@ -496,6 +496,7 @@ export function errorRecoveryHint(
     TurnSummary,
     | 'memoryPolicy'
     | 'toolsRan'
+    | 'responseLimit'
     | 'stoppedAtCheckpoint'
     | 'sessionTurnCap'
     | 'advice'
@@ -603,7 +604,7 @@ export function errorRecoveryHint(
       if (context?.stoppedAtCheckpoint !== undefined)
         return 'You stopped the turn at a checkpoint. The session is still active; send another message to continue.';
       return (
-        turnAdvice(message, context?.sessionTurnCap, context?.advice) +
+        turnAdvice(message, context?.sessionTurnCap, context?.advice, context?.responseLimit) +
         (context?.toolsRan && context.sessionTurnCap === undefined ? ' ' + check : '')
       );
     case 'internal':

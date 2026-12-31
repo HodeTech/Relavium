@@ -12,6 +12,7 @@ import {
 import { effortTiersFor, type LlmProvider, type LlmRequest } from '@relavium/llm';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { z } from 'zod';
+import { hostDeadlineTimer } from '../process/sleep.js';
 import { activeBody } from '../skills/active.js';
 import { captureReviewContext, reviewContextPort, type ReviewGuidance } from './review-guidance.js';
 import { recommendReviewMethod } from './review-method.js';
@@ -346,6 +347,7 @@ async function exercise(
       reserveEffectTurnKey: () => 1,
       sleep: () => Promise.resolve(),
       newAbortController: createAbortController,
+      setTimer: hostDeadlineTimer,
       emit: (e) => events.push(e),
     },
   });

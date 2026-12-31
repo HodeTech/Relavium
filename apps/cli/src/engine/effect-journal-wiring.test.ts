@@ -138,6 +138,23 @@ describe('the per-attempt deadline is wired on every chain-building surface (ADR
     needles: readonly RegExp[];
   }[] = [
     {
+      file: 'authoring/portable-procedure.test-support.ts',
+      what: 'portable local examples have only a sandbox executor and no agent runner',
+      needles: [
+        /new WorkflowEngine\(\{\s*host: createInMemoryHost\(\),\s*executor: createStandardNodeExecutor\(\{ sandbox: await createExpressionSandbox\(\) \}\),\s*\}\)/,
+        /expect\(events\.some\(\(event\) => event\.type\.startsWith\('agent:'\)\)\)\.toBe\(false\)/,
+      ],
+    },
+    {
+      file: 'chat/review-method-trial.test-support.ts',
+      what: 'method trials bound each provider attempt as well as the whole job',
+      needles: [
+        /setTimer:\s*hostDeadlineTimer/,
+        /newAbortController:\s*createAbortController/,
+        /setTimeout\(\(\) => session\.cancel\(\), 30000\)/,
+      ],
+    },
+    {
       file: 'authoring/procedure-rehearsal.ts',
       what: 'reviewed local rehearsal with no provider runner and bounded case and batch times',
       needles: [
