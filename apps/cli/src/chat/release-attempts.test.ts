@@ -42,17 +42,25 @@ it.each([false, true])(
     const costs = new CostTracker();
     const invocations = new Set<string>();
     const sends = new Map<string, number>();
-    const terminals: number[] = [];
+    const terminals: unknown[] = [];
+    const paid: unknown[] = [];
     let now = 1,
       starts = 0,
       total = 0,
       resets = 0;
     const unsubscribe = root.handle.subscribe((event) => {
       if (event.type === 'cost:updated' && event.invocation)
-        terminals.push(event.invocation.ordinal);
+        terminals.push({
+          invocation: event.invocation,
+          child: event.childRunId,
+          cost: event.costMicrocents,
+          model: event.model,
+          input: event.inputTokens,
+          output: event.outputTokens,
+        });
     });
-    const admit = (assignments: number, extra: boolean) => {
-      const funds = reserve({ ...route, assignments, retry: extra, perRequest: 1000000 });
+    const admit = (assignments: number, extra: boolean, renewal?: object) => {
+      const funds = reserve({ ...route, assignments, retry: extra, perRequest: 1000000 }, renewal);
       if (!funds) throw Error('No reservation');
       return funds;
     };
@@ -68,8 +76,8 @@ it.each([false, true])(
           if (!proposal) throw Error('No repair');
           expect(book.approve(proposal, 200, now)).toBe(false);
           expect(funds.remaining()).toBe(2000000);
-          funds.release();
-          funds = admit(2, false);
+          expect(proposal.pending).toBe(2);
+          funds = admit(proposal.pending, false, funds.renewal);
           index = 0;
           expect(book.approve(proposal, 201, now)).toBe(true);
           continue;
@@ -104,6 +112,7 @@ it.each([false, true])(
             reset = 0;
           let receipt: Awaited<ReturnType<Ticket['preEgress']>>;
           let permit: object | undefined;
+          let issued: AttemptRecord['invocation'];
           let saved: Promise<void> | undefined;
           const records: AttemptRecord[] = [];
           const check = () => ({
@@ -118,10 +127,27 @@ it.each([false, true])(
             generate: async () => {
               await Promise.resolve();
               if (!permit || !window.current(permit) || !receipt) throw Error('Unadmitted attempt');
+              if (!issued) throw Error('Missing durable invocation before dispatch');
+              expect(pending.get(root.sessionId, issued.producerId, issued.ordinal)).toMatchObject({
+                child_run_id: 'run-' + lease.assignment,
+                assignment: lease.assignment,
+                round,
+                chain_attempt: attempt,
+                coverage_state: 'pending',
+              });
               const key = [lease.assignment, round, attempt].join('/');
               if (sends.has(key)) throw Error('Duplicate attempt');
               const refusal = canRetry && attempt === 1;
               sends.set(key, refusal ? 0 : cost);
+              if (!refusal)
+                paid.push({
+                  invocation: issued,
+                  child: 'run-' + lease.assignment,
+                  cost,
+                  model: route.model,
+                  input: inputTokens,
+                  output: outputTokens,
+                });
               if (refusal) {
                 reset = now + 90000;
                 window.throttle(now, reset);
@@ -173,15 +199,8 @@ it.each([false, true])(
                   { nodeId: 'reader', model: info.model, round, chainAttempt: attempt },
                   { owner, assignment: lease.assignment },
                 );
-                expect(
-                  pending.get(root.sessionId, invocation.producerId, invocation.ordinal),
-                ).toMatchObject({
-                  child_run_id: 'run-' + lease.assignment,
-                  assignment: lease.assignment,
-                  round,
-                  chain_attempt: attempt,
-                  coverage_state: 'pending',
-                });
+                if (issued) throw Error('Repeated invocation before settlement');
+                issued = invocation;
                 return invocation;
               },
               onAttempt: (record) => {
@@ -189,6 +208,8 @@ it.each([false, true])(
                 const { invocation, cost: actual } = record;
                 if (!receipt || !permit || !record.providerInvoked || !invocation)
                   throw Error('Missing admission or invocation');
+                expect(invocation).toBe(issued);
+                issued = undefined;
                 const id = [invocation.producerId, invocation.ordinal].join('/');
                 invocations.add(id);
                 if (!actual) {
@@ -279,7 +300,7 @@ it.each([false, true])(
       expect(sends.size).toBe(count);
       expect(invocations.size).toBe(count);
       expect(terminals).toHaveLength(402);
-      expect(new Set(terminals).size).toBe(402);
+      expect(terminals).toEqual(paid);
       expect([...sends.values()].reduce((a, b) => a + b, 0)).toBe(total);
       const children = ledger.all(root.sessionId);
       expect(children).toHaveLength(201);
