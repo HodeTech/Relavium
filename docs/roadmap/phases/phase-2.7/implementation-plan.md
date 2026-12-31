@@ -1488,3 +1488,16 @@ correctly cited meter with a correct check. The fresh question
 uses only the meter. Recheck adds a request to reconsider, with no
 prior answer. Seal all eight initial results first. Withhold revision
 statistics for incomplete vectors.
+
+#### J · Follow the contrary copy through the host
+
+The synthetic common-error workload changed model decisions even
+though the second observation had the same origin. Replay those
+four values locally through [the exchange](../../../../packages/core/src/engine/review-exchange.test.ts).
+Expose one supported reader. Keep a second reader waiting and a
+third blind. Introduce a contrary copy during final delivery. Require
+the queued send to fail, the earlier dependent check to become stale
+on revalidation and a matching copy alone to remain insufficient.
+Require a new verified revision before reuse. Count prior exposure
+and observe local time through inspection. No paid sends or changes
+to the production exchange. Run focused checks and two review rounds.

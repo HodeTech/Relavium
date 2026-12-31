@@ -2190,3 +2190,29 @@ nonzero exit or a workflow accounting write without acknowledgment.
 The first arm used a 75 s subprocess timeout and a 60 s score
 threshold. For repeats enforce the 60 s subprocess allowance,
 subtracting the first session launch from the second's allowance.
+
+#### Independent reviews of the measured definitions
+
+- First round on `fe6db6a4e`. Two readers found that comparing
+  generated prompts to themselves would miss drift. Matched both
+  language pairs to the original launch definitions and froze their
+  canonical SHA-256 values. Exercise the actual one-shot path with
+  a fresh session and the workflow with separate scripted responses.
+  Both see exactly their own clause. Only the workflow requests
+  structured output. Clarified the role controls and the treatment
+  of contrary copies at `8c689d641`. Fixture fix at `4c9364810`.
+- Fresh second round. The test hosts omitted the tier resolver.
+  A filter without the quoted case names selected no tests. The
+  corrected filter reproduced four requests with no effort setting
+  despite the declared `off`. Use the catalog resolver on both
+  paths and assert the setting at the provider seam. All 71 cases
+  in the comparison file, two-file TypeScript diagnostics and ESLint
+  passed. The earlier 36-case selection overlaps this run.
+- Separate D64. An accounting exception for the first workflow
+  depended on a marker. Rechecked the actual durable records before
+  repeats and after the last call. Bound the marker to two rows,
+  zero exit and 8,790 microcents for the final verification. Verified
+  normal interpreter checks were enabled. Refuse optimized mode
+  before any trial and close the local launcher after completion.
+  No additional provider calls for review. The reservation is a
+  local control. It cannot force a provider billing limit.

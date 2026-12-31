@@ -1,6 +1,6 @@
 import { assessReview } from './review-admission.js';
 import { ReviewGrouping } from './review-grouping.js';
-import type { LlmProvider, LlmRequest } from '@relavium/llm';
+import { effortTiersFor, type LlmProvider, type LlmRequest } from '@relavium/llm';
 import { AgentSchema, canonicalJson, SessionContextSchema, type RunEvent } from '@relavium/shared';
 import { beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -170,6 +170,7 @@ async function readOnce(
     context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
     deps: {
       resolveProvider: () => provider,
+      resolveEffortTiers: effortTiersFor,
       registry: {
         has: () => false,
         list: () => [],
@@ -630,6 +631,7 @@ it.each([
         sandbox,
         agent: {
           resolveProvider: () => provider,
+          resolveEffortTiers: effortTiersFor,
           tools: [],
           registry: {
             has: () => false,
@@ -704,6 +706,7 @@ it.each([
             expect(actual.system).toBe(session.system_prompt);
             expect(actual.maxTokens).toBe(256);
             expect(actual.temperature).toBe(0);
+            expect(actual.reasoningEffort).toBe('off');
             expect(actual.tools ?? []).toEqual([]);
             expect(actual.messages).toEqual([
               { role: 'user', content: [{ type: 'text', text: clause }] },
