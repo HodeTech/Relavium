@@ -13,7 +13,7 @@ import { makeLlmError, priceModel, type LlmProvider, type LlmRequest } from '@re
 import { afterEach, expect, it, vi } from 'vitest';
 import { createSessionPersister } from './persister.js';
 import { buildChatSession } from './session-host.js';
-import { offlineResolution, scriptedProvider, textTurn } from './test-support.js';
+import { offlineResolution, scriptedProvider, stop, textTurn } from './test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { noInstructions } from '../instructions/options.js';
@@ -596,20 +596,48 @@ it.each([32, 512])('quotes only the effective root output ceiling of %i tokens',
   expect(run.check.inspect()).toMatchObject({ state: 'agrees' });
 });
 
-it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable'] as const)(
+function holdStream() {
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { pending, release };
+}
+
+it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable', 'busy'] as const)(
   'delivers only the reviewed peer original on the physical route · %s',
   async (mode) => {
     let allowed = true;
-    const delivered = mode === 'current' || mode === 'denied' || mode === 'unavailable';
+    const delivered = mode !== 'revoked' && mode !== 'foreign';
     const missing = new Set<number>();
-    const { root, requests, peerHost, store, tree } = await fixture(
-      undefined,
-      undefined,
-      undefined,
-      () => {
-        if (mode === 'revoked') allowed = false;
+    const parent = holdStream(),
+      opinion = holdStream();
+    const peers: LlmRequest[] = [];
+    let parents = 0;
+    const busy: LlmProvider = {
+      ...scriptedProvider([]),
+      stream: async function* (request) {
+        if (JSON.stringify(request.messages).includes('Busy parent control')) {
+          parents++;
+          yield { type: 'text_delta', text: 'Private parent response' };
+          await parent.pending;
+        } else {
+          peers.push(request);
+          yield { type: 'text_delta', text: 'member0 v2 ms 4 different' };
+          if (peers.length === 1) await opinion.pending;
+        }
+        yield stop('stop');
       },
-    );
+    };
+    const {
+      root,
+      requests: regular,
+      peerHost,
+      store,
+      tree,
+    } = await fixture(undefined, undefined, mode === 'busy' ? busy : undefined, () => {
+      if (mode === 'revoked') allowed = false;
+    });
     const actors = [{}, {}, {}, {}, {}];
     const producer = actors[0];
     if (!producer) throw Error('Missing source.');
@@ -671,10 +699,12 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable'] as const)(
       close: 0,
     });
     if (!funds) throw Error('Missing group holds.');
+    const requests = mode === 'busy' ? peers : regular;
+    const turn = mode === 'busy' ? root.session.sendMessage('Busy parent control') : undefined;
     try {
+      if (turn) await vi.waitFor(() => expect(parents).toBe(1));
       expect(exchange.publish(producer, { ...base, report: 1, content: 1 })?.admitted).toBe(2);
-      const results = [];
-      for (const i of delivered ? [3, 1, 2, 4] : [1]) {
+      const read = async (i: number) => {
         const actor = actors[i],
           ticket = funds.starts[i - 1];
         if (!actor || !ticket || !tree.admit()) throw Error('Missing seat.');
@@ -709,11 +739,37 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable'] as const)(
             },
           });
           if (delivered) expect(outcome?.verified).toBe(true);
-          results.push(outcome);
+          return outcome;
         } finally {
           ticket.release();
           tree.release();
         }
+      };
+      const results = [];
+      if (turn) {
+        let committed = false;
+        const blind = read(3).then((result) => {
+          committed = true;
+          return result;
+        });
+        try {
+          await vi.waitFor(() => expect(peers).toHaveLength(1));
+          for (const i of [1, 2]) results.push(await read(i));
+          expect(committed).toBe(false);
+          expect(tree.active).toBe(1);
+          expect(exchange.inspect(operator)?.exposures).toBe(2);
+          expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(
+            2,
+          );
+        } finally {
+          opinion.release();
+          results.unshift(await blind);
+        }
+        results.push(await read(4));
+        expect(parents).toBe(1);
+        expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(1);
+      } else {
+        for (const i of delivered ? [3, 1, 2, 4] : [1]) results.push(await read(i));
       }
       expect(exchange.inspect(operator)?.exposures).toBe(delivered ? 2 : 0);
       expect(results.filter((r) => r?.sent)).toHaveLength(delivered ? 4 : 0);
@@ -724,7 +780,9 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable'] as const)(
       const messages = requests.map((r) => JSON.stringify(r.messages));
       for (const text of messages) {
         expect(text).toContain('member0');
-        expect(text).not.toMatch(/local-evidence|second|peer-|blind|p0|targeted|earlier vote/u);
+        expect(text).not.toMatch(
+          /local-evidence|second|peer-|blind|p0|targeted|earlier vote|Busy parent control|Private parent response|member0 v2 ms 4 different/u,
+        );
       }
       expect(new Set(messages).size).toBe(delivered ? 1 : 0);
       if (mode === 'denied' || mode === 'unavailable') {
@@ -739,7 +797,7 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable'] as const)(
         expect(results.map((r) => r?.current())).toEqual([false, false, false, false]);
         expect(exchange.inspect(operator)?.exposures).toBe(2);
       }
-      if (mode === 'current') {
+      if (mode === 'current' || mode === 'busy') {
         retired = 'p1';
         expect(results.map((r) => r?.current())).toEqual([true, false, true, true]);
         retired = '';
@@ -752,6 +810,12 @@ it.each(['current', 'revoked', 'foreign', 'denied', 'unavailable'] as const)(
     } finally {
       funds.release();
       exchange.close();
+      parent.release();
+      await turn;
+    }
+    if (turn) {
+      expect(tree.active).toBe(0);
+      expect(store.loadSessionCostBreakdown(root.sessionId).coverage.pendingInvocations).toBe(0);
     }
   },
 );

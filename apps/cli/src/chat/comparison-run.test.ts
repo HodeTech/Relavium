@@ -205,6 +205,77 @@ it('shares a request window across chats and counts cancelled readers until tear
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each(['complete', 'cancel', 'silent'] as const)(
+  'keeps the only shared request permit until the root stream closes · %s',
+  async (mode) => {
+    const window = new ReviewWindow(1);
+    const shared = setup({ window });
+    const other = setup();
+    const root = new AbortController();
+    let resume = () => {};
+    const teardown = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    async function* stream() {
+      if (mode === 'silent') return;
+      const acquired = window.acquire({
+        now: Date.now(),
+        deadline: shared.host.deadline,
+        current: true,
+        held: false,
+        priced: true,
+      });
+      if (acquired.state !== 'ready') throw Error('No root permit');
+      try {
+        yield 'busy';
+      } finally {
+        await teardown;
+        window.release(acquired.permit, root.signal.aborted ? 'cancelled' : 'success');
+      }
+    }
+    const parent = stream();
+    expect((await parent.next()).done).toBe(mode === 'silent');
+    const child = shared.begin();
+    const unrelated = other.begin();
+    try {
+      await vi.advanceTimersByTimeAsync(200);
+      expect(unrelated.inspect().complete).toBe(true);
+      if (mode === 'silent') {
+        expect(child.inspect().complete).toBe(true);
+        expect(window.active).toBe(0);
+        return;
+      }
+      expect(child.inspect()).toMatchObject({
+        active: 0,
+        reason: 'request limit',
+        deadline: shared.host.deadline,
+      });
+      if (mode === 'cancel') root.abort();
+      const closing = parent.return(undefined);
+      child.wake();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(shared.requests).toHaveLength(0);
+      expect(window.active).toBe(1);
+      resume();
+      await closing;
+      // No parent wake. The comparison's own timer must make progress.
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(child.inspect().complete).toBe(true);
+      expect(shared.requests).toHaveLength(6);
+    } finally {
+      resume();
+      await parent.return(undefined);
+      child.close();
+      unrelated.close();
+      await vi.advanceTimersByTimeAsync(100);
+      await Promise.all([child.done, unrelated.done]);
+    }
+    expect(window.active).toBe(0);
+    expect(shared.tree.active).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 it('observes the parent tree and keeps independent controls through late settlement', async () => {
   const tree = new DelegationTree(1);
   expect(tree.admit()).toBe(true);
@@ -643,29 +714,84 @@ it.each(['stop', 'expiry', 'timeout', 'withdraw', 'root only', 'close'])(
   },
 );
 
-it('reconciles the held foreground group on the clock alone when both returns lose their wake', async () => {
-  const h = setup({ delay: 30 });
-  const run = h.begin();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(run.hold('starts', true)).toBe(true);
-  await vi.advanceTimersByTimeAsync(1);
-  const dropped = vi.spyOn(run, 'wake').mockImplementation(() => {});
-  await vi.advanceTimersByTimeAsync(30);
-  expect(dropped).toHaveBeenCalledTimes(2);
-  dropped.mockRestore();
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(run.inspect()).toMatchObject({
-    attempts: 2,
-    reconciled: 2,
-    active: 0,
-    paused: true,
-    supported: 2,
-    observations: { required: 6, verified: 2, contributors: 2 },
-  });
-  expect(h.requests).toHaveLength(2);
-  run.close();
-  await run.done;
-});
+it.each(['last', 'all', 'withdrawn', 'expired'] as const)(
+  'reconciles a held foreground group on the clock alone after lost wakes · %s',
+  async (mode) => {
+    let current = true;
+    const h = setup({ delay: 10, current: () => current });
+    const run = ComparisonRun.start(
+      {
+        ...h.host,
+        attemptMs: 100,
+        deadline: Date.now() + (mode === 'expired' ? 800 : 300000),
+        dispatch: async (call) => {
+          if (call.row.member === 'm2') await new Promise((resolve) => setTimeout(resolve, 20));
+          return h.host.dispatch(call);
+        },
+      },
+      table,
+    );
+    if (!run) throw Error('Missing comparison');
+    const drain = vi.spyOn(ReviewDelivery.prototype, 'reconcile');
+    const items = () =>
+      drain.mock.results.flatMap((result) =>
+        result.type === 'return' ? (result.value?.items ?? []) : [],
+      );
+    const wake = vi.spyOn(run, 'wake');
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      expect(run.hold('starts', true)).toBe(true);
+      await vi.advanceTimersByTimeAsync(mode === 'last' ? 15 : 1);
+      wake.mockClear();
+      const lost = mode === 'last' ? 1 : 2;
+      for (let i = 0; i < lost; i++) wake.mockImplementationOnce(() => {});
+      await vi.advanceTimersByTimeAsync(30);
+      expect(wake).toHaveBeenCalledTimes(lost);
+      expect(items()).toHaveLength(2 - lost);
+      if (mode === 'withdrawn') current = false;
+      // No inspection, input or unrelated activity before the scheduled check.
+      await vi.advanceTimersByTimeAsync(1000);
+      const visible = mode === 'last' || mode === 'all';
+      const expected = visible
+        ? [
+            { position: 'm0', attempt: 1, state: 'equal' },
+            { position: 'm2', attempt: 2, state: 'different' },
+          ]
+        : [];
+      expect(items()).toEqual(expected);
+      if (visible) {
+        // The two responses were released at +10 and +30 respectively.
+        const checkedAt = drain.mock.calls.at(-1)?.[2];
+        if (checkedAt === undefined) throw Error('No timed reconciliation');
+        expect(checkedAt).toBeLessThanOrEqual(1000 + (mode === 'last' ? 30 : 10) + 1001);
+      } else {
+        expect(vi.getTimerCount()).toBe(0);
+      }
+      expect(h.requests).toEqual(['m0', 'm2']);
+      expect(h.tree.active).toBe(0);
+      expect(h.window.active).toBe(0);
+      expect(run.inspect()).toMatchObject({
+        attempts: 2,
+        active: 0,
+        reconciled: expected.length,
+        supported: expected.length,
+        spent: 202,
+        reason: visible ? 'new agents paused' : mode,
+      });
+      run.wake();
+      run.wake();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(items()).toEqual(expected);
+      expect(h.requests).toHaveLength(2);
+    } finally {
+      wake.mockRestore();
+      drain.mockRestore();
+      run.close();
+      await run.done;
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it.each(['starts', 'spending'] as const)(
   'publishes the last reader hold immediately and finishes locally under %s',
