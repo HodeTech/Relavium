@@ -10,7 +10,7 @@ import { parseWorkflow } from '../parser.js';
 import { parseAgent } from '../agent-parser.js';
 import { buildRunPlan } from '../dag.js';
 import { ADMISSION_CEILINGS } from '../limits.js';
-import { validateLaunchBindings, producerShape } from '../interpolation/bindings.js';
+import { checkProducerBindings } from '../interpolation/bindings.js';
 import { collectReferences } from '../interpolation/collect.js';
 import { templateReferences, type InterpolationReference } from '../interpolation/references.js';
 
@@ -284,8 +284,9 @@ export async function admitComposition(
     const calls: CompositionPlan['calls'][number][] = [];
     const plan = { source, definition, agents, routes, calls };
     const graph = buildRunPlan(definition, { agents: compositionAgents(plan) });
+    let outputs: ReturnType<typeof checkProducerBindings> | undefined;
     try {
-      validateLaunchBindings(definition, graph);
+      outputs = checkProducerBindings(definition, graph);
     } catch (cause) {
       if (!(cause instanceof WorkflowValidationError)) throw cause;
       const issue = new CompositionRefusal('binding', { cause });
@@ -326,10 +327,14 @@ export async function admitComposition(
         const from = item.from;
         if (!('node' in from)) continue;
         const target = child.definition.workflow.inputs?.find((input) => input.name === item.input);
-        const source = producerShape(graph.vertices.get(from.node)?.config);
+        // A failed binding check already restricted this plan to retained work.
+        if (!outputs) continue;
+        const source = outputs.get(from.node);
         const kind = target?.type === 'code_diff' ? 'string' : target?.type;
         if (
-          (source.alternatives ?? [source.kind]).some((type) => type === 'dynamic' || type === kind)
+          (source?.alternatives ?? [source?.kind]).some(
+            (type) => type === 'dynamic' || type === kind,
+          )
         )
           continue;
         const mismatch = new CompositionRefusal('producer');

@@ -801,6 +801,14 @@ workflow:
     ['{type: array}', '[4294967295]'],
     ['{type: object, properties: {blocked: false}}', '.blocked'],
     ['{type: number}', ' | default("none") | length'],
+    ['{type: number, nullable: true}', ' | default("none") | length'],
+    ['{const: 1}', '.typo'],
+    ['{enum: ["ok"]}', '.typo'],
+    [
+      '{type: object, properties: {id: {type: number}}, required: [id]}',
+      '.id | default("none") | length',
+    ],
+    ['{type: array, items: {type: number}, minItems: 1}', '[0] | default("none") | length'],
     ['', ' | length | default("oops") | length'],
   ])('rejects known impossible reader bindings before a charge (%s %s)', (schema, path) => {
     const original = definition(true, schema);
@@ -835,6 +843,51 @@ workflow:
     });
     expect(() => engine.start({ workflow })).toThrow(/template|collection/iu);
     expect(sent).toBe(0);
+  });
+  it.each([
+    ['{type: number, nullable: true}', '', 'null'],
+    ["{type: [number, 'null']}", '', 'null'],
+    ['{enum: [null, 1]}', '', 'null'],
+    ['{type: object, properties: {id: {type: number}}}', '.id', '{}'],
+    [
+      '{type: object, nullable: true, properties: {id: {type: number}}, required: [id]}',
+      '.id',
+      'null',
+    ],
+    ['{type: array, items: {type: number}}', '[0]', '[]'],
+  ])('preserves an intentional fallback for %s%s', async (schema, path, value) => {
+    const initial = definition(false, schema);
+    const workflow = parseWorkflow(
+      JSON.stringify({
+        ...initial,
+        workflow: {
+          ...initial.workflow,
+          nodes: [
+            ...initial.workflow.nodes,
+            {
+              id: 'writer',
+              type: 'agent',
+              agent_ref: 'reader',
+              prompt_template: '{{run.outputs["read"]' + path + ' | default("none") | length}}',
+            },
+          ],
+          edges: [...initial.workflow.edges, { from: 'read', to: 'writer' }],
+        },
+      }),
+    );
+    let calls = 0;
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: agentExecutor(() =>
+        provider([
+          { type: 'text_delta', text: ++calls === 1 ? value : 'ok' },
+          { type: 'stop', stopReason: 'stop', usage },
+        ]),
+      ),
+    });
+    const events = await drain(engine.start({ workflow }));
+    expect(events.at(-1)?.type).toBe('run:completed');
+    expect(calls).toBe(2);
   });
   it.each([true, false])(
     'preserves the media record when a scalar schema is ignored (inherited %s)',
@@ -945,6 +998,7 @@ workflow:
     ['start', '.value.typo', false],
     ['start', '.value', true],
     ['start', '.value | default(false) | length', false],
+    ['start', '.value | default("not used") | length', false],
     ['array', '[1]', false],
     ['array', '[0]', true],
     ['array', '[1] | default("none")', true],
@@ -1005,6 +1059,7 @@ workflow:
     ['concat', '.typo', false],
     ['concat', '[2]', false],
     ['concat', '[0]', true],
+    ['concat', '[0].typo', false],
     ['concat', ' | json', true],
     ['concat', ' | length', true],
     ['concat', '[2] | default("none")', true],
@@ -1012,12 +1067,25 @@ workflow:
     ['object_merge', '[0]', false],
     ['object_merge', '.id', true],
     ['object_merge', ' | json', true],
+    ['object_merge', '.missing', false, 'closed'],
+    ['object_merge', '.missing | default("allowed")', true, 'closed'],
+    ['object_merge', '.id', true, 'closed'],
+    ['object_merge', '.id.typo', false, 'closed'],
+    ['object_merge', ' | json', false, 'text'],
     ['first', '', true],
+    ['first', '.typo', false],
   ] as const)(
     'checks %s merge%s before spending on either reader',
-    async (strategy, path, validPath) => {
-      const objects = strategy === 'object_merge';
-      const initial = definition(true, objects ? '{type: object}' : '');
+    async (...[strategy, path, validPath, profile]) => {
+      const objects = strategy === 'object_merge' && profile !== 'text';
+      const initial = definition(
+        true,
+        profile === 'closed'
+          ? '{type: object, properties: {id: {type: string}}, additionalProperties: false}'
+          : objects
+            ? '{type: object}'
+            : '',
+      );
       const branch = initial.workflow.nodes[0];
       const edge = (from: string, to: string) => ({ from, to });
       const workflow = parseWorkflow(
@@ -1062,7 +1130,7 @@ workflow:
       });
       const start = () => engine.start({ workflow });
       if (validPath) expect((await drain(start())).at(-1)?.type).toBe('run:completed');
-      else expect(start).toThrow(/collection|template/iu);
+      else expect(start).toThrow(/collection|template|object_merge/iu);
       expect(calls).toBe(validPath ? 3 : 0);
     },
   );

@@ -412,7 +412,11 @@ Fresh execution checks static references in resolved agent prompt
 templates and human gates before dispatch. Use `{{inputs.name}}` and
 `{{run.outputs["step"]}}`. A leading `default` filter can handle
 an absent value. Malformed paths and unsupported filters still fail.
-Nested data availability and expressions are runtime checks. System
+A required property or an array index covered by `minItems` is
+present when the containing value is guaranteed. Ordinary nullable
+values can still use a fallback. Fixed merge inputs retain their
+declared order and types. Conditional survivors, optional data and
+custom expressions still need runtime checks. System
 text and its appended text remain literal. Output destinations have
 their own run ID grammar.
 
