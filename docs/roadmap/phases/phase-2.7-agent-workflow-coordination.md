@@ -2400,7 +2400,7 @@ node, imports a past grant or turns a new execution into a resume.
   root-only. Preserve user-supplied and newly saved names, neutral refusal
   for unknown or unavailable names, and separate queue, confirmation and
   execution states. A queued launch cannot count as a successful run.
-- [ ] Leave YAML unchanged and change an external agent grant or move
+- [x] Leave YAML unchanged and change an external agent grant or move
   the declaring file so a relative reference resolves differently. Detect
   the changed effective plan before a fresh launch. Compare with resume
   under the original snapshot. The authored transform control cannot
@@ -2439,13 +2439,13 @@ node, imports a past grant or turns a new execution into a resume.
   of the same child, total cost, cancellation, nested gate identity and
   inherited limits. Reject a cycle, an unsupported version and expansion
   beyond the admitted bound before any child starts.
-- [ ] Reopen a procedure with unchanged YAML. In separate fresh runs
+- [x] Reopen a procedure with unchanged YAML. In separate fresh runs
   vary a referenced agent, the explicit rule supplied in place of a skill,
   a model route and a tool grant one at a time. Include a changed verdict
   with unchanged recorded inputs, a combined change and missing history.
   Compare predicted and observed differences, retained checks and blocked
   actions. An unavailable dependency stays unknown or blocks admission.
-- [ ] Compare previous and revised definitions on held-out inputs. Remove
+- [x] Compare previous and revised definitions on held-out inputs. Remove
   redundant work in one candidate and a mandatory independent read in
   another. Only the former may qualify. Require the predicted set to
   include every affected item from a full rerun, including an added input

@@ -1849,3 +1849,25 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   stale keyboard confirmation. Eight focused tests, diagnostics
   and ESLint passed. All K controls closed at level 2. No level 3
   claim. 26 workstream and nine exit checks remain.
+
+### 2026-12-31 · Effective references and historical results
+
+- [Plan](implementation-plan.md#effective-references-and-historical-results--2026-12-31)
+  and [results](qualification-results.md#m--external-grants-and-durable-stream-gaps).
+  Two independent reviews of [ADR-0296](../../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md)
+  after `f50123738` confirmed the guard. Included older read-only
+  histories, hidden negative rows and terminal gaps. Corrected the
+  retention reference. At `3646fc7c8` and `9f996db00` passed 181
+  scoped tests, 13 Home and launch checks, DB build, regeneration
+  without drift, changed-file diagnostics and ESLint.
+- Round one and D64. At `edad655bf` verify rollback through Drizzle,
+  including the journal. At `238b4333c` exercise the actual picker
+  during input and confirmation, report zero gaps and flag a changed
+  start count. The first fixture used a disallowed catalog path.
+  With the agent in the project agent directory, four CLI and three
+  migration controls passed. Scoped diagnostics and ESLint passed.
+- Second cumulative review and D64 recheck. At `88bb6b1e3` require
+  both displayed counts to match independently observed positive
+  jumps. The affected Home test, diagnostics and ESLint passed.
+  Distinguished host admissions from picker confirmations. Three
+  M controls closed. 23 workstream and nine exit checks remain.

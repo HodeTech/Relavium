@@ -3524,3 +3524,45 @@ concurrent unrelated write permitted one fresh check of the same
 candidate list. After a [simulated busy error](../../../../packages/db/src/session-review.test.ts)
 on the final check, the retried writer rejected the new authority
 and kept the original record.
+
+### M · External grants and durable stream gaps
+
+The [Home selector](../../../../apps/cli/src/home/run-launch.test.ts)
+encountered two changes of the same referenced grant. A change during
+input kept the form from reaching start. A change on the confirmation
+card reached the host with the previous reference digest and failed.
+Zero runs and zero sends. A new confirmation kept the same workflow
+digest, changed the reference digest and made one request without tools.
+
+In [Home history](../../../../apps/cli/src/home/run-host.test.ts)
+a gate paused before the first model request. Reopen the database, then
+withdraw the declared tool. The fresh stale request and the missing
+file both refused admission. The parked request retained its original
+declared tool. Seven separately admitted starts exercised an agent
+setting, explicit prompt, declared model, grant, combined change, changed
+verdict and a moved declaring file with a different relative target.
+All eight runs had one accepted decision and one scripted send apiece.
+The changed verdict alone switched from `match` to `check`. The report
+separated step status and starts from declarations. It showed neither
+the rule nor the tool or route values. It cannot establish cause,
+private input equality or a provider's actual deployment.
+
+Initially the live stream advanced from durable sequence 9 to 12
+and a valid comparison was unavailable. Under [ADR-0296](../../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md)
+the checked append makes this case distinguishable. Deleting the
+usage opening still refused comparison. The [upgrade](../../../../packages/db/src/migration-0075-upgrade.test.ts)
+retained 2,006 earlier events across two projections, including an
+unexplained gap. Failing the final migration fragment left both the
+old schema and journal intact. Two successful applications produced
+no historical links and no foreign key failure. An old read-only
+contiguous pair remained comparable without migration.
+
+For the [held-out check](../../../../apps/cli/src/authoring/procedure-rehearsal.test.ts)
+run 0 against 13, 19 against 18 and 0 against 0. Removing an addition
+of zero preserved the outputs. All eleven steps remained in the
+conservative review set. Substitution of a required independent
+input failed at `al`. An unresolved rename and a fourth equal
+pair expanded the review to all thirteen current steps. No observed
+change fell outside the prediction. The six unchanged original
+producers were among the extras. All controls used test inputs.
+These observations confer no launch permission or quality claim.
