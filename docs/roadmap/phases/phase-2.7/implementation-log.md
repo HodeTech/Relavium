@@ -1769,3 +1769,22 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   209 targeted cases passed and then all 30 in the extended resident
   file. Focused TypeScript, ESLint and D64 recheck passed. E has no
   unchecked cases. 37 workstream and nine exit checks remain.
+
+### 2026-12-31 · Physical attempts and pressure
+
+- [Plan](implementation-plan.md#physical-attempts-and-pressure--2026-12-31)
+  and [observations](qualification-results.md#f--paid-attempts-and-verified-recovery).
+  At `15cc36f5f`, `55106ceae` and `c3bb83d59` 27 focused core and
+  21 CLI tests passed. Replayed the driver against source in a
+  temporary bundle. The old local acknowledgement assertion failed
+  against the current journal. Confirm refusal of model use.
+- First review and D64 led to `ee92ac1ee` and `5125fee0a`. Match each
+  dispatch to a pending receipt and each paid event to that identity.
+  Exchange the reservation at repair. Require the correct recovery
+  ticks and exercise an occupied return window. Both accounting cases
+  and all eight pressure traces passed. D64 rechecked the changes.
+- Second independent review led to `ff04c7b0b` and `ac597207c`.
+  Require no exposure before lifting the hold and complete pricing
+  at settlement. All four affected tests passed. Focused diagnostics
+  and ESLint passed. F has no unchecked cases. 35 workstream and nine
+  exit checks remain.

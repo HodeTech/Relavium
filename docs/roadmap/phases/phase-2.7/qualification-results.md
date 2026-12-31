@@ -895,7 +895,9 @@ flat finish from 135 to 140 in the forward order. The critical-path
 policy delayed other branches even with perfect duration estimates.
 These are synthetic controls with one service per position.
 
-The [pressure replay](../../../../tools/coordination-controls/pressure.mjs)
+The original eight-completion candidate was measured on 2026-12-30.
+The [new replay](#f--paid-attempts-and-verified-recovery) changes the
+recovery interval. The [pressure replay](../../../../tools/coordination-controls/pressure.mjs)
 uses the engine's admissions, leases, delivery, window and budget
 governor. Position `p3` returned four facts. A separately admitted
 last attempt returned five, giving 1,004 observations across attempts
@@ -1618,7 +1620,9 @@ The LCOV totals below include all subdirectories.
 | LLM | 17,817 / 18,400 | 6,761 / 7,298 |
 | MCP | 2,748 / 2,822 | 1,223 / 1,314 |
 
-The 403rd request is a reservation exercise. Synthetic grouping,
+The 403rd request here is a reservation exercise. A [later isolated
+trial](#f--paid-attempts-and-verified-recovery) includes the actual
+scripted retry. Synthetic grouping,
 opinion comparisons and recovery trials do not establish reliability
 on an installed, independently qualified real provider profile. Keep
 the controlled pilots off by default.
@@ -3307,3 +3311,49 @@ transport cleanup. The timer recovered without a parent notification.
 Expiry sent nothing. A silent root occupied no permit. Each terminal
 event matched the turn outcome. This separate one-row scripted control
 does not infer shared quotas in ordinary traffic.
+
+### F · Paid attempts and verified recovery
+
+On 2026-12-31 the [accounting fixture](../../../../apps/cli/src/chat/release-attempts.test.ts)
+ran the actual fallback chain on a scripted provider and the release
+book with 20 sections. A missing fifth reading left 199 starts and
+one pair reserved. Approval at 200 failed. Exchanging the reservation
+for two pairs and approving 201 allowed the missing assignment and
+its check. Both arms ended at 1,004 reads and 1,000 verified facts.
+
+| Arm | Worker starts | Provider calls | Pending rows seen at dispatch | Paid events | Microcents |
+|---|---:|---:|---:|---:|---:|
+| Repaired | 201 | 402 | 402 | 402 | 1,628,100 |
+| Plus one reviewed retry | 201 | 403 | 403 | 402 | 1,628,100 |
+
+Check producer, ordinal, child, round and attempt before the call.
+Match each paid event to the original invocation and price. Each
+child had two paid calls, no pending or unknown calls. The primary
+trace and each child row matched the input and output tariffs. The
+live budget and SQLite total agreed. An initial 429 fixture with
+explicit zero usage correctly refused a retry. Only the controlled
+official pre-content refusal with absent usage used the extra ticket.
+The 60-second hint could not release it before the verified 90-second
+reset. This tests accounting with scripted payloads. The foreground
+release reader still permits no retries.
+
+The [updated pressure replay](../../../../tools/coordination-controls/pressure.mjs)
+uses three consecutive ten-tick intervals containing a completion,
+no refusal, backlog and available capture space. Four reserved
+captures reset the streak. With one, two and four fixed permits both
+traces reproduced the [earlier fixed results](#ef--service-and-spending-controls)
+in 1,314/1,316, 722/722 and 430/430 ticks respectively. The adaptive
+window returned to three at 170, then four at 200 or 210. It finished
+in 450/454 ticks. All eight synthetic totals matched 804,603
+microcents on this separate cost schedule. Keep the fixed policy.
+Local inspection failed the model-use acknowledgement as required.
+
+In the [worker chat control](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+both hosts retained all 60 input and 24 output tokens with limits of
+83 and 84. The next follow-up was refused. In the [money race](../../../../packages/core/src/engine/review-funds.test.ts)
+one exact allowance admitted just one of two concurrent claimants
+after a shared hold in either order. The losing call never sent.
+Separate [inline cancellation](../../../../apps/cli/src/chat/inline-worker-budget.test.ts)
+and [late reader](../../../../apps/cli/src/chat/release-run.test.ts)
+controls retained their original owners. The [nested receipts](#controlled-acceptance-follow-up)
+used the same root budget. No remote charges in any of these tests.

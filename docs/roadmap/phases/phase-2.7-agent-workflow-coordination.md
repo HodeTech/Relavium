@@ -1170,13 +1170,13 @@ independent reads within the existing response rules.
 
 **Acceptance**
 
-- [ ] Match ledger entries to unique physical attempts across parents,
+- [x] Match ledger entries to unique physical attempts across parents,
   nested workers, failed streams, cancellations, late settlement and repair.
   Race the final affordable send. Two claimants cannot spend the same balance.
   Replay the repaired fixture in isolation with 201 worker starts and 402 worker
   requests. Inject one known-safe physical retry to obtain 403 sends with
   the same start count. Reconcile actual charges independently of counts.
-- [ ] Replay identical slow, throttled and recovered traces against each
+- [x] Replay identical slow, throttled and recovered traces against each
   fixed window and the candidate controller. No early retry, stale queued
   send or unverified price substitution is accepted. Record a turn that
   crosses its token cap in full and block the next governed turn. Test
