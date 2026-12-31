@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { rig, cleanups, trialInventory } from './release-run.test-support.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { WorkerProjection } from '../delegation/worker-activity.js';
+import { formatUsdExact } from '../render/notation.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { releaseAttempt, releaseProgress } from '../popups/release-progress.js';
 import { openRelease, releaseRow } from '../popups/release-session.js';
@@ -2105,3 +2106,235 @@ it('shows the stable next section number before a shared 95-character prefix', a
     await host.close();
   }
 });
+
+function fifthReadBarrier() {
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { wait, release };
+}
+
+function inspectReleaseGap(host: ReleaseHost, origin: 'home' | 'chat') {
+  const ui = reportRig();
+  const notices = vi.spyOn(ui.notifications, 'notifyFromPopup');
+  ui.host.bindPageRows(() => 7);
+  const show = () => {
+    ui.show();
+    ui.clock.advance(1400);
+  };
+  const activity = ui.host.openForUser({
+    id: 'activity',
+    title: 'Activity',
+    origin,
+    steps: [{ name: 'Release', content: { kind: 'list', rows: [releaseRow(host)] } }],
+  });
+  if (!activity.opened) throw Error('Missing Activity');
+  show();
+  openRelease(activity.context, origin, host, () => true);
+  show();
+  const frame = () => {
+    const shown = ui.host.getSnapshot().frame;
+    if (!shown) throw Error('Missing release');
+    return shown;
+  };
+  const select = (id: string) => {
+    ui.press('', { home: true });
+    for (let i = 0; i < 12; i++) {
+      show();
+      if (highlightedRow(frame())?.id === id) {
+        ui.press('', { return: true });
+        show();
+        return;
+      }
+      ui.press('', { downArrow: true });
+    }
+    throw Error('Row unavailable ' + id);
+  };
+  const back = () => {
+    ui.press('', { escape: true });
+    show();
+  };
+  return { ui, frame, select, back, show, notices };
+}
+
+it.each(['early', 'middle', 'last'])(
+  'keeps the same fifth-read gap and repair terms reachable · %s',
+  async (timing) => {
+    const { context, input, requests, tree, receipts, store, root } = await rig(20);
+    const failure = fifthReadBarrier(),
+      others = fifthReadBarrier();
+    const waiting = new Set<string>();
+    let middle = () => {};
+    const host = new ReleaseHost(context, () => ({
+      ...input,
+      scope: (lease, live) => {
+        const scope = input.scope(lease, live);
+        const fs = scope.host.fs;
+        if (!fs) throw Error('No reader');
+        if (lease.assignment === 100) middle();
+        return {
+          ...scope,
+          host: {
+            ...scope.host,
+            fs: {
+              ...fs,
+              readFile: async (path, options, signal) => {
+                if (/^s[0-3]-c1-m4\.json$/u.test(path) && lease.role !== 'recheck') {
+                  waiting.add(path);
+                  if (path === 's0-c1-m4.json') {
+                    await failure.wait;
+                    throw Error('Temporary fifth read failure');
+                  }
+                  await others.wait;
+                }
+                return fs.readFile(path, options, signal);
+              },
+            },
+          },
+        };
+      },
+    }));
+    const views: ReturnType<typeof inspectReleaseGap>[] = [];
+    try {
+      const preview = host.review();
+      const run = preview && host.confirm(preview);
+      if (!run) throw Error('No release');
+      const sections = Array.from({ length: 16 }, (_, n) => 's' + String(n + 4));
+      for (const section of sections) expect(run.branch(section, 'paused')).toBe(true);
+      const at = async (check: () => boolean) => {
+        await vi.waitFor(
+          () => {
+            expect(check()).toBe(true);
+          },
+          { timeout: 20000, interval: 15 },
+        );
+      };
+      await at(() => waiting.size === 4);
+      expect(run.inspect()).toMatchObject({ attempts: 8, running: 4, verified: 4 });
+      expect(run.hold('starts', true)).toBe(true);
+      for (const section of sections) expect(run.branch(section, 'active')).toBe(true);
+      if (timing !== 'early') {
+        if (timing === 'middle')
+          middle = () => {
+            run.hold('starts', true);
+          };
+        others.release();
+        expect(run.hold('starts', false)).toBe(true);
+        await at(() => run.inspect().verified === (timing === 'middle' ? 99 : 198));
+      }
+      for (const origin of ['home', 'chat'] as const) views.push(inspectReleaseGap(host, origin));
+      failure.release();
+      await at(() => run.inspect().missing.length === 1);
+      await at(() => views.every((view) => view.ui.words().includes('s0-c1-m4')));
+      const first = run.inspect();
+      const [gap] = first.missing;
+      if (!gap) throw Error('Missing failure');
+      const count = timing === 'early' ? 4 : timing === 'middle' ? 99 : 198;
+      expect(first).toMatchObject({
+        verified: count,
+        attempts: timing === 'early' ? 8 : count + 1,
+        running: timing === 'early' ? 3 : 0,
+      });
+      expect(first.history[gap - 1]).toMatchObject({
+        subject: 's0-c1',
+        state: 'missing',
+        settlement: { missing: ['s0-c1-m4'] },
+      });
+      expect(first.waiting).toContain('s0');
+      const sends = requests.length;
+      for (const view of views) {
+        expect(view.ui.words()).toContain(first.attempts + '/200 starts');
+        expect(view.ui.words()).toContain(formatUsdExact(first.microcents));
+        for (const renderer of ['alt', 'inline'] as const) {
+          const shown = popupBoxOf(view.frame(), {
+            renderer,
+            color: false,
+            size: { cols: 80, rows: 24 },
+          }).rows.join(' ');
+          expect(shown).toContain(String(count) + '/' + first.required + ' verified');
+          expect(shown).toContain(String(first.running) + ' running');
+          expect(shown).toContain('s0-c1-m4');
+        }
+        view.select('gap/' + gap);
+        expect(view.ui.words()).toContain('Missing · s0-c1-m4');
+      }
+      expect(requests).toHaveLength(sends);
+      others.release();
+      if (timing !== 'last') expect(run.hold('starts', false)).toBe(true);
+      await run.done;
+      const settled = run.inspect();
+      expect(settled).toMatchObject({
+        attempts: 199,
+        verified: 198,
+        required: 199,
+        running: 0,
+        reads: 994,
+        observations: 990,
+        requests: 398,
+        microcents: 398 * 3500,
+        unassigned: 1,
+        canRepair: true,
+        waiting: ['s0'],
+        missing: [gap],
+      });
+      expect(receipts).toHaveLength(994);
+      expect(tree.active).toBe(0);
+      expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(
+        settled.microcents,
+      );
+      await at(() =>
+        views.every((view) =>
+          view.notices.mock.calls.some(([text]) => text.startsWith('Review one replacement')),
+        ),
+      );
+      for (const { ui, frame, show, select, back, notices } of views) {
+        expect(notices.mock.calls.map(([text]) => text)).toEqual([
+          ...(timing === 'last' ? [] : ['Release gap available for inspection.']),
+          'Review one replacement for the missing reading.',
+        ]);
+        show();
+        expect(ui.words()).toContain('Missing · s0-c1-m4');
+        back();
+        expect(highlightedRow(frame())?.id).toBe('gap/' + gap);
+        expect(ui.words()).toContain('199/200 starts · 398 settled calls');
+        select('cost');
+        expect(ui.words()).toContain(
+          'One extra start adds up to ' + formatUsdExact(preview.perReader),
+        );
+        expect(ui.words()).toContain(
+          'Replacement and remaining work together · up to ' +
+            formatUsdExact(2 * preview.perReader),
+        );
+        expect(ui.words()).toContain('2 further starts at most · 1 available · short by 1');
+        back();
+        select('repair');
+        expect(ui.words()).toContain('Preserve 198 positions');
+        expect(ui.words()).toContain('Results only for operator.');
+        expect(ui.words()).toContain('effort · expires in');
+        expect(ui.words().replaceAll('\n', ' ')).toContain(
+          'including any remaining checks · ' + formatUsdExact(2 * preview.perReader),
+        );
+        expect(ui.words()).toContain('Approve 201 total starts instead of 200?');
+        expect(ui.words()).toContain('anthropic / claude-haiku-4-5');
+        back();
+        expect(run.inspect()).toMatchObject({
+          attempts: 199,
+          generation: 1,
+          canRepair: true,
+          partialAccepted: false,
+          verified: 198,
+          missing: [gap],
+          microcents: settled.microcents,
+        });
+      }
+      expect(requests).toHaveLength(398);
+    } finally {
+      failure.release();
+      others.release();
+      for (const view of views) view.ui.host.dispose();
+      await host.close();
+    }
+  },
+  45000,
+);

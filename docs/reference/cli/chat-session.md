@@ -1916,8 +1916,13 @@ key event labels have only a short repeat guard.
   A missing comparison can delay the distribution of spare
   rechecks. Stop remaining work to cancel the entire release.
 - Review a replacement only for an eligible unresolved reading.
-  It needs fresh approval for the remaining cost and start
-  limit. Review a partial answer to see the exact omissions.
+  While the progress or readings view is open, a short notice
+  flags a gap or a replacement decision. Open the cost row to
+  compare unused starts with the new limit. Check the extra
+  allowance for one reader and the maximum for all remaining
+  work together. A replacement requires fresh approval. Esc
+  leaves the gap open and the existing limit in place.
+  Review a partial answer to see the exact omissions.
   Accepting those omissions ends this review with gaps.
 
 **Local history.** Choose **Release review** to keep readings

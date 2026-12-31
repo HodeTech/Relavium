@@ -490,6 +490,7 @@ export function openRelease(
             ' · occurrence ' +
             repair.occurrence +
             '.',
+          'Results only for ' + state.recipient + '.',
           state.provider +
             ' / ' +
             state.model +
@@ -620,6 +621,7 @@ export function openRelease(
     return;
   }
   const child = result.context;
+  let announced: string | undefined;
   const update = (draw: boolean) => {
     if (child.signal.aborted) return;
     if (offer && !owner.currentView(offer)) return child.close('Release review expired.');
@@ -633,6 +635,22 @@ export function openRelease(
       );
     if (action && 'before' in action && !run.priorityCurrent(action))
       return child.close('Priority changed or expired. No move applied. Check Activity.');
+    if (child.stepIndex() === live || child.stepIndex() === detail) {
+      const notice =
+        status.reason || status.storageFailed || status.partialAccepted
+          ? undefined
+          : !status.busy && status.canRepair
+            ? 'Review one replacement for the missing reading.'
+            : status.missing.length
+              ? 'Release gap available for inspection.'
+              : undefined;
+      if (notice !== announced) {
+        const previous = announced;
+        announced = notice;
+        if (previous) child.discardNotices();
+        if (notice) child.notify(notice);
+      }
+    }
     // Updating a hidden step would restart the visible confirmation's
     // dwell. Refresh progress on return instead.
     if (draw && child.stepIndex() === live)

@@ -116,6 +116,9 @@ export function releaseProgress(s: ReleaseStatus) {
             spare +
             ' available · short by ' +
             Math.max(0, needed - spare),
+          'One extra start adds up to ' + formatUsdExact(s.perReader) + ' to the limit.',
+          'Replacement and remaining work together · up to ' + formatUsdExact(s.perReader * needed),
+          ...(s.unassigned ? ['Conditional checks awaiting selection · ' + s.unassigned] : []),
         ]
       : []),
   ];

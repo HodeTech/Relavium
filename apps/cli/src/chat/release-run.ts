@@ -415,6 +415,7 @@ export class ReleaseRun {
     }
     return {
       ...status,
+      recipient: this.#port.recipient,
       requests,
       microcents,
       provider: this.#port.agent.provider,
