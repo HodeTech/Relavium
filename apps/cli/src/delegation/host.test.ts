@@ -1,4 +1,5 @@
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { forecastReviewCost } from './review-cost.js';
 import { EvidenceTools } from '../chat/evidence-tools.js';
 import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
@@ -95,6 +96,7 @@ class FakeChild implements DelegatedChildSession {
     readonly sessionId: string,
     private readonly hang: boolean,
     private readonly hangOnSend?: number,
+    private readonly price = 34,
   ) {}
 
   readonly session = {
@@ -118,8 +120,8 @@ class FakeChild implements DelegatedChildSession {
           model: 'claude-test',
           inputTokens: 12,
           outputTokens: 5,
-          costMicrocents: 34,
-          cumulativeCostMicrocents: 34,
+          costMicrocents: this.price,
+          cumulativeCostMicrocents: this.price,
           usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
         });
         this.emit({
@@ -190,6 +192,7 @@ function rig(options?: {
   readonly cwd?: string;
   readonly maxCostMicrocents?: number;
   readonly parentCost?: number;
+  readonly childPrice?: number;
   readonly warn?: boolean;
   readonly childMaxTotalTokens?: number;
   readonly choices?: import('./worker-choices.js').WorkerChoices;
@@ -295,6 +298,7 @@ function rig(options?: {
         `child-${String(built.length)}`,
         hangs,
         options?.hangSecondTurnOnly === true ? 2 : undefined,
+        options?.childPrice,
       );
       if (childOptions.modelDeployment)
         child.context = { modelDeployment: childOptions.modelDeployment };
@@ -572,6 +576,91 @@ describe('the delegation host (2.6.N)', () => {
       reason: 'The chat budget is nearly spent; delegated work cannot start now.',
     });
     await host.close();
+  });
+
+  it.each([
+    { cap: 1_000_000_000, accepted: 190, spent: 902_500_000 },
+    { cap: 1_051_000_000, accepted: 200, spent: 950_000_000 },
+  ])(
+    'matches the serial direct launch forecast under a separate cap of $cap',
+    async ({ cap, accepted, spent }) => {
+      const price = 4_750_000;
+      const forecast = forecastReviewCost({
+        cap,
+        spent: 0,
+        outstanding: 0,
+        close: 0,
+        starts: Array.from({ length: 200 }, () => ({ direct: true, microcents: price })),
+      });
+      expect(forecast).toEqual(
+        accepted === 200
+          ? { state: 'fits', includingClose: spent }
+          : { state: 'launch', start: 191, committed: spent },
+      );
+      const { host, built, outcomes } = rig({
+        maxCostMicrocents: cap,
+        childPrice: price,
+        maxActive: 1,
+      });
+      let total = 0;
+      try {
+        for (let index = 0; index < 200; index++) {
+          const launch = await host.delegateTask({ name: 'reader ' + index, task: 'inspect' });
+          if (index === accepted) {
+            expect(launch).toMatchObject({
+              status: 'refused',
+              reason: 'The chat budget is nearly spent; delegated work cannot start now.',
+            });
+            break;
+          }
+          if (launch.status !== 'accepted')
+            throw Error('Unexpected refusal at ' + (index + 1) + ': ' + launch.reason);
+          const [result] = await host.status([launch.worker.id], 1000);
+          if (result?.status !== 'ok' || result.worker.status !== 'completed')
+            throw Error('Missing completed worker');
+          expect(result.worker.costMicrocents).toBe(price);
+          total += result.worker.costMicrocents;
+          const outcome = outcomes[index];
+          if (outcome?.worker.id !== launch.worker.id) throw Error('Missing return');
+          host.recordDelivery(outcome, { state: 'sent' });
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        expect(built).toHaveLength(accepted);
+        expect(total).toBe(spent);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('counts both concurrent settlements at the next direct launch', async () => {
+    const { host, built, children } = rig({
+      maxCostMicrocents: 1_000_000_000,
+      childPrice: 450_000_000,
+      hang: true,
+    });
+    try {
+      const launches = await Promise.all(
+        ['first', 'second'].map((name) => host.delegateTask({ name, task: 'inspect' })),
+      );
+      const ids = launches.map((launch) => {
+        if (launch.status !== 'accepted') throw Error('Missing parallel worker');
+        return launch.worker.id;
+      });
+      await vi.waitFor(() => expect(children.map((child) => child.sent.length)).toEqual([1, 1]));
+      for (const child of children) child.release();
+      const results = await host.status(ids, 1000);
+      expect(
+        results.map((result) => result.status === 'ok' && result.worker.costMicrocents),
+      ).toEqual([450_000_000, 450_000_000]);
+      expect(await host.delegateTask({ name: 'third', task: 'inspect' })).toMatchObject({
+        status: 'refused',
+        reason: 'The chat budget is nearly spent; delegated work cannot start now.',
+      });
+      expect(built).toHaveLength(2);
+    } finally {
+      await host.close();
+    }
   });
 
   it('applies the 90% launch threshold only to the root chat', async () => {

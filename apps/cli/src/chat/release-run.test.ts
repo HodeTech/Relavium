@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createClient, createSessionUsageStore } from '@relavium/db';
+import { compareCodeUnits } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
 import { rig, cleanups, trialInventory } from './release-run.test-support.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
@@ -377,17 +378,18 @@ it.each(['active', 'stopped'] as const)(
 it.each(
   [10, 20].flatMap((sections) =>
     [...new Set([0, sections, sections + 1, 20, 21])].flatMap((count) =>
-      [true, false].map((clustered) => ({ sections, count, clustered })),
+      (count === 0 ? [false] : [true, false]).flatMap((clustered) =>
+        [false, true].map((reverse) => ({ sections, count, clustered, reverse })),
+      ),
     ),
   ),
 )(
-  'collects $count differences in $sections sections · clustered $clustered',
-  async ({ sections, count, clustered }) => {
+  'collects $count differences in $sections sections · clustered $clustered · reverse $reverse',
+  async ({ sections, count, clustered, reverse }) => {
     const { preview, requests, sessions, receipts, plan } = await rig(
       sections,
       false,
       (s, c) => (clustered ? s * 8 + c - 1 : (c - 1) * sections + s) < count,
-      clustered,
     );
     const groups = plan.sections.map((s) =>
       s.comparisons
@@ -401,8 +403,31 @@ it.each(
     const run = preview.confirm(preview.view);
     if (!run) throw Error('Missing release');
     cleanups.push(() => run.close());
+    // Let every primary reading in one section settle before the next opens.
+    // Rechecks remain free to run whenever the selection permits them.
+    const order = plan.sections.map((section) => section.id);
+    if (reverse) order.reverse();
+    for (const section of order.slice(1)) expect(run.branch(section, 'paused')).toBe(true);
+    for (const [index, section] of order.entries()) {
+      if (index) expect(run.branch(section, 'active')).toBe(true);
+      await vi.waitFor(
+        () => {
+          const completed = run
+            .inspect()
+            .history.filter(
+              (row) =>
+                row.section === section &&
+                row.role !== 'recheck' &&
+                (row.state === 'equal' || row.state === 'different'),
+            );
+          expect(completed).toHaveLength(9);
+        },
+        { interval: 10, timeout: 5000 },
+      );
+    }
     await run.done;
     const status = run.inspect();
+    expect(status.history.filter((r) => r.role === 'source').map((r) => r.section)).toEqual(order);
     const attempts = sections * 9 + Math.min(count, sections);
     const uncovered = groups.flat().filter((id) => !expected.includes(id));
     expect(status).toMatchObject({
@@ -414,7 +439,14 @@ it.each(
       observations: attempts * 5,
     });
     expect(status.checked.slice().sort()).toEqual(expected.slice().sort());
-    expect(receipts).toHaveLength(attempts * 5);
+    const members = plan.sections.flatMap((section) =>
+      [section.source, ...section.comparisons].flatMap((row) =>
+        row.originals.flatMap(({ member }) =>
+          expected.includes(row.id) ? [member, member] : [member],
+        ),
+      ),
+    );
+    expect(receipts.slice().sort(compareCodeUnits)).toEqual(members.sort(compareCodeUnits));
     expect(new Set(receipts).size).toBe(sections * 45);
     expect(sessions.size).toBe(attempts);
     expect(requests).toHaveLength(2 * attempts);
