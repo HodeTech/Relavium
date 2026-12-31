@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -37,21 +37,22 @@ it('retries interrupted 0075 without inventing predecessors for old stream gaps'
     });
     expect(comparisonContinuity(db, 'run', full)).toBeUndefined();
     inspect();
-    const ddl = readFileSync(
-      new URL('../drizzle/0075_checked_event_predecessor.sql', import.meta.url),
-      'utf8',
-    );
-    const interrupt = sqlite.transaction(() => {
-      sqlite.exec(ddl);
-      throw Error('Interrupted after DDL');
-    });
-    expect(interrupt).toThrow('Interrupted after DDL');
+    const journal = () =>
+      sqlite.prepare('SELECT * FROM __drizzle_migrations ORDER BY created_at').all();
+    const before = journal();
+    expect(() =>
+      migrateThrough(db, '0075_checked_event_predecessor', 'interrupt-last-step'),
+    ).toThrow(/interrupted_upgrade/u);
+    expect(journal()).toEqual(before);
     expect(() => sqlite.prepare('SELECT checked_previous_seq FROM run_events')).toThrow(
       /no such column/u,
     );
     inspect();
     runMigrations(db, { dbPath });
+    const after = journal();
+    expect(after.length).toBeGreaterThan(before.length);
     runMigrations(db, { dbPath });
+    expect(journal()).toEqual(after);
     expect(
       sqlite
         .prepare('SELECT count(*) AS total, count(checked_previous_seq) AS linked FROM run_events')
