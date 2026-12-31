@@ -32,20 +32,26 @@ function trial() {
     ...reader,
     stream: async function* (request, key, options) {
       const last = request.messages.at(-1);
+      // A stopped turn and the next message can share a single user envelope.
       const message =
         last?.role === 'user'
-          ? last.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join(' ')
-          : '';
-      if (
-        ['Hello', 'Parent in progress', 'Ordinary follow-up'].some((line) => message.includes(line))
-      ) {
+          ? last.content.findLast(
+              (part) =>
+                part.type === 'text' &&
+                ['Hello', 'Parent in progress', 'Ordinary follow-up'].includes(part.text),
+            )
+          : undefined;
+      if (message?.type === 'text') {
         ordinary.push(request);
-        if (message.includes('Parent in progress')) {
+        if (message.text === 'Parent in progress') {
           yield { type: 'text_delta', text: 'Partial parent answer' };
           pendingParent = request.signal;
           await parent.wait;
           yield stop();
-        } else yield* textTurn('Ordinary response');
+        } else
+          yield* textTurn(
+            message.text === 'Ordinary follow-up' ? 'Reply after rollback' : 'Welcome',
+          );
         return;
       }
       readers.push(request);
@@ -131,9 +137,9 @@ it.skipIf(!installed).each(cases)(
           const totals = () => store.loadSessionCostBreakdown(sessionId);
           expect(run.branch('s1', 'paused')).toBe(true);
           rig.paused(() => run.hold('spending', true));
-          await expect.poll(() => rig.childSignal()?.aborted).toBe(false);
+          await expect.poll(() => rig.childSignal()?.aborted, { timeout: 4000 }).toBe(false);
           await expect
-            .poll(() => run.inspect().available)
+            .poll(() => run.inspect().available, { timeout: 4000 })
             .toBe(offer.cap - 350 * (2 + Number(home)) - (offer.residents * offer.perReader) / 2);
           const before = run.inspect();
           expect(before).toMatchObject({ busy: true, spendingHeld: true, verified: 1 });
@@ -144,18 +150,22 @@ it.skipIf(!installed).each(cases)(
             offer.cap - 350 * (2 + Number(home)) - readerHold * before.running,
           );
           turn = ctx.processLine('Parent in progress');
-          await expect.poll(() => rig.parentSignal()?.aborted).toBe(false);
+          await expect.poll(() => rig.parentSignal()?.aborted, { timeout: 4000 }).toBe(false);
           const parentHold = before.available - run.inspect().available;
           expect(parentHold).toBeGreaterThan(0);
           ctx.onAbort();
           expect(rig.parentSignal()?.aborted).toBe(true);
           expect(rig.childSignal()?.aborted).toBe(false);
-          await expect.poll(() => totals().rows[0]?.conservativeMicrocents).toBeGreaterThan(0);
+          await expect
+            .poll(() => totals().rows[0]?.conservativeMicrocents, { timeout: 4000 })
+            .toBeGreaterThan(0);
           expect(store.loadSession(sessionId)?.totalConservativeMicrocents).toBe(parentHold);
           expect(totals().totalCostMicrocents).toBe(350 * (2 + Number(home)));
           rig.parent.release();
           await turn;
-          await expect.poll(() => totals().totalCostMicrocents).toBe(350 * (3 + Number(home)));
+          await expect
+            .poll(() => totals().totalCostMicrocents, { timeout: 4000 })
+            .toBe(350 * (3 + Number(home)));
           const afterParent = run.inspect();
           expect(afterParent.reason).toBeUndefined();
           expect(afterParent).toMatchObject({
@@ -172,7 +182,7 @@ it.skipIf(!installed).each(cases)(
           expect(run.inspect().reason).toBe(mode === 'stop' ? 'stopped' : 'withdrawn');
           expect(rig.childSignal()?.aborted).toBe(true);
           await expect
-            .poll(() => totals().rows[0]?.conservativeMicrocents)
+            .poll(() => totals().rows[0]?.conservativeMicrocents, { timeout: 4000 })
             .toBeGreaterThan(parentHold);
           // The two conservative commitments survive late recovery (ADR-0074).
           // Neither is a second realized charge.
@@ -274,6 +284,10 @@ it.skipIf(!installed).each(cases)(
       expect(saved.uncertain).toBe(0);
       const store = createSessionStore(db.db);
       expect(store.loadSession(access.sessionId)?.totalConservativeMicrocents).toBe(retained);
+      expect(store.loadMessages(access.sessionId).slice(-2)).toMatchObject([
+        { role: 'user', content: [{ type: 'text', text: 'Ordinary follow-up' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'Reply after rollback' }] },
+      ]);
       checkTrialUsage(
         store.loadSessionCostBreakdown(access.sessionId),
         model,
@@ -287,5 +301,4 @@ it.skipIf(!installed).each(cases)(
       db.sqlite.close();
     }
   },
-  25000,
 );
