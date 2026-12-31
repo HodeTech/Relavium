@@ -98,6 +98,11 @@ export class ReviewPool {
   get expires() {
     return this.#admitted.expires;
   }
+  /** Nested returns belong to the immediate parent. The flat
+   * comparison journal cannot represent their audience. */
+  get nested() {
+    return this.#leads > 0;
+  }
   get plan() {
     return this.#admitted.plan;
   }
@@ -219,7 +224,10 @@ export class ReviewPool {
   settle(lease: ReviewLease, result: Resolution, now: number) {
     const node = this.#live.get(lease);
     if (!node || !this.#advance(now)) return false;
-    if (node.index < this.#leads && !this.#stopped) {
+    // Teardown can beat the expiry wake. After the deadline only the
+    // physical release matters, regardless of descendant callback order.
+    if (now >= this.expires) this.#parents.length = 0;
+    else if (node.index < this.#leads && !this.#stopped) {
       // A return cannot abandon an occupied descendant. Stop the tree
       // explicitly to cancel live work. A failed join can never certify
       // a successful parent.

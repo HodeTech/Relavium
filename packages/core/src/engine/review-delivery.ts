@@ -160,6 +160,7 @@ export class ReviewDelivery {
 
   constructor(private readonly pool: ReviewPool) {
     const plan = pool.plan;
+    if (pool.nested) throw new Error('Resident leads require immediate-parent delivery.');
     if (plan.positions.some((job) => job.when))
       throw new Error('This comparison requires an unconditional inventory.');
     this.#plan = plan;

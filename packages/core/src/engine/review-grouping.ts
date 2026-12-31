@@ -111,8 +111,9 @@ export class ReviewGrouping {
     audiences: ReadonlyMap<string, object>,
     initial: readonly Batch[] = admitted.plan.positions.map((p) => [p.id]),
   ) {
+    if (admitted.residency)
+      throw new ReviewAdmissionError('review_capacity', 'Resident leads cannot be regrouped.');
     if (
-      admitted.residency ||
       !natural(bound) ||
       bound > limits.generations - admitted.plan.generation ||
       admitted.plan.replacement

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { assessReview, type ReviewCapacity } from './review-admission.js';
+import { ReviewDelivery } from './review-delivery.js';
 import { ReviewGrouping } from './review-grouping.js';
 import { ReviewPool } from './review-pool.js';
 import { ReviewWindow } from './review-window.js';
@@ -148,9 +149,17 @@ it.each([1, 2, 4])(
 );
 
 it('retains the immutable return chain during a cyclic revision and reverse completion', () => {
-  const { host, plan, start, prefix } = control(2, 1, 3);
+  const { host, plan, start, prefix, lanes } = control(2, 1, 3);
   const { pool, admitted } = start();
-  expect(() => new ReviewGrouping(admitted, {}, 0, new Map())).toThrow();
+  const audiences = new Map(admitted.plan.positions.map((p) => [p.id, {}]));
+  expect(() => new ReviewGrouping(admitted, {}, 0, audiences)).toThrow('cannot be regrouped');
+  expect(() => new ReviewDelivery(pool)).toThrow('immediate-parent delivery');
+  const { residency, ...capacity } = host;
+  expect(residency).toBeDefined();
+  const flat = assessReview(plan, { ...capacity, reviewed: () => true });
+  if (flat.state !== 'eligible') throw Error('Missing flat control');
+  expect(() => new ReviewGrouping(flat, {}, 0, audiences)).not.toThrow();
+  expect(() => new ReviewDelivery(new ReviewPool(flat, lanes))).not.toThrow();
   const lead = take(pool);
   expect(pool.join(lead, 1)).toBe(true);
   const child = take(pool);
@@ -225,3 +234,18 @@ it('does not accept a different parent, repair, asking reader or blind lead', ()
   before.method = 'independent';
   expect(assessReview(plan, host).state).toBe('held');
 });
+
+it.each([true, false])(
+  'counts late teardown before the expiry wake once, lead first %s',
+  (first) => {
+    const { pool } = control(1, 1, 2).start();
+    const lead = take(pool);
+    expect(pool.join(lead, 1)).toBe(true);
+    const leaf = take(pool);
+    for (const [i, lease] of (first ? [lead, leaf] : [leaf, lead]).entries()) {
+      expect(pool.settle(lease, 'equal', 2000)).toBe(false);
+      expect(pool.inspect(2000)).toMatchObject({ residents: 1 - i, supported: 0 });
+    }
+    expect(pool.expire(2000)).toEqual([]);
+  },
+);
