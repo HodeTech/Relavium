@@ -75,6 +75,13 @@ poorly. No automatic escalation in A–E.
 
 ## Task map and adaptation
 
+Use the distinct effective settings in order, `off → low → high → max`,
+for selection, escalation, probes and grading. The current
+[Flash adapter](../../../../../../packages/llm/src/reasoning-wire.ts)
+maps `medium` to `high`. Retain the requested name in the ledger but
+group aliases together. A change of label alone earns no escalation.
+If the mapping changes, stop and freeze a new cohort.
+
 Use only information available before dispatch. Freeze the assignment
 labels, thresholds and tie rules before seeing any hidden outcome.
 Apply the highest applicable row to mixed tasks. The root's planning,
@@ -100,7 +107,7 @@ at every send. Never substitute a tier silently.
 
 - F and G reclassify changed scope with the map. A new, simpler task
   may use a lower tier. Keep an open critical obligation at its floor.
-- After a verified reasoning error with correct inputs and functioning
+- In F and G, after a verified reasoning error with correct inputs and functioning
   tools, raise one tier for the next permitted attempt, at most to
   `max`. Retain the original failure and charge. At the ceiling, request
   adjudication or report the unresolved item within the repair limit.
@@ -108,6 +115,13 @@ at every send. Never substitute a tier silently.
   or absent authority need their own resolution. More effort cannot
   settle them. Check disagreement against primary evidence before
   classifying a reasoning error. Never pass hidden grades to the router.
+
+For example, a storage engineer diagnoses a multi-file compatibility
+issue at `high`. A missing source calls for retrieval at the same tier.
+If a public check then demonstrates a reasoning error with all sources
+present, E retries at `high` and F retries at `max`, subject to the
+remaining allowance. The same engineer can later classify an unrelated
+document at `low` in F. Record that as a new obligation.
 
 ## Change and failure schedule
 
@@ -138,11 +152,23 @@ rollback rehearsal and both workflow outcomes on the final revision.
 Measure first-pass success, repair success, exact jobs, lost edits,
 coordination overhead, repeated work and cost per verified job.
 
+**Policy adherence.** For every dispatch decision, independently replay
+the frozen policy offline from its pre-dispatch inputs. Check the
+obligation, role, prior attempts, current permissions and any explicit
+operator choice. Compare the expected setting or hold with the selection
+and actual send. Test the audit with a missed escalation and an E repair
+that changes tier. Preserve overrides, mismatches and unverifiable rows
+in the assigned group's totals. Report task success separately. Withhold
+policy credit for any job that departed from the assigned policy or
+lacks proof of adherence. Never move jobs to a different arm afterward.
+
+**Choice quality.** Evaluate the selected tier independently of adherence.
 For a preselected stratified sample, hold apart matched probes on the
-same task snapshot at every admitted fixed tier, including `off`.
-Use five fresh trials per tier, identical tools and a common deadline.
+same task snapshot at each admitted distinct setting, including `off`.
+Use five fresh trials per setting, identical tools and a common deadline.
+Keep separate references for the expanded tools in G.
 The reference is the lowest tier passing all five without repair.
-If any lower tier is unmeasured or none qualifies, mark the reference
+If any lower tier lacks a complete set or none qualifies, mark the reference
 unknown. Score a choice as equal, below or above that reference only
 on matched snapshots with a known reference. Publish counts and
 coverage. A higher tier can still cost less. Report observed cost and

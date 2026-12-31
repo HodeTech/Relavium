@@ -69,8 +69,18 @@ Use synthetic data and temporary workspaces. For changes apply the
 Workers may propose changes within their scope. Only the authorized
 owner can integrate them. Recheck target versions, permissions and
 command scope before use. Keep real operator files and accounts out of
-fixtures. No real publication or deployment. Do not store credentials,
-raw conversations, private reasoning or unredacted tool output.
+fixtures. No real publication or deployment.
+
+CLI chat automatically persists [unencrypted history](../../../../reference/cli/chat-session.md#api-keys).
+Before starting, verify that the project and operator home both point
+to private, disposable study locations. Isolate history between jobs.
+Use the same study home only for intended continuity within a job.
+Keep credentials in the OS keychain. Exclude raw conversations, private
+reasoning, unredacted tool output and local databases from study records
+and exports. Preserve restricted local records needed to settle open
+charges. After settlement and the approved review window, remove only
+the disposable study data and record cleanup. A fresh home must never
+be used to bypass a hold.
 
 ## Grading
 
@@ -137,5 +147,9 @@ supported answer by the deadline as infinite for deadline comparisons.
 Show cost per verified job using all known charges including failures
 divided by exact successes. Report an unknown total or zero successes
 explicitly and show held exposure separately. Five trials measure
-repeatability. Apply the [promotion criteria](../../phase-2.7-agent-workflow-coordination.md#promotion-criteria)
-before any claim of superiority or change in automatic policy.
+repeatability. Their nearest-rank p95 is the slowest observation.
+Treat these timings and costs as descriptive. A speed or cost claim
+requires a separate pilot with at least 30 warmed-up pairs per cell
+and the subsequent holdout evaluation under the
+[promotion criteria](../../phase-2.7-agent-workflow-coordination.md#promotion-criteria).
+Apply those criteria before changing automatic policy.

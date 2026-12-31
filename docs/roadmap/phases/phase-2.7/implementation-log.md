@@ -2405,3 +2405,22 @@ installed runs, Flash calls, saved workflows and human evidence.
 Report unsupported claims and the first observable failure with a
 focused control. Keep the live Home job closed and do not resubmit.
 ```
+
+### 2026-12-31 · O · Flash experiment design
+
+The [six protocols](experiments/README.md) are planned. Two reviewers
+examined `922a3080a..f896694ae`. The corrections at `7248e09d8` align
+first submissions and context checkpoints, isolate each seeded defect,
+bind the fixed policy to the original obligation and separate eligible
+chat conversion from release priority and authored gate controls.
+Use a stale file confirmation on the portable graph.
+
+Two fresh reviewers examined `922a3080a..7248e09d8`. The corrected
+[method](experiments/methodology.md) isolates CLI history and
+distinguishes descriptive timing from performance qualification.
+The [adaptive study](experiments/06-adaptive-engineering/README.md)
+groups equivalent effort labels and checks every dispatch against
+the assigned policy separately from grading the quality of the choice.
+All seven Markdown checks passed. The six designs total 74 primary
+groups and 370 planned jobs before controls. No new provider requests,
+qualification results, policy changes or closure of existing holds.

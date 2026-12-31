@@ -38,9 +38,11 @@ Retain state transitions. Unknown usage can coexist with completed work.
   submission, evidence, version, receipt, disposition, decisions and
   the independently expected result. Distinguish proposed and applied
   effects. Record the exact candidate tested.
-- **Effort** — Requested, allowed and sent effort, evidence of receipt,
-  policy version, observable selection factors, reason for change,
-  previous attempt and any operator constraint. Keep the decision
+- **Effort** — For each dispatch decision record policy version,
+  pre-dispatch factors, previous attempt, operator constraint, reason
+  for change, requested and allowed tiers, selected tier, actual send
+  or hold, and evidence of receipt. Attach the independently replayed
+  expectation, effective setting and disposition. Keep the decision
   record free of private reasoning.
 - **Operations** — Monotonic times relative to submission, status
   transitions, worker and request peaks, tool name and outcome counts,
