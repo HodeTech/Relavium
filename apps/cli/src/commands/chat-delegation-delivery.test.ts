@@ -1573,7 +1573,7 @@ function projectModelCatalog(network: () => Promise<never>): import('./chat.js')
 }
 
 it.each(
-  (['auto', 'accept-edits', 'plan'] as const).flatMap((mode) =>
+  (['auto', 'accept-edits', 'ask', 'plan'] as const).flatMap((mode) =>
     [true, false].map((inline) => ({ inline, mode })),
   ),
 )(

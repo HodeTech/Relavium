@@ -160,6 +160,26 @@ it.each([undefined, 'm1', 'm3'])(
   },
 );
 
+it('coalesces counts into one fresh frame while the next readers are active', async () => {
+  const run = setup({ delay: 160 }).begin();
+  const frames: ReturnType<ComparisonRun['inspect']>[] = [];
+  run.subscribeDisplay(() => frames.push(run.inspect()));
+  await vi.advanceTimersByTimeAsync(162);
+  const initial = frames.length;
+  expect(frames.at(-1)?.supported).toBe(2);
+  await vi.advanceTimersByTimeAsync(3 * FRAME_MS - 2);
+  expect(run.inspect().supported).toBe(4);
+  expect(frames).toHaveLength(initial);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(frames).toHaveLength(initial + 1);
+  expect(frames.at(-1)).toMatchObject({ supported: 4, active: 2, finished: false });
+  await vi.advanceTimersByTimeAsync(200);
+  await run.done;
+  expect(frames.at(-1)?.complete).toBe(true);
+  run.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it.each(['update', 'withdraw', 'unsubscribe', 'stop'] as const)(
   'coalesces display work while preserving the live state on %s',
   async (action) => {
@@ -1043,7 +1063,7 @@ it.each(
       return { ready, release };
     };
     const timed = process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1';
-    const begin = barrier();
+    const last = barrier();
     const held = barrier(),
       finding = barrier();
     const body = Array.from(
@@ -1057,7 +1077,7 @@ it.each(
       {
         ...rig.host,
         dispatch: async (input) => {
-          if (input.row.member === 'm1') await begin.ready;
+          if (input.row.member === 'm199' && at < 199) await last.ready;
           if (input.row.member === 'm0') {
             blocked = input;
             await held.ready;
@@ -1072,6 +1092,8 @@ it.each(
       body,
     );
     if (!run) throw Error('Missing comparison');
+    // No attempt clock may be consumed by host construction or opening Activity.
+    expect(run.hold('starts', true)).toBe(true);
     let verified: number | undefined;
     const unsubscribe = run.subscribe(() => {
       if (
@@ -1126,7 +1148,7 @@ it.each(
       const text = m.text();
       const count = Number(/(\d+)\/200 supported/u.exec(text)?.[1]);
       if (count > 0) first ??= elapsed();
-      if (count >= 10 && count < 200) ten ??= elapsed();
+      if (count >= 10 && count < 199) ten ??= elapsed();
       if (text.includes('Checked difference')) warning ??= elapsed();
     };
     const watch = timed ? setInterval(sample, 10) : undefined;
@@ -1139,11 +1161,18 @@ it.each(
       await wait(() => expect(selected()).toBe('overview'));
       await wait(() => expect(m.text()).toContain('0/200 supported'));
       await press(KEYS.down);
-      await wait(() => expect(selected()).toBe('starts'));
-      begin.release();
+      await wait(() => expect(selected()).toBe('resume-starts'));
+      await wait(() => expect(m.text()).toContain('> Resume new readers'));
+      expect(rig.requests).toHaveLength(0);
+      expect(run.hold('starts', false)).toBe(true);
       await wait(() => expect(run.inspect().supported).toBe(at - 1));
       expect(run.inspect().differences).toEqual([]);
       expect(m.text()).not.toContain('Checked difference');
+      if (at === 199)
+        await wait(() => {
+          sample();
+          expect(ten).toBeDefined();
+        });
       finding.release();
       await wait(() => expect(m.text()).toContain('Checked difference'));
       sample();
@@ -1162,12 +1191,26 @@ it.each(
       await press(KEYS.enter);
       await wait(() => expect(m.text()).toContain('Observed 2'));
       const opened = elapsed();
+      const atOpen = run.inspect().supported;
+      if (at < 199) {
+        expect(atOpen).toBeLessThan(199);
+        await wait(() => {
+          sample();
+          expect(ten).toBeDefined();
+        });
+        expect(run.inspect().supported).toBeLessThan(199);
+        last.release();
+      }
       await wait(() => expect(m.text()).toContain('199/200 supported'));
       sample();
       expect(run.inspect()).toMatchObject({ supported: 199, active: 1, complete: false });
       expect(m.text()).toContain('Observed 2');
       const timedOut = blocked?.signal.aborted;
-      if (timed) expect(timedOut).toBe(false);
+      if (timed) {
+        expect(first).toBeDefined();
+        expect(ten).toBeDefined();
+        expect(timedOut).toBe(false);
+      }
       expect(rig.requests).toHaveLength(199);
       available = false;
       run.close();
@@ -1200,6 +1243,7 @@ it.each(
               warning,
               diagnosis,
               opened,
+              atOpen,
               timedOut,
               withdrawn,
             }) +
@@ -1208,7 +1252,7 @@ it.each(
     } finally {
       clearInterval(watch);
       unsubscribe();
-      begin.release();
+      last.release();
       held.release();
       finding.release();
       run.close();
