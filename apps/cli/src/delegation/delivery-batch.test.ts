@@ -1,3 +1,5 @@
+import { ReportHistory } from './report-history.js';
+import { AgentRetention, CONTEXT_OVERHEAD, HELD_BYTES, HELD_CONTEXTS } from './agent-retention.js';
 import { expect, it } from 'vitest';
 import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
 
@@ -205,7 +207,9 @@ it.each(['x', 'ş', '尾', '"'])(
       );
       expect(complete.size + dropped.size + clipped.size).toBe(100);
       expect(clipped.size).toBe(0);
-      if (paced) expect(complete.size).toBe(100);
+      const full = symbol === 'x' ? 100 : symbol === 'ş' ? 68 : symbol === '尾' ? 56 : 44;
+      expect(complete.size).toBe(paced ? 100 : full);
+      expect(dropped.size).toBe(paced ? 0 : 100 - full);
       if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1')
         console.info('Controlled inbox', {
           symbol,
@@ -217,3 +221,150 @@ it.each(['x', 'ş', '尾', '"'])(
     }
   },
 );
+
+function previous() {
+  const frame = sample(1);
+  if ('request' in frame) throw Error('Missing report');
+  const ledger = new AgentRetention();
+  const reports = new ReportHistory(ledger);
+  const revision = 101;
+  const bytes = Buffer.byteLength(JSON.stringify({ ...frame, revision }));
+  const owner = {};
+  const archive = () =>
+    reports.archive(owner, frame, revision, 'First', 10, { deadline: 300010, additional: true });
+  return { frame, ledger, reports, bytes, owner, archive };
+}
+
+it.each([-1, 0, 1])(
+  'accounts for the encoded revision during a pin transfer at offset %i',
+  (offset) => {
+    const { frame, ledger, reports, bytes, owner, archive } = previous();
+    try {
+      expect(ledger.hold(owner, bytes + offset, () => {})).toBe(true);
+      expect(archive()).toBe(offset >= 0);
+      if (offset < 0) {
+        expect(reports.summaries(frame.worker.id)).toEqual([]);
+        expect(ledger.take(owner)).toBe(true);
+        return;
+      }
+      expect(ledger.take(owner)).toBe(false);
+      expect(ledger.usage).toMatchObject({ held: 1, heldBytes: CONTEXT_OVERHEAD + bytes });
+      expect(reports.held(frame.worker.id)).toBe(true);
+    } finally {
+      reports.clear();
+    }
+    expect(ledger.usage.heldBytes).toBe(0);
+  },
+);
+
+it.each(['settle', 'check', 'active', 'expiry', 'invalid'] as const)(
+  'retires a stale automatic return at %s without renewing the pin',
+  (stage) => {
+    const { frame, ledger, reports, archive } = previous();
+    const id = frame.worker.id;
+    try {
+      expect(archive()).toBe(true);
+      const queued: WorkerDelivery[] = [];
+      reports.settle(id, true, stage === 'settle' ? 9 : 12, (entry) => queued.push(entry));
+      if (stage === 'settle') expect(queued).toEqual([]);
+      else {
+        const source = queued[0];
+        if (!source || 'request' in source) throw Error('Missing earlier report');
+        expect(reports.pending(source, 300009)).toBe(true);
+        if (stage === 'active') reports.begin(source);
+        const now = stage === 'invalid' ? Number.NaN : stage === 'expiry' ? 300010 : 300008;
+        expect(reports.pending(source, now)).toBe(false);
+        expect(reports.pending(source, 300009)).toBe(false);
+        reports.record(source, { state: 'sent' });
+        if (stage === 'active') expect(reports.summaries(id)[0]?.delivery).toBe('Delivery unknown');
+      }
+      expect(reports.held(id)).toBe(false);
+      expect(reports.summaries(id)[0]?.result).toBe('report');
+      expect(ledger.usage.heldBytes).toBe(0);
+    } finally {
+      reports.clear();
+    }
+  },
+);
+
+it.each(['x', 'ş', '尾', '"'])(
+  'holds producers at the last reserved frame with a blocked reader · %s',
+  (symbol) => {
+    const ledger = new AgentRetention();
+    const inbox = new WorkerInbox(
+      () => true,
+      () => {
+        throw Error('Lost a promised frame');
+      },
+    );
+    const arrived: string[] = [];
+    const starts: number[] = [];
+    const pauses: number[] = [];
+    const drain = () => {
+      const { frames, text } = inbox.take();
+      expect(frames.length).toBeGreaterThan(0);
+      expect(Buffer.byteLength(JSON.stringify(text))).toBeLessThanOrEqual(24576);
+      for (const { source, data, clipped } of frames) {
+        const tail = '-end-' + source.worker.id;
+        expect(clipped).toBe(false);
+        expect(data.endsWith(tail)).toBe(true);
+        expect(text).toContain(tail + '"');
+        arrived.push(source.worker.id);
+        expect(ledger.take(source)).toBe(true);
+        expect(ledger.take(source)).toBe(false);
+      }
+    };
+    for (let n = 0; n < 100; ) {
+      const lease = {};
+      // One encoded envelope, a retained body and a transfer copy.
+      if (!ledger.hold(lease, 3 * 24576, () => {})) {
+        pauses.push(n);
+        expect(ledger.usage.held).toBe(HELD_CONTEXTS);
+        expect(inbox.size).toBe(HELD_CONTEXTS);
+        expect(starts).toHaveLength(n);
+        drain();
+        continue;
+      }
+      starts.push(n);
+      const base = sample(n);
+      if ('request' in base) throw Error('Missing result');
+      const item = { ...base, result: symbol.repeat(3500) + '-end-' + String(n) };
+      const bytes = Buffer.byteLength(JSON.stringify(item));
+      expect(ledger.narrow(lease, item, bytes * 2 + 24576)).toBe(true);
+      inbox.enqueue(item);
+      expect(ledger.usage.heldBytes).toBeLessThanOrEqual(HELD_BYTES);
+      n++;
+    }
+    expect(pauses[0]).toBe(HELD_CONTEXTS);
+    expect(starts).toEqual(Array.from({ length: 100 }, (_, i) => i));
+    while (inbox.size) drain();
+    expect(arrived).toEqual(starts.map(String));
+    expect(ledger.usage).toMatchObject({ held: 0, heldBytes: 0 });
+  },
+);
+
+it('separates an unavailable hold before enqueue from one clipped report and an ordinary tail', () => {
+  const ledger = new AgentRetention();
+  const inbox = new WorkerInbox(
+    () => true,
+    () => {
+      throw Error('Unexpected eviction');
+    },
+  );
+  const owner = {};
+  expect(ledger.hold(owner, HELD_BYTES - CONTEXT_OVERHEAD, () => {})).toBe(true);
+  expect(ledger.hold({}, 1, () => {})).toBe(false);
+  expect(inbox.size).toBe(0);
+  expect(ledger.take(owner)).toBe(true);
+  const base = sample(0);
+  if ('request' in base) throw Error('Missing result');
+  inbox.enqueue({ ...base, result: '尾'.repeat(10000) + '-end-0' });
+  inbox.enqueue(sample(1));
+  const clipped = inbox.take();
+  expect(clipped.frames).toHaveLength(1);
+  expect(clipped.frames[0]?.clipped).toBe(true);
+  expect(clipped.text).not.toContain('-end-0');
+  expect(clipped.text).toContain('Delivery truncated');
+  expect(inbox.take().frames[0]).toMatchObject({ source: sample(1), clipped: false });
+  expect(inbox.size).toBe(0);
+});

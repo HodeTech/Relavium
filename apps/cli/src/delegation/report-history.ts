@@ -42,10 +42,17 @@ interface RecordEntry {
   collected: boolean;
   promise?: {
     readonly deadline: number;
+    checkedThrough: number;
     readonly timer: ReturnType<typeof setTimeout>;
     readonly additional: boolean;
     stage: 'held' | 'ready' | 'in-flight';
   };
+}
+
+function inWindow(hold: NonNullable<RecordEntry['promise']>, now: number) {
+  if (!Number.isSafeInteger(now) || now < hold.checkedThrough || now >= hold.deadline) return false;
+  hold.checkedThrough = now;
+  return true;
 }
 
 /** Live only. The current answer belongs to its worker. Previous successful
@@ -89,7 +96,8 @@ export class ReportHistory {
   ): boolean {
     // A new callback identity fences old inbox entries, restores and late receipts.
     const frame = { ...prior, revision };
-    const bytes = Buffer.byteLength(JSON.stringify(frame)) + 1024 + (details?.bytes ?? 0);
+    const frameBytes = Buffer.byteLength(JSON.stringify(frame));
+    const bytes = frameBytes + 1024 + (details?.bytes ?? 0);
     const row: RecordEntry = {
       frame,
       revision,
@@ -119,15 +127,20 @@ export class ReportHistory {
     };
     const victims = evictionPlan();
     if (!victims) return false;
-    if (pending && pending.deadline > now) {
-      if (!this.#ledger.narrow(owner, frame, Buffer.byteLength(JSON.stringify(prior))))
-        return false;
+    if (
+      pending &&
+      Number.isSafeInteger(now) &&
+      now >= 0 &&
+      Number.isSafeInteger(pending.deadline) &&
+      pending.deadline > now
+    ) {
+      if (!this.#ledger.narrow(owner, frame, frameBytes)) return false;
       const timer = setTimeout(
         () => this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready'),
         pending.deadline - now,
       );
       timer.unref?.();
-      row.promise = { ...pending, timer, stage: 'held' };
+      row.promise = { ...pending, timer, stage: 'held', checkedThrough: now };
       row.label = 'Paused during follow-up';
     } else if (pending) row.label = 'Return expired · Read explicitly';
     for (const victim of victims) this.#remove(victim);
@@ -144,7 +157,7 @@ export class ReportHistory {
     if (!prior || hold?.stage !== 'held' || hold.additional) return;
     this.#finish(
       prior,
-      valid && hold.deadline > now ? 'Superseded' : 'Earlier report · Read explicitly',
+      valid && inWindow(hold, now) ? 'Superseded' : 'Earlier report · Read explicitly',
     );
   }
   /** Only an accepted answer can replace its predecessor. Distinct
@@ -153,7 +166,7 @@ export class ReportHistory {
     for (const row of this.#owned(id)) {
       const promise = row.promise;
       if (promise?.stage !== 'held') continue;
-      if (!valid || promise.deadline <= now) this.#finish(row, 'Earlier report · Read explicitly');
+      if (!valid || !inWindow(promise, now)) this.#finish(row, 'Earlier report · Read explicitly');
       else if (!promise.additional) this.#finish(row, 'Earlier report · Read explicitly');
       else {
         promise.stage = 'ready';
@@ -166,7 +179,7 @@ export class ReportHistory {
   pending(frame: DelegatedOutcome, now: number) {
     const row = this.#rows.get(frame);
     if (!row?.promise || row.promise.stage === 'held') return false;
-    if (now >= row.promise.deadline) {
+    if (!inWindow(row.promise, now)) {
       this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready');
       return false;
     }
