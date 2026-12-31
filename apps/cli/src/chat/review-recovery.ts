@@ -243,10 +243,20 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
         items[item.position - 1] = { position: item.position, state: 'withheld' };
     }
     const report = recoverReview(items, !!release);
-    visible();
-    if (!isDeepStrictEqual(snapshot, store.inspect(key))) denied();
-    visible();
     const { expiresAt, revision } = snapshot;
+    // Recheck earlier rows after resolving later rows and their sources.
+    // The SQLite revision alone cannot detect a change of local authority.
+    const eligible = () => {
+      const time = access.now();
+      return Number.isSafeInteger(time) && time >= since && time < expiresAt;
+    };
+    const unchanged = () => {
+      visible();
+      if (!eligible() || !permissions.every((check) => check())) return false;
+      visible();
+      return eligible() && watched();
+    };
+    if (!unchanged()) denied();
     const cost = snapshot.charges.reduce(
       (sum, entry) => sum + (entry.usage?.costMicrocents ?? 0),
       0,
@@ -266,14 +276,7 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       attempts: snapshot.charges.length,
       expiresAt,
       revision,
-      unchanged: () => {
-        visible();
-        const time = access.now();
-        if (!Number.isSafeInteger(time) || time < since || time >= expiresAt) return false;
-        if (!permissions.every((check) => check())) return false;
-        visible();
-        return watched();
-      },
+      unchanged,
       affected: (position: number) => {
         if (!Number.isInteger(position) || position < 1 || position > items.length) denied();
         const affected = new Set([position]);
@@ -355,8 +358,8 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       visible();
       assertVisible(key, access);
       const targets = selected && Object.freeze([...selected]);
-      if (targets) {
-        const view = inspect(key);
+      const view = targets && inspect(key);
+      if (targets && view) {
         const exact = new Set(targets);
         if (
           view.revision !== revision ||
@@ -366,6 +369,7 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       }
       if (!confirm()) return false;
       visible();
+      if (view && !view.unchanged()) denied();
       return store.remove(key, revision, targets);
     },
   });

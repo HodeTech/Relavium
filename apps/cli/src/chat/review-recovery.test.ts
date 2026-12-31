@@ -167,3 +167,57 @@ it('does not promote a supported label, cyclic manifest or consentless job', () 
   plan[0]?.after.push(2);
   expect(quoteRecovery(plan)).toBeUndefined();
 });
+
+it('revalidates the first source if policy changes while checking the last result', () => {
+  const { db, access, policy, next, key } = fixture(100);
+  next(42)();
+  next(100)();
+  let last = 0;
+  const reader = recoveryHistory(db, {
+    ...access,
+    permits: (row) => {
+      if (row.position === 100 && ++last === 2) policy.shared = false;
+      return access.permits(row);
+    },
+  });
+  expect(() => reader.inspect(key)).toThrow();
+  expect(reader.inspect(key).report.results[41]?.state).toBe('withheld');
+});
+
+it('refuses selective removal on policy drift, invalidates another reader and permits a whole purge', () => {
+  const { db, open, access, policy, next, key, writer } = fixture(100);
+  next(42)();
+  const late = next(97);
+  const other = recoveryHistory(open().db, access);
+  const reader = recoveryHistory(db, access);
+  const view = other.inspect(key);
+  expect(view.evidence(42)?.position).toBe(42);
+  expect(() =>
+    reader.remove(key, view.revision, [42], () => {
+      policy.shared = false;
+      return true;
+    }),
+  ).toThrow();
+  expect(view.unchanged()).toBe(false);
+  expect(view.evidence(42)).toBeUndefined();
+  policy.shared = true;
+  expect(other.inspect(key).evidence(42)?.position).toBe(42);
+  expect(reader.remove(key, view.revision, [42], () => true)).toBe(true);
+  expect(view.unchanged()).toBe(false);
+  expect(view.evidence(42)).toBeUndefined();
+  policy.shared = false;
+  const remaining = other.inspect(key);
+  expect(remaining.report.results[96]?.state).toBe('withheld');
+  expect(reader.remove(key, remaining.revision, undefined, () => true)).toBe(true);
+  expect(other.remove(key, remaining.revision, undefined, () => true)).toBe(false);
+  expect(remaining.unchanged()).toBe(false);
+  policy.shared = true;
+  expect(() => late()).toThrow();
+  expect(() => writer.ready()).toThrow();
+  expect(other.list()).toEqual([]);
+  expect(
+    createSessionReviewStore(db, access.now)
+      .usage('s', key.operation)
+      .map((row) => row.position),
+  ).toEqual([42, 97]);
+});
