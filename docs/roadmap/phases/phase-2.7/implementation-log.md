@@ -1894,3 +1894,20 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   checks, four authoring flow cases, diagnostics and ESLint.
   Closed the two conversion and entry controls. Keep the clean
   installation separate. 21 workstream and nine exit checks remain.
+
+### 2026-12-31 · Authored limits and attempt accounting
+
+- [Plan](implementation-plan.md#authored-limits-and-attempt-accounting--2026-12-31)
+  and [results](qualification-results.md#m--dispatch-charge-and-decision).
+  At `a9c42ef1f` passed 32 selected tests. Corrected the test's
+  failed-run cost field and separated a serial run's node admission
+  from eligibility. No scheduler change.
+- Round one and D64. At `f197358bf` verify nonretryable validation
+  on both sides, distinct usage on the retry and pending identities
+  at stream entry. Observe actual overlap, completions and gate
+  resolution. Passed 34 tests, diagnostics and ESLint.
+- Second independent review and D64. At `947101409` assert
+  distinct dispatch identities, start order after both validations,
+  an unpaired denied read and matching live and durable failures.
+  Nine affected cases, diagnostics and ESLint passed. Closed
+  scripted M4. 20 workstream and nine exit checks remain.

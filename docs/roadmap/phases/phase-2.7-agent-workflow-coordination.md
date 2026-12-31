@@ -2420,7 +2420,7 @@ node, imports a past grant or turns a new execution into a resume.
   stale review, changed expectations, denied write and interrupted second
   save. The old version stays identifiable. No rehearsal reaches a real
   service or writes a user target. A passing subset cannot hide failures.
-- [ ] Exercise the [model-backed control](#model-backed-workflow-control)
+- [x] Exercise the [model-backed control](#model-backed-workflow-control)
   and the [scheduling control](#m4-launch-and-observe). Replay the
   [boundary cases](#limit-comparisons) through both readers, validation,
   comparison and the actual routes with scripted streams. Inject a plausible

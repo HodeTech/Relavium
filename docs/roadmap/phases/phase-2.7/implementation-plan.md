@@ -1105,3 +1105,20 @@ it before effects. No provider feedback or dependent verdict.
 Use only short scripted streams and the existing five virtual
 schedules. Hand the exact limits to O without live extrapolation.
 Two review rounds and a separate D64 check.
+
+### Parked decisions and interruption · 2026-12-31
+
+For [M5](../phase-2.7-agent-workflow-coordination.md#m5-resolve-decisions-and-recover)
+use the portable two-gate graph through a temporary Home and the
+shell with separate SQLite connections. Exercise opposite orders,
+racing submissions, repeat and conflicting late answers, a reopened
+single decision, edited source, unreadable evidence and machine
+output. Check the durable guard, selected branch and exit separately.
+Use a private child writer to interrupt the first answer before
+and after commit. Require stability on repeated reopen. Expire the
+abandoned test lease explicitly. Never infer consent from an
+unreadable or unfinished write. Exercise each human deadline and
+distinct timeout behavior using controlled time. Retain the focused
+budget, lease, secret, unresolved effect, older reader and inline
+lifetime controls. No live requests. Follow up with two cumulative
+reviews and D64.

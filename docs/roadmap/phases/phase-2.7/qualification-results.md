@@ -3605,3 +3605,46 @@ report can outlast the idle copy. Activity identifies this case
 without restoring the save action. Conversation
 [export](../../../../packages/core/src/export/serializer.test.ts)
 still excludes the automatic exchange and refuses restricted origins.
+
+### M · Dispatch, charge and decision
+
+Use the [two-reader control](../../../../packages/core/src/engine/checked-limits-execution.test.ts)
+with strict 10 s in the guide and inclusive 10 s in the observed
+clause. Inputs, model, offered tools and the only user message
+are checked at each scripted send. At 9 and 11 the verdicts agree.
+At 10 only the observed rule passes. Rejecting the exception keeps
+both readings and their disagreement. Delay each branch separately.
+Both streams entered before the fast side finished validation.
+The join still consumed documented then actual. With either value
+changed to 11 under the unchanged authentic span, the selected
+path reported an evidence gap. Remove either comparison field.
+The node and run both failed validation with no retry, decision
+or answer. The sibling had already completed its check.
+
+The controlled price is 17,500 microcents at 10 input and 5 output
+tokens. The overloaded send before content reported 2 and 1. With
+its 3,500 added, three physical attempts totalled 38,500. The
+observed reader used one dispatch, round zero, chain attempts one
+and two. Each opening preceded the corresponding send. At a model
+without rates both calls remained unpriced with no pending or
+unknown usage. One separate policy substitute denied the only
+offered read. Its single send still cost 17,500. No tool feedback,
+second send or answer. All amounts are synthetic.
+
+The [scheduling control](../../../../packages/core/src/engine/coordination-comparison.test.ts)
+derives eligibility from the last dependency completion or gate
+resolution. Admission is the recorded start. The send is measured
+at the scripted provider after its permit. All schedules consumed
+three paid calls and returned the same declaration-ordered pair.
+
+| Schedule | Successor eligible | Admitted | Sent | Join |
+|---|---:|---:|---:|---:|
+| Two permits | 2 | 2 | 2 | 8 |
+| Serial | 2 | 10 | 10 | 13 |
+| Throttled | 2 | 2 | 7 | 10 |
+| Gate | 9 | 9 | 9 | 12 |
+| Slow observer | 2 | 2 | 2 | 8 |
+
+Keep this virtual clock evidence separate from the [O trial](#m--checked-source-fields-and-recorded-gate-intervals).
+Use the same frozen clauses and field checks there. No conclusion
+about a real model, real throughput or human approval.
