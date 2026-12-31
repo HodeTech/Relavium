@@ -171,7 +171,7 @@ export function trialInventory(sections: number, repair: boolean) {
 
 export async function rig(
   sections: number,
-  fail = false,
+  fail: boolean | string = false,
   different?: (s: number, n: number) => boolean,
   late = false,
   sectionNames?: readonly string[],
@@ -260,7 +260,7 @@ export async function rig(
                   policy.failRecheck = false;
                   return Promise.reject(Error('Temporary recheck failure'));
                 }
-                if (fail && path === 's0-c1-m4.json') {
+                if (fail && path === (fail === true ? 's0-c1-m4.json' : fail)) {
                   fail = false;
                   return Promise.reject(Error('Temporary read failure'));
                 }

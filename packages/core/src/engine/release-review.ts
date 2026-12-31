@@ -538,6 +538,9 @@ export class ReleaseBook {
             section: lease.section,
             role: lease.role,
             subject: lease.subject,
+            firstMissingRead: settlement?.missing.length
+              ? 1 + lease.originals.findIndex((item) => item.member === settlement.missing[0])
+              : undefined,
             occurrence: lease.occurrence,
             state,
             settlement,

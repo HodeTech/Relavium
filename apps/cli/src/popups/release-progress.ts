@@ -71,7 +71,9 @@ export function releaseProgress(s: ReleaseStatus) {
         ' · attempt ' +
         first.attempt,
       detail:
-        (failedReads.length ? 'Missing ' + failedReads[0] : first.state) +
+        (failedReads.length
+          ? 'Missing read ' + first.firstMissingRead + ' · ' + failedReads[0]
+          : first.state) +
         ' · ' +
         affected +
         ' affected',

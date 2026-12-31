@@ -10,6 +10,7 @@ import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { releaseAttempt, releaseProgress } from '../popups/release-progress.js';
 import { openRelease, releaseRow } from '../popups/release-session.js';
 import { reportRig } from '../popups/report.test-support.js';
+import { popupGeometry } from '../popups/geometry.js';
 import { currentStep, highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
 import { ReleaseHost } from './release-host.js';
@@ -2121,7 +2122,15 @@ function fifthReadBarrier() {
 function inspectReleaseGap(host: ReleaseHost, origin: 'home' | 'chat') {
   const ui = reportRig();
   const notices = vi.spyOn(ui.notifications, 'notifyFromPopup');
-  ui.host.bindPageRows(() => 7);
+  const layout = popupGeometry({
+    columns: 80,
+    rows: 24,
+    kind: 'standard',
+    rail: true,
+    placement: origin === 'home' ? 'overlay' : 'replace',
+  });
+  if (!layout.fits) throw Error('No release viewport');
+  ui.host.bindPageRows(() => layout.bodyRows);
   const show = () => {
     ui.show();
     ui.clock.advance(1400);
@@ -2289,7 +2298,11 @@ it.each(['early', 'middle', 'last'])(
           }).rows.join(' ');
           expect(shown).toContain(String(count) + '/' + first.required + ' verified');
           expect(shown).toContain(String(first.running) + ' running');
+          expect(shown).toContain(String(first.unassigned) + ' undecided');
+          expect(shown).toContain(first.attempts + '/200 starts');
+          expect(shown).toContain(formatUsdExact(first.microcents));
           expect(shown).toContain('Gap · section #1');
+          expect(shown).toContain('Missing read 5');
           expect(shown).toContain('s0-c1-m4');
         }
         view.select('gap/' + gap);
@@ -2376,4 +2389,74 @@ it.each(['early', 'middle', 'last'])(
     }
   },
   45000,
+);
+
+it('preserves the partial decision if the ledger read crosses the repair cutoff', async () => {
+  const { root, preview, policy, requests } = await rig(2, true);
+  const run = preview.confirm(preview.view);
+  const governor = root.governor;
+  if (!run || !governor) throw Error('Missing release');
+  cleanups.push(() => run.close());
+  await run.done;
+  const view = run.repair();
+  if (!view) throw Error('Missing repair');
+  const read = governor.conservativeState.bind(governor);
+  const spy = vi.spyOn(governor, 'conservativeState').mockImplementation(() => {
+    policy.time = 281000;
+    return read();
+  });
+  try {
+    expect(run.approve(view, view.required)).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(run.inspect()).toMatchObject({ generation: 1, ceiling: 20, verified: 18 });
+  const partial = run.partial();
+  expect(partial && run.acceptPartial(partial)).toBe(true);
+  expect(requests).toHaveLength(38);
+});
+
+it.each(['cost', 'clock'] as const)(
+  'retires the open replacement on a changed %s',
+  async (reason) => {
+    const prefix = 'release-original-reading-with-an-identical-prefix-';
+    const { context, owner, plan, pages, policy, requests, root } = await rig(
+      1,
+      prefix + 's0-c1-m4.json',
+    );
+    const pair = plan.sections[0]?.comparisons[0]?.originals.slice(3);
+    if (!pair) throw Error('Missing pair');
+    for (const original of pair) {
+      const record = pages[0]?.items.find((row) => row.id === original.member);
+      if (!record) throw Error('Missing member');
+      original.member = prefix + original.member;
+      record.path = original.member + '.json';
+      record.id = original.member;
+      record.text = JSON.stringify(original);
+    }
+    const host = new ReleaseHost(context, () => releaseInput(plan, owner, {}, pages));
+    cleanups.push(() => host.close());
+    const offer = host.review();
+    const run = offer && host.confirm(offer);
+    if (!run || !root.governor) throw Error('No release');
+    await run.done;
+    const { ui, frame, select, pages: read } = inspectReleaseGap(host, 'home');
+    cleanups.push(() => ui.host.dispose());
+    for (const renderer of ['alt', 'inline'] as const)
+      expect(
+        popupBoxOf(frame(), { renderer, color: false, size: { cols: 80, rows: 24 } }).rows.join(
+          ' ',
+        ),
+      ).toContain('Missing read 5');
+    select('repair');
+    read();
+    expect(ui.words()).toContain('Approve 11 total starts');
+    if (reason === 'clock') policy.time += run.inspect().remainingMs - 16000;
+    else root.governor.updateCost(root.governor.realizedCostMicrocents + 10);
+    expect(ui.host.getSnapshot().frame).toBeUndefined();
+    ui.press('', { return: true });
+    ui.press('y', { ctrl: true });
+    expect(requests).toHaveLength(18);
+    expect(run.inspect()).toMatchObject({ generation: 1, verified: 8, partialAccepted: false });
+  },
 );

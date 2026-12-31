@@ -363,7 +363,8 @@ export function openRelease(
         : !!run &&
           run === owner.current &&
           run.inspect().remainingMs > 0 &&
-          (!action || !('before' in action) || run.priorityCurrent(action)),
+          (!action || !('before' in action) || run.priorityCurrent(action)) &&
+          (!action || !('pending' in action) || run.repairCurrent(action)),
     enter: (child, row) => {
       const step = child.stepIndex();
       if (step === summary || step === decision || step === launch) {
@@ -587,6 +588,7 @@ export function openRelease(
       if (from === live && to !== decision && to !== detail) return child.close();
       if (from === decision) {
         if (action && 'before' in action) run?.cancelPriority(action);
+        if (action && 'pending' in action) run?.cancelRepair(action);
         action = undefined;
         child.setContent(decision, report([]));
       }
@@ -600,6 +602,7 @@ export function openRelease(
     chordDenied: (child) => child.close('Cancelled. No action taken.'),
     closed: () => {
       if (action && 'before' in action) run?.cancelPriority(action);
+      if (action && 'pending' in action) run?.cancelRepair(action);
       for (const stop of cleanup.splice(0)) stop();
       if (offer) owner.discard();
     },
@@ -624,7 +627,7 @@ export function openRelease(
       );
     if (action && 'before' in action && !run.priorityCurrent(action))
       return child.close('Priority changed or expired. No move applied. Check Activity.');
-    if (action && 'pending' in action && !status.canRepair)
+    if (action && 'pending' in action && (!status.canRepair || !run.repairCurrent(action)))
       return child.close('Replacement no longer available. Check Activity.');
     if (status.repairExpired !== expired) {
       draw = true;

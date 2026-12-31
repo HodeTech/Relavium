@@ -187,15 +187,15 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   });
   const initial = balance();
   const quote = (assignments: number, expires: number, reviewed: Balance, renewal?: object) => {
-    const start = host.now();
     if (
-      start < now ||
-      start + duration(assignments) >= expires ||
       !active() ||
       !source.current() ||
       !fits(assignments) ||
       !isDeepStrictEqual(balance(), reviewed)
     )
+      return;
+    const start = host.now();
+    if (!Number.isSafeInteger(start) || start < now || start + duration(assignments) >= expires)
       return;
     return reserve({ provider, model, assignments, perRequest, retry: false }, renewal);
   };
@@ -582,6 +582,22 @@ export class ReleaseRun {
     this.#repair = { view, reviewed: this.#port.balance() };
     return view;
   }
+  cancelRepair(view: ReleaseRepair) {
+    if (this.#repair?.view === view) this.#repair = undefined;
+  }
+  repairCurrent(view: ReleaseRepair) {
+    const pending = this.#repair;
+    if (
+      !pending ||
+      pending.view !== view ||
+      !isDeepStrictEqual(this.#port.balance(), pending.reviewed) ||
+      !(this.#now() < this.#port.resumeBefore(view.pending))
+    ) {
+      this.cancelRepair(view);
+      return false;
+    }
+    return pending === this.#repair;
+  }
   approve(view: ReleaseRepair, total: number) {
     if (
       this.#busy ||
@@ -597,7 +613,8 @@ export class ReleaseRun {
       return false;
     const funds = this.#port.reserve(view.pending, this.#funds.renewal, reviewed);
     if (!funds) return false;
-    if (!this.#book.approve(view, total, this.#now())) {
+    const now = this.#now();
+    if (!(now < this.#port.resumeBefore(view.pending)) || !this.#book.approve(view, total, now)) {
       funds.release();
       return false;
     }
