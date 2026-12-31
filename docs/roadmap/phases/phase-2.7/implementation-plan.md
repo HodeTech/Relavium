@@ -1677,3 +1677,16 @@ Use a bounded local test pool. Keep integration measurements and the two
 review rounds for each step in the [log](implementation-log.md). Recover
 prior ordinary behavior through the existing profile without dropping
 usage, a pending decision or a person's files.
+
+### Follow-up · Automatic worker results
+
+The [second incident](delegation-turn-limit.md#ten-starts-and-ten-refusals)
+requires a single correction across the grant, the provider offer and
+the direct reader. Keep the existing per-response ceiling. Check the
+launch instructions and live receipt within one user turn. Separately
+force a premature stop, a denied launch on returned data, an attempted
+substitute read, a status check, an incomplete directory and a fresh
+human turn. Preserve ordinary question relay, sibling isolation and
+accounting. Review both parent paths and the actual outgoing tool
+lists. Use the same two independent rounds and a separate defensive
+review. No new live action on the recorded session.

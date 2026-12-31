@@ -22,6 +22,45 @@ batch tool. Keep the [live and installed checks](#d4--prove-the-original-user-ou
 open. The incident and proposed experiments below preserve the original
 evidence and success criteria.
 
+## Ten starts and ten refusals
+
+The second supplied chat on 2027-01-01 matches a different local
+session by the failed worker ID. Read only this session's typed message
+parts, child and usage rows, and activity counts. Preserve the original
+session without retrying it. The results below are independent of the
+earlier zero-start case and the two historical usage holds.
+
+| Turn origin | Host record | What it establishes |
+|---|---|---|
+| Human instruction | Ten `delegate_task` tool receipts with outcome `ok`, then a normal stop | Ten distinct registered children. There was no response-width interruption |
+| Automatic return of two frames | Ten `delegate_task` receipts marked denied, then a stop | The parent had already ended the user's turn. No second group started |
+| Automatic return of six frames | One successful `delegation_status` | A status read can consume a result instead of a later automatic frame |
+| Automatic return of one frame | One successful parent `list_directory` | The supplied display says the list stopped at 200 entries. This call is outside the child count |
+
+**Accounting.** All ten assignments have one successful tool execution,
+two metered model requests and no outstanding usage. Nine children
+completed. One failed. There are nine automatic delivery receipts and
+one tool return. A notification can describe a failure. There were
+28 metered Flash requests including the 20 child requests, costing
+3,780,074 local microcents in all. No pending, unknown or unpriced
+calls appeared in the inspected record. Effort `max` is host evidence.
+
+**Two mistakes in the narrative.** The denial did not impose a
+ten-worker ceiling. A status observation and a subsequent delivery
+of the same failed assignment did not create another worker. There
+was one assignment for that ID and no matching second start for the
+other ID claimed in the final text. Count nine usable returns out of
+twenty requested. The parent lookup cannot fill a missing position.
+
+The failed assignment had one successful directory call. The parent
+later saw `truncated: true` and `incomplete: true` on the same large
+directory. Incomplete data is a likely explanation. The child tool body
+was not retained. A generic failure does not establish the exact
+rejected condition. The [decision](../../../decisions/0303-finish-direct-launches-before-automatic-delivery.md)
+keeps the refusal and clarifies what to do before ending the turn.
+Never substitute a wider grant, retry a failed worker automatically
+or count a message as an additional attempt.
+
 ## Incident and impact
 
 One Turkish chat requested twenty subagents, one tool call by each

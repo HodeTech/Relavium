@@ -50,3 +50,8 @@ The planner may still fail to request the right workers. Count actual
 launches and outcomes separately. A rejected second read leaves the
 job incomplete. Keep the first receipt and never retry by implication.
 Existing databases need an additive migration for the optional counts.
+
+> Amended 2027-01-01: [ADR-0303](0303-finish-direct-launches-before-automatic-delivery.md)
+> clarifies the difference between successive tool rounds in one user
+> turn and a subsequent automatic return. It narrows the automatic
+> tool offer and dispatch on single-read results.
