@@ -368,3 +368,26 @@ it('separates an unavailable hold before enqueue from one clipped report and an 
   expect(inbox.take().frames[0]).toMatchObject({ source: sample(1), clipped: false });
   expect(inbox.size).toBe(0);
 });
+
+it.each([true, false])(
+  'uses the same expiry label at settlement before the timer runs, additional %s',
+  (additional) => {
+    const { ledger, reports, owner, frame } = previous();
+    try {
+      expect(reports.archive(owner, frame, 1, 'Old', 10, { deadline: 300010, additional })).toBe(
+        true,
+      );
+      if (additional)
+        reports.settle(frame.worker.id, true, 300010, () => {
+          throw Error('Expired return');
+        });
+      else reports.replacement(frame.worker.id, 2, true, 300010);
+      expect(reports.summaries(frame.worker.id)[0]?.delivery).toBe(
+        'Return expired · Read explicitly',
+      );
+      expect(ledger.usage.held).toBe(0);
+    } finally {
+      reports.clear();
+    }
+  },
+);

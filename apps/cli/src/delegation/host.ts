@@ -10,7 +10,13 @@ import { directLaunchHeld } from './review-cost.js';
 import { incident, classified } from '../diagnostics/source.js';
 import { observeStream } from '../diagnostics/stream.js';
 import { inspectRoutes, type WorkerChoices, type WorkerRoute } from './worker-choices.js';
-import { observeDelivery, ReportHistory } from './report-history.js';
+import {
+  observeDelivery,
+  ReportHistory,
+  remainingReturn,
+  returnWindow,
+  type ReturnWindow,
+} from './report-history.js';
 import { AgentRetention } from './agent-retention.js';
 import { isDeepStrictEqual } from 'node:util';
 import { redactSecretShapedText } from '@relavium/core';
@@ -457,7 +463,7 @@ interface Worker {
   /** An id survives a follow-up. Only the current question or result may still reach the parent. */
   deliveryReceipt?: WorkerDeliveryUpdate;
   resultExpires?: number;
-  returnDeadline?: { expires: number; timer: ReturnType<typeof setTimeout> };
+  returnDeadline?: { window: ReturnWindow; timer: ReturnType<typeof setTimeout> };
   deliveryInFlight?: true;
   currentDelivery?: DelegatedOutcome | DelegatedQuestion;
   summarized?: boolean;
@@ -977,13 +983,19 @@ export class DelegationHost {
       !this.#authorized(worker, inspect) ||
       (worker.selection && !worker.selection.returns(inspect))
     ) {
-      if (!('request' in delivery))
-        this.recordDelivery(delivery, { state: worker.deliveryInFlight ? 'unknown' : 'dropped' });
+      if (!('request' in delivery)) {
+        if (worker.currentDelivery === delivery)
+          this.recordDelivery(delivery, { state: worker.deliveryInFlight ? 'unknown' : 'dropped' });
+        else this.#tree.reports.withdraw(delivery);
+      }
       return false;
     }
     if (worker.currentDelivery !== delivery)
       return !('request' in delivery) && this.#tree.reports.pending(delivery, this.#options.now());
-    if (worker.returnDeadline && this.#options.now() >= worker.returnDeadline.expires) {
+    if (
+      worker.returnDeadline &&
+      !remainingReturn(worker.returnDeadline.window, this.#options.now())
+    ) {
       this.#expireReturn(worker);
       return false;
     }
@@ -1458,13 +1470,19 @@ export class DelegationHost {
     };
     const label = worker.deliveryReceipt ? deliveryLabel(worker.deliveryReceipt) : 'Earlier report';
     const deadline =
-      worker.returnDeadline?.expires ??
+      worker.returnDeadline?.window.deadline ??
       Math.min(
         now + 5 * 60_000,
         (worker.timeoutStartedAt ?? now) + (worker.timeoutRemainingMs ?? 5 * 60_000),
       );
     const pending =
-      worker.currentDelivery || !worker.settledOnce ? { deadline, additional } : undefined;
+      worker.currentDelivery || !worker.settledOnce
+        ? {
+            deadline,
+            additional,
+            ...(worker.returnDeadline ? { window: worker.returnDeadline.window } : {}),
+          }
+        : undefined;
     return this.#tree.reports.archive(worker, frame, worker.revision, label, now, pending);
   }
 
@@ -3505,15 +3523,17 @@ export class DelegationHost {
         : Number.POSITIVE_INFINITY;
     const expires = Math.min((worker.endedAt ?? now) + 5 * 60_000, end);
     worker.resultExpires = expires;
-    if (expires <= now) {
+    const window = returnWindow(worker.endedAt ?? now, expires);
+    const left = remainingReturn(window, now);
+    if (!left) {
       this.#expireReturn(worker);
       return;
     }
     const timer = setTimeout(() => {
       if (worker.returnDeadline?.timer === timer) this.#expireReturn(worker);
-    }, expires - now);
+    }, left);
     timer.unref?.();
-    worker.returnDeadline = { expires, timer };
+    worker.returnDeadline = { window, timer };
   }
 
   #trackDetails(worker: Worker) {

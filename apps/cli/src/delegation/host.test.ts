@@ -206,6 +206,7 @@ function rig(options?: {
   readonly hangFirstOnly?: boolean;
   readonly hangNestedOnly?: boolean;
   readonly hangSecondTurnOnly?: boolean;
+  readonly parentCurrent?: () => boolean;
   readonly workerTimeoutMs?: number;
   readonly now?: () => number;
 }) {
@@ -246,6 +247,7 @@ function rig(options?: {
       ? {}
       : { parentReasoningEffort: options.parentReasoningEffort }),
     parentDeployment: options?.parentDeployment,
+    ...(options?.parentCurrent ? { parentCurrent: options.parentCurrent } : {}),
     parentTools: [
       ...(options?.operator ? ['invoke_agent', 'delegation_control'] : []),
       'read_file',
@@ -5448,6 +5450,103 @@ it.each([true, false])(
       expect(original?.()).toBe(false);
       expect(host.comparisonPolicy()?.capture()?.()).toBe(true);
     } finally {
+      await host.close();
+    }
+  },
+);
+
+it.each(['source', 'checked', 'pending'] as const)(
+  'retires the earlier automatic result on clock rollback at %s',
+  async (stage) => {
+    let now = 100000;
+    const { host, outcomes } = rig({ now: () => now, workerTimeoutMs: 600000 });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+      if (launch.status !== 'accepted') throw Error('Missing first launch');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      const first = outcomes[0];
+      if (!first) throw Error('Missing result');
+      if (stage !== 'source') {
+        now = 150000;
+        expect(host.isDeliveryPending(first)).toBe(true);
+      }
+      now -= 10000;
+      if (stage === 'pending') {
+        expect(host.isDeliveryPending(first)).toBe(false);
+        now += 10000;
+        expect(host.isDeliveryPending(first)).toBe(false);
+        return;
+      }
+      expect(
+        (
+          await host.control({
+            id,
+            action: 'send',
+            message: 'Review again',
+            assignmentRevision: 1,
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      await host.status([id], 1000);
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Return expired · Read explicitly' },
+      ]);
+      expect(outcomes).toHaveLength(2);
+      expect(outcomes.at(-1)?.worker.task).toBe('Review again');
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it.each(['withdraw', 'elapsed'] as const)(
+  'preserves original return limits in a transferred in-flight frame · %s',
+  async (stage) => {
+    let allowed = true;
+    let wall = 100000;
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { host, outcomes } = rig({
+      now: () => wall,
+      parentCurrent: () => allowed,
+      workerTimeoutMs: 600000,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'First' });
+      if (launch.status !== 'accepted') throw Error('Missing launch');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      wall += 1000;
+      monotonic.mockReturnValue(101000);
+      expect(
+        (
+          await host.control({
+            id,
+            action: 'send',
+            message: 'Other',
+            assignmentRevision: 1,
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      await host.status([id], 1000);
+      const prior = outcomes[1],
+        current = outcomes[2];
+      if (!prior || !current || prior.revision !== 1) throw Error('Missing earlier report');
+      expect(host.isDeliveryPending(prior)).toBe(true);
+      host.beginDelivery(prior);
+      if (stage === 'withdraw') allowed = false;
+      else monotonic.mockReturnValue(301000);
+      expect(host.isDeliveryPending(prior)).toBe(false);
+      allowed = true;
+      host.recordDelivery(prior, { state: 'sent' });
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Delivery unknown' },
+      ]);
+      expect(host.isDeliveryPending(current)).toBe(true);
+    } finally {
+      monotonic.mockRestore();
       await host.close();
     }
   },

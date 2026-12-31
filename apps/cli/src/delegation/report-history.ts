@@ -40,20 +40,47 @@ interface RecordEntry {
   };
   label: string;
   collected: boolean;
-  promise?: {
-    readonly deadline: number;
-    checkedThrough: number;
+  promise?: ReturnWindow & {
     readonly timer: ReturnType<typeof setTimeout>;
     readonly additional: boolean;
     stage: 'held' | 'ready' | 'in-flight';
   };
 }
 
-function inWindow(hold: NonNullable<RecordEntry['promise']>, now: number) {
-  if (!Number.isSafeInteger(now) || now < hold.checkedThrough || now >= hold.deadline) return false;
-  hold.checkedThrough = now;
-  return true;
+export interface ReturnWindow {
+  readonly deadline: number;
+  elapsedUntil: number;
+  checkedThrough: number;
 }
+
+export function returnWindow(start: number, deadline: number): ReturnWindow {
+  return {
+    deadline,
+    checkedThrough: start,
+    elapsedUntil: performance.now() + Math.min(300000, deadline - start),
+  };
+}
+
+// A transfer cannot reset either the last wall-clock check or the
+// original elapsed-time limit if the system clock has moved.
+export function remainingReturn(hold: ReturnWindow, now: number) {
+  if (
+    !Number.isSafeInteger(now) ||
+    now < 0 ||
+    !Number.isSafeInteger(hold.deadline) ||
+    !Number.isSafeInteger(hold.checkedThrough) ||
+    now < hold.checkedThrough
+  )
+    return 0;
+  const tick = performance.now();
+  const remaining = Math.min(hold.deadline - now, hold.elapsedUntil - tick);
+  if (!Number.isFinite(remaining) || remaining <= 0) return 0;
+  hold.checkedThrough = now;
+  hold.elapsedUntil = Math.min(hold.elapsedUntil, tick + remaining);
+  return Math.ceil(remaining);
+}
+
+const expired = 'Return expired · Read explicitly';
 
 /** Live only. The current answer belongs to its worker. Previous successful
  * versions compete for a single bounded history across all parent levels.
@@ -91,7 +118,7 @@ export class ReportHistory {
     revision: number,
     label: string,
     now: number,
-    pending?: { deadline: number; additional: boolean },
+    pending?: { deadline: number; additional: boolean; window?: ReturnWindow },
     details?: RecordEntry['details'],
   ): boolean {
     // A new callback identity fences old inbox entries, restores and late receipts.
@@ -127,22 +154,25 @@ export class ReportHistory {
     };
     const victims = evictionPlan();
     if (!victims) return false;
-    if (
-      pending &&
-      Number.isSafeInteger(now) &&
-      now >= 0 &&
-      Number.isSafeInteger(pending.deadline) &&
-      pending.deadline > now
-    ) {
+    const clock = pending && (pending.window ?? returnWindow(now, pending.deadline));
+    const left = clock && remainingReturn(clock, now);
+    if (pending && clock && left) {
       if (!this.#ledger.narrow(owner, frame, frameBytes)) return false;
       const timer = setTimeout(
-        () => this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready'),
-        pending.deadline - now,
+        () => this.#finish(row, expired, row.promise?.stage === 'ready'),
+        left,
       );
       timer.unref?.();
-      row.promise = { ...pending, timer, stage: 'held', checkedThrough: now };
+      row.promise = {
+        deadline: clock.deadline,
+        checkedThrough: clock.checkedThrough,
+        elapsedUntil: clock.elapsedUntil,
+        additional: pending.additional,
+        timer,
+        stage: 'held',
+      };
       row.label = 'Paused during follow-up';
-    } else if (pending) row.label = 'Return expired · Read explicitly';
+    } else if (pending) row.label = expired;
     for (const victim of victims) this.#remove(victim);
     this.#rows.set(frame, row);
     this.#bytes += bytes;
@@ -157,7 +187,11 @@ export class ReportHistory {
     if (!prior || hold?.stage !== 'held' || hold.additional) return;
     this.#finish(
       prior,
-      valid && inWindow(hold, now) ? 'Superseded' : 'Earlier report · Read explicitly',
+      !remainingReturn(hold, now)
+        ? expired
+        : valid
+          ? 'Superseded'
+          : 'Earlier report · Read explicitly',
     );
   }
   /** Only an accepted answer can replace its predecessor. Distinct
@@ -166,8 +200,8 @@ export class ReportHistory {
     for (const row of this.#owned(id)) {
       const promise = row.promise;
       if (promise?.stage !== 'held') continue;
-      if (!valid || !inWindow(promise, now)) this.#finish(row, 'Earlier report · Read explicitly');
-      else if (!promise.additional) this.#finish(row, 'Earlier report · Read explicitly');
+      if (!remainingReturn(promise, now)) this.#finish(row, expired);
+      else if (!valid || !promise.additional) this.#finish(row, 'Earlier report · Read explicitly');
       else {
         promise.stage = 'ready';
         row.label = 'Ready for parent';
@@ -179,11 +213,15 @@ export class ReportHistory {
   pending(frame: DelegatedOutcome, now: number) {
     const row = this.#rows.get(frame);
     if (!row?.promise || row.promise.stage === 'held') return false;
-    if (!inWindow(row.promise, now)) {
-      this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready');
+    if (!remainingReturn(row.promise, now)) {
+      this.#finish(row, expired, row.promise?.stage === 'ready');
       return false;
     }
     return true;
+  }
+  withdraw(frame: DelegatedOutcome) {
+    const row = this.#rows.get(frame);
+    if (row?.promise) this.#finish(row, 'Delivery dropped', true);
   }
   begin(frame: DelegatedOutcome) {
     const row = this.#rows.get(frame);
