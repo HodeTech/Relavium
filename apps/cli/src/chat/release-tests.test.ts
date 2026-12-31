@@ -314,6 +314,39 @@ it('rejects changed originals, unqualified routes and storage before reserving t
     now: context.host.now,
   };
   expect(reviewRelease({ ...context, storage: { db: client.db, access } }, source)).toBeUndefined();
+  const release = new ReleaseHost({ ...context, storage: { db: client.db, access } }, () => source);
+  cleanups.push(() => release.close());
+  const operator = { ...new WorkerProjection().operator, release };
+  const activity = createDelegationsActivityPort({
+    operator,
+    list: () => [],
+    stop: () => false,
+    result: operator.result,
+  });
+  const r = reportRig();
+  try {
+    const notice = vi.spyOn(r.notifications, 'notifyFromPopup');
+    r.open({ surface: 'home-chat', activity }, { kind: 'activity' });
+    r.show();
+    expect(r.words()).toContain('fixed scope only');
+    expect(r.words()).toContain('Saved reviews');
+    r.clock.advance(2300);
+    r.press('', { home: true });
+    for (let n = 0; n < 20; n++) {
+      const frame = r.host.getSnapshot().frame;
+      if (frame && highlightedRow(frame)?.id === 'release-save') break;
+      r.press('', { downArrow: true });
+    }
+    r.show();
+    r.clock.advance(2300);
+    r.press('', { return: true });
+    expect(notice.mock.calls.map(([text]) => text).join(' ')).toContain(
+      'Optional tests are live only',
+    );
+    expect(release.current).toBeUndefined();
+  } finally {
+    r.host.dispose();
+  }
   const item = all[0]?.items.at(-1);
   if (!item) throw Error('No last item');
   item.text = '{}';

@@ -329,7 +329,11 @@ export function openRelease(
       return parent.notify('Wait for the current turn to finish.');
     offer = owner.review(save);
     if (!offer)
-      return parent.notify('Check the release inputs, read permissions and remaining budget.');
+      return parent.notify(
+        save
+          ? 'Cannot save this review. Optional tests are live only. Choose Release review or check the fixed inputs and budget.'
+          : 'Check the release inputs, read permissions and remaining budget.',
+      );
   }
   let consent: ReleaseView['storage'];
   let inspectedRow: string | undefined;

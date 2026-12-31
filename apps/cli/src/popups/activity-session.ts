@@ -1012,8 +1012,8 @@ export function openHostedActivityPopup(
       if (release.storage && !release.current)
         rows.push({
           id: 'release-save',
-          label: 'Release review with local history',
-          detail: 'Choose whether to retain readings before starting',
+          label: 'Release review with history · fixed scope only',
+          detail: 'For optional tests, choose Release review',
         });
       if (release.storage)
         rows.push({
