@@ -10,6 +10,7 @@ import {
   readFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -105,6 +106,7 @@ async function openChat(
   racing = false,
   withdrawn = false,
   launches?: {
+    readonly namespace?: string;
     readonly questions?: boolean;
     readonly maxActive?: number;
     readonly adaptive?: boolean;
@@ -121,6 +123,7 @@ async function openChat(
   interactiveReports = false,
   modelCatalog?: import('./chat.js').ChatModelsPort,
 ) {
+  const suffix = launches?.namespace ? '-' + launches.namespace : '';
   let childSequence = 0;
   const delegation = createDelegationPort();
   const questions = launches?.questions ? createAskUserPort() : undefined;
@@ -167,7 +170,7 @@ async function openChat(
     projectConfigDir: undefined,
     providers,
     now: Date.now,
-    uuid: () => 'sess-delivery',
+    uuid: () => 'sess-delivery' + suffix,
     delegation: delegation.delegates,
   });
   const chat = createChatStore(
@@ -190,7 +193,7 @@ async function openChat(
     agent: built.agent,
     context: built.context,
     now: Date.now,
-    uuid: () => `row-delivery-${String((row += 1))}`,
+    uuid: () => `row-delivery-${String((row += 1))}${suffix}`,
   });
   const { createNativePromptChannel } = await import('../render/tui/native-prompt-channel.js');
   const { io } = captureIo();
@@ -220,7 +223,7 @@ async function openChat(
             ...(launches?.compact ? { autoCompact: true, compactThreshold: 0.001 } : {}),
           },
           now: Date.now,
-          uuid: () => 'child-delivery-' + String(++childSequence),
+          uuid: () => 'child-delivery-' + String(++childSequence) + suffix,
         }),
         projectConfigDir: launches ? join(cwd, '.relavium') : undefined,
         homeDir: home,
@@ -3667,5 +3670,173 @@ it.each([
       held.resolve();
       await close();
     }
+  },
+);
+
+it.each(['question', 'stream'] as const)(
+  'stops one chat during a %s and settles its late charge without closing the other root',
+  async (stage) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const base = scriptedResolver([], 'openai');
+    const provider = base.resolveProvider('openai');
+    if (!provider) throw Error('Missing provider');
+    const held = latch();
+    const unrelated = latch();
+    const inFlight: LlmRequest[] = [];
+    const completed: string[] = [];
+    const rootRequests: LlmRequest[] = [];
+    const ask = () =>
+      workerToolRound([
+        'ask',
+        'ask_user',
+        {
+          questions: [
+            {
+              header: 'Path',
+              question: 'Which way?',
+              multiSelect: false,
+              options: [
+                { label: 'Left', description: 'First' },
+                { label: 'Right', description: 'Second' },
+              ],
+            },
+          ],
+        },
+      ]);
+    const open = (name: 'first' | 'second') =>
+      openChat(
+        scriptedResolver(
+          name === 'first' ? [ask()] : [textTurn('Collected')],
+          'openai',
+          (request) => {
+            if (name === 'second') rootRequests.push(request);
+          },
+        ),
+        false,
+        false,
+        {
+          inline: name === 'first',
+          namespace: name,
+          questions: true,
+          children: {
+            ...base,
+            resolveProvider: () => ({
+              ...provider,
+              stream: async function* (request) {
+                inFlight.push(request);
+                try {
+                  if (name === 'second') {
+                    await unrelated.promise;
+                    yield* textTurn('Other finding');
+                  } else if (stage === 'question') {
+                    yield* ask();
+                  } else {
+                    yield { type: 'text_delta', text: 'partial' };
+                    await held.promise;
+                    yield stop();
+                  }
+                } finally {
+                  completed.push(name);
+                }
+              },
+            }),
+          },
+        },
+      );
+    const first = await open('first');
+    const second = await open('second');
+    const finished = vi.fn();
+    const detach = second.built.handle.subscribe((event) => {
+      if (event.type === 'session:turn_completed') finished();
+    });
+    try {
+      for (const root of [first, second]) {
+        root.persister.start();
+        root.built.session.start();
+        const result = await root.delegation.delegates.delegateTask({
+          name: 'Reader',
+          task: 'Inspect',
+          tools: ['ask_user'],
+        });
+        expect(result.status).toBe('accepted');
+        await vi.waitFor(() => expect(inFlight).toHaveLength(root === first ? 1 : 2));
+      }
+      if (stage === 'question')
+        await vi.waitFor(() => expect(first.chat.getSnapshot().question).toBeDefined());
+      expect(second.chat.getSnapshot().question).toBeUndefined();
+      const usage = first.built.delegatedUsage;
+      const owner = usage?.bindChild?.({ workerId: 'late', childRunId: 'late-reader' });
+      if (!usage || !owner) throw Error('Missing first ledger');
+      const model = first.built.agent.model;
+      const invocation = await usage.begin(
+        { model, nodeId: 'reader', round: 0, chainAttempt: 1 },
+        { owner, assignment: 1 },
+      );
+      const receipt = {
+        model,
+        nodeId: 'reader',
+        invocation,
+        attemptNumber: 1,
+        inputTokens: 17,
+        outputTokens: 11,
+        costMicrocents: 12345,
+        priced: true,
+      };
+      const stopping = first.handler.closeDelegations();
+      first.built.session.cancel();
+      await vi.waitFor(() => {
+        if (stage === 'question') expect(first.chat.getSnapshot().question).toBeUndefined();
+        else expect(inFlight[0]?.signal?.aborted).toBe(true);
+      });
+      expect(inFlight[1]?.signal?.aborted).toBe(false);
+      held.resolve();
+      await stopping;
+      const total = () => store.loadSessionCostBreakdown(first.built.sessionId).totalCostMicrocents;
+      const before = total();
+      await usage.record(receipt);
+      await usage.record(receipt);
+      expect(total()).toBe(before + 12345);
+      unrelated.resolve();
+      await vi.waitFor(() => expect(finished).toHaveBeenCalledTimes(1));
+      expect(rootRequests).toHaveLength(1);
+      expect(JSON.stringify(rootRequests[0]?.messages)).toContain('Other finding');
+      expect(inFlight).toHaveLength(2);
+      const costs = createSessionUsageStore(client.db);
+      const rows = (sessionId: string) => costs.loadChildCosts({ sessionId })?.rows;
+      expect(
+        rows(first.built.sessionId)?.find((r) => r.childRunId === owner.childRunId),
+      ).toMatchObject({
+        calls: 1,
+        costMicrocents: 12345,
+        pendingInvocations: 0,
+      });
+      const rate = priceModel(model);
+      const paid = Math.round(
+        (rate.inputPerMtokMicrocents * 10 + rate.outputPerMtokMicrocents * 5) / 1_000_000,
+      );
+      expect(paid).toBeGreaterThan(0);
+      const one = { calls: 1, pendingInvocations: 0, costMicrocents: paid, unknownCalls: 0 };
+      expect(
+        rows(first.built.sessionId)?.filter((r) => r.childRunId !== owner.childRunId),
+      ).toMatchObject([one]);
+      expect(rows(second.built.sessionId)).toMatchObject([one]);
+      expect(store.loadSessionCostBreakdown(second.built.sessionId).totalCostMicrocents).toBe(
+        2 * paid,
+      );
+      expect(before).toBe((stage === 'question' ? 2 : 1) * paid);
+      expect(total()).toBe(before + 12345);
+    } finally {
+      held.resolve();
+      unrelated.resolve();
+      detach();
+      await first.close();
+      await second.close();
+    }
+    expect(completed).toEqual(['first', 'second']);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(readdirSync(cwd)).toEqual([]);
+    client.sqlite.close();
+    expect(client.sqlite.open).toBe(false);
+    expect(readdirSync(join(home, '.relavium'))).toEqual(['history.db']);
   },
 );

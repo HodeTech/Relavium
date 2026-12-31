@@ -56,6 +56,21 @@ sqlite.function('interruptReview', (stage) => {
   return 0;
 });
 sqlite.exec(`
+CREATE TEMP TRIGGER interruptCreation AFTER INSERT ON session_artifacts
+WHEN NEW.position = 186
+BEGIN SELECT interruptReview('creating'); END;
+CREATE TEMP TRIGGER interruptAssignment AFTER INSERT ON session_review_links
+WHEN NEW.position = 186
+BEGIN SELECT interruptReview('assigning'); END;
+CREATE TEMP TRIGGER interruptInvocation AFTER INSERT ON session_child_invocations
+WHEN NEW.child_run_id = 'child186'
+BEGIN SELECT interruptReview('invoking'); END;
+CREATE TEMP TRIGGER interruptCharge AFTER UPDATE ON session_child_usage
+WHEN NEW.child_run_id = 'child186' AND NEW.calls = 1
+BEGIN SELECT interruptReview('charging'); END;
+CREATE TEMP TRIGGER interruptPurge AFTER DELETE ON session_artifacts
+WHEN OLD.position = 3
+BEGIN SELECT interruptReview('purging'); END;
 CREATE TEMP TRIGGER interruptCapture AFTER UPDATE ON session_artifacts
 WHEN NEW.position = 186 AND NEW.state = 'captured'
 BEGIN SELECT interruptReview('capturing'); END;
@@ -71,6 +86,7 @@ for (const { position, originals } of plan.slice(0, 186)) {
     childRunId: 'child' + position,
     workerId: 'worker' + position,
   });
+  if (position === 186) cut('registered');
   const header = owner.begin(position, 0, 1, child);
   if (position === 186) cut('assigned');
   const receipt = ledger.beginInvocation({
@@ -115,4 +131,7 @@ const reader = recoveryHistory(db, access);
 const view = reader.inspect(owner.key);
 if (!reader.remove(owner.key, view.revision, [2, 3], () => true)) throw Error('No deletion');
 cut('removed');
+const after = reader.inspect(owner.key);
+if (!reader.remove(owner.key, after.revision, undefined, () => true)) throw Error('No purge');
+cut('purged');
 throw Error('Unreached interruption');
