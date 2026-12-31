@@ -193,8 +193,8 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
               : (s.reason ?? view.next),
       detail: s.unknownExposure
         ? s.storageFailed
-          ? 'Storage failed · check saved reviews'
-          : 'Sent requests can still incur charges'
+          ? 'Storage failed'
+          : 'Charges may increase'
         : String(s.observations) + ' observations · ' + formatUsdExact(s.microcents),
     },
     ...view.summary,

@@ -179,6 +179,7 @@ it.each(cases)(
         await visible('Attempt 4 · generation');
         press(KEYS.escape);
         await visible('Check /cost before retrying');
+        await visible('Charges may increase');
         expect(selected()).toBe('read/4');
         await visible('unknown exposure');
         await visible('Recorded calls ' + run.inspect().requests);
