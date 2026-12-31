@@ -20,7 +20,7 @@ it.each([
 ] as const)(
   'reopens twice after terminating the review writer at %s',
   (cut, supported, attempts, paid) => {
-    const cost = paid * 19;
+    const cost = (paid * (paid + 1)) / 2;
     const dir = mkdtempSync(join(tmpdir(), 'review-interruption-'));
     const path = join(dir, 'history.db');
     try {
@@ -84,7 +84,25 @@ it.each([
             access.sessionId,
             key.operation,
           );
-          expect(charges).toHaveLength(attempts);
+          expect(
+            charges.map((r) => [
+              r.position,
+              r.childRunId,
+              r.attempt,
+              r.revision,
+              r.assignment,
+              r.usage?.costMicrocents ?? 0,
+            ]),
+          ).toEqual(
+            Array.from({ length: attempts }, (_, i) => [
+              i + 1,
+              'child' + (i + 1),
+              i + 1,
+              1,
+              1,
+              i < paid ? i + 1 : 0,
+            ]),
+          );
           expect(charges.reduce((n, r) => n + (r.usage?.costMicrocents ?? 0), 0)).toBe(cost);
         } finally {
           client.sqlite.close();

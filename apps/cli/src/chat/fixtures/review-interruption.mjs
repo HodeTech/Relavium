@@ -92,7 +92,7 @@ for (const { position, originals } of plan.slice(0, 186)) {
       outputTokens: 2,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
-      costMicrocents: 19,
+      costMicrocents: position,
       priced: true,
       ts: 1,
       usageReceipt: receipt,
