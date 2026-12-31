@@ -238,6 +238,8 @@ it.each([false, true])(
                   );
                   return;
                 }
+                if (record.usage.kind !== 'complete' || record.priced === false)
+                  throw Error('Expected a fully priced attempt');
                 receipt.settle(actual.costMicrocents);
                 window.release(permit, record.outcome === 'succeeded' ? 'success' : 'cancelled');
                 permit = undefined;
