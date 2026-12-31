@@ -9,7 +9,10 @@ workflow invocations. One attempt per live arm. The two migration
 follow-ups and the incident update belong to their original chats.
 No calls from the [stopped diagnostic](../flash-diagnostic/01-low-effort-challenge/launch.md)
 are included. DeepSeek Flash was the configured model throughout
-the live chats.
+the live chats. The first paid pass used the normal approved profile.
+A post-run metadata check found zero global or matching project note
+files. No pre-send context inventory was captured. Future paid repeats
+must check [the context first](replay.md#operator-led-chat).
 
 | Chat | Turns | Recorded calls including children | Child calls | Completed workers | Overlap in ms | Estimated USD |
 |---|---:|---:|---:|---:|---:|---:|
@@ -43,15 +46,18 @@ and manual answer checks below have no independent transcript replay.
 2. **Repair.** The original returns zero for an absent preference and
    project with workspace zero. Expected 20. The root requested one
    edit. The operator approved that target once. The independent
-   matrix passed 343 of 343 on the edited file. The agent had no
+   matrix passed 217 of 343 before and 343 of 343 after the edit. The agent had no
    command tool and did not claim a test run.
 3. **Team.** Two workers finished. The root inspected status and
    requested one edit. Full diff review showed one target, the same
    approved bytes as in 2. The unrelated file remained unchanged.
    All 343 cases passed. The team incurred 11 additional calls on
    this example with no additional observed correction. Neither the
-   launch order nor the final patch proves blind inputs. These were
-   ordinary chat edits. Trusted integration and undo are controlled
+   launch order nor the final patch proves blind inputs. All root tool
+   messages share a persistence timestamp. The two status calls preceded
+   the edit in the recorded sequence. Whether both workers had finished
+   and both reports had reached and informed the editor by then remains
+   unknown. These were ordinary chat edits. Trusted integration and undo are controlled
    checks only.
 4. **Context.** Each file had 243 data rows. Both workers completed.
    The final table correctly identified `live-0` 120→120, `live-1`
@@ -72,9 +78,12 @@ and manual answer checks below have no independent transcript replay.
    understated regressions. A short continuation with zero tools
    could not recover b–f. A second follow-up permitted local reads
    and inspecting existing work. It used four reads, three status
-   calls and zero new workers. All six triples then matched. The
-   parent still could not attest to effort. Keep the operator's
+   calls and zero new workers. The final answer matched all six triples,
+   rejected deployment and correctly named both regressions, a and c.
+   The parent still could not attest to effort. Keep the operator's
    live view distinct from the parent answer and from wire evidence.
+
+The independent oracle uses the contract and both implementations.
 
 | Row | Expected | Legacy | Proposed | Result |
 |---|---:|---:|---:|---|
@@ -91,15 +100,16 @@ in ordinary chat. The host capability stayed closed.
 
 ## Controlled evidence
 
-All **234 selected cases** passed. The [commands](replay.md#controlled-paths)
-ran 187, 43 and four cases respectively. Excluded names do not count.
+All **258 selected cases** passed. The [commands](replay.md#controlled-paths)
+ran 187, 43, four and 24 cases respectively. Excluded names do not count.
 These are test cases, separate from the paid chats.
 
 | Boundary | Selected | What was exercised |
 |---|---:|---|
 | Comparison host, review pool, interruption | 50 + 29 + 15 | Recipient changes, peer corrections, question pressure, mixed route windows, fairness and reopening twice after 15 storage cuts |
 | Integration review | 32 | Candidate, approval, native edit, check and undo controls |
-| Investigator | 6 | Three decisive positions with and without memory |
+| Investigator and pair verification | 6 + 7 | Three decisive positions with and without memory. Separate checks for missing operands, wrong producers, units, members, values and revisions |
+| Evidence tool policy | 17 | Local reads remain possible after protected returns. New delegation without the required rights stays blocked. The exact live denial reason remains unknown |
 | Procedure flow and comparison | 5 + 9 | Chat and Home review, saving, clean reload, inputs, definition, membership, independence and missing evidence |
 | Worker choices | 41 | Choice scope, effort, changed authority and unavailable options |
 | Selected adaptive, delivery and release paths | 8 + 6 + 28 | Controlled transports, 20-worker delivery, reviewed high effort, fresh approval, holds and injected faults |

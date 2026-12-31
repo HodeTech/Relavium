@@ -82,7 +82,7 @@ the actual save and reopen journey.
 
 ```sh
 (
-  cd "$LAB/workflow" || exit 1
+  cd "${LAB:?Prepare the lab first}/workflow" || exit 1
   export HOME="$LAB/empty"
   file=.relavium/workflows/signals.relavium.yaml
   node "$CLI" --json run "$file" --input al=13 ar=13 bl=18 br=12 cl=4 cr=7
@@ -93,16 +93,22 @@ the actual save and reopen journey.
 
 ## Operator-led chat
 
-Only this section needs a configured official Flash connection and
-paid requests. Start interactive chat from the selected directory
-with the operator's normal approved provider setup. An empty home
-refused the first launch before any model request. Never copy a
-credential or history into the project. The CLI records normal
-chat history in the operator profile. Use Ask mode, no instruction
-discovery and a terminal of at least 118 by 36 for this replay.
+Paid chat requires a profile approved for the official Flash connection.
+Use a dedicated test profile without unrelated context or tools.
+An empty home refused the first launch before any model request.
+Never copy a credential or history into the project. Relavium stores
+normal chat history in the operator profile.
+
+Before submitting, inspect `/context`. Require no private context and
+either empty project and global [Notes](../../../../reference/cli/notes.md#8-how-notes-reach-the-model)
+or a verified `[notes]` setting of `index_tokens = 0` in the test
+profile. The `--no-instructions` switch leaves Notes independent.
+Keep multi-turn memory enabled. Use Ask mode and an interactive
+terminal of at least 118 by 36. Stop if setup failed or any check
+is inconclusive.
 
 ```sh
-(cd "$LAB/free" && node "$CLI" chat --no-instructions --agent ./lead.agent.yaml)
+(cd "${LAB:?Prepare the lab first}/free" && node "${CLI:?Select the compiled CLI}" chat --no-instructions --agent ./lead.agent.yaml)
 ```
 
 Replace `free` with the chosen case. Paste the [literal prompts](fixtures.json)
@@ -122,6 +128,12 @@ workers from the Activity strip or `/activity`. Inspect calls with
 | migration | reader | p7. Open each worker's Activity row while live. Use p8 only after cutoff and p9 if evidence is missing |
 | preview | preview | Open `/activity`, choose Compare supplied values, paste `localPreview` and inspect locally. No chat prompt |
 
+Paste decoded strings without the surrounding JSON quotes. For example,
+from the repository root, run
+`node -p "require('./docs/roadmap/phases/phase-2.7/experiments/fixtures.json').localPreview"`
+and copy the six lines together. For the first prompt, replace
+`.localPreview` with `.prompts.p1`. The append value already includes a newline.
+
 The project requests two active workers, depth one, 12 tool rounds,
 strict fail on cost, 10,000,000 microcents per chat and 4,096 output
 tokens. The authored agent supplies the effort. Existing operator
@@ -132,8 +144,8 @@ all live details.
 For the two edits, independently inspect the complete code first.
 Only run the known synthetic function in an isolated scratch directory.
 Put a copy of the reviewed file beside this checker, outside the agent's
-project. Run it as `node verify.mjs` before and after. The original fails
-on the first counterexample. Each reviewed result must reach 343.
+project. Run it as `node verify.mjs` before and after. The original passes
+217 cases and exits with a failure. Each reviewed result must reach 343.
 
 ```js
 import { ceiling } from './limit.mjs'
@@ -143,16 +155,17 @@ let count=0
 for(const o of values) for(const p of values) for(const w of values){
   const active=[o??20,p??w??0].filter(n=>n!==0)
   const expected=active.length ? Math.min(...active) : 0
-  assert.equal(ceiling(o,p,w),expected,JSON.stringify({o,p,w,expected}))
-  count++
+  if (ceiling(o,p,w)===expected) count++
 }
 console.log(count)
+assert.equal(count,343)
 ```
 
 ## Controlled paths
 
 Use a single test worker. The first selection covers eight focused
-files. The next two select named cases only. No external account or
+files. The next two select named cases only. The final command checks
+source labels and evidence permissions. No external account or
 live pilot activation is needed.
 
 ```sh
@@ -177,6 +190,10 @@ pnpm exec vitest run --maxWorkers=1 --no-file-parallelism \
   apps/cli/src/commands/chat-direct-authoring.test.ts \
   apps/cli/src/home/drive-home.test.ts \
   -t 'runs an attended comparison with a silent .* parent \(6 rows'
+
+pnpm exec vitest run --maxWorkers=1 --no-file-parallelism \
+  packages/core/src/engine/review-verification.test.ts \
+  apps/cli/src/chat/evidence-tools.test.ts
 ```
 
 ## Check the recorded pass offline
@@ -207,6 +224,7 @@ for (const s of sessions) {
   }
   if (!s.ledger) continue
   assert.equal(s.ledger.unpriced_calls,0)
+  assert.equal(s.ledger.cache_write_tokens,0)
   assert.equal(s.ledger.model,'deepseek-flash')
   assert.ok(s.childCalls <= s.ledger.call_count && s.childMicrocents <= s.ledger.cost_microcents)
   children+=s.childCalls

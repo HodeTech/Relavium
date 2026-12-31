@@ -2444,6 +2444,16 @@ Retire the six model protocols. The [replacement](experiments/README.md)
 uses the interactive CLI, the local workflow command and named host
 controls. The [first pass](experiments/results.md) recorded two real
 edits in disposable projects, a denied independent update, a truncated
-migration report, operator-assisted recovery and 234 focused checks.
+migration report, operator-assisted recovery and 234 initial checks.
 Preserve the original failures and the [Home hold](qualification-results.md#home-receipt-reconciliation).
 No new policy or ADR.
+
+### 2026-12-31 · O · Product review one
+
+Two independent reviewers checked `e5625e7bd`. Require clean Notes
+before any replay and decode the preview lines. Distinguish status
+calls from receipt and use before editing. Record both migration
+regressions and the final decision. The original function passed
+217 of 343 checks and both edits passed all 343. Add 24 checks for
+misattribution, missing inputs and disclosure decisions. All 258
+focused cases passed. Replayed the local workflow and receipt checks.

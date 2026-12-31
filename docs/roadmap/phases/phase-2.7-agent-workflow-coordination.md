@@ -4,7 +4,7 @@
 
 **Related** — [Live execution order](../current.md) · [Phase index](../README.md#phase-index) ·
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
-[Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
+[Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
 The [latest checkpoint](phase-2.7/README.md#what-remains-before-acceptance)
 keeps the live release pilot on hold. The [installed Home trial](phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
