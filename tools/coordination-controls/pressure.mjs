@@ -243,6 +243,35 @@ function repairedGroup() {
   };
 }
 
+/** @param {number} previous @param {number} completed
+ * @param {boolean} refused @param {boolean} room */
+function cleanIntervals(previous, completed, refused, room) {
+  return completed > 0 && !refused && room ? previous + 1 : 0;
+}
+
+function capturePressure() {
+  const group = repairedGroup();
+  const held = Array.from({ length: 4 }, () => group.claim(1, false));
+  const first = held[0];
+  assert(first);
+  assert(!group.room(1));
+  assert.equal(cleanIntervals(2, 1, false, group.room(1)), 0);
+  group.capture(first.lease, 1);
+  assert(group.room(1));
+  assert.equal(cleanIntervals(0, 1, false, group.room(1)), 1);
+  for (const entry of held.slice(1)) {
+    assert(entry);
+    group.capture(entry.lease, 1);
+  }
+  for (let index = held.length; index < 201; index++) {
+    const entry = group.claim(1, index === 200);
+    assert(entry);
+    group.capture(entry.lease, 1);
+  }
+  assert(!group.room(1));
+  group.close(1);
+}
+
 /** @param {1|2|4} limit @param {boolean} adapt @param {boolean} retry */
 async function replay(limit, adapt, retry) {
   const pool = new ReviewWindow(limit);
@@ -273,8 +302,7 @@ async function replay(limit, adapt, retry) {
     // Only count entire intervals after the verified reset. The
     // independent gate still requires the single successful probe.
     if (adapt && now > 130 && (now - 130) % interval === 0) {
-      const clean = completed > 0 && !refused && group.room(now);
-      streak = clean ? streak + 1 : 0;
+      streak = cleanIntervals(streak, completed, refused, group.room(now));
       if (streak === 3 && allowance < limit) {
         allowance++;
         recovery.push(now);
@@ -293,7 +321,7 @@ async function replay(limit, adapt, retry) {
       if (entry.end !== now) continue;
       active.delete(permit);
       const { job, key, charge, failed } = entry;
-      assert(pool.release(permit, 'success'));
+      assert(pool.release(permit, failed ? 'cancelled' : 'success'));
       assert(!pool.release(permit, 'success'));
       if (failed) {
         // One known rejection. A positive non-execution response
@@ -324,8 +352,9 @@ async function replay(limit, adapt, retry) {
       assert.equal(pool.active, 0);
       assert.equal(probes, 1);
       if (adapt) {
-        assert.equal(recovery.length, 2);
-        assert(recovery[0] >= 160 && recovery[1] >= recovery[0] + interval * 3);
+        // The slow probe ends at 142. The first clean interval ends
+        // at 150. The rejection at 172 breaks the next streak.
+        assert.deepEqual(recovery, retry ? [170, 210] : [170, 200]);
       }
       let total = 0;
       for (let i = 0; i <= 200; i++)
@@ -382,6 +411,7 @@ async function replay(limit, adapt, retry) {
       assert(pool.current(access.permit));
       starts.add(position);
       const failed = retry && position === 38 && step === 1 && !extra;
+      assert(!(access.probe && failed));
       active.set(access.permit, {
         job,
         key,
@@ -446,6 +476,7 @@ if (process.argv[2] === 'footprint') footprint();
 else independent();
 if (process.argv[2] === 'child') console.log('released');
 else if (process.argv[2] !== 'footprint') {
+  capturePressure();
   console.log('One reserved call in microcents', await closeBudget());
   for (const limit of /** @type {const} */ ([1, 2, 4]))
     for (const retry of [false, true])
