@@ -1826,3 +1826,26 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   runtime changes. Clarified the network distinction, incomplete
   offer and link to the small repair comparison. Closed one G and
   one H check. 29 workstream and nine exit checks remain.
+
+### 2026-12-31 · Recovery boundaries and root isolation
+
+- [Plan](implementation-plan.md#recovery-boundaries-and-root-isolation--2026-12-31)
+  and [results](qualification-results.md#k--interrupted-storage-and-simultaneous-chats).
+  Two regressions reproduced before `8f86eea05`. At `1f8d1adb1`
+  passed 15 termination points, 21 storage and migration checks,
+  one export and two root cases. Another 18 selected tests covered
+  usage acknowledgement and the release reader.
+- First review and D64. Five additional failures reproduced. Pin the
+  local policy revision, guard removal under the lock and reconcile
+  both ledgers at `7f9b87c92`, `62d352721` and `5190faa16`. All
+  15 interruption cases passed again. Kept the stale view predicate
+  false on a purged record. After the grace period count pending
+  and unknown separately from settlement. Passed the three root
+  tests and 24 overlapping cases, DB build, targeted diagnostics and
+  ESLint.
+- Second cumulative review by new readers and D64 recheck. No
+  blocker, high or medium outstanding. At `611ac1b2f` and
+  `420e8b7e2` checked one retry, simultaneous list updates and
+  stale keyboard confirmation. Eight focused tests, diagnostics
+  and ESLint passed. All K controls closed at level 2. No level 3
+  claim. 26 workstream and nine exit checks remain.

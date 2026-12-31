@@ -3466,3 +3466,61 @@ the same preview, row and upper price. Without permission the same member
 remained a gap after inspection. The
 [selective repair results](#delivery-correction-and-independent-readers)
 still apply.
+
+### K · Interrupted storage and simultaneous chats
+
+Extend the [writer fixture](../../../../apps/cli/src/chat/fixtures/review-interruption.mjs)
+to fifteen termination points. Each uses a separate temporary database
+and a killed process. Two independent [reopens](../../../../apps/cli/src/chat/review-interruption.e2e.test.ts)
+check the original owner, a different recipient, all child bindings,
+pending associations, root and child costs. For the exact comparison
+there is no effect or dispatch API on reopen. All work is synthetic.
+
+| Last boundary reached | Durable result at 186 | Pending calls | Paid calls |
+|---|---|---:|---:|
+| Inside creation | No saved operation | 0 | 0 |
+| After creation | Unstarted | 0 | 0 |
+| Registered or inside assignment | Registered, unstarted | 0 | 185 |
+| Assigned or inside invocation | Pending position, no invocation | 0 | 185 |
+| Invoked or inside settlement | Pending position, original invocation | 1 | 185 |
+| Settled or inside capture | Pending position | 0 | 186 |
+| Captured or inside selective deletion | Supported, 186 total | 0 | 186 |
+| After selective deletion or inside purge | Supported, 184 total and two withdrawn | 0 | 186 |
+| Purged | No manifest, private index or observations | 0 | 186 |
+
+Paid calls cost their position in synthetic microcents. Both reopens
+found 17,391 after the last settlement, including after purge. The
+[usage cuts](../../../../packages/db/src/session-usage-process.e2e.test.ts)
+also check acknowledgement before and after commit. The [migration](../../../../packages/db/src/migration-0074-upgrade.test.ts)
+retains reader 1 after rollback. No interrupted provider, workflow
+checkpoint or resumed authorization is inferred.
+
+The [reader](../../../../apps/cli/src/chat/review-recovery.test.ts)
+rejects a change at the final target check, during confirmation and
+inside the transaction. A restored permission still invalidates
+the old decision. The writer can roll back after either deletion.
+One unrelated database change during inspection permits one fresh
+comparison of the original snapshot. A second cleanup has no effect.
+The [real session](../../../../apps/cli/src/chat/session-structure.e2e.test.ts)
+kept a private reading out of ordinary history, exported workflows,
+summary requests and resumed input both while withheld and after purge.
+
+In [two simultaneous chats](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+stop the first during a question, during a stream and during a stream
+held beyond the three-second delegation join. The other chat finished
+its own worker and parent requests. Each priced call used ten input
+and five output tokens. The interrupted stream settled once after
+abort. A separate delayed receipt of 12,345 synthetic microcents was
+counted once after two submissions. The accounting owner stayed live.
+Each worker retired its own temporary descriptor once. The survivor
+could still use its file. No fake timer or work file remained after
+teardown. These are fixture-owned resources on this host.
+
+Both [interactive hosts](../../../../apps/cli/src/chat/release-run.test.ts)
+retired an armed selection after the policy revision advanced
+without changing the visible report. A new selection and approval
+removed the ten affected positions. A refusal removed none. A
+concurrent unrelated write permitted one fresh check of the same
+candidate list. After a [simulated busy error](../../../../packages/db/src/session-review.test.ts)
+on the final check, the retried writer rejected the new authority
+and kept the original record.

@@ -1857,14 +1857,14 @@ Reconcile charges separately even when content is removed or unreadable.
 
 **Acceptance**
 
-- [ ] Inject termination at each durable transition. Reopen twice. Verify
+- [x] Inject termination at each durable transition. Reopen twice. Verify
   no duplicate send, orphaned charge, resumed grant, apparent success from
   missing data or accidental owner reassignment. An earlier paid action
   stays attributable after the content becomes unreadable.
-- [ ] Stop one of two active roots during a question and during a stream.
+- [x] Stop one of two active roots during a question and during a stream.
   Unrelated work finishes. The final accounting includes late settlement
   exactly once. Check temporary storage, descriptors and outstanding timers.
-- [ ] Exercise deletion with a concurrent reader, changed policy, failed
+- [x] Exercise deletion with a concurrent reader, changed policy, failed
   migration and interrupted cleanup. A second cleanup is safe. Ineligible
   content stays absent from history, export, summaries and subsequent sends.
 - [x] Terminate after 186 of 200 positions are durably supported, with
