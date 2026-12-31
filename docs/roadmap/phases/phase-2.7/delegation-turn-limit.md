@@ -61,6 +61,18 @@ keeps the refusal and clarifies what to do before ending the turn.
 Never substitute a wider grant, retry a failed worker automatically
 or count a message as an additional attempt.
 
+### Regression coverage
+
+The scripted [CLI tests](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+exercise both Home and standalone chat. One control stops at ten
+accepted IDs, including a cut-short directory. It attempts ten more
+starts and a parent lookup on automatic delivery. The host rejects
+both, allows status and restores normal reads on a new user turn.
+The other control sends two launch rounds in the original turn and
+gets twenty distinct returns. These checks cover execution with a
+scripted planner. Whether Flash follows the new guidance in a fresh
+live chat remains unmeasured.
+
 ## Incident and impact
 
 One Turkish chat requested twenty subagents, one tool call by each

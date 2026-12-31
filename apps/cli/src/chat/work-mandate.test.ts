@@ -49,6 +49,41 @@ it.each(['assignment', 'user', 'automatic', 'attachment', 'derived'] as const)(
   },
 );
 
+it('advertises only eligible tools and closes every single-read return before the next turn', () => {
+  const work = new WorkMandate();
+  const finish = work.begin('automatic');
+  for (const id of ['delegate_task', 'invoke_agent', 'run_workflow', 'author_workflow'])
+    expect(work.workflowOffer(id)).toBe(false);
+  expect(work.workflowOffer('delegation_control')).toBe(true);
+  expect(work.workflowOffer('list_directory')).toBe(true);
+  expect(work.check([send()])).toContain('automatic');
+  finish();
+  const done = work.begin('single-read-return');
+  const status = call('delegation_status');
+  expect(work.check([status])).toBeUndefined();
+  expect(work.workflowOffer(status.name)).toBe(true);
+  expect(work.check([{ ...status, providerExecuted: true }])).toBeTruthy();
+  for (const id of [
+    'delegate_task',
+    'invoke_agent',
+    'read_file',
+    'list_directory',
+    'delegation_control',
+    'ask_user',
+    'run_workflow',
+    'author_workflow',
+    'write_file',
+  ]) {
+    expect(work.workflowOffer(id)).toBe(false);
+    expect(work.check([status, call(id)])).toContain('status checks only');
+  }
+  done();
+  const next = work.begin('user');
+  expect(work.workflowOffer('delegate_task')).toBe(true);
+  expect(work.check([call('delegate_task')])).toBeUndefined();
+  next();
+});
+
 it('checks the observed revision and allows only one change per worker, excluding report reads', () => {
   const work = new WorkMandate();
   const end = work.begin('user');

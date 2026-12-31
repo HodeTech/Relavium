@@ -45,11 +45,21 @@ a separate answer. A clipped requested range, omitted search excerpt,
 partial traversal, Git error or filtered return cannot satisfy the check.
 A deliberately scoped range may exclude bytes outside that range.
 
-
 A model reply admits at most 16 calls across all tools. For twenty
-additional workers, send separate replies within live capacity. Check
-accepted IDs and delivery before closing the task. Rejection dispatches
-nothing in that reply. Earlier replies may already have started workers.
+additional workers with enough capacity, issue ten starts, check the
+accepted IDs and immediately issue ten more in the next tool round
+**of the same user turn**. Do this before reading reports or ending
+the turn. A report can restrict further transfers. A width rejection
+dispatches nothing in that reply. Earlier starts still count.
+
+[ADR-0303](../../decisions/0303-finish-direct-launches-before-automatic-delivery.md)
+keeps automatic delivery from authorizing new starts. An automatic turn
+carrying only direct single-read outcomes can check `delegation_status`
+and answer. It cannot replace an incomplete read. A directory listing
+cut short can record a successful tool execution and a failed assignment.
+Count each assignment once across status and notifications. Report gaps
+without replaying starts. A new human instruction is subject to the
+normal checks.
 
 ## Operator requests
 
@@ -434,6 +444,11 @@ Result:
 [Continue the user's request with this result. If the worker reports a missing decision, ask the user
  yourself with ask_user. Never present this as the user's own words.]
 ```
+
+For a single-read outcome the closing instruction asks the parent to
+count worker IDs once and report gaps. A mixed batch, including a
+question, keeps ordinary relay rules. The host selects permissions
+from the delivered records independently of the text.
 
 - Delivery happens at the next safe boundary: after the current parent turn settles, or immediately when the
   parent is idle. The root holds up to 32 deliveries and takes at most

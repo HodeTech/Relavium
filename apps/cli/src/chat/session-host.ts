@@ -3307,11 +3307,12 @@ function liveMcpAdvertisement(
     ...(attached
       ? {
           refreshToolAdvertisement: (signal: AbortSignalLike) =>
-            work.adaptive || work.textOnly ? Promise.resolve() : refresh(signal),
+            work.adaptive || work.textOnly || work.statusOnly ? Promise.resolve() : refresh(signal),
         }
       : {}),
     captureToolAdvertisement: () => {
       const target = work.targetOffer();
+      if (work.statusOnly) return (id: string) => id === 'delegation_status';
       const available = attached ? read() : undefined;
       const enabled = http?.available() === true;
       const search = keyed?.available() === true;

@@ -77,6 +77,7 @@ import {
   returnsAllAnswers,
   RETURN_ALL_ANSWERS,
   workerBatch,
+  returnOrigin,
   workerData,
   type Frame,
 } from './delivery-batch.js';
@@ -301,6 +302,8 @@ export class DelegationTree {
 
 /** The result of one settled worker, carrying its snapshot and the bounded text the parent may read. */
 export interface DelegatedOutcome {
+  /** Host-owned for this live return only. Never inferred from the result text. */
+  readonly singleRead?: true;
   readonly revision?: number;
   readonly worker: DelegationSnapshot;
   readonly result: string | undefined;
@@ -577,13 +580,17 @@ function launchNote(
   omitted: readonly string[],
   grant: DelegationGrant,
   selected = false,
+  singleRead = false,
 ): string {
   const inherited =
     source === 'ephemeral'
       ? 'The specialist inherits your primary provider and model.'
       : 'The worker uses the catalog agent’s model.';
   const prefix = selected ? 'This assignment uses the selected model and connection.' : inherited;
-  const summary = prefix + ' Results arrive automatically.';
+  const summary = singleRead
+    ? prefix +
+      ' Single read required. If more starts are requested and allowed, issue the next tool round NOW before reading reports or ending this turn. Automatic returns cannot launch workers.'
+    : prefix + ' Results arrive automatically.';
   if (omitted.length === 0) return summary;
   const detail = summary + ' Omitted ' + omitted.join(', ') + '.';
   return grant.unknown === 0 && detail.length <= DELEGATION_NOTE_MAX_CHARS
@@ -2455,9 +2462,7 @@ export class DelegationHost {
     return {
       status: 'accepted',
       worker: { ...receipt, status: 'starting' },
-      note:
-        (worker.singleRead ? 'Single read required. ' : '') +
-        launchNote(input.source, input.omitted, grant, !!input.selection),
+      note: launchNote(input.source, input.omitted, grant, !!input.selection, !!worker.singleRead),
     };
   }
 
@@ -3237,7 +3242,9 @@ export class DelegationHost {
     worker.assistantEntry = undefined;
     delete worker.lastTurn;
     const delivery = nested.trackDeliveries(frames.map(({ source }) => source.delivery));
-    const finish = built.liveEvidence?.work.begin('automatic');
+    const finish = built.liveEvidence?.work.begin(
+      returnOrigin(frames.map(({ source }) => source.delivery)),
+    );
     try {
       if (frames.length === 0) await built.session.sendMessage(text);
       else {
@@ -3450,6 +3457,7 @@ export class DelegationHost {
             bounded.truncated)
         ) {
           const reason =
+            worker.singleRead.failure ??
             'One complete read and a final answer were required. Check Activity before continuing.';
           worker.lastTurn = { status: 'failed', error: reason };
           this.#appendTranscript(worker, { role: 'error', text: reason });
@@ -4114,6 +4122,7 @@ export class DelegationHost {
 
   #outcome(worker: Worker): DelegatedOutcome {
     return {
+      ...(worker.singleRead && { singleRead: true as const }),
       worker: this.#snapshot(worker),
       result: worker.displayResult ?? worker.result,
       truncated: worker.truncated || worker.displayResult !== undefined,

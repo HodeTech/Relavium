@@ -424,6 +424,14 @@ the [worker results](../contracts/delegation-io.md#one-read-per-assignment)
 for earlier replies before asking for the missing work. On resume the
 marker preserves the refusal. It grants no permission to retry.
 
+If the assistant stopped after the first group, automatic worker
+updates cannot start the rest. In Activity count distinct worker IDs,
+then check which assignments completed. A worker seen in both status
+and a notification still counts once. A directory listing cut short
+counts as a tool call but leaves a single-read assignment incomplete.
+If you want the missing work, request only those positions and choose
+smaller targets for incomplete reads.
+
 The worker inspector separates requested effort and token limits from
 the terminal stop reason and the adapter's recorded effort and output
 cap. Missing observations stay unknown. An omitted setting does not

@@ -1504,7 +1504,7 @@ const readMediaTool = defineBuiltin({
 
 const invokeAgentTool = defineBuiltin({
   id: 'invoke_agent',
-  description: `Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles. In chat, request at most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. Use separate replies for larger groups and check each launch receipt.`,
+  description: `Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles. In chat, request at most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. For larger groups make consecutive tool rounds in the same user turn. Check launch receipts before reading reports.`,
   args: z.object({ nodeId: z.string().min(1).max(64), input: z.unknown().optional() }).strict(),
   llmVisibleParams: {
     type: 'object',
@@ -1610,7 +1610,7 @@ const listWorkflowsTool = defineBuiltin({
 
 const delegateTaskTool = defineBuiltin({
   id: 'delegate_task',
-  description: `Start one bounded, read-only specialist for an independent task. At most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. For larger requests use separate replies and check each launch receipt. The specialist has its own context and cannot approve actions or widen your grant. When the host wires the relay it may ask you a question that you put to the person; when depth remains it may start its own workers inside the same shared tree. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.`,
+  description: `Start one bounded, read-only specialist for an independent task. At most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. For larger requests check accepted IDs and issue the next tool round immediately in the same user turn, before reading reports or giving a final answer. Automatic returns cannot start new work. The specialist has its own context and cannot approve actions or widen your grant. When the host wires the relay it may ask you a question that you put to the person; when depth remains it may start its own workers inside the same shared tree. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.`,
   args: EphemeralAgentSpecSchema,
   llmVisibleParams: {
     type: 'object',

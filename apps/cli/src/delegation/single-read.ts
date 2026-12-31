@@ -50,6 +50,10 @@ function complete(tool: string, output: unknown): boolean {
  * cannot pay for a result. Nothing can return an attempted read to ready. */
 export class SingleRead {
   readonly tool: string;
+  #failure: string | undefined;
+  get failure() {
+    return this.#failure;
+  }
   #stage: 'ready' | 'proposed' | 'dispatched' | 'complete' | 'failed' = 'ready';
 
   constructor(tool: string) {
@@ -74,10 +78,18 @@ export class SingleRead {
   }
 
   result(success: boolean, truncated: boolean, output: unknown): void {
-    this.#stage =
-      this.#stage === 'dispatched' && success && !truncated && complete(this.tool, output)
-        ? 'complete'
-        : 'failed';
+    if (this.#stage === 'dispatched' && success) {
+      if (!truncated && complete(this.tool, output)) {
+        this.#stage = 'complete';
+        return;
+      }
+      this.#failure =
+        this.tool === 'list_directory' &&
+        (truncated || z.object({ truncated: z.literal(true) }).safeParse(output).success)
+          ? 'Directory listing cut short. No complete result. Use a smaller target for a new assignment.'
+          : 'Read ran but completeness could not be verified. No usable result. Check Activity.';
+    }
+    this.#stage = 'failed';
   }
 
   get complete(): boolean {

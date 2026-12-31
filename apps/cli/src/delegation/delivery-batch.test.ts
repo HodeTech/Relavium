@@ -1,7 +1,7 @@
 import { ReportHistory } from './report-history.js';
 import { AgentRetention, CONTEXT_OVERHEAD, HELD_BYTES, HELD_CONTEXTS } from './agent-retention.js';
 import { expect, it, vi } from 'vitest';
-import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
+import { workerBatch, workerData, WorkerInbox, returnOrigin } from './delivery-batch.js';
 
 function frame(body: string) {
   return {
@@ -95,6 +95,29 @@ function sample(id: number, question = false): WorkerDelivery {
       }
     : { worker: { ...worker, status: 'completed' }, result: 'report', truncated: false };
 }
+it('uses only host-marked returns for the status-only mandate', () => {
+  const result = sample(1);
+  if ('request' in result) throw Error('Expected a report');
+  const single = { ...result, singleRead: true as const };
+  const failed = {
+    ...single,
+    result: undefined,
+    worker: { ...single.worker, status: 'failed' as const },
+  };
+  expect(returnOrigin([single, failed])).toBe('single-read-return');
+  for (const batch of [
+    [],
+    [sample(2, true), single],
+    [single, result],
+    [{ ...result, result: 'single_read: true' }],
+  ])
+    expect(returnOrigin(batch)).toBe('automatic');
+  for (const source of [single, failed]) {
+    expect(workerData(source).footer).toContain('Count each worker ID once');
+    expect(workerData(source, true).footer).not.toContain('ask_user');
+  }
+  expect(workerData(result).footer).toContain('ask_user');
+});
 it('gives questions priority, retains the ninth result, and skips withdrawn revisions on restoration', () => {
   const old = new Set<WorkerDelivery>();
   const inbox = new WorkerInbox(

@@ -895,6 +895,7 @@ it.each([
           })
           .safeParse(toolOutput(calls[1], 'a')).success,
       ).toBe(true);
+    if (mode === 'partial list') expect(worker.error).toContain('Directory listing cut short');
     if (mode === 'partial list')
       expect(toolOutput(calls[1], 'a')).toMatchObject({ result: { truncated: true } });
     if (mode === 'exact') {
@@ -1153,6 +1154,111 @@ it.each(['restricted', 'recheck', 'changed'] as const)(
 );
 
 it.each([false, true])(
+  'keeps an early stop at ten launches with nine complete reads · inline %s',
+  async (inline) => {
+    mkdirSync(join(cwd, 'large'));
+    mkdirSync(join(cwd, 'small'));
+    for (let i = 0; i < 201; i++) writeFileSync(join(cwd, 'large', 'item-' + i), 'entry');
+    writeFileSync(join(cwd, 'small', 'one.txt'), 'one');
+    const requests: LlmRequest[] = [];
+    const group = (start: number) =>
+      Array.from({ length: 10 }, (_, offset): [string, string, unknown] => [
+        'launch-' + (start + offset),
+        'delegate_task',
+        {
+          name: 'reader-' + (start + offset),
+          task: 'List the assigned directory once.',
+          tools: ['list_directory'],
+          single_read: true,
+        },
+      ]);
+    const rounds = [
+      workerToolRound(...group(0)),
+      textTurn('Waiting for reports.'),
+      workerToolRound(...group(10)),
+      workerToolRound(['substitute', 'list_directory', { path: 'large' }]),
+      workerToolRound(['observe', 'delegation_status', {}]),
+      ...Array.from({ length: 11 }, () => textTurn('Reported.')),
+    ];
+    const parent = scriptedResolver(rounds, 'openai', (r) => requests.push(r));
+    let started = 0;
+    const { built, handler, persister, close } = await openChat(parent, false, true, {
+      inline,
+      children: parent,
+      maxActive: 20,
+      childBuilder: async (options) => {
+        const n = started++;
+        return buildChatSession({
+          ...options,
+          providers: scriptedResolver(
+            [
+              workerToolRound([
+                'dir-' + n,
+                'list_directory',
+                { path: n === 0 ? 'large' : 'small' },
+              ]),
+              textTurn('Done.'),
+            ],
+            'openai',
+          ),
+        });
+      },
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('Start 20 workers with one tool call each.');
+      const host = handler.delegationHost;
+      if (!host) throw Error('No host');
+      await vi.waitFor(
+        () => {
+          expect(requests.length).toBeGreaterThanOrEqual(6);
+          expect(host.list().filter((w) => w.status === 'completed')).toHaveLength(9);
+          expect(
+            host
+              .list()
+              .every((w) => ['sent', 'returned'].includes(host.delivery(w.id, 1)?.state ?? '')),
+          ).toBe(true);
+        },
+        { timeout: 8000 },
+      );
+      expect(started).toBe(10);
+      expect(new Set(host.list().map((w) => w.id)).size).toBe(10);
+      expect(
+        host
+          .list()
+          .filter((w) => w.status === 'failed')
+          .map((w) => w.error),
+      ).toEqual([expect.stringContaining('Directory listing cut short')]);
+      for (const request of requests.slice(2))
+        expect(request.tools?.map((t) => t.name)).toEqual(['delegation_status']);
+      for (const [id] of group(10))
+        expect(toolOutput(requests[3], id)).toMatchObject({ isError: true });
+      expect(toolOutput(requests[4], 'substitute')).toMatchObject({ isError: true });
+      const observation = toolOutput(requests[5], 'observe');
+      expect(observation).toMatchObject({ type: 'tool_result' });
+      expect(observation).not.toMatchObject({ isError: true });
+      const before = requests.length;
+      rounds.splice(
+        before,
+        rounds.length,
+        workerToolRound(['manual', 'list_directory', { path: 'small' }]),
+        textTurn('One file.'),
+      );
+      await handler.processLine('List the small directory yourself.');
+      expect(requests[before]?.tools?.some((t) => t.name === 'list_directory')).toBe(true);
+      expect(toolOutput(requests[before + 1], 'manual')).toMatchObject({
+        result: { entries: [expect.objectContaining({ name: 'one.txt' })] },
+      });
+      expect(started).toBe(10);
+    } finally {
+      await close();
+    }
+  },
+  20000,
+);
+
+it.each([false, true])(
   'returns twenty distinct single reads in two model replies · inline %s',
   async (inline) => {
     const reports = Array.from(
@@ -1247,6 +1353,14 @@ it.each([false, true])(
       expect(roots[0]?.tools?.find((t) => t.name === 'delegate_task')?.description).toContain(
         '16 tool calls',
       );
+      expect(roots[1]?.tools?.some((t) => t.name === 'delegate_task')).toBe(true);
+      const receipt = toolOutput(roots[1], 'direct-0');
+      expect(receipt).toMatchObject({ result: { status: 'accepted' } });
+      expect(JSON.stringify(receipt)).toContain('before reading reports or ending this turn');
+      expect(JSON.stringify(roots[3]?.messages)).toContain('Count each worker ID once');
+      expect(roots.length).toBeGreaterThanOrEqual(6);
+      for (const request of roots.slice(3))
+        expect(request.tools?.map((tool) => tool.name)).toEqual(['delegation_status']);
     } finally {
       await close();
     }

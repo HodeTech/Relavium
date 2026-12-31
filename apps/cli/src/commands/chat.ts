@@ -295,7 +295,7 @@ import {
 } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
 import { intentLabels, ReportSelection, type ReportTurn } from '../delegation/report-selection.js';
-import { WorkerInbox } from '../delegation/delivery-batch.js';
+import { returnOrigin, WorkerInbox } from '../delegation/delivery-batch.js';
 import { workerNotices } from '../delegation/worker-notices.js';
 import { budgetAdmissionError } from '../config/errors.js';
 import { faultForTranscript } from '../config/config-error-text.js';
@@ -4994,7 +4994,7 @@ export function createChatLineHandler(
         });
         const finishInstruction = prepareInstruction?.();
         const workKind = () => {
-          if (attempt) return 'automatic';
+          if (attempt) return returnOrigin(attempt.frames.map(({ source }) => source));
           if (reportTurn) return 'attachment';
           if (
             kind === 'user' &&
