@@ -751,3 +751,21 @@ tokens for the structural descriptor and 384 output tokens per reading,
 estimated at most $0.027648 at the higher rates. Refuse unresolved
 usage. Keep the SubQ refusal until the original catalog owner supplies
 the missing limit. Store only aggregate statistics in this record.
+
+### Controlled acceptance follow-up · 2026-12-31
+
+Keep the remaining deterministic checks together. A timing delay on
+one source cannot demonstrate two orders for the same release. Use the
+existing section holds to reverse which section can finish next, check
+the precise multiset of five-member receipts at each allocation and
+repeat both distributions at ten and twenty sections. Verify displacement
+before, during and after dispatch through settlement and an explicit
+increase in authorization. Preserve the independent selection oracle.
+
+Exercise admission against changed scope, compare the actual launch owner
+with the direct cost forecast and count priced settlements separately.
+Reconcile B, F, G, I and K only at the demonstrated scope. Keep the
+tests offline, sequential and restricted to these controls. Use two
+independent review rounds before updating the acceptance matrix. No
+platform, participant, production or live-provider inference from a
+fixture.

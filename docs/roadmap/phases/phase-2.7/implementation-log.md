@@ -1571,3 +1571,26 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   It could display a proposal after the dispatch cutoff. A final check
   already refused the action. An immediate snapshot failed before adding
   the same validity check at display and input.
+  Fixed at `ca0ae3e9d`. Sixteen related tests passed. The independent
+  cumulative review through that correction found no further blockers,
+  high or medium issues.
+
+### 2026-12-31 · Remaining group 3 · Historical decisions and limits
+
+- `621dabf7e`, `ee9fe59ed` and `50a77362a` implement and record
+  [checked readings and pause evidence](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals).
+  Paid work stopped on unreported usage.
+- Independent workflow and history reviewers plus separate D64 review
+  identified contradictory grants and timeouts, incomplete field and
+  missing-guide controls and the session retry qualification. Five failing
+  cases reproduced. After `0f2a54d21`, `2ca99ec8e` and `e288a829d`,
+  61 history and 51 core cases passed.
+- Two fresh reviewers identified inconsistent aggregate pause sets.
+  Reproduced duplicate, absent and unopened entries. After `bc7d1cc99`
+  all 65 history cases passed. Inline answers remain eligible.
+  D64 rechecked the cumulative change and cleared the earlier finding.
+- The reported mixed-route and changed-obligation regressions remain
+  covered. Reran the pool (26), procedure comparison (9), procedure
+  flow (4) and evidence grants (3) with one worker. All 42 passed.
+  Neither the all-nonquestioning pilot nor an empty historical change
+  list is evidence that the respective regression could not occur.
