@@ -203,14 +203,10 @@ export function observedReview(
     readonly now: () => number;
   },
 ) {
-  if (
-    source !== 'worktree' ||
-    !owner.finished() ||
-    !owner.current() ||
-    witness.prior ||
-    !witness.literalOnly
-  )
-    return;
+  if (source !== 'worktree' || witness.prior || !witness.literalOnly) return;
+  const authorized = reviewGrant();
+  const live = () => owner.finished() && owner.current();
+  if (!authorized(live)) return;
   const { tools, inputs } = witness.assignment;
   if (
     !inputs.length ||
@@ -223,8 +219,13 @@ export function observedReview(
   const examined = new Set(witness.examined);
   if (!inputs.every((item) => examined.has(item.id))) return;
   const assignment = JSON.stringify(witness.assignment);
-  const startedAt = owner.startedAt;
-  let last = owner.now();
+  let startedAt: number, last: number;
+  try {
+    startedAt = owner.startedAt;
+    last = owner.now();
+  } catch {
+    return;
+  }
   if (
     !Number.isSafeInteger(startedAt) ||
     !Number.isSafeInteger(last) ||
@@ -233,25 +234,35 @@ export function observedReview(
   )
     return;
   let closed = false;
-  const current = () =>
-    !closed &&
-    owner.current() &&
-    owner.finished() &&
-    witness.literalOnly &&
-    JSON.stringify(witness.assignment) === assignment;
+  // A callback can revoke or close the observation synchronously.
+  // Check the local guards after the last call into its owner.
+  const active = (signal?: AbortSignal) => !closed && !signal?.aborted;
+  const current = (signal?: AbortSignal) =>
+    active(signal) &&
+    authorized(
+      () =>
+        live() &&
+        owner.startedAt === startedAt &&
+        witness.literalOnly &&
+        JSON.stringify(witness.assignment) === assignment,
+    ) &&
+    active(signal);
+  if (!current()) return;
   return Object.freeze({
     async recheck(signal: AbortSignal) {
-      if (!current() || signal.aborted || !(await witness.current(signal)) || !current()) {
-        closed = true;
-        return;
+      try {
+        if (current(signal) && (await witness.current(signal)) && current(signal)) {
+          const end = owner.now();
+          if (Number.isSafeInteger(end) && end >= last && current(signal)) {
+            last = end;
+            return { source, startedAt, observedThrough: end, members: [...examined] } as const;
+          }
+        }
+      } catch {
+        // Without the witness or its clock we cannot establish the observation interval.
       }
-      const end = owner.now();
-      if (!Number.isSafeInteger(end) || end < last || signal.aborted || !current()) {
-        closed = true;
-        return;
-      }
-      last = end;
-      return { source, startedAt, observedThrough: end, members: [...examined] } as const;
+      closed = true;
+      return;
     },
     close() {
       closed = true;

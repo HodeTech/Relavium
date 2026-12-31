@@ -1,11 +1,21 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import {
+  readFileSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+  realpathSync,
+} from 'node:fs';
+import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { adaptiveJobDocument } from '@relavium/authoring';
 import type { AdaptiveAssignment } from '@relavium/core';
 import type { LlmRequest, StreamChunk } from '@relavium/llm';
-import { observedReview } from './review-source.js';
+import { ReviewReads } from './review-reads.js';
+import { captureSuppliedReview, observedReview } from './review-source.js';
 import { AdaptiveEvidence } from './adaptive-evidence.js';
 import { runInlineWorkflow } from './inline-workflow.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
@@ -42,8 +52,15 @@ function project() {
   symlinkSync('../other', join(dir, 'docs', 'link'));
   return { home, dir };
 }
-async function run(assignment: AdaptiveAssignment, script: StreamChunk[], allowed = true) {
-  const { home, dir } = project();
+async function run(
+  assignment: AdaptiveAssignment,
+  script: StreamChunk[],
+  allowed = true,
+  fixture = project(),
+  trace?: (path: string) => void,
+  ...further: StreamChunk[][]
+) {
+  const { home, dir } = fixture;
   if (assignment.tools.includes('search_files')) rmSync(join(dir, 'docs', 'link'));
   const evidence = new AdaptiveEvidence(assignment);
   const attempts = { reserve: vi.fn(() => true), current: () => allowed };
@@ -51,15 +68,30 @@ async function run(assignment: AdaptiveAssignment, script: StreamChunk[], allowe
   const result = await runInlineWorkflow({
     inputs: { packet: 'assignment-42' },
     yaml: adaptiveJobDocument({ assignment, provider: 'anthropic', model: 'claude-sonnet-4-6' }),
-    providers: scriptedResolver([script, textTurn('{"result":"checked"}')], 'anthropic', (req) =>
-      sent.push(req),
+    providers: scriptedResolver(
+      [script, ...further, textTurn('{"result":"checked"}')],
+      'anthropic',
+      (req) => sent.push(req),
     ),
     homeDir: home,
     workspaceDir: dir,
     fsScopeTier: 'sandboxed',
     parentSpentMicrocents: () => 0,
     parentTools: assignment.tools,
-    adaptive: { attempts, projectRead: evidence.projectRead, restrict: evidence.restrict },
+    adaptive: {
+      attempts,
+      projectRead: evidence.projectRead,
+      restrict: (fs) =>
+        trace
+          ? evidence.restrict({
+              ...fs,
+              readFile: (path, opts, signal) => {
+                trace(path);
+                return fs.readFile(path, opts, signal);
+              },
+            })
+          : evidence.restrict(fs),
+    },
   });
   return { result, dir, evidence, attempts, sent };
 }
@@ -231,4 +263,177 @@ it('keeps the originally examined path and method through host edits', async () 
   expect(evidence.assignment.tools).toEqual(task.tools);
   expect(Object.isFrozen(evidence.assignment.inputs[0])).toBe(true);
   expect(await evidence.current(undefined)).toBe(true);
+});
+
+it.each(['permission', 'completion', 'clock', 'close', 'origin', 'abort'] as const)(
+  'retires an observation after a failed final %s check',
+  async (loss) => {
+    const { evidence } = await run(task, read('docs/item'));
+    let now = 1;
+    let active = false;
+    let final = false;
+    const controller = new AbortController();
+    let close = () => {};
+    const owner = {
+      startedAt: 0,
+      current: () => {
+        if (final && loss === 'permission') throw Error('Unavailable reader');
+        return true;
+      },
+      finished: () => {
+        if (final && loss === 'completion') throw Error('Unknown completion');
+        if (final && loss === 'close') close();
+        if (final && loss === 'abort') controller.abort();
+        return true;
+      },
+      now: () => {
+        final = active;
+        if (active && loss === 'clock') throw Error('No clock');
+        return now++;
+      },
+    };
+    const view = observedReview('worktree', evidence, owner);
+    if (!view) throw Error('Missing observation');
+    close = view.close;
+    const { signal } = controller;
+    expect(await view.recheck(signal)).toBeDefined();
+    active = true;
+    if (loss === 'origin') owner.startedAt++;
+    expect(await view.recheck(signal)).toBeUndefined();
+    active = false;
+    final = false;
+    owner.startedAt = 0;
+    expect(await view.recheck(new AbortController().signal)).toBeUndefined();
+    expect(observedReview('worktree', evidence, owner)).toBeDefined();
+  },
+);
+
+it('distinguishes a supplied collection from observations across a moving worktree', async () => {
+  const fixture = project();
+  const { home, dir } = fixture;
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env['PATH'],
+          SystemRoot: process.env['SystemRoot'],
+          HOME: home,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: devNull,
+        },
+      },
+    ).trim();
+  git('init', '-q', '--initial-branch=development', '--template=');
+  const file = (id: string) => join(dir, 'docs', id);
+  writeFileSync(file('last'), 'last observation');
+  writeFileSync(file('removed'), 'original third');
+  git('add', 'docs/item', 'docs/last', 'docs/removed');
+  git('commit', '-qm', 'initial');
+  const first = git('rev-parse', 'HEAD');
+  const originals = ['item', 'last', 'removed'].map((id) => ({
+    id,
+    path: 'docs/' + id,
+    version: first,
+    text: readFileSync(file(id), 'utf8'),
+  }));
+  const pages = [
+    { offset: 0, total: 3, final: false, items: originals.slice(0, 2) },
+    { offset: 2, total: 3, final: true, items: originals.slice(2) },
+  ];
+  let readable = false;
+  const reader = {};
+  const worker = { reader: {}, current: () => true };
+  const owner = {
+    project: dir,
+    selector: 'supplied docs',
+    excluded: [],
+    current: () => true,
+    canRead: (path: string) => readable || path !== 'docs/removed',
+  };
+  expect(captureSuppliedReview(owner, reader, pages)).toBeUndefined();
+  readable = true;
+  const frozen = captureSuppliedReview(owner, reader, pages);
+  if (!frozen) throw Error('Missing supplied collection');
+  const reads = new ReviewReads(frozen);
+  const handles = originals.map(({ id }) => {
+    const handle = reads.observe(id, worker);
+    if (!handle) throw Error('Missing receipt');
+    return handle;
+  });
+  writeFileSync(file('item'), 'committed replacement');
+  git('commit', '-qam', 'move');
+  expect(git('rev-parse', 'refs/heads/development')).not.toBe(first);
+  writeFileSync(file('item'), 'uncommitted value');
+  const listing = await run(
+    {
+      ...task,
+      inputs: [{ kind: 'directory', path: 'docs', id: 'docs' }],
+      tools: ['list_directory'],
+    },
+    read('docs', 'list_directory'),
+    true,
+    fixture,
+  );
+  expect(await listing.evidence.current(undefined)).toBe(true);
+  const order: string[] = [];
+  let checking = false;
+  const { result, evidence, sent } = await run(
+    { ...task, inputs: [...task.inputs, { kind: 'file', path: 'docs/last', id: 'last' }] },
+    read('docs/item'),
+    true,
+    fixture,
+    (path) => {
+      if (!checking) return;
+      order.push(path);
+      if (path === 'docs/last') {
+        writeFileSync(file('item'), 'changed during recheck');
+        writeFileSync(file('added'), 'additional');
+        rmSync(file('removed'));
+      }
+    },
+    read('docs/last'),
+  );
+  expect(result.status).toBe('completed');
+  expect(evidence.examined).toEqual(['item', 'last']);
+  expect(sent).toHaveLength(3);
+  const delivered = JSON.stringify(sent.at(-1)?.messages);
+  expect(delivered).toContain('uncommitted value');
+  expect(delivered).toContain('last observation');
+  expect(delivered).not.toContain('committed replacement');
+  const clock = {
+    current: () => true,
+    finished: () => result.status === 'completed',
+    startedAt: 0,
+    now: () => 5,
+  };
+  expect(observedReview('git', evidence, clock)).toBeUndefined();
+  expect(observedReview('snapshot', evidence, clock)).toBeUndefined();
+  const live = observedReview('worktree', evidence, clock);
+  if (!live) throw Error('Missing live observation');
+  const { signal } = new AbortController();
+  checking = true;
+  expect(await live.recheck(signal)).toEqual({
+    source: 'worktree',
+    startedAt: 0,
+    observedThrough: 5,
+    members: ['item', 'last'],
+  });
+  checking = false;
+  expect(order).toEqual(['docs/item', 'docs/last']);
+  expect(await listing.evidence.current(signal)).toBe(false);
+  expect(await live.recheck(signal)).toBeUndefined();
+  writeFileSync(file('item'), 'uncommitted value');
+  expect(await live.recheck(signal)).toBeUndefined();
+  expect(frozen.inventory.members).toEqual(['item', 'last', 'removed']);
+  expect(frozen.inventory.current()).toBe(true);
+  expect(handles.map((handle) => reads.view(handle, worker.reader))).toEqual(originals);
+  readable = false;
+  expect(frozen.inventory.current()).toBe(false);
+  readable = true;
+  for (const handle of handles) expect(reads.view(handle, worker.reader)).toBeUndefined();
+  reads.close();
 });
