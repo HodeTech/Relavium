@@ -3034,3 +3034,18 @@ No remote requests.
   specified 186-position recovery control at level 2. Level 3 is a
   [separate optional profile](../phase-2.7-agent-workflow-coordination.md#recovery-levels).
   No resumption or second-owner guarantee.
+
+### Delivery, correction and independent readers
+
+The [controlled exercise](implementation-plan.md#delivery-correction-and-independent-readers--2026-12-31)
+used single-worker tests on 2026-12-31. All providers were local
+fixtures. Only the specific comparison route was under test.
+
+| Scope | Observations |
+|---|---|
+| [Question pressure](../../../../packages/core/src/engine/review-pool.test.ts) | At 200 jobs and four request permits the all-question control had 20 waiting residents, 180 ready and no occupied permit. With 20 questioners, 19 remained waiting while all 180 independent workers finished. At one seat all 180 finished first. At expiry no late answer succeeded. Every resident remained counted through its own release. Nested questions use the [separate relay](../../../../apps/cli/src/delegation/host.test.ts). |
+| [One permit](../../../../apps/cli/src/chat/comparison-run.test.ts) | A real root comparison check used a delayed execution callback. The same window reported the request limit and deadline. An unrelated window finished. Cancelling the root reached the callback and the permit remained occupied until it settled. The waiting comparison completed on its own timer. Without an active root call it completed immediately within the 200 ms control. This does not bind ordinary root model streams to this window. |
+| [Missing notifications](../../../../apps/cli/src/chat/comparison-run.test.ts) | With new starts held and both seats returning, lost the last wake or both wakes. The timer observed m0 equal and m2 different once each before inspection within 1,001 ms of the first missed return. Duplicate wakes produced no extra release or request. Withdrawal or expiry closed the view with 202 synthetic microcents retained. See also the [200-return cursor](#g--separate-receipt-availability-and-use) for the blocked and expired reader. |
+| [Selective repair](../../../../packages/core/src/engine/review-coverage.test.ts) | Synthetic charge of n microcents for attempt n. Incremental repair restored 97 locally and repeated 98 and 99. Whole repair repeated 97–99. With the independent attempt at 100 the totals were 103 starts and 5,356 microcents versus 104 and 5,460. A fresh independent decision controlled resolution. Both six-position [host controls](../../../../apps/cli/src/chat/comparison-host.test.ts) reconciled the durable charge and required the exact approval for start seven. |
+| [Final use](../../../../packages/core/src/engine/review-coverage.test.ts) | The last permission check changed or withdrew one shared source before accepting 99 complete rows. Exactly 42 and 97 reopened. All other rows matched the earlier offer. A fresh partial decision succeeded once. The original 99 starts still cost 4,950 synthetic microcents. This is an allocation control, with no new payment at acceptance. |
+| [Peer isolation](../../../../apps/cli/src/chat/comparison-host.test.ts) | Two addressed readers completed while both the parent response and the blind opinion were in progress. Releasing the blind reader left one pending invocation. A separate targeted recheck used its own grant. All four requests used exactly the reviewed system text and original row, without tools or earlier opinions. The sum of their recorded costs matched the durable ledger before releasing the parent. Withdrawal retired only the two addressed conclusions. The parent then finished with no pending invocation. |
