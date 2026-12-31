@@ -150,6 +150,7 @@ function checkLines(view: CheckPreview) {
     'Expires ' +
       formatTimestamp(view.deadline) +
       '. Local inspection stays available if you decline.',
+    ...view.exceptions.map((row) => 'Unresolved · ' + row),
     'Fixed instruction',
     view.instruction,
     'Exact data · join wrapped lines',
@@ -459,6 +460,7 @@ export function openComparison(
   };
   const observe = (child: PopupContext, active: ComparisonRun) => {
     let announced = false;
+    let lastCheck: string | undefined;
     const update = () => {
       if (child.signal.aborted) return;
       const status = active.inspect();
@@ -495,6 +497,17 @@ export function openComparison(
       }
       if (step === live || lostRoot || !status.positions.length)
         child.setContent(live, progress(status));
+      if (lostRoot && lastCheck) child.discardNotices();
+      const result = status.check?.state;
+      if ((step === live || step === inspect) && result !== lastCheck) {
+        lastCheck = result;
+        if (result === 'unverified') child.notify('Reply unverified. Reader results unchanged.');
+        if (result === 'agrees')
+          child.notify(
+            status.complete ? 'Model check agreed.' : 'Model check agreed. Gaps remain.',
+          );
+        if (result === 'unconfirmed') child.notify('Model check unconfirmed. Check /cost.');
+      }
       if (announced && !status.differences.length) {
         child.discardNotices();
         announced = false;

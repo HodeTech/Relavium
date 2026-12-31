@@ -292,6 +292,7 @@ export class ComparisonRun {
     if (!ordered || ordered.length !== positions.length) return;
     const rows = [];
     const answers = [id];
+    const exceptions: string[] = [];
     for (const [index, item] of ordered.entries()) {
       const { section, member, version, unit, baseline: expected, value } = item;
       const job = positions[index];
@@ -342,6 +343,7 @@ export class ComparisonRun {
       } else {
         verdict = coverage.disputes.includes(member) ? 'disputed' : 'missing';
         rows.push({ ...base, exception: verdict });
+        exceptions.push(member + ' · ' + verdict);
       }
       answers.push(member + ' ' + version + ' ' + verdict);
     }
@@ -349,6 +351,7 @@ export class ComparisonRun {
     return {
       user: JSON.stringify({ id, operation, source, generation, rows }),
       answer: answers.join('\n'),
+      exceptions,
       required: rows.length,
       supported: coverage.supported.length,
     };

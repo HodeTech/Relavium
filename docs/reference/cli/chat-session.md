@@ -1827,8 +1827,9 @@ to cancel outstanding work. Calls already sent can still incur costs.
 Closing the view leaves work running.
 
 A separate final check, when offered, sends the entire reviewed
-table, including gaps, to the chat model. Check its exact input
-and cost before confirming. Declining keeps the local view. Agreement
+table, including gaps, to the chat model. Review the unresolved
+rows by name, the exact input and the extra cost before confirming.
+An unverified reply leaves the original reader results in place. Declining keeps the local view. Agreement
 on a partial result leaves missing readings unresolved. Expiry,
 closing the chat or discarding the result removes live evidence.
 Withdrawing access removes the details of the check. Its settlement

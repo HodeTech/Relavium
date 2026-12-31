@@ -38,6 +38,7 @@ function setup() {
     },
     (id) => ({
       answer: 'yes',
+      exceptions: ['m1 · missing'],
       supported: 1,
       required: 2,
       user: id + (changed ? 'revised' : 'reviewed'),

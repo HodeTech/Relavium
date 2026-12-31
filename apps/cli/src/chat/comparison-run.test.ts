@@ -659,6 +659,7 @@ it.each([
       change === 'missing' ? '"exception":"missing"' : '"exception":"disputed"',
     );
     expect(view.supported).toBe(5);
+    expect(view.exceptions).toEqual([change === 'missing' ? 'm3 · missing' : 'm3 · disputed']);
   } else expect(view.user).toContain('"attempt":7');
   reply = [change === 'replay' ? old.id : view.id, ...lines].join('\n') + '\n';
   expect(run.check?.confirm(view)).toBe(true);
@@ -1395,3 +1396,176 @@ it('returns to the authorized reading after the optional check disappears', asyn
     run.close();
   }
 });
+
+const closeOutcomes = ['complete', 'disputed', 'stopped', 'failed', 'partial'] as const;
+it.each(
+  (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+    closeOutcomes.map((outcome) => ({ surface, outcome })),
+  ),
+)(
+  'keeps reader results and final review separate · $surface $outcome',
+  async ({ surface, outcome }) => {
+    vi.useRealTimers();
+    const member = 'release-check-for-slow-responses';
+    const partial = outcome === 'partial';
+    const disputed = outcome === 'disputed';
+    const stopped = outcome === 'stopped';
+    const execute = vi.fn<RootCheckPort['execute']>((input) => {
+      const id = /^\{"id":"([^"]+)"/u.exec(input.user)?.[1];
+      const rows = ['m0', 'm1', 'm2', member, 'm4', 'm5'].map(
+        (name, i) =>
+          name + ' v1 ' + (i === 2 ? 'different' : i === 3 && partial ? 'missing' : 'equal'),
+      );
+      return Promise.resolve({
+        kind: 'used',
+        cost: 7,
+        reply: outcome === 'failed' ? 'wrong' : [id, ...rows].join('\n'),
+      });
+    });
+    const probe = setup({
+      check: consumer(execute),
+      ...(partial ? { gap: member } : disputed ? { bad: member } : {}),
+    });
+    const run = ComparisonRun.start(probe.host, table.replace('m3', member));
+    if (!run) throw Error('Missing group');
+    if (stopped) run.hold('starts', true);
+    else await run.done;
+    const operator = {
+      ...new WorkerProjection().operator,
+      comparison: {
+        current: run,
+        maxReaders: 6 as const,
+        review: vi.fn(),
+        confirm: vi.fn(),
+        decide: vi.fn(),
+        subscribe: (fn: () => void) => run.subscribeDisplay(fn),
+        dismiss: () => false,
+        discard: vi.fn(),
+      },
+    };
+    const activity = createDelegationsActivityPort({
+      operator,
+      list: () => [],
+      result: operator.result,
+      stop: () => false,
+    });
+    const options = { reports: { surface, activity } };
+    const variant = {
+      renderer: surface === 'home-chat' ? ('alt' as const) : ('inline' as const),
+      color: false,
+      size: { cols: 80, rows: 24 },
+    };
+    const m =
+      surface === 'home-chat'
+        ? await mountHostedChat(variant, options)
+        : mountStandaloneChat(variant, options);
+    const notices = vi.spyOn(m.notifications, 'notifyFromPopup');
+    const press = async (value: string) => {
+      m.skip(2500);
+      m.key(value);
+      await m.settle();
+    };
+    const select = async (id: string) => {
+      for (let n = 0; n < 10; n++) {
+        const frame = m.popupFrame();
+        if (frame && highlightedRow(frame)?.id === id) return press(KEYS.enter);
+        await press(KEYS.down);
+      }
+      throw Error('Cannot select ' + id + '\n' + m.text());
+    };
+    const visible = (text: string) =>
+      vi.waitFor(() => expect(m.text()).toContain(text), { timeout: 3500 });
+    const draft = 'Sürüm için henüz gönderilmemiş taslak';
+    try {
+      await m.settle();
+      await press(draft);
+      await press('\u001b[1;5B');
+      await visible('Independent readings');
+      await select('comparison');
+      const supported = stopped ? 0 : partial || disputed ? 5 : 6;
+      const count = supported + '/6 supported';
+      await visible(count);
+      m.resize(101, 30);
+      await m.settle();
+      await visible(count);
+      m.resize(80, 24);
+      await m.settle();
+      await visible(count);
+      if (stopped) {
+        await select('stop');
+        await visible('Stop all outstanding readers?');
+        await press(KEYS.enter);
+        await visible('Stop all remaining readers?');
+        await press(KEYS.ctrlY);
+        await run.done;
+        await visible('interrupted');
+        expect(run.inspect().stopped).toBe(true);
+      } else if (disputed) {
+        await select('row/' + member);
+        await visible(member);
+        await visible('No verified observation.');
+        await visible('disputed');
+        expect(run.inspect().disputes).toEqual([member]);
+      } else {
+        await select('check');
+        await visible('One extra model check');
+        if (partial) await visible('Partial · approve this exact set only.');
+        let report = m.text();
+        for (let page = 0; page < 15; page++) {
+          const previous = m.text();
+          await press(KEYS.pageDown);
+          if (previous === m.text()) break;
+          report += m.text();
+        }
+        expect(report).toContain('Exact data');
+        if (partial) expect(report).toContain('Unresolved · ' + member + ' · missing');
+        expect(report.replaceAll(/\s/gu, '')).toContain(member);
+        expect(execute).not.toHaveBeenCalled();
+        await press(KEYS.enter);
+        await visible('Send all 6 rows with ' + supported + ' supported?');
+        expect(execute).not.toHaveBeenCalled();
+        await press(KEYS.ctrlY);
+        await visible(outcome === 'failed' ? 'Sent · reply unverified' : 'Model agrees · ' + count);
+        expect(execute).toHaveBeenCalledOnce();
+        const expectedNotice =
+          outcome === 'failed'
+            ? 'Reply unverified. Reader results unchanged.'
+            : partial
+              ? 'Model check agreed. Gaps remain.'
+              : 'Model check agreed.';
+        expect(notices.mock.calls.filter(([text]) => text === expectedNotice)).toHaveLength(1);
+        const payload = execute.mock.calls[0]?.[0].user;
+        expect(payload).toContain('"member":"' + member + '"');
+        expect(payload).not.toContain('taslak');
+        expect(payload?.includes('"exception":"missing"')).toBe(partial);
+        expect(run.inspect().check).toMatchObject({
+          state: outcome === 'failed' ? 'unverified' : 'agrees',
+          cost: 7,
+        });
+      }
+      if (stopped || disputed) expect(execute).not.toHaveBeenCalled();
+      expect(run.inspect()).toMatchObject({
+        supported,
+        complete: supported === 6,
+        spent: stopped ? 0 : 606,
+      });
+      expect(probe.requests).toHaveLength(stopped ? 0 : 6);
+      for (let n = 0; n < 4 && m.popupFrame(); n++) {
+        const before = m.popupFrame();
+        await press(KEYS.escape);
+        await vi.waitFor(() =>
+          expect(m.popupFrame()?.spec.id + '/' + m.popupFrame()?.stepIndex).not.toBe(
+            before?.spec.id + '/' + before?.stepIndex,
+          ),
+        );
+      }
+      await visible(draft);
+      expect(m.submitted).toEqual([]);
+    } finally {
+      run.close();
+      await run.done;
+      m.unmount();
+    }
+  },
+  20000,
+);

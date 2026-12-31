@@ -6381,3 +6381,153 @@ it('does not retire a worker question for an unavailable catalog duplicate', asy
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.each(
+  (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+    (['alt', 'inline'] as const).map((renderer) => ({ surface, renderer })),
+  ),
+)(
+  'keeps an edited draft across competing worker cards · $surface $renderer',
+  async ({ surface, renderer }) => {
+    const { mountHostedChat, mountStandaloneChat } =
+      await import('../render/tui/surface-matrix/chat-host.js');
+    const { KEYS } = await import('../render/tui/surface-matrix/home-host.js');
+    const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
+    const { host, port, built, children } = rig({ hang: true, maxActive: 3, onQuestion: () => {} });
+    const activity = createDelegationsActivityPort({
+      operator: host.operator,
+      list: () => host.list(),
+      result: (id) => host.result(id),
+      stop: (id) => host.stop(id),
+    });
+    const variant = { renderer, color: false, size: { cols: 80, rows: 24 } };
+    const options = { reports: { surface, activity } };
+    const m =
+      surface === 'home-chat'
+        ? await mountHostedChat(variant, options)
+        : mountStandaloneChat(variant, options);
+    const approve = new AbortController();
+    const ask = createAskUserPort();
+    ask.bind(m.store);
+    const press = async (bytes: string) => {
+      m.skip(2100);
+      m.key(bytes);
+      await m.settle();
+    };
+    const visible = (text: string) =>
+      vi.waitFor(() => expect(m.text()).toContain(text), { timeout: 3000 });
+    const draft = 'Yarım kalan taslak';
+    const request: AskUserRequest = {
+      questions: repeatedQuestion.questions.map((q) => ({ ...q, question: 'Retiring choice?' })),
+    };
+    const approval = () =>
+      m.store.requestApproval(
+        { toolId: 'write_file', action: 'fs_write', preview: { path: 'pending.md' } },
+        false,
+        approve.signal,
+      );
+    try {
+      await m.settle();
+      m.store.apply({
+        ...base('session:turn_started', 'matrix-session'),
+        timestamp: new Date().toISOString(),
+      });
+      await press(draft);
+      await visible(draft);
+      const first = await host.delegateTask({ name: 'first', task: 'inspect' });
+      const second = await host.delegateTask({ name: 'second', task: 'inspect' });
+      const peer = await host.delegateTask({ name: 'peer', task: 'inspect' });
+      const left = built[0]?.options.askUser;
+      const right = built[1]?.options.askUser;
+      if (
+        !left ||
+        !right ||
+        first.status !== 'accepted' ||
+        second.status !== 'accepted' ||
+        peer.status !== 'accepted'
+      )
+        throw Error('Missing worker');
+      const one = left(request);
+      const two = right(repeatedQuestion);
+      const guard = new EvidenceTools(new Set(), port.delegates, 'owner-session');
+      const evidence = new LiveEvidence(
+        PARENT,
+        () => true,
+        () => {},
+      );
+      evidence.protect();
+      const call = { type: 'tool_call', name: 'ask_user', id: 'ask', args: request } as const;
+      const context: ToolDispatchContext = {
+        ...port.delegates,
+        askUser: ask.delegate,
+        askUserTurn: { skipped: false },
+        nodeId: 'parent',
+        grantedToolIds: new Set(['ask_user', 'delegation_control']),
+        config: {},
+        toolPolicy: {},
+        fsScope: 'sandboxed',
+        gateApproved: false,
+        effects: unwiredEffectJournal(),
+        effectSlot: 0,
+      };
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+      const retired = expect(
+        registry.dispatch(call, guard.context(call, context, evidence)),
+      ).rejects.toBeInstanceOf(ToolCancelledError);
+      await visible('Retiring choice?');
+      await expect(approval()).rejects.toMatchObject({ name: 'AbortError' });
+      await press('\u001b[1;5B');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      await visible('L1 first');
+      const { highlightedRow } = await import('../popups/popup-reducer.js');
+      const selected = m.popupFrame();
+      expect(selected && highlightedRow(selected)?.id).toBe('delegate:' + first.worker.id);
+      const sends = children.map((c) => c.sent.length);
+      expect(sends).toEqual([1, 1, 1]);
+      children[2]?.release();
+      expect(host.stop(first.worker.id)).toBe(true);
+      await retired;
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      await host.status([peer.worker.id], 1000);
+      expect(host.operator.worker(peer.worker.id)?.status).toBe('completed');
+      expect(m.store.getSnapshot().question).toBeUndefined();
+      const pending = expect(approval()).rejects.toMatchObject({ name: 'AbortError' });
+      await visible('L1 second');
+      await vi.waitFor(() => expect(m.text()).not.toContain('Reti'));
+      const active = m.store.getSnapshot().approval;
+      expect(active).toBeDefined();
+      // A new approval takes priority. Reopen Activity deliberately.
+      await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+      await visible('Ctrl+Y');
+      await press('\u001b[1;5B');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      await press('1');
+      await press(KEYS.ctrlY);
+      expect(m.store.getSnapshot().approval).toBe(active);
+      expect(host.operator.worker(second.worker.id)?.question).toContain('Which way?');
+      expect(host.transcript(second.worker.id).some((row) => row.role === 'answer')).toBe(false);
+      approve.abort();
+      await pending;
+      await m.settle();
+      if (m.popupFrame()) await press(KEYS.escape);
+      await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
+      await visible(draft);
+      await press(' ');
+      await press('devam');
+      await press(KEYS.enter);
+      expect(m.store.getSnapshot().queue.items.map((x) => x.text)).toEqual([draft + ' devam']);
+      expect(m.text()).not.toContain('Retiring choice?');
+      expect(m.text()).not.toContain('pending.md');
+      expect(m.submitted).toEqual([]);
+      expect(children.map((c) => c.sent.length)).toEqual(sends);
+      expect(host.stop(second.worker.id)).toBe(true);
+      await expect(two).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      approve.abort();
+      m.store.sealToolPreviews();
+      m.unmount();
+      await host.close();
+    }
+  },
+  15000,
+);

@@ -16,12 +16,14 @@ export interface RootCheckPort {
   readonly retain: (work: () => Promise<void>) => Promise<void>;
 }
 export interface Selection {
+  readonly exceptions: readonly string[];
   readonly user: string;
   readonly answer: string;
   readonly required: number;
   readonly supported: number;
 }
 export interface CheckPreview {
+  readonly exceptions: readonly string[];
   readonly id: string;
   readonly user: string;
   readonly instruction: string;
@@ -112,6 +114,7 @@ export class ComparisonCheck {
     this.#pending = Object.freeze({
       id,
       user: packet.user,
+      exceptions: Object.freeze([...packet.exceptions]),
       instruction,
       model,
       provider,
