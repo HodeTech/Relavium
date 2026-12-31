@@ -913,8 +913,12 @@ it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
         expect(streaming?.signal?.aborted).toBe(mode === 'cancel');
         body.release();
         await vi.waitFor(() => expect(draining).toBe(true));
+        // Observe a fresh drain. The previous reason is already visible
+        // before the zero-delay wake fires.
+        const probe = vi.spyOn(window, 'inspect');
         child.wake();
-        await vi.waitFor(() => expect(child.inspect().reason).toBe('request limit'));
+        await vi.waitFor(() => expect(probe).toHaveReturnedWith({ state: 'busy' }));
+        expect(child.inspect().reason).toBe('request limit');
         expect(shared.requests).toHaveLength(0);
         expect(shared.tree.active).toBe(0);
         expect(window.active).toBe(1);
@@ -923,7 +927,8 @@ it.each(['finish', 'cancel', 'expire', 'silent'] as const)(
           expect(child.inspect().reason).toBe('expired');
         }
         cleanup.release();
-        await turn;
+        const [settled] = await turn;
+        if (settled.status === 'rejected') throw settled.reason;
         await vi.waitFor(() => expect(released).toBe(1));
       }
       // No completion notification from the parent.
