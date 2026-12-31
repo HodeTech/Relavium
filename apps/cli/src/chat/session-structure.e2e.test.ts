@@ -936,96 +936,107 @@ describe('session structure through the real CLI host and SQLite', () => {
       expect(serializeWorkflow(exported)).not.toContain(sentinel);
   });
 
-  it('keeps withdrawn private observations out of export, compaction and resumed requests', async () => {
-    const requests: LlmRequest[] = [];
-    const built = await fresh([], {
-      providers: capturingResolver(
-        [textTurn('first'), textTurn('second'), textTurn('summary')],
-        requests,
-      ),
-    });
-    const persister = attach(built);
-    const marker = 'private-observation';
-    let allowed = true;
-    const access = {
-      sessionId: built.sessionId,
-      project: 'a'.repeat(64),
-      recipient: 'b'.repeat(64),
-      current: () => true,
-      permits: () => allowed,
-      now,
-    };
-    const originals = [{ member: marker, version: 'v1', unit: 'ms', value: 7 }];
-    const writer = admitRecovery(
-      client.db,
-      access,
-      [{ position: 1, role: 'fixed', section: 'checks', subject: 'entry', originals, after: [] }],
-      now() + 50000,
-      () => true,
-    );
-    const child = createSessionUsageStore(client.db).registerChild({
-      sessionId: built.sessionId,
-      childRunId: 'private-child',
-      workerId: 'private-worker',
-    });
-    const identity = writer.begin(1, 0, 1, child);
-    writer.capture(child, {
-      ...identity,
-      reader: 2,
-      procedure: 'exact',
-      target: 1,
-      observations: originals,
-      depends: [],
-      verdict: 'equal',
-    });
-    writer.close();
-    const history = recoveryHistory(client.db, access);
-    const view = history.inspect(writer.key);
-    expect(view.evidence(1)?.observations).toEqual(originals);
-    allowed = false;
-    expect(view.evidence(1)).toBeUndefined();
-    for (const text of ['one', 'two']) {
-      persister.beginUserTurn(text);
-      await built.session.sendMessage(text);
-    }
-    expect((await built.session.compact()).kind).toBe('compacted');
-    expect(requests).toHaveLength(3);
-    expect(JSON.stringify(requests[2])).toContain('first');
-    const ordinary = () => {
-      const full = store.loadFull(built.sessionId);
-      if (!full) throw Error('Missing chat');
-      expect(JSON.stringify(full)).not.toContain(marker);
-      expect(serializeWorkflow(sessionToWorkflow(full.session, full.messages))).not.toContain(
-        marker,
+  it.each(['withheld', 'purged'])(
+    'keeps withdrawn private observations out of export, compaction and resumed requests · %s',
+    async (state) => {
+      const requests: LlmRequest[] = [];
+      const built = await fresh([], {
+        providers: capturingResolver(
+          [textTurn('first'), textTurn('second'), textTurn('summary')],
+          requests,
+        ),
+      });
+      const persister = attach(built);
+      const marker = 'private-observation';
+      let allowed = true;
+      let generation = 0;
+      const access = {
+        sessionId: built.sessionId,
+        project: 'a'.repeat(64),
+        recipient: 'b'.repeat(64),
+        current: () => true,
+        policyRevision: () => generation,
+        permits: () => allowed,
+        now,
+      };
+      const originals = [{ member: marker, version: 'v1', unit: 'ms', value: 7 }];
+      const writer = admitRecovery(
+        client.db,
+        access,
+        [{ position: 1, role: 'fixed', section: 'checks', subject: 'entry', originals, after: [] }],
+        now() + 50000,
+        () => true,
       );
-      expect(JSON.stringify(requests)).not.toContain(marker);
-      return full;
-    };
-    ordinary();
-    persister.close();
-    expect(history.remove(writer.key, view.revision, undefined, () => true)).toBe(true);
-    allowed = true;
-    expect(history.list()).toEqual([]);
-    const full = ordinary();
-    const resumed = await buildResumedChatSession({
-      requestContext: 'none',
-      instructions: noInstructions,
-      chat,
-      now,
-      record: full.session,
-      messages: full.messages,
-      providers: capturingResolver([textTurn('continued')], requests),
-      onListenerError: () => undefined,
-      startMcpClient: connect,
-      consentGate: () => Promise.resolve(new Map()),
-    });
-    const again = attach(resumed, resumed.nextSequenceNumber);
-    again.beginUserTurn('three');
-    await resumed.session.sendMessage('three');
-    expect(requests).toHaveLength(4);
-    expect(JSON.stringify(requests[3])).toContain('summary');
-    ordinary();
-  });
+      const child = createSessionUsageStore(client.db).registerChild({
+        sessionId: built.sessionId,
+        childRunId: 'private-child',
+        workerId: 'private-worker',
+      });
+      const identity = writer.begin(1, 0, 1, child);
+      writer.capture(child, {
+        ...identity,
+        reader: 2,
+        procedure: 'exact',
+        target: 1,
+        observations: originals,
+        depends: [],
+        verdict: 'equal',
+      });
+      writer.close();
+      const history = recoveryHistory(client.db, access);
+      const view = history.inspect(writer.key);
+      expect(view.evidence(1)?.observations).toEqual(originals);
+      generation++;
+      allowed = false;
+      expect(view.evidence(1)).toBeUndefined();
+      for (const text of ['one', 'two']) {
+        persister.beginUserTurn(text);
+        await built.session.sendMessage(text);
+      }
+      expect((await built.session.compact()).kind).toBe('compacted');
+      expect(requests).toHaveLength(3);
+      expect(JSON.stringify(requests[2])).toContain('first');
+      const ordinary = () => {
+        const full = store.loadFull(built.sessionId);
+        if (!full) throw Error('Missing chat');
+        expect(JSON.stringify(full)).not.toContain(marker);
+        expect(serializeWorkflow(sessionToWorkflow(full.session, full.messages))).not.toContain(
+          marker,
+        );
+        expect(JSON.stringify(requests)).not.toContain(marker);
+        return full;
+      };
+      ordinary();
+      persister.close();
+      if (state === 'purged') {
+        expect(history.remove(writer.key, view.revision, undefined, () => true)).toBe(true);
+        generation++;
+        allowed = true;
+        expect(history.list()).toEqual([]);
+      } else {
+        expect(history.inspect(writer.key).report.results[0]?.state).toBe('withheld');
+      }
+      const full = ordinary();
+      const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
+        chat,
+        now,
+        record: full.session,
+        messages: full.messages,
+        providers: capturingResolver([textTurn('continued')], requests),
+        onListenerError: () => undefined,
+        startMcpClient: connect,
+        consentGate: () => Promise.resolve(new Map()),
+      });
+      const again = attach(resumed, resumed.nextSequenceNumber);
+      again.beginUserTurn('three');
+      await resumed.session.sendMessage('three');
+      expect(requests).toHaveLength(4);
+      expect(JSON.stringify(requests[3])).toContain('summary');
+      ordinary();
+    },
+  );
 
   it('maps compact and trim boundaries by complete turn, including empty finals, across resume/reseat', async () => {
     const built = await fresh([textTurn('first'), call('provider'), [stop()], textTurn('summary')]);

@@ -164,6 +164,7 @@ it.each(
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
+      policyRevision: () => 0,
       permits: () => true,
       now: context.host.now,
     };
@@ -501,6 +502,7 @@ it.each([2, 10, 20])(
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
+      policyRevision: () => 0,
       permits: () => true,
       now: context.host.now,
     };
@@ -568,6 +570,7 @@ it.each(['begin', 'capture'])(
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
+      policyRevision: () => 0,
       permits: () => true,
       now: a.context.host.now,
     };
@@ -710,6 +713,7 @@ it.each(['stop', 'reverse'] as const)(
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
+      policyRevision: () => 0,
       permits: () => true,
       now: context.host.now,
     };
@@ -770,6 +774,7 @@ it.each([4, 12])(
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
+      policyRevision: () => 0,
       permits: () => true,
       now: context.host.now,
     };
@@ -804,6 +809,7 @@ it.each(['held', 'completed'])(
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
+      policyRevision: () => 0,
       permits: () => true,
       now: context.host.now,
     };
@@ -988,6 +994,7 @@ it.each(['exit', 'withdraw', 'expire', 'reader', 'pending', 'replacement'])(
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
+      policyRevision: () => 0,
       permits: () => true,
       now: context.host.now,
     };
@@ -1401,6 +1408,7 @@ it('binds the saved review reader to the opening chat for its full lifetime', as
     project: 'a'.repeat(64),
     recipient: 'b'.repeat(64),
     current: () => true,
+    policyRevision: () => 0,
     permits: () => true,
     now: context.host.now,
   };
@@ -1855,6 +1863,7 @@ it('reopens 186 committed readers by original position after a priority move', a
     project: 'a'.repeat(64),
     recipient: 'b'.repeat(64),
     current: () => true,
+    policyRevision: () => 0,
     permits: () => true,
     now: context.host.now,
   };

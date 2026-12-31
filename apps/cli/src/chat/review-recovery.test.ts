@@ -33,12 +33,26 @@ function fixture(count: number) {
     context: { workingDir: '/project', fsScopeTier: 'project' },
     createdAt: '2026-12-30T00:00:00.000Z',
   });
-  const policy = { live: true, consent: true, time: 200, shared: true };
+  let revision = 0;
+  let shared = true;
+  const policy = {
+    live: true,
+    consent: true,
+    time: 200,
+    get shared() {
+      return shared;
+    },
+    set shared(value: boolean) {
+      if (value !== shared) revision++;
+      shared = value;
+    },
+  };
   const access = {
     sessionId: 's',
     project: 'a'.repeat(64),
     recipient: 'b'.repeat(64),
     current: () => policy.live,
+    policyRevision: () => revision,
     now: () => policy.time,
     permits: (r: ReviewRequirement) =>
       policy.shared || !r.originals.some((o) => o.member === 'common'),
@@ -168,7 +182,7 @@ it('does not promote a supported label, cyclic manifest or consentless job', () 
   expect(quoteRecovery(plan)).toBeUndefined();
 });
 
-it('revalidates the first source if policy changes while checking the last result', () => {
+it.each([2, 4])('revalidates the first source during last result check %i', (change) => {
   const { db, access, policy, next, key } = fixture(100);
   next(42)();
   next(100)();
@@ -176,7 +190,7 @@ it('revalidates the first source if policy changes while checking the last resul
   const reader = recoveryHistory(db, {
     ...access,
     permits: (row) => {
-      if (row.position === 100 && ++last === 2) policy.shared = false;
+      if (row.position === 100 && ++last === change) policy.shared = false;
       return access.permits(row);
     },
   });
@@ -220,4 +234,77 @@ it('refuses selective removal on policy drift, invalidates another reader and pe
       .usage('s', key.operation)
       .map((row) => row.position),
   ).toEqual([42, 97]);
+});
+
+it.each(['delete', 'expire'])('refuses stale history metadata on concurrent %s', (mode) => {
+  const { open, db, access, policy, key } = fixture(1);
+  const other = recoveryHistory(open().db, access);
+  const before = other.inspect(key);
+  let checks = 0;
+  const reader = recoveryHistory(db, {
+    ...access,
+    current: () => {
+      if (++checks === 2) {
+        if (mode === 'expire') policy.time = before.expiresAt;
+        else other.remove(key, before.revision, undefined, () => true);
+      }
+      return true;
+    },
+  });
+  expect(() => reader.page()).toThrow();
+  expect(reader.list()).toEqual([]);
+});
+
+it.each(['restored', 'inside'] as const)(
+  'refuses a stale removal even if policy changed %s',
+  (mode) => {
+    const { db, sqlite, access, key, policy, next } = fixture(42);
+    next(42)();
+    let armed = false;
+    const reader = recoveryHistory(db, {
+      ...access,
+      now: () => {
+        if (armed && sqlite.inTransaction) policy.shared = false;
+        return access.now();
+      },
+    });
+    const before = reader.inspect(key);
+    expect(() =>
+      reader.remove(key, before.revision, [42], () => {
+        armed = true;
+        if (mode === 'restored') {
+          policy.shared = false;
+          policy.shared = true;
+        }
+        return true;
+      }),
+    ).toThrow();
+    armed = false;
+    policy.shared = true;
+    expect(reader.inspect(key).evidence(42)?.position).toBe(42);
+  },
+);
+
+it('refreshes an unchanged selection once if a different root writes during inspection', () => {
+  const { open, db, access, key, next } = fixture(1);
+  next(1)();
+  const other = createSessionUsageStore(open().db);
+  let written = false;
+  const reader = recoveryHistory(db, {
+    ...access,
+    permits: () => {
+      if (!written) {
+        written = true;
+        other.createFreshSession({
+          id: 'unrelated',
+          agentSlug: 'chat',
+          context: { workingDir: '/project', fsScopeTier: 'project' },
+          createdAt: '2026-12-30T00:00:00.000Z',
+        });
+      }
+      return true;
+    },
+  });
+  expect(reader.inspect(key).evidence(1)?.position).toBe(1);
+  expect(written).toBe(true);
 });

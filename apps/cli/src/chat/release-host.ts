@@ -65,6 +65,7 @@ export class ReleaseHost {
         project,
         recipient,
         now: access.now.bind(access),
+        policyRevision: access.policyRevision.bind(access),
         permits: access.permits.bind(access),
         current: () => bound() && access.current() && bound(),
       }),

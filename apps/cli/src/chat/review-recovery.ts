@@ -27,6 +27,9 @@ import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 export interface RecoveryAccess extends ReviewAudience {
   readonly now: () => number;
   readonly current: () => boolean;
+  /** A synchronous, read-only counter. Advance before every change of
+   * local authority, including withdrawal followed by reinstatement. */
+  readonly policyRevision: () => number;
   readonly permits: (requirement: ReviewRequirement, childRunId?: string) => boolean;
 }
 function denied(): never {
@@ -49,12 +52,17 @@ function audience(access: RecoveryAccess) {
   const { sessionId, project, recipient } = access;
   return Object.freeze({ sessionId, project, recipient });
 }
+function policyRevision(access: RecoveryAccess) {
+  const revision = access.policyRevision();
+  if (!Number.isSafeInteger(revision) || revision < 0) denied();
+  return revision;
+}
 function assertVisible(a: ReviewAudience, access: RecoveryAccess) {
   if (
+    !access.current() ||
     a.sessionId !== access.sessionId ||
     a.project !== access.project ||
-    a.recipient !== access.recipient ||
-    !access.current()
+    a.recipient !== access.recipient
   )
     denied();
 }
@@ -172,9 +180,10 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
   const store = createSessionReviewStore(db, access.now);
   const visible = () => assertVisible(who, access);
   function inspect(key: ReviewKey) {
+    const policy = policyRevision(access);
     visible();
     assertVisible(key, access);
-    const watched = store.watch();
+    let watched = store.watch();
     const since = access.now();
     const snapshot = store.inspect(key);
     const permissions: (() => boolean)[] = [];
@@ -250,13 +259,23 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       const time = access.now();
       return Number.isSafeInteger(time) && time >= since && time < expiresAt;
     };
-    const unchanged = () => {
+    const unchanged = (refresh: boolean) => {
       visible();
       if (!eligible() || !permissions.every((check) => check())) return false;
       visible();
-      return eligible() && watched();
+      if (!eligible() || policyRevision(access) !== policy) return false;
+      if (!watched()) {
+        if (!refresh) return false;
+        // The stamp includes unrelated chats. Refresh once, without
+        // silently changing this selection or its source policy.
+        const fresh = store.watch();
+        if (!isDeepStrictEqual(snapshot, store.inspect(key))) return false;
+        visible();
+        watched = fresh;
+      }
+      return eligible() && watched() && policyRevision(access) === policy;
     };
-    if (!unchanged()) denied();
+    if (!unchanged(true)) denied();
     const cost = snapshot.charges.reduce(
       (sum, entry) => sum + (entry.usage?.costMicrocents ?? 0),
       0,
@@ -274,9 +293,10 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       cost,
       uncertain,
       attempts: snapshot.charges.length,
+      policy,
       expiresAt,
       revision,
-      unchanged,
+      unchanged: () => unchanged(false),
       affected: (position: number) => {
         if (!Number.isInteger(position) || position < 1 || position > items.length) denied();
         const affected = new Set([position]);
@@ -317,6 +337,7 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       evidence: (position: number) => {
         const fresh = inspect(key);
         if (
+          fresh.policy !== policy ||
           fresh.revision !== revision ||
           fresh.report.results[position - 1]?.state !== 'supported'
         )
@@ -335,19 +356,25 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       },
     };
   }
+  function page(after?: string) {
+    const policy = policyRevision(access);
+    visible();
+    const watched = store.watch();
+    const result = store.page(who, after);
+    visible();
+    const time = access.now();
+    if (
+      !Number.isSafeInteger(time) ||
+      result.entries.some((e) => time < e.admittedAt || time >= e.expiresAt) ||
+      !watched() ||
+      policyRevision(access) !== policy
+    )
+      denied();
+    return result;
+  }
   return Object.freeze({
-    page: (after?: string) => {
-      visible();
-      const page = store.page(who, after);
-      visible();
-      return page;
-    },
-    list: (after?: string) => {
-      visible();
-      const list = store.list(who, after);
-      visible();
-      return list;
-    },
+    page,
+    list: (after?: string) => page(after).entries,
     inspect,
     remove: (
       key: ReviewKey,
@@ -370,7 +397,10 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       if (!confirm()) return false;
       visible();
       if (view && !view.unchanged()) denied();
-      return store.remove(key, revision, targets);
+      return store.remove(key, revision, targets, () => {
+        visible();
+        return !view || policyRevision(access) === view.policy;
+      });
     },
   });
 }

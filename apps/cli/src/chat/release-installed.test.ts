@@ -137,6 +137,7 @@ it.skipIf(!installed).each(cases)(
             project: 'a'.repeat(64),
             recipient: 'b'.repeat(64),
             current: () => true,
+            policyRevision: () => 0,
             permits: () => true,
             now: Date.now,
           }),

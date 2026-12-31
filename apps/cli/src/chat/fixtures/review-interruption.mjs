@@ -33,6 +33,7 @@ const access = {
   sessionId,
   project: 'a'.repeat(64),
   recipient: 'b'.repeat(64),
+  policyRevision: () => 0,
   permits: () => true,
   current: () => true,
   now: () => 100,

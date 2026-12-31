@@ -1050,7 +1050,15 @@ rules.
 
 List candidates through a bounded session and project scoped query under
 live operator authority. Use the verified manifest and original recipient
-at selection and before display. Persist a content-free operation,
+at selection and before display. The host supplies a synchronous, read-only local policy
+revision. Advance it before each source permission change, including
+withdrawal followed by restoration. Keep it in memory. Reject a changed
+revision across a read or selective removal. Recheck under the database
+write lock before committing a removal. Whole-operation deletion needs
+current operator access and confirmation even when individual sources
+are withheld.
+
+Persist a content-free operation,
 position, assignment and attempt association to the original child in the
 usage owner's lifetime before sending. Preserve it after withdrawal and
 evidence removal. Stage replacement separately, keep earlier eligible

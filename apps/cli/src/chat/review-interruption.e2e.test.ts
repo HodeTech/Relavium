@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createClient, createSessionReviewStore, runMigrations } from '@relavium/db';
+import {
+  createClient,
+  createSessionReviewStore,
+  createSessionStore,
+  runMigrations,
+} from '@relavium/db';
 import { expect, it } from 'vitest';
 import { recoveryHistory } from './review-recovery.js';
 
@@ -46,14 +51,44 @@ it.each([
           runMigrations(client.db, { dbPath: path });
           let time = 101;
           let allowed = true;
+          let generation = 0;
           const access = {
             sessionId: 'review',
             project: 'a'.repeat(64),
             recipient: 'b'.repeat(64),
+            policyRevision: () => generation,
             permits: () => allowed,
             current: () => true,
             now: () => time,
           };
+          const pending = cut === 'invoked' || cut === 'charging';
+          const registered = cut === 'registered' || cut === 'assigning' ? 186 : attempts;
+          expect(
+            client.sqlite
+              .prepare('SELECT session_id, child_run_id FROM session_children ORDER BY rowid')
+              .all(),
+          ).toEqual(
+            Array.from({ length: registered }, (_, index) => ({
+              session_id: access.sessionId,
+              child_run_id: 'child' + (index + 1),
+            })),
+          );
+          expect(
+            client.sqlite
+              .prepare('SELECT session_id, child_run_id, assignment FROM session_child_invocations')
+              .all(),
+          ).toEqual(
+            pending
+              ? [{ session_id: access.sessionId, child_run_id: 'child186', assignment: 1 }]
+              : [],
+          );
+          const root = createSessionStore(client.db).loadSessionCostBreakdown(access.sessionId);
+          expect(root.totalCostMicrocents).toBe(cost);
+          expect(root.rows.reduce((sum, row) => sum + row.callCount, 0)).toBe(paid);
+          expect(root.coverage).toMatchObject({
+            pendingInvocations: Number(pending),
+            unknownCalls: 0,
+          });
           const reader = recoveryHistory(client.db, access);
           const other = recoveryHistory(client.db, { ...access, recipient: 'c'.repeat(64) });
           expect(other.list()).toEqual([]);
@@ -110,9 +145,11 @@ it.each([
               }),
             );
             if (cut === 'captured' && pass === 1) {
+              generation++;
               allowed = false;
               expect(view.evidence(186)).toBeUndefined();
               expect(reader.inspect(key).report.results[185]?.state).toBe('withheld');
+              generation++;
               allowed = true;
               client.sqlite.exec(
                 "UPDATE session_artifacts SET payload='damaged' WHERE position=186",
@@ -137,7 +174,9 @@ it.each([
               r.attempt,
               r.revision,
               r.assignment,
-              r.usage?.costMicrocents ?? 0,
+              r.usage?.calls,
+              r.usage?.pendingInvocations,
+              r.usage?.costMicrocents,
             ]),
           ).toEqual(
             Array.from({ length: attempts }, (_, i) => [
@@ -146,7 +185,9 @@ it.each([
               i + 1,
               1,
               1,
-              i < paid ? i + 1 : 0,
+              i < paid ? 1 : pending ? 0 : undefined,
+              i < paid ? 0 : pending ? 1 : undefined,
+              i < paid ? i + 1 : pending ? 0 : undefined,
             ]),
           );
           expect(charges.reduce((n, r) => n + (r.usage?.costMicrocents ?? 0), 0)).toBe(cost);

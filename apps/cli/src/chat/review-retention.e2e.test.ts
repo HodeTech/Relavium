@@ -53,6 +53,7 @@ it.each(['admitted', 'pending', 'promoting', 'committed', 'acknowledged', 'remov
             recipient: 'b'.repeat(64),
             current: () => true,
             now: () => 201,
+            policyRevision: () => 0,
             permits: () => true,
           };
           const history = recoveryHistory(client.db, access);

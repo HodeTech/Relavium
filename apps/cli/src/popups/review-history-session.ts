@@ -102,6 +102,7 @@ export function openReviewHistory(
     if (selected.review.unchanged()) return true;
     const fresh = history.inspect(selected.entry.key);
     if (
+      fresh.policy !== selected.review.policy ||
       fresh.revision !== selected.review.revision ||
       !isDeepStrictEqual(fresh.report, selected.review.report)
     )

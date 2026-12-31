@@ -28,6 +28,7 @@ const access = {
   recipient: 'b'.repeat(64),
   current: () => true,
   now: () => 200,
+  policyRevision: () => 0,
   permits: () => true,
 };
 const plan: ReviewRequirement[] = Array.from({ length: 200 }, (_, index) => ({
