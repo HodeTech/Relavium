@@ -6,6 +6,9 @@ import type { SessionPersister } from '../chat/persister.js';
 import type { BuiltChatSession } from '../chat/session-host.js';
 import { finishedOnce } from '../chat/coordination-pairs.test-support.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
+import { highlightedRow } from '../popups/popup-reducer.js';
+import { reportRig, settleWork } from '../popups/report.test-support.js';
+import { EvidenceGrants } from '../chat/evidence-grants.js';
 import { WorkerInbox } from '../delegation/delivery-batch.js';
 import * as activity from '../chat/session-activity.js';
 import type { ChatLineHandler } from './chat.js';
@@ -42,8 +45,11 @@ const controls = [
   { size: 100, width: 8, last: 84, next: 76 },
   { size: 100, width: 8, last: 84, next: 76, reverse: true },
   { size: 100, width: 4, last: 84, next: 80 },
+  { size: 100, width: 4, last: 84, next: 80, reverse: true },
   { size: 100, width: 10, last: 82, next: 80 },
+  { size: 100, width: 10, last: 82, next: 80, reverse: true },
   { size: 100, width: 100, last: 32, next: 32 },
+  { size: 100, width: 100, last: 32, next: 32, reverse: true },
   { size: 200, width: 8, last: 88, next: 80 },
   { size: 200, width: 8, last: 88, next: 80, reverse: true },
 ];
@@ -148,6 +154,7 @@ export function deliveryBaseline(
   launch: (...calls: [string, string, unknown][]) => StreamChunk[],
   latch: () => { promise: Promise<void>; resolve(): void },
 ) {
+  retainedInputs(open, latch);
   it('2.7.A locates a same-count substitution at the first affected boundary', () => {
     const required = range(32);
     const observed = required.map((id) => (id === 7 ? 32 : id));
@@ -296,7 +303,8 @@ export function deliveryBaseline(
       const children = scriptedResolver(scripts, 'openai');
       const worker = children.resolveProvider('openai');
       if (!worker) throw new Error('Scripted provider unavailable');
-      const gates = range(Math.ceil(size / width)).map(latch);
+      const burst = width === size;
+      const gates = range(burst ? size : Math.ceil(size / width)).map(latch);
       const send = worker.stream.bind(worker);
       let started = 0;
       const sent = vi.spyOn(worker, 'stream').mockImplementation((...args) => {
@@ -306,7 +314,8 @@ export function deliveryBaseline(
         scripts.push(textTurn(body));
         const chunks = send(...args);
         started++;
-        const gate = gates[Math.floor((reverse ? size - 1 - i : i) / width)];
+        const ordinal = reverse ? size - 1 - i : i;
+        const gate = gates[burst ? ordinal : Math.floor(ordinal / width)];
         if (!gate) throw new Error('Unexpected worker');
         return (async function* () {
           await gate.promise;
@@ -394,6 +403,7 @@ export function deliveryBaseline(
           receipts.filter((entry) => entry.state === 'sent' || entry.state === 'dropped');
         for (const [n, gate] of gates.entries()) {
           gate.resolve();
+          if (burst && n < size - 1) continue;
           const released = Math.min(size, (n + 1) * width);
           await vi.waitFor(() => expect(terminal()).toHaveLength(released), {
             timeout: 20_000,
@@ -436,29 +446,31 @@ export function deliveryBaseline(
         expect(union).toHaveLength(size - dropped.length);
         expect(new Set(union).size).toBe(union.length);
         expect(batches.every((batch) => batch.length > 0 && batch.length <= 8)).toBe(true);
-        const burst = width === size;
-        const required = burst ? range(32) : ids;
+        const required = burst ? (reverse ? ids.slice(-32) : range(32)) : ids;
         const expected = (count: number) =>
           reverse ? required.slice(0, count) : required.slice(-count);
         const finalRequest = members(deliveries.at(-1)?.messages ?? [], true);
         // Local inspection is distinct from model eligibility. Reading
         // the same retained bodies twice must never enqueue another turn.
         const before = requests.length;
-        const inspect = () =>
-          host.list().map(({ id }) => {
+        const inspect = (backwards = false) => {
+          const visible = [...host.list()];
+          if (backwards) visible.reverse();
+          return visible.map(({ id }) => {
             const read = host.result(id);
             if (read.status !== 'ok') throw new Error('Worker unavailable');
             const position = reports.indexOf(read.result ?? '');
             expect(position).toBe(captured.get(id));
             return position;
           });
+        };
         const retained = inspect();
         // Pending deliveries can pin earlier rows. Settlement order alone
         // cannot predict eviction in a burst.
         expect(retained.length).toBeGreaterThanOrEqual(Math.min(80, size));
         expect(ids).toEqual(expect.arrayContaining(retained));
         expect(new Set(retained).size).toBe(retained.length);
-        expect(inspect()).toEqual(retained);
+        expect(inspect(true).reverse()).toEqual(retained);
         expect(requests).toHaveLength(before);
         await handler.processLine('Summarize the reviews.');
         expect(requests).toHaveLength(before + 1);
@@ -469,22 +481,28 @@ export function deliveryBaseline(
         expect(ids).toEqual(expect.arrayContaining(saved));
         const summaryIds = members(summary ?? [], true);
         expect(retained).toEqual(expect.arrayContaining(summaryIds));
-        // A burst pins 0–31. A reversed 100-report replay starts with
+        // A burst pins its first 32. A reversed 8-wide replay starts with
         // twelve 8-wide groups and ends with a 4-wide group.
         const inspection = burst
-          ? [...range(32), ...ids.slice(52)]
-          : reverse && size === 100
+          ? reverse
+            ? [...range(48), ...required]
+            : [...required, ...ids.slice(52)]
+          : reverse && size === 100 && width === 8
             ? [...range(76), ...ids.slice(80, 84)]
             : expected(80);
-        expect(
-          firstLoss([
-            { stage: 'enqueue', required, observed: enqueued },
-            { stage: 'delivery', required, observed: union },
-            { stage: 'final request', required: expected(last), observed: finalRequest },
-            { stage: 'local inspection', required: inspection, observed: retained },
-            { stage: 'summary', required: expected(next), observed: summaryIds },
-          ]),
-        ).toBeUndefined();
+        // A reverse release in tens splits each ascending group into 8 + 2.
+        // The retained pair from 80–89 is the second frame, 88–89.
+        const final = reverse && width === 10 ? [...range(80), 88, 89] : expected(last);
+        const stages = [
+          { stage: 'enqueue', required, observed: enqueued },
+          { stage: 'delivery', required, observed: union },
+          { stage: 'final request', required: final, observed: finalRequest },
+          { stage: 'local inspection', required: inspection, observed: retained },
+          { stage: 'summary', required: expected(next), observed: summaryIds },
+        ];
+        expect(firstLoss(stages)).toBeUndefined();
+        for (const stage of stages)
+          expect(sorted([...stage.observed]), stage.stage).toEqual(stage.required);
         if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1') {
           console.info('Direct report IDs', {
             inline,
@@ -523,5 +541,173 @@ export function deliveryBaseline(
       }
     },
     90_000,
+  );
+}
+
+async function closeResult(handler: ChatLineHandler, inline: boolean) {
+  const rig = reportRig({ turn: true });
+  const paint = async () => {
+    await settleWork();
+    rig.show();
+    rig.clock.advance(2200);
+    rig.show();
+  };
+  const openRow = async (wanted: string) => {
+    for (let n = 0; n < 16; n++) {
+      const frame = rig.host.getSnapshot().frame;
+      if (frame && highlightedRow(frame)?.id.startsWith(wanted)) {
+        rig.press('', { return: true });
+        await paint();
+        return;
+      }
+      rig.press('', { downArrow: true });
+      await paint();
+    }
+    throw Error('Missing ' + wanted + ' in ' + rig.words());
+  };
+  rig.open(
+    { surface: inline ? 'standalone-chat' : 'home-chat', activity: handler.reports?.activity },
+    { kind: 'activity' },
+  );
+  await paint();
+  await openRow('delegate:');
+  await openRow('read');
+  expect(rig.words()).toContain('Final result');
+  expect(rig.words()).toContain('report-');
+  for (let i = 0; i < 5 && rig.host.getSnapshot().frame; i++) {
+    rig.press('', { escape: true });
+    await paint();
+  }
+  expect(rig.host.getSnapshot().frame).toBeUndefined();
+}
+
+function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resolve(): void }) {
+  it.each(
+    [true, false].flatMap((inline) =>
+      [false, true].flatMap((compact) => [0, 1, 2].map((batch) => ({ inline, compact, batch }))),
+    ),
+  )(
+    'withdraws one source in batch $batch after compaction $compact inline $inline',
+    async ({ inline, compact, batch }) => {
+      const groups = 3,
+        width = 8;
+      const ids = range(groups * width);
+      const reports = ids.map((i) => report(i, true));
+      const requests: LlmRequest[] = [];
+      const parent = scriptedResolver(
+        range(20).map((i) => textTurn('REPLY_' + i + '_END')),
+        'openai',
+        (q) => requests.push(q),
+      );
+      const provider = parent.resolveProvider('openai');
+      if (!provider) throw Error('Missing parent');
+      const gates = range(groups).map(latch);
+      let held = 0;
+      const stream = provider.stream.bind(provider);
+      vi.spyOn(provider, 'stream').mockImplementation(async function* (...args) {
+        const chunks = stream(...args);
+        if (requests.length % 2 === 1) await gates[held++]?.promise;
+        yield* chunks;
+      });
+      const children = scriptedResolver(reports.map(textTurn), 'openai');
+      let denied: string | undefined;
+      // Retain the real host check, then narrow its decision for one worker only.
+      const binding = vi.spyOn(EvidenceGrants.prototype, 'bind');
+      const { handler, built, persister, close } = await open(parent, children, inline, 24).catch(
+        (error: unknown) => {
+          binding.mockRestore();
+          throw error;
+        },
+      );
+      const grants = built.liveEvidence?.grants;
+      const index = binding.mock.contexts.findIndex((bound) => bound === grants);
+      const policy = binding.mock.calls[index]?.[0];
+      binding.mockRestore();
+      const host = handler.delegationHost;
+      if (!host || !grants || !policy) {
+        await close();
+        throw Error('Missing parent host or evidence policy');
+      }
+      grants.bind((entry, ...rest) => entry.id !== denied && policy(entry, ...rest));
+      const started: string[] = [];
+      const pending: Promise<unknown>[] = [];
+      const terminals = () => started.map((id) => host.delivery(id, 1));
+      const members = (q: LlmRequest | undefined) => {
+        if (!q) throw Error('Missing request');
+        const wire = JSON.stringify(q.messages);
+        return reports.flatMap((text, i) => (wire.includes(text) ? [i] : []));
+      };
+      try {
+        persister.start();
+        built.session.start();
+        for (let n = 0; n < groups; n++) {
+          const waiting = handler.processLine(n ? 'Wait for next group' : 'Hold parent');
+          pending.push(waiting);
+          await vi.waitFor(() => expect(requests).toHaveLength(2 * n + 1));
+          for (let j = 0; j < width; j++) {
+            const result = await host.delegateTask({ name: 'Same', task: 'Read this', tools: [] });
+            if (result.status !== 'accepted') throw Error('No launch');
+            started.push(result.worker.id);
+          }
+          await vi.waitFor(() =>
+            expect(
+              terminals()
+                .slice(-width)
+                .map((v) => v?.state),
+            ).toEqual(range(width).map(() => 'ready')),
+          );
+          if (!n) {
+            const before = terminals();
+            await closeResult(handler, inline);
+            expect(terminals()).toEqual(before);
+            expect(requests).toHaveLength(1);
+          }
+          gates[n]?.resolve();
+          await waiting;
+          await vi.waitFor(() => expect(terminals().every((v) => v?.state === 'sent')).toBe(true));
+          expect(requests).toHaveLength(2 * n + 2);
+          expect(members(requests.at(-1))).toEqual(ids.slice(0, (n + 1) * width));
+        }
+        if (compact) {
+          expect((await built.session.compact()).kind).toBe('compacted');
+          // Compaction leaves the most recent turn intact.
+          expect(members(requests.at(-1))).toEqual(ids.slice(0, 2 * width));
+        }
+        await handler.processLine('Show current evidence');
+        const summary = 'REPLY_6_END';
+        const prior = JSON.stringify(requests.at(-1)?.messages);
+        expect(requests).toHaveLength(compact ? 8 : 7);
+        if (!compact || batch === 2) expect(prior).toContain('REPLY_' + (2 * batch + 1) + '_END');
+        if (compact) {
+          expect(JSON.stringify(requests.at(-1)?.messages)).toContain(summary);
+          expect(members(requests.at(-1))).toEqual(ids.slice(2 * width));
+        } else expect(members(requests.at(-1))).toEqual(ids);
+        denied = started[batch * width + 1];
+        if (!denied) throw Error('Missing source');
+        const local = host.result(denied);
+        if (local.status !== 'ok') throw Error('No local report');
+        expect(reports.slice(batch * width, (batch + 1) * width)).toContain(local.result);
+        await handler.processLine('Show remaining evidence');
+        expect(requests).toHaveLength(compact ? 9 : 8);
+        const current = requests.at(-1);
+        expect(members(current)).toEqual(
+          compact
+            ? batch === 2
+              ? []
+              : ids.slice(2 * width)
+            : ids.filter((i) => Math.floor(i / width) !== batch),
+        );
+        const wire = JSON.stringify(current?.messages);
+        if (compact) expect(wire.includes(summary)).toBe(batch === 2);
+        expect(wire).not.toContain('REPLY_' + (2 * batch + 1) + '_END');
+        expect(wire).not.toContain(compact ? 'REPLY_7_END' : 'REPLY_6_END');
+        expect(terminals().every((v) => v?.state === 'sent')).toBe(true);
+      } finally {
+        for (const gate of gates) gate.resolve();
+        await Promise.allSettled(pending);
+        await close();
+      }
+    },
+    15000,
   );
 }

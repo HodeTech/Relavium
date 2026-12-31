@@ -417,3 +417,68 @@ it.each([false, true])(
     }
   },
 );
+
+it('releases one stopped reader at capacity without acknowledging or evicting the other', () => {
+  const ledger = new AgentRetention();
+  const pins = new Map<WorkerDelivery, number>();
+  const settled = new Set<WorkerDelivery>();
+  const check = () => {
+    const bytes = [...pins.values()].reduce((sum, n) => sum + n, 0);
+    expect(bytes).toBeLessThanOrEqual(HELD_BYTES);
+    expect(ledger.usage).toMatchObject({ held: pins.size, heldBytes: bytes });
+  };
+  const reader = () => {
+    const pending: WorkerDelivery[] = [];
+    const inbox = new WorkerInbox(
+      (source) => pins.has(source),
+      () => {
+        throw Error('Unexpected eviction');
+      },
+    );
+    const start = (n: number) => {
+      const lease = {};
+      if (!ledger.hold(lease, 3 * 24576, () => {})) return false;
+      const base = sample(n);
+      if ('request' in base) throw Error('Missing report');
+      const item = { ...base, result: '尾'.repeat(3500) + '-end-' + String(n) };
+      const bytes = 2 * Buffer.byteLength(JSON.stringify(item)) + 24576;
+      expect(ledger.narrow(lease, item, bytes)).toBe(true);
+      pins.set(item, CONTEXT_OVERHEAD + bytes);
+      pending.push(item);
+      inbox.enqueue(item);
+      check();
+      return true;
+    };
+    const release = (source: WorkerDelivery) => {
+      expect(pins.delete(source)).toBe(true);
+      expect(ledger.take(source)).toBe(true);
+      expect(ledger.take(source)).toBe(false);
+      check();
+    };
+    return { pending, inbox, start, release };
+  };
+  const stopped = reader(),
+    live = reader();
+  for (let i = 0; i < HELD_CONTEXTS; i++) {
+    expect((i % 2 ? live : stopped).start(i)).toBe(true);
+  }
+  expect(live.start(32)).toBe(false);
+  check();
+  for (const item of stopped.pending) stopped.release(item);
+  expect(stopped.inbox.take().frames).toEqual([]);
+  expect(live.inbox.size).toBe(16);
+  expect(live.start(32)).toBe(true);
+  expect(settled.size).toBe(0);
+  while (live.inbox.size) {
+    const { frames } = live.inbox.take();
+    expect(frames.length).toBeGreaterThan(0);
+    for (const { source, data, clipped } of frames) {
+      expect(clipped).toBe(false);
+      expect(data.endsWith('-end-' + source.worker.id)).toBe(true);
+      live.release(source);
+      settled.add(source);
+    }
+  }
+  expect([...settled]).toEqual(live.pending);
+  expect(ledger.usage).toMatchObject({ held: 0, heldBytes: 0 });
+});
