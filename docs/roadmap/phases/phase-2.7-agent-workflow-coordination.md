@@ -2414,7 +2414,7 @@ node, imports a past grant or turns a new execution into a resume.
   independent of index. Check the actual saved bytes, cases and all outbound
   requests for private messages, scratchpads, grants and unapproved sources.
   Distinguish the essential input from any optional context.
-- [ ] Save, reload and execute the [regression suite](#workflow-regression-tests)
+- [x] Save, reload and execute the [regression suite](#workflow-regression-tests)
   on a clean installation using only the reviewed artifacts and declared
   prerequisites. Seed an incorrect merge and a missing test double. Test
   stale review, changed expectations, denied write and interrupted second

@@ -2036,3 +2036,19 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   The evidence covers audience and scripted correction accounting.
   Matched live effectiveness remains unqualified. 12 workstream
   and nine exit checks remain.
+
+### 2026-12-31 · Fresh installation and saved examples
+
+- [Plan](implementation-plan.md#fresh-installation-and-saved-examples--2026-12-31)
+  and [results](qualification-results.md#m--saved-examples-on-a-clean-installation).
+  At `ad08ac253` passed 79 focused checks and the installed control.
+  Rechecked the shared bundle selector on the two six-reader clean
+  cases. Eleven and twelve scripted requests. Scoped diagnostics and
+  lint passed.
+- Round one and D64. Reproduced extra retry settings reported as a
+  join failure. At `0c2f64ba5` separate unsupported settings, use a
+  title valid in review-only mode, interrupt the approved companion
+  write and replace the file during review. 81 targeted checks, the
+  authoring build, diagnostics, lint and repacked control passed.
+- Fresh second round and D64 clear. 11 workstream and nine exit
+  checks remain. No live provider call.

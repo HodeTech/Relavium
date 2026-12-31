@@ -3953,3 +3953,32 @@ One sample per case from `8f7d477c0`. The fixture supplies the
 correction and answer. It tests actual handoff and the accounting
 of that correction. It cannot establish a model's ability to discover
 the error, natural token lengths or promotion of directed exchange.
+
+### M · Saved examples on a clean installation
+
+Follow the [installation protocol](implementation-plan.md#fresh-installation-and-saved-examples--2026-12-31)
+at `0c2f64ba5`. Use the verified complete set of eight native artifacts,
+a local package-test build and a separate pnpm project. Archive SHA-256
+`b65936b2dd41f1f1f9b87b2b4829464f17f269e465c8fbda34207862a4913637`.
+Verified all 423 installed entries and the clean source revision before
+running the [authoring control](../../../../apps/cli/src/authoring/procedure-installed.test.ts)
+with `--pool=forks --maxWorkers=1 --no-file-parallelism` from the CLI
+workspace. The installed flow uses a local prompt channel and host
+port. Each project has a separate temporary home in the same fork.
+
+Save the workflow. Refuse the second prompt and check for absence.
+Approve separately. Copy only the two exact artifacts to a new project.
+The opposite entry origin started at 14 untested. One pass left 13
+untested. All 14 passed on full rehearsal. No other project artifact
+or byte change. An edit after review retired the old view. Independently
+interrupt the second write at the host check after approval. The original
+workflow survived byte for byte, no companion was present and the notice
+directed the operator to check before retrying.
+
+An incorrect join, missing local substitute and incorrect expected
+outcome each prevented rehearsal. Each now points to its own correction
+instead of a generic failure. No generation, model or workflow launch.
+Separate [workspace checks](../../../../apps/cli/src/authoring/procedure-flow.test.ts)
+cover review without rehearsal and both outcomes after cancellation.
+These fixtures exercise the installed implementation with scripted
+input. They do not qualify production distribution or a real terminal.
