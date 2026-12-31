@@ -605,18 +605,28 @@ it.each([2, 10, 20])(
       }
       expect(report.cost).toBe(cost);
       expect(report.uncertain).toBe(0);
-      inventory.recovered(report.evidence);
+      inventory.recovered(report.evidence, count === 2 ? 'all' : 'selected');
       if (count === 2 && !pass) {
-        const rows = new Map([2, 19, 20].map((p) => [p, report.evidence(p)]));
+        const rows = new Map(
+          Array.from({ length: 20 }, (_, i) => [i + 1, report.evidence(i + 1)] as const),
+        );
+        const read = (p: number) => rows.get(p);
+        inventory.recovered(read, 'all');
+        const left = rows.get(3),
+          right = rows.get(4);
+        if (!left || !right) throw Error('Missing equal comparisons');
+        [left.attempt, right.attempt] = [right.attempt, left.attempt];
+        expect(() => inventory.recovered(read, 'all')).toThrow();
+        [left.attempt, right.attempt] = [right.attempt, left.attempt];
         const check = [...rows.values()].find((row) => row?.position !== 2 && row?.target === 2);
         if (!check) throw Error('Missing dependent reading');
         const comparison = rows.get(2);
         if (!comparison) throw Error('Missing comparison');
         [comparison.attempt, check.attempt] = [check.attempt, comparison.attempt];
-        expect(() => inventory.recovered((p) => rows.get(p))).toThrow();
+        expect(() => inventory.recovered(read, 'all')).toThrow();
         [comparison.attempt, check.attempt] = [check.attempt, comparison.attempt];
         check.depends = [{ position: 2, revision: 1 }];
-        expect(() => inventory.recovered((p) => rows.get(p))).toThrow();
+        expect(() => inventory.recovered(read, 'all')).toThrow();
       }
       expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(cost);
       expect(requests).toHaveLength(count * 20 + 2);

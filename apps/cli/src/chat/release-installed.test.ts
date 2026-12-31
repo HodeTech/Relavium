@@ -290,7 +290,7 @@ it.skipIf(!installed).each(cases)(
         expect(saved.report.results).toEqual(
           Array.from({ length: size }, (_, i) => ({ position: i + 1, state: 'supported' })),
         );
-        inventory.recovered(saved.evidence);
+        inventory.recovered(saved.evidence, 'all');
       } finally {
         db.sqlite.close();
       }

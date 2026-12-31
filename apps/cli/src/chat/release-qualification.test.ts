@@ -179,7 +179,7 @@ it.each(
         });
         expect(saved.cost).toBe(status.microcents);
         expect(saved.uncertain).toBe(0);
-        inventory.recovered(saved.evidence);
+        inventory.recovered(saved.evidence, 'selected');
       }
       const recovered = elapsed();
       expect(requests).toHaveLength(2 * attempts);

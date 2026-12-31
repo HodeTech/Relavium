@@ -160,7 +160,7 @@ export function trialInventory(sections: number, repair: boolean) {
   type History = ReturnType<ReleaseRun['inspect']>['history'];
   let prefix: History | undefined;
   let completed: History | undefined;
-  const identity = (role: 'comparison' | 'recheck', target: number) => {
+  const identity = (role: 'source' | 'comparison' | 'recheck', target: number) => {
     const live = completed?.find(
       (row) => row.current && row.role === role && row.subject === subject(target),
     );
@@ -238,16 +238,23 @@ export function trialInventory(sections: number, repair: boolean) {
       expect(status.checked).toEqual(ids);
       expect(receipts.toSorted(compareCodeUnits)).toEqual(expected.toSorted(compareCodeUnits));
     },
-    recovered(evidence: (n: number) => ReviewCapture | undefined) {
-      expect(evidence(2)).toMatchObject({
-        ...identity('comparison', 2),
-        position: 2,
-        revision: revision(2),
-        target: 2,
-        depends: [{ position: 1, revision: 1 }],
-        verdict: 'different',
-        observations: readings(2),
-      });
+    recovered(evidence: (n: number) => ReviewCapture | undefined, scope: 'all' | 'selected') {
+      // Each public detail read revalidates the whole operation. Keep
+      // the mounted latency sample on its original lookup count.
+      for (let position = 1; position <= primary; position++) {
+        if (scope === 'selected' && position !== 2) continue;
+        const source = position - ((position - 1) % 9);
+        const self = position === source;
+        expect(evidence(position)).toMatchObject({
+          ...identity(self ? 'source' : 'comparison', position),
+          position,
+          revision: revision(position),
+          target: position,
+          depends: self ? [] : [{ position: source, revision: 1 }],
+          verdict: differences.includes(position) ? 'different' : 'equal',
+          observations: readings(position),
+        });
+      }
       const targets = ids.map((_, s) => {
         const position = primary + s + 1;
         const row = evidence(position);
