@@ -68,6 +68,16 @@ export function recordedPauses(
     if (!Number.isSafeInteger(at) || at < last) monotone = false;
     last = at;
     const change = replay.apply(event);
+    if (event.type === 'run:paused') {
+      // Inline decisions need no aggregate. A recorded park must name
+      // exactly the open gates once each, independent of arrival order.
+      const expected = new Set(replay.pendingGates(event.runId).map((gate) => gate.gateId));
+      return (
+        !event.pendingChildRunIds?.length &&
+        event.gateIds.length === expected.size &&
+        event.gateIds.every((id) => expected.delete(id))
+      );
+    }
     if (!change) return true;
     const { gateId, nodeId, isBudgetGate } = change.gate;
     const type = types.get(nodeId);

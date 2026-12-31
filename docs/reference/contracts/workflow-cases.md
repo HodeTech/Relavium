@@ -259,6 +259,9 @@ for each gate in order of first observation and number decisions in event
 order. Identify a missing opening explicitly. A timeout can approve
 only under the recorded approval policy. Reject conflicting grants,
 including any amount on an approval without an allowance.
+An inline answer can precede any aggregate pause. If the writer
+records a pause, its gate list must name every currently open gate
+exactly once. A media-only pause can have an empty list.
 An authored approval and a budget decision have separate meanings.
 The budget authority and its companion events describe one pause.
 An approval permits a new agent attempt. A parked attempt cannot

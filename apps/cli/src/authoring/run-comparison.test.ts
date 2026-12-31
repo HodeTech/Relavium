@@ -45,6 +45,8 @@ async function seed(
     | 'no-restart'
     | 'no-approval'
     | 'authority'
+    | 'decision-only'
+    | 'orphan-park'
     | 'rejected' = 'ordinary',
 ) {
   const definition = {
@@ -139,6 +141,10 @@ async function seed(
             ...(mode === 'retry' || mode === 'retry-budget' ? beginRetry : []),
             ...(mode === 'budget' || mode === 'retry-budget' ? [...pause, start] : []),
             ...(mode === 'authority' ? authority : []),
+            ...(mode === 'decision-only' ? [authority[3], start] : []),
+            ...(mode === 'orphan-park'
+              ? [{ type: 'run:paused' as const, pendingGateCount: 1, gateIds: ['missing'] }]
+              : []),
             ...(mode === 'no-restart' ? pause : []),
             ...(mode === 'no-approval' ? [pause[0], pause[1], start] : []),
             ...(mode === 'rejected'
@@ -491,6 +497,11 @@ async function twoApprovals(runId: string, reversed: boolean) {
           timeoutAction: 'approve' as const,
         },
       ]),
+      {
+        type: 'run:paused',
+        pendingGateCount: 2,
+        gateIds: ids.map((id) => gate(id).gateId).reverse(),
+      },
       ...(reversed ? ids.slice().reverse() : ids).map((nodeId) => ({
         type: 'human_gate:resumed' as const,
         ...gate(nodeId),
@@ -511,7 +522,7 @@ async function twoApprovals(runId: string, reversed: boolean) {
   const set = client.sqlite.prepare(
     "UPDATE run_events SET payload_json=json_set(payload_json,'$.timestamp',?) WHERE run_id=? AND seq=?",
   );
-  for (const [seq, ms] of [0, 0, 10, 20, 30, 400, 1010, 1200].entries())
+  for (const [seq, ms] of [0, 0, 10, 20, 30, 40, 400, 1010, 1200].entries())
     set.run(new Date(1700000000000 + ms).toISOString(), runId, seq);
 }
 
@@ -526,7 +537,7 @@ it('matches simultaneous gate intervals by identity, keeping decision order dist
   expect(report).not.toMatch(/PRIVATE_|1370 ms/u);
   client.sqlite
     .prepare(
-      "UPDATE run_events SET payload_json=json_set(payload_json,'$.gateId','PRIVATE_GATE_left') WHERE run_id=? AND seq IN (4,5)",
+      "UPDATE run_events SET payload_json=json_set(payload_json,'$.gateId','PRIVATE_GATE_left') WHERE run_id=? AND seq IN (4,6)",
     )
     .run(second);
   expect(compareHistory({ cwd, home }, first, second)).toBeUndefined();
@@ -610,3 +621,33 @@ it.each([
   }
   expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
 });
+
+it('reports a decision-only authority without inventing a pause duration', async () => {
+  await seed(first);
+  await seed(second, original, 'decision-only');
+  const report = compareHistory({ home, cwd }, first, second);
+  expect(report).toContain(
+    'read - budget opening unrecorded - duration unknown - decision 1 - approved',
+  );
+  expect(report?.match(/decision 1/gu)).toHaveLength(1);
+});
+
+it('rejects a run pause without the identified gate', async () => {
+  await seed(first);
+  await seed(second, original, 'orphan-park');
+  expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+});
+
+it.each(['missing', 'PRIVATE_GATE_right'])(
+  'checks the identities in the aggregate park · %s',
+  async (substitute) => {
+    await twoApprovals(first, false);
+    await twoApprovals(second, true);
+    client.sqlite
+      .prepare(
+        "UPDATE run_events SET payload_json=json_set(payload_json,'$.gateIds[1]',?) WHERE run_id=? AND event_type='run:paused'",
+      )
+      .run(substitute, second);
+    expect(compareHistory({ home, cwd }, first, second)).toBeUndefined();
+  },
+);
