@@ -1283,3 +1283,34 @@ Use temporary homes and local fake prices. Check the four host cases
 in individual forks using the clean source and package protocol.
 Keep the scope to this control, the relevant host and ledger tests
 and changed-file diagnostics. The two review rounds include D64.
+
+### Adding test measurements · 2026-12-31
+
+Implement [ADR-0297](../../../decisions/0297-review-additional-tests-with-a-blind-reader.md)
+for the [mid-job controls](../phase-2.7-agent-workflow-coordination.md#controls-during-work).
+Keep the existing release schema, allocation and storage path fixed.
+In an explicitly qualified live profile the host may supply one fixed
+additional set at capture. Validate original identity, order, unit,
+bounds and exact bytes. Expose it only to local review until a separate
+operator decision. No effect, route or deployment change.
+
+1. Reserve the extra two seats, four calls and ten observations in
+   the same initial envelope. Check the extended size and latest start.
+   Keep the unused amount distinct in the displayed budget. Allow only
+   a single root proposal against still-open work. Require paused
+   starts and no running assignment for commitment. Retire the offer
+   and release the hold before repair if unused. Keep the sole missing
+   read replacement independent of the extension generation.
+2. Use the existing Activity review in both chat hosts. Show actual
+   inputs, recipient, price, preserved work, remaining limits, clock
+   and effects of refusal and approval. Revalidate the operation,
+   balance, authority, sources, deadline and exact revision. Confirm
+   only after complete display. Keep the prior priority, section
+   pauses, spending hold and draft. Keep all work paused until resume.
+3. Exercise the existing selector with and without activation, both
+   outcomes, insufficient capacity, stopped work, stale decisions,
+   an active reader, source withdrawal, missing evidence and repair.
+   Inspect physical requests, independent original reads, projected
+   status, exact usage and cleanup in both hosts. Verify new requests
+   cannot infer the other opinion or a selection reason. Run focused
+   serial checks, two fresh review rounds and separate D64 review.
