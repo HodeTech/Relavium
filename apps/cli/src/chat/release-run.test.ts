@@ -159,12 +159,13 @@ it.each(
   'requires fresh operator review for each change · $surface $mode saved=$saved',
   async ({ surface, mode, saved }) => {
     const { context, input, requests, policy, client, root } = await rig(2, true);
+    let revision = 0;
     const access = {
       sessionId: root.sessionId,
       project: 'a'.repeat(64),
       recipient: 'b'.repeat(64),
       current: () => true,
-      policyRevision: () => 0,
+      policyRevision: () => revision,
       permits: () => true,
       now: context.host.now,
     };
@@ -306,20 +307,34 @@ it.each(
         r.press('', { escape: true });
         show();
         await release.dismiss(active);
-        select('review-history');
-        select(entry.key.operation);
-        select('item/1');
-        expect(r.words()).toContain('s0-c0-m0');
-        r.press('', { escape: true });
-        show();
-        r.press('', { home: true });
-        r.press('', { downArrow: true });
-        r.press('', { downArrow: true });
-        show();
-        r.press('d', {});
-        show();
-        expect(r.words()).toContain('Remove these positions');
-        arm();
+        const selectRemoval = () => {
+          select('review-history');
+          select(entry.key.operation);
+          select('item/1');
+          expect(r.words()).toContain('s0-c0-m0');
+          r.press('', { escape: true });
+          show();
+          r.press('', { home: true });
+          r.press('', { downArrow: true });
+          r.press('', { downArrow: true });
+          show();
+          r.press('d', {});
+          show();
+          expect(r.words()).toContain('Remove these positions');
+          arm();
+        };
+        selectRemoval();
+        if (mode === 'approve') {
+          // Same effective permissions after a withdrawal and restoration.
+          revision += 2;
+          r.press('y', { ctrl: true });
+          show();
+          expect(
+            history.inspect(entry.key).report.results.some((row) => row.state === 'withdrawn'),
+          ).toBe(false);
+          expect(r.words()).not.toContain('Remove these positions');
+          selectRemoval();
+        }
         r.press(mode === 'approve' ? 'y' : 'n', { ctrl: true });
         show();
         const removed = history

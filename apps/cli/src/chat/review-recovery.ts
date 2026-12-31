@@ -359,9 +359,14 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
   function page(after?: string) {
     const policy = policyRevision(access);
     visible();
-    const watched = store.watch();
+    let watched = store.watch();
     const result = store.page(who, after);
     visible();
+    if (!watched()) {
+      watched = store.watch();
+      if (!isDeepStrictEqual(result, store.page(who, after))) denied();
+      visible();
+    }
     const time = access.now();
     if (
       !Number.isSafeInteger(time) ||

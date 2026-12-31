@@ -308,3 +308,24 @@ it('refreshes an unchanged selection once if a different root writes during insp
   expect(reader.inspect(key).evidence(1)?.position).toBe(1);
   expect(written).toBe(true);
 });
+
+it('keeps the candidate page when a different chat writes between checks', () => {
+  const { db, open, access, key } = fixture(1);
+  const other = createSessionUsageStore(open().db);
+  let checks = 0;
+  const history = recoveryHistory(db, {
+    ...access,
+    current: () => {
+      if (++checks === 2)
+        other.createFreshSession({
+          id: 'another',
+          agentSlug: 'chat',
+          context: { workingDir: '/project', fsScopeTier: 'project' },
+          createdAt: '2026-12-30T00:00:00.000Z',
+        });
+      return true;
+    },
+  });
+  expect(history.page().entries.map((e) => e.key)).toEqual([key]);
+  expect(checks).toBeGreaterThan(2);
+});
