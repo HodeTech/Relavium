@@ -228,6 +228,7 @@ async function fixture(
   persister.start();
   root.session.start();
   return {
+    persister,
     root,
     adapter,
     host,
@@ -1130,19 +1131,30 @@ it.each(['before', 'at', 'disable'] as const)(
   async (boundary) => {
     const sends = boundary === 'before' ? 4 : 3;
     const requests: LlmRequest[] = [];
+    const publicTurns = () => [
+      textTurn('Ordinary response'),
+      textTurn('Public second response'),
+      textTurn('PUBLIC_COMPACTED_TEXT'),
+      textTurn('Public third response'),
+    ];
     const transport = scriptedProvider(
       [
         ...['4 different', '7 equal', '4 different', '4 different']
           .slice(0, sends)
           .map((answer) => textTurn('member0 v2 ms ' + answer)),
-        textTurn('Ordinary response'),
+        ...publicTurns(),
       ],
       'anthropic',
       (r) => requests.push(structuredClone(r)),
     );
     let onLookup: (() => void) | undefined;
     const here = await fixture(undefined, undefined, transport, () => onLookup?.());
-    const other = await fixture();
+    const control: LlmRequest[] = [];
+    const other = await fixture(
+      undefined,
+      undefined,
+      scriptedProvider(publicTurns(), 'anthropic', (r) => control.push(structuredClone(r))),
+    );
     const actors = [{}, {}, {}, {}];
     const actor = (i: number) => {
       const ref = actors[i];
@@ -1209,7 +1221,10 @@ it.each(['before', 'at', 'disable'] as const)(
       cross = false,
     ) => {
       const { tree, peerHost } = cross ? other : here;
-      const ticket = (cross ? foreign : funds).starts[index];
+      const ownerFunds = cross ? foreign : funds;
+      const remaining = ownerFunds.remaining();
+      expect(remaining).toBe((cross ? 1 : 8 - index) * perAttempt);
+      const ticket = ownerFunds.starts[index];
       if (!ticket || !tree.admit()) throw Error('Missing seat');
       try {
         return await runReviewPeer({
@@ -1233,6 +1248,7 @@ it.each(['before', 'at', 'disable'] as const)(
       } finally {
         ticket.release();
         tree.release();
+        expect(ownerFunds.remaining()).toBe(remaining - perAttempt);
       }
     };
     const ledger = () => here.store.loadSessionCostBreakdown(here.root.sessionId);
@@ -1243,10 +1259,11 @@ it.each(['before', 'at', 'disable'] as const)(
       const first = take(1);
       const late = take(2);
       expect(await read(0, 1, 7, first, true)).toBeUndefined();
-      expect(other.requests).toHaveLength(0);
-      expect(other.store.loadSessionCostBreakdown(other.root.sessionId).totalCostMicrocents).toBe(
-        0,
-      );
+      expect(control).toHaveLength(0);
+      expect(other.store.loadSessionCostBreakdown(other.root.sessionId)).toMatchObject({
+        totalCostMicrocents: 0,
+        coverage: { pendingInvocations: 0, unknownCalls: 0 },
+      });
       const before = await read(1, 1, 7, first);
       expect(before?.current()).toBe(true);
       expect(await read(2, 1, 7, first)).toBeUndefined();
@@ -1287,8 +1304,14 @@ it.each(['before', 'at', 'disable'] as const)(
         unanswered: [1, 2, 3, 4, 5, 6, 7, 8],
       });
       expect(requests).toHaveLength(2);
+      const repairBase = ledger();
+      expect(repairBase.rows).toEqual(old.rows);
+      const start = performance.now();
       const corrected = await read(5, 1, 4, take(1));
-      const elapsedMs = performance.now() - correctionAt;
+      const repairMs = performance.now() - start;
+      const repair = ledger();
+      expect(repair.rows).toMatchObject([{ callCount: 3, inputTokens: 30, outputTokens: 15 }]);
+      expect(repair.totalCostMicrocents - repairBase.totalCostMicrocents).toBe(3500);
       expect(corrected?.current()).toBe(true);
       expect(before?.current()).toBe(false);
       expect(exchange.inspect(operator)?.stale).toEqual([]);
@@ -1349,21 +1372,43 @@ it.each(['before', 'at', 'disable'] as const)(
       expect(final.totalCostMicrocents - old.totalCostMicrocents).toBe(3500 * (sends - 2));
       expect(here.tree.active).toBe(0);
       expect(other.tree.active).toBe(0);
+      expect(here.root.governor?.exposureMicrocents).toBe(final.totalCostMicrocents);
+      expect(other.root.governor?.exposureMicrocents).toBe(0);
       expect(
         here.client.sqlite.prepare('SELECT count(*) AS n FROM session_messages').get(),
       ).toEqual({ n: 0 });
       funds.release();
-      await here.root.session.sendMessage('Ordinary follow-up');
-      expect(requests).toHaveLength(sends + 1);
-      const ordinary = JSON.stringify(requests.at(-1)?.messages);
-      expect(ordinary).toContain('Ordinary follow-up');
-      expect(ordinary).not.toMatch(/member0|local-evidence|4 different|7 equal/u);
+      foreign.release();
+      for (const chat of [here, other]) {
+        const ordinary = async (text: string) => {
+          chat.persister.beginUserTurn(text);
+          await chat.root.session.sendMessage(text);
+        };
+        await ordinary('Ordinary follow-up');
+        await ordinary('Public retained turn');
+        expect((await chat.root.session.compact()).kind).toBe('compacted');
+        await ordinary('Public after compaction');
+      }
+      expect(requests).toHaveLength(sends + 4);
+      const visible = requests.slice(sends);
+      const prompt = ({ system, messages }: LlmRequest) => ({ system, messages });
+      expect(visible.map(prompt)).toEqual(control.map(prompt));
+      expect(other.store.loadSessionCostBreakdown(other.root.sessionId)).toMatchObject({
+        totalCostMicrocents: 14000,
+        coverage: { pendingInvocations: 0, unknownCalls: 0 },
+      });
+      expect(JSON.stringify(visible[2]?.messages)).toContain('Ordinary follow-up');
+      expect(JSON.stringify(visible[2]?.messages)).toContain('Ordinary response');
+      expect(JSON.stringify(visible[3])).toContain('PUBLIC_COMPACTED_TEXT');
+      expect(JSON.stringify(visible[3]?.messages)).toContain('Public retained turn');
+      expect(JSON.stringify(visible[3]?.messages)).toContain('Public after compaction');
+      expect(JSON.stringify(visible)).not.toMatch(/member0|local-evidence|4 different|7 equal/u);
       expect(ledger()).toMatchObject({
-        totalCostMicrocents: final.totalCostMicrocents + 3500,
+        totalCostMicrocents: final.totalCostMicrocents + 14000,
         coverage: { pendingInvocations: 0 },
       });
       if (process.env['RELAVIUM_COORDINATION_TIMINGS'] === '1')
-        process.stdout.write(JSON.stringify({ boundary, invalidationMs, elapsedMs }) + '\n');
+        process.stdout.write(JSON.stringify({ boundary, invalidationMs, repairMs }) + '\n');
     } finally {
       funds.release();
       foreign.release();
