@@ -63,6 +63,9 @@ export class ReviewRecord {
   #facts = new Map<string, ReviewFact>();
   #outstanding = new Map<string, Pick<ReviewFact, 'id' | 'kind' | 'sources'>>();
   #revision = 0;
+  // A source may retire during proposal validation, before any committed
+  // fact refers to it. Fence that write without disturbing other readers.
+  #sourceEpoch = 0;
   #next: string | undefined;
   #closed = false;
 
@@ -86,6 +89,7 @@ export class ReviewRecord {
    * available cannot invalidate an observation. */
   changed(member: string, version: string | undefined) {
     if (this.#closed) return;
+    this.#sourceEpoch++;
     let changed = false;
     for (const [key, entry] of this.#facts) {
       if (!entry.sources.some((item) => item.member === member && item.version !== version))
@@ -105,6 +109,7 @@ export class ReviewRecord {
 
   apply(reader: object, proposal: unknown) {
     if (!this.#active(reader)) return 'unavailable';
+    const sourceEpoch = this.#sourceEpoch;
     const parsed = update.safeParse(proposal);
     if (!parsed.success) return 'invalid';
     const { put, resolved, base, next } = parsed.data;
@@ -156,7 +161,8 @@ export class ReviewRecord {
       ]) ?? Infinity) > limit
     )
       return 'full';
-    if (!this.#active(reader) || this.#revision !== base) return 'stale';
+    if (!this.#active(reader) || this.#revision !== base || sourceEpoch !== this.#sourceEpoch)
+      return 'stale';
     this.#facts = facts;
     this.#outstanding = pending;
     this.#next = next;

@@ -129,3 +129,29 @@ it('does not retarget an existing record when its host starts another task', () 
   expect(record.view(owner.reader)).toBeUndefined();
   expect(record.apply(owner.reader, proposal)).toBe('unavailable');
 });
+
+it('rejects a first observation retired during its final ownership check', () => {
+  const reader = {};
+  let retire = false;
+  const record: ReviewRecord = new ReviewRecord({
+    reader,
+    objective: 'Review the duration',
+    remaining: () => 4,
+    current: () => {
+      if (retire) {
+        retire = false;
+        record.changed('rule', undefined);
+      }
+      return true;
+    },
+    supported: (entry) => {
+      retire = entry.id === 'inclusive';
+      return true;
+    },
+    resolve: () => false,
+  });
+  const other = { ...rejected, id: 'other', sources: [{ member: 'other', version: 'v1' }] };
+  expect(record.apply(reader, { ...proposal, put: [other] })).toBe('applied');
+  expect(record.apply(reader, { ...proposal, base: 1 })).toBe('stale');
+  expect(record.view(reader)).toMatchObject({ revision: 1, facts: [other], outstanding: [] });
+});
