@@ -237,6 +237,7 @@ async function fixture(
   return {
     cwd,
     homeDir,
+    providers,
     persister,
     root,
     adapter,
@@ -328,7 +329,7 @@ it.each([true, false])(
 it.each(['partial', 'dismissed', 'saved'] as const)(
   'narrows an attended comparison to a portable procedure · %s',
   async (outcome) => {
-    const { host, requests, cwd, homeDir } = await fixture();
+    const { host, requests, cwd, homeDir, root, providers, adapter } = await fixture();
     const review = host.review(table, 'member3');
     if (typeof review === 'string') throw new Error(review);
     const ticket = host.confirm(review);
@@ -340,13 +341,21 @@ it.each(['partial', 'dismissed', 'saved'] as const)(
     expect(invitations()).toEqual([]);
     await run.done;
     expect(run.inspect()).toMatchObject({ complete: repair, supported: repair ? 6 : 5 });
+    const calls = requests.length;
+    expect(calls).toBe(repair ? 7 : 6);
+    const generated = vi.spyOn(adapter, 'generate');
     const id = 'fresh-counts';
     const { channel, wait, choose, start, confirm, press, ctrl, enter } = procedureOperator(id);
     const options = {
       cwd,
       home: homeDir,
+      ownerSessionId: root.sessionId,
+      route: () => ({ provider: root.agent.provider, model: root.agent.model }),
+      providers,
+      generate: vi.fn(root.session.runAuxiliaryRequest.bind(root.session)),
       readOperator: () => ({ preferences: { workflow_examples: true, workflow_rehearsal: true } }),
       repeatQuestions: invitations,
+      onSaved: vi.fn(),
       launch: vi.fn(),
     };
     const folder = join(options.cwd, '.relavium', 'workflows');
@@ -355,8 +364,11 @@ it.each(['partial', 'dismissed', 'saved'] as const)(
     const label = 'Narrow the completed comparison';
     try {
       if (!repair) {
+        expect(invitations()).toEqual([]);
         const menu = await wait('select');
-        expect(menu.options.map((option) => option.label)).not.toContain(label);
+        const choices = menu.options.map((option) => option.label);
+        expect(choices).toContain('Compare three pairs of supplied counts');
+        expect(choices).not.toContain(label);
       } else if (outcome === 'dismissed') {
         await choose(label);
         await wait('chord');
@@ -364,22 +376,25 @@ it.each(['partial', 'dismissed', 'saved'] as const)(
         press(ctrl, 'y');
         expect((await wait('select')).message).toContain('no longer available');
         press(enter);
+        await expect(task).resolves.toEqual({ kind: 'closed' });
       } else {
         await start(label);
         await confirm('Rehearse all examples', true);
         expect((await wait('select')).details.join(' ')).toContain('Full rehearsal passed');
         await choose('Back');
         expect(existsSync(folder)).toBe(false);
+        const cases = suppliedExamples('compare', id);
+        const source = procedureDraft(cases, id);
         await confirm('Review saving workflow', true);
         await wait('select');
+        expect(openProcedure(options, id, false).source).toBe(source);
         expect(existsSync(join(folder, id + '.relavium.cases.json'))).toBe(false);
         await confirm('Review saving examples', true);
         await wait('select');
         await choose('Close review');
         await task;
         const fresh = openProcedure(options, id, true);
-        const cases = suppliedExamples('compare', id);
-        expect(fresh.source).toBe(procedureDraft(cases, id));
+        expect(fresh.source).toBe(source);
         expect(fresh.cases).toBe(cases);
         expect(fresh.current()).toBe(true);
       }
@@ -388,7 +403,10 @@ it.each(['partial', 'dismissed', 'saved'] as const)(
       await task;
     }
     if (outcome !== 'saved') expect(existsSync(folder)).toBe(false);
-    expect(requests).toHaveLength(repair ? 7 : 6);
+    expect(requests).toHaveLength(calls);
+    expect(options.generate).not.toHaveBeenCalled();
+    expect(generated).not.toHaveBeenCalled();
+    expect(options.onSaved).toHaveBeenCalledTimes(outcome === 'saved' ? 1 : 0);
     expect(options.launch).not.toHaveBeenCalled();
   },
   15000,

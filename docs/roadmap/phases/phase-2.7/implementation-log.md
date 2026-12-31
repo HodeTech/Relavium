@@ -2487,3 +2487,12 @@ dismissed and saved paths passed. All 53 comparison host cases passed.
 The [first pass](experiments/results.md) now includes 274 distinct
 targeted cases. Per-file TypeScript diagnostics, lint and formatting
 passed. No production change or additional live requests.
+
+### 2026-12-31 · M and O · Comparison procedure review one
+
+Two independent reviewers checked `01c1552c2`. Bind the offline
+provider, session route and generation capability. Check the request
+count before and after authoring. Assert a real menu for the partial
+case, a closed flow after dismissal and the saved workflow before
+approving examples. The three paths passed again with zero calls
+to generation or launch during authoring.

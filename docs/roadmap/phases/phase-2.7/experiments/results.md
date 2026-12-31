@@ -77,11 +77,13 @@ and manual answer checks below have no independent transcript replay.
    started from the public three-pair example. Both exercised separate
    writes and reopening. The separate completed-comparison path
    withheld the offer after six starts and five verified positions.
-   With the seventh reading it offered a fresh question. Dismissing
-   the result during confirmation prevented saving. Acceptance in
+   With the seventh reading it offered a fresh question. The test
+   dismissed the result through the host during confirmation and
+   verified that saving was blocked. Acceptance in
    a fresh trial led to a full rehearsal, separate writes and a
-   reopened public template and examples. Authoring added no model
-   calls or launch. The controlled test entered the procedure flow
+   reopened public template and examples. The workflow was readable
+   before examples were saved. Authoring made no auxiliary request,
+   adapter call or launch. The controlled test entered the procedure flow
    directly. It did not automate conversion of arbitrary chats.
 6. **Migration.** Activity showed Flash with launch effort low for
    inventory and high for contract analysis. The first answer stopped
