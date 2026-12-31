@@ -3,7 +3,12 @@ import { procedureDraft, suppliedExamples } from '@relavium/authoring';
 import { previewRows } from '../authoring/private-preview.js';
 import { compareHistory } from '../authoring/run-comparison.js';
 import { createRunHistoryReader } from '@relavium/db';
-import { TREE_ROOT, TREE_LEAF } from '../run-core/composition.test-support.js';
+import {
+  TREE_ROOT,
+  TREE_LEAF,
+  invalidChildren,
+  childSource,
+} from '../run-core/composition.test-support.js';
 /**
  * The Home's leg manager ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)
  * §1 to §3, §6, §7).
@@ -1727,6 +1732,35 @@ describe('a start bound to the digest of a confirmed file (LAUNCH-5)', () => {
     expect(r.builds).toHaveBeenCalledTimes(2);
   });
 });
+
+it.each(invalidChildren)(
+  'rejects %s in Home before review or any child admission',
+  async (mode) => {
+    mkdirSync(join(root, '.relavium'));
+    const workflow = writeWorkflow('main.relavium.yaml', TREE_ROOT);
+    writeWorkflow('leaf.relavium.yaml', childSource(mode));
+    const review = vi.fn(async () => Promise.resolve(true));
+    const prompt = vi.fn(() =>
+      Promise.resolve({ decision: 'approved', decidedBy: 'operator' } as const),
+    );
+    const owner = rig({ tree: { review, prompter: { prompt } } });
+    try {
+      await expect(
+        owner.host.start({ workflow, rawInputs: {}, reviewProjectTree: true }),
+      ).resolves.toMatchObject({
+        kind: 'refused',
+        reason: 'rejected',
+        message:
+          'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
+      });
+      expect(review).not.toHaveBeenCalled();
+      expect(prompt).not.toHaveBeenCalled();
+      expect(runCount()).toBe(0);
+    } finally {
+      await owner.host.close();
+    }
+  },
+);
 
 it('reviews project dependencies and answers the linked gate inside the Home leg', async () => {
   mkdirSync(join(root, '.relavium'), { recursive: true });

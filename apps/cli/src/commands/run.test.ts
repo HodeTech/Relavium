@@ -2,7 +2,12 @@ import { publishPortableComparison } from '../authoring/portable-procedure.test-
 import { compareHistory } from '../authoring/run-comparison.js';
 import { createRunHistoryReader } from '@relavium/db';
 import { gateCommand } from './gate.js';
-import { TREE_ROOT, TREE_LEAF } from '../run-core/composition.test-support.js';
+import {
+  TREE_ROOT,
+  TREE_LEAF,
+  invalidChildren,
+  childSource,
+} from '../run-core/composition.test-support.js';
 import { invocationFixture } from '../process/invocation.test-support.js';
 import { workflowFinalizerControl } from './workflow-expired-cleanup.test-support.js';
 import { createCliInvocation } from '../process/invocation.js';
@@ -2394,12 +2399,12 @@ describe('first-run secret admission before service construction (ADR-0107)', ()
   );
 });
 
-it.each(['interactive', 'json', 'ci', 'pipe', 'declined', 'changed'])(
+it.each(['interactive', 'json', 'ci', 'pipe', 'declined', 'changed', ...invalidChildren])(
   'keeps tree review and credential acquisition ordered for %s',
   async (mode) => {
     mkdirSync(join(root, '.relavium'), { recursive: true });
     const workflow = writeWorkflow('main.relavium.yaml', TREE_ROOT);
-    const leaf = writeWorkflow('leaf.relavium.yaml', TREE_LEAF);
+    const leaf = writeWorkflow('leaf.relavium.yaml', childSource(mode));
     const { io } = captureIo();
     const client = createClient();
     runMigrations(client.db);
@@ -2438,6 +2443,12 @@ it.each(['interactive', 'json', 'ci', 'pipe', 'declined', 'changed'])(
         ),
       );
       if (interactive) await expect(result).resolves.toBe(0);
+      else if (invalidChildren.some((item) => item === mode))
+        await expect(result).rejects.toMatchObject({
+          code: 'invalid_invocation',
+          message:
+            'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
+        });
       else await expect(result).rejects.toThrow();
       expect(review).toHaveBeenCalledTimes(
         ['interactive', 'declined', 'changed'].includes(mode) ? 1 : 0,

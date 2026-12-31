@@ -1392,50 +1392,14 @@ it.each(['home', 'run'] as const)(
 );
 
 it.each(['home', 'run'] as const)(
-  'refuses cyclic, future and over-expanded trees before any start from %s',
+  'counts repeated occurrences against the expanded graph bound from %s',
   async (producer) => {
     const test = await fixture(false, 2);
-    const { options, source, client, requests } = test;
+    const { options, source } = test;
     const root = options.reviewed.plan.definition;
     const leaf = options.reviewed.plan.calls[0]?.child.definition;
     if (!leaf) throw Error('Missing leaf');
     const path = join(options.reviewed.workspace, 'leaf.relavium.yaml');
-    const refuse = async () => {
-      await expect(projectTree(test, producer)).rejects.toMatchObject({
-        code: 'invalid_invocation',
-      });
-      for (const table of ['runs', 'composition_runs', 'run_events', 'run_leases'])
-        expect(
-          client.sqlite
-            .prepare('SELECT count(*) FROM ' + table)
-            .pluck()
-            .get(),
-        ).toBe(0);
-      expect(requests).not.toHaveBeenCalled();
-    };
-    writeFileSync(path, JSON.stringify({ ...leaf, schema_version: '9.0' }));
-    await refuse();
-    writeFileSync(
-      path,
-      JSON.stringify({
-        ...root,
-        workflow: {
-          ...leaf.workflow,
-          nodes: [
-            {
-              id: 'call',
-              type: 'subworkflow',
-              workflow_id: { file: 'root.relavium.yaml' },
-              input_mapping: [{ input: 'number', from: { input: 'count' } }],
-              output_mapping: [{ output: 'out', as: 'mapped' }],
-            },
-            { id: 'result', type: 'output' },
-          ],
-          edges: [{ from: 'call', to: 'result' }],
-        },
-      }),
-    );
-    await refuse();
     const extra =
       Math.floor((ADMISSION_CEILINGS.nodes - root.workflow.nodes.length) / 2) -
       leaf.workflow.nodes.length;
@@ -1457,7 +1421,7 @@ it.each(['home', 'run'] as const)(
     const fits = await projectTree(test, producer);
     expect(fits.plan.calls).toHaveLength(2);
     expand(extra + 1);
-    await refuse();
+    await expect(projectTree(test, producer)).rejects.toMatchObject({ code: 'invalid_invocation' });
     expect(readFileSync(source, 'utf8')).toBe(options.reviewed.plan.source.text);
   },
 );
@@ -1480,6 +1444,9 @@ it('charges each occurrence once and leaves the calling root uncharged', async (
       cumulativeUnpricedCalls: 0,
       usageCoverage: { pendingInvocations: 0, unknownCalls: 0, unverified: false },
     });
+  const stored = client.sqlite.prepare('SELECT total_cost_microcents FROM runs WHERE id=?').pluck();
+  for (const child of children) expect(stored.get(child.runId)).toBe(child.totalCostMicrocents);
+  expect(stored.get(ready.runId)).toBe(0);
   const totals = () =>
     client.sqlite
       .prepare(
