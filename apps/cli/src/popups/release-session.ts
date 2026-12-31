@@ -1,7 +1,7 @@
 import { releaseProgress, releaseAttempt } from './release-progress.js';
 import type { ReleasePartial, ReleaseRepair } from '@relavium/core';
 import type { ReleaseHost, ReleaseView } from '../chat/release-host.js';
-import type { ReleaseRun, ReleasePriority } from '../chat/release-run.js';
+import type { ReleaseRun, ReleasePriority, TestAddition } from '../chat/release-run.js';
 import { formatTimestamp, formatUsdExact } from '../render/notation.js';
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext } from './popup-host.js';
@@ -39,6 +39,8 @@ export function releaseRow(owner: ReleaseHost): PopupListRow {
         : (owner.expired ?? 'Check original readings without saving results'),
   };
 }
+const testLines = (tests: TestAddition['tests']) =>
+  tests.map((o) => o.member + '@' + o.version + ' · ' + o.value + ' ' + o.unit);
 function terms(view: ReleaseView) {
   const lines = [
     'Review ' + view.operation + ' · ' + view.plan.inventory + ' · only for ' + view.recipient,
@@ -87,7 +89,17 @@ function terms(view: ReleaseView) {
         ? 'Closing this chat ends live control.'
         : 'Closing this chat discards the evidence.') +
       ' Usage stays on this chat.',
-    'The same destination can receive selected originals again. The selection can reveal a difference. No blind sample is promised.',
+    'The same destination can receive selected originals again. Targeted rechecks can reveal a difference.',
+    ...(view.tests
+      ? [
+          'Optional test measurements · local until separate approval',
+          ...testLines(view.tests),
+          'The total includes a hold of ' +
+            formatUsdExact(view.perReader * 2) +
+            ' for two more readers and four calls. Starting the review authorizes only the original readers and their rechecks.',
+          'In Activity, pause new readers before selection closes to add both test readings. Allow time for two more readers within the same deadline. The unused hold ends when the option closes.',
+        ]
+      : []),
   ];
   for (const [index, section] of view.plan.sections.entries()) {
     lines.push('Section ' + sectionName(index, section.id));
@@ -181,6 +193,15 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
       { id: 'stop', label: 'Stop remaining work' },
     );
     if (s.startsHeld) {
+      if (s.testOffer)
+        rows.push({
+          id: 'add-tests',
+          label: 'Add tests and a blind review',
+          detail: s.running
+            ? 'Preview only · wait for active readers'
+            : 'Review two independent readings',
+          enterVerb: 'review',
+        });
       const canMove = !s.moved && s.service.length > 1;
       rows.push({
         id: 'rotation',
@@ -325,6 +346,7 @@ export function openRelease(
   let action:
     | { readonly stop: string | undefined; readonly generation: number }
     | { readonly discard: number }
+    | TestAddition
     | ReleasePriority
     | ReleaseRepair
     | ReleasePartial
@@ -363,28 +385,33 @@ export function openRelease(
         : !!run &&
           run === owner.current &&
           run.inspect().remainingMs > 0 &&
+          (!action || !('tests' in action) || run.testsCurrent(action)) &&
           (!action || !('before' in action) || run.priorityCurrent(action)) &&
           (!action || !('pending' in action) || run.repairCurrent(action)),
     enter: (child, row) => {
       const step = child.stepIndex();
       if (step === summary || step === decision || step === launch) {
         if (!child.reportRead()) return child.notify('Read all pages before confirming.');
+        if (action && 'tests' in action && action.active)
+          return child.notify('Wait for active readers. Review the updated scope again.');
         const text =
           step === summary || step === launch
             ? offer?.storage && step === summary
               ? 'Allow local storage of the reviewed originals and results?'
               : 'Start the reviewed readers?'
-            : action && 'before' in action
-              ? 'Move ' + action.section + ' first? Keep starts paused.'
-              : action && 'discard' in action
-                ? 'Discard the live evidence?'
-                : action && 'stop' in action
-                  ? action.stop === undefined
-                    ? 'Stop all remaining readers?'
-                    : 'Stop section ' + action.stop + '?'
-                  : action && 'pending' in action
-                    ? 'Authorize up to ' + action.required + ' total starts?'
-                    : 'Accept the listed omissions?';
+            : action && 'tests' in action
+              ? 'Add both test readings? Keep starts paused.'
+              : action && 'before' in action
+                ? 'Move ' + action.section + ' first? Keep starts paused.'
+                : action && 'discard' in action
+                  ? 'Discard the live evidence?'
+                  : action && 'stop' in action
+                    ? action.stop === undefined
+                      ? 'Stop all remaining readers?'
+                      : 'Stop section ' + action.stop + '?'
+                    : action && 'pending' in action
+                      ? 'Authorize up to ' + action.required + ' total starts?'
+                      : 'Accept the listed omissions?';
         child.discardNotices();
         child.setContent(step, report([text]), [], false);
         if (!child.armReviewedChord()) child.close('No action taken.');
@@ -424,6 +451,60 @@ export function openRelease(
         run.branch(section, id.startsWith('pause/') ? 'paused' : 'active');
         child.setContent(live, dashboard(run.inspect()));
         return;
+      }
+      if (id === 'add-tests') {
+        const view = run.proposeTests();
+        if (!view) {
+          child.setContent(live, dashboard(run.inspect()));
+          return child.notify('Tests unavailable. Check holds and time left.');
+        }
+        action = view;
+        return show(child, decision, [
+          view.active
+            ? 'Preview only · ' + view.active + ' active. Review again after delivery.'
+            : 'Add tests and a blind review?',
+          view.operation,
+          'Review revision ' +
+            view.revision +
+            ' · generation ' +
+            view.generation +
+            ' to ' +
+            (view.generation + 1),
+          'Append tests to the rotation. Keep the order, all ' +
+            state.verified +
+            ' verified results and all earlier charges. No retired work or changes to selection.',
+          'Two new readers each use read_file on the same five measurements and compare the first two. Both must verify. No peer results, selection reason, chat history or other tools.',
+          ...testLines(view.tests),
+          'Results only for ' + view.recipient + ' · live only.',
+          'Same destination · ' +
+            state.provider +
+            ' / ' +
+            state.model +
+            ' · ' +
+            state.effort +
+            ' effort.',
+          'Start limit · ' +
+            state.ceiling +
+            ' to ' +
+            (state.ceiling + 2) +
+            ' · four more calls at most.',
+          formatUsdExact(state.microcents) +
+            ' charged. Up to ' +
+            formatUsdExact(state.remainingExposure) +
+            ' remaining including ' +
+            formatUsdExact(state.testReserve) +
+            ' held for tests. No increase to the chat limit.',
+          'Resume before ' +
+            deadline(view.resumeBefore) +
+            (view.resumeBefore === state.resumeBefore
+              ? ' (unchanged)'
+              : ' instead of ' + deadline(state.resumeBefore)) +
+            '. Actual delay unknown.',
+          'Live inspection ends ' +
+            deadline(view.until) +
+            '. All holds stay in force. Resume separately.',
+          'Cancel to keep the original scope. The unused hold ends when the option closes.',
+        ]);
       }
       if (id.startsWith('priority/')) {
         const view = run.priority(id.slice('priority/'.length));
@@ -570,15 +651,18 @@ export function openRelease(
         void owner.dismiss(run);
         return child.close();
       }
+      if ('tests' in choice && !allowed) run.cancelTests(choice);
       const applied =
         'stop' in choice
           ? run.stopRemaining(choice.generation, choice.stop)
           : 'before' in choice
             ? run.prioritize(choice)
             : allowed &&
-              ('pending' in choice
-                ? run.approve(choice, choice.required)
-                : run.acceptPartial(choice));
+              ('tests' in choice
+                ? run.addTests(choice)
+                : 'pending' in choice
+                  ? run.approve(choice, choice.required)
+                  : run.acceptPartial(choice));
       child.setContent(live, dashboard(run.inspect()));
       child.goToStep(live);
       if (!applied) child.notify('The terms changed. No action taken.');
@@ -587,6 +671,7 @@ export function openRelease(
       if (from === launch && to !== live) return child.close('No readers started.');
       if (from === live && to !== decision && to !== detail) return child.close();
       if (from === decision) {
+        if (action && 'tests' in action) run?.cancelTests(action);
         if (action && 'before' in action) run?.cancelPriority(action);
         if (action && 'pending' in action) run?.cancelRepair(action);
         action = undefined;
@@ -601,6 +686,7 @@ export function openRelease(
     },
     chordDenied: (child) => child.close('Cancelled. No action taken.'),
     closed: () => {
+      if (action && 'tests' in action) run?.cancelTests(action);
       if (action && 'before' in action) run?.cancelPriority(action);
       if (action && 'pending' in action) run?.cancelRepair(action);
       for (const stop of cleanup.splice(0)) stop();
@@ -624,6 +710,10 @@ export function openRelease(
         status.storageFailed
           ? 'Storage failed. ' + storageAdvice
           : 'The live evidence is no longer available.',
+      );
+    if (action && 'tests' in action && !run.testsCurrent(action))
+      return child.close(
+        'Test scope changed or expired. No readers added. Review again in Activity.',
       );
     if (action && 'before' in action && !run.priorityCurrent(action))
       return child.close('Priority changed or expired. No move applied. Check Activity.');

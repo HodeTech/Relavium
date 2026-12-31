@@ -1916,6 +1916,17 @@ key event labels have only a short repeat guard.
   rotation. Sections already served keep their earlier places. Choose
   **Resume starts** separately. A spending pause still applies.
   Moving a section cannot change which findings need a recheck.
+- If the opening review lists **Optional test measurements**, the
+  displayed maximum includes a hold for two extra readers. To use it,
+  choose **Pause new readers** before selection ends. Choose **Add
+  tests and a blind review**. You can preview while readers finish.
+  Reopen the proposal after delivery. Check all five values, the
+  recipient, charges and revised time to resume. Read all pages, then
+  press Enter and Ctrl+Y. Esc leaves the scope unchanged. A confirmed
+  addition keeps earlier results, charges, order and pauses. Resume
+  separately. Both readers must verify the measurements. They receive
+  the same task without each other's conclusions. This option is
+  live only. An unused reservation ends when the option closes.
 - Pause or stop a single section to leave its siblings working.
   Match the number beside the action to the section in the reviewed
   inventory. It stays the same even if titles look alike or a stopped

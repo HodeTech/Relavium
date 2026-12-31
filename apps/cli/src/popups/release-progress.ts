@@ -19,6 +19,7 @@ export function releaseProgress(s: ReleaseStatus) {
   const first = ordered.find(gap);
   const gaps = ordered.filter(gap);
   const critical = ordered.find(finding);
+  const confirmed = s.testDifference && ordered.find((r) => r.current && r.role === 'blind');
   const spare = s.ceiling - s.attempts;
   const needed = spare + 1;
   const failedReads = first?.settlement?.missing ?? [];
@@ -84,6 +85,12 @@ export function releaseProgress(s: ReleaseStatus) {
       label: 'Checked difference · ' + critical.subject,
       detail: critical.section + ' · inspect original values',
     });
+  if (confirmed)
+    rows.push({
+      id: 'finding/' + confirmed.attempt,
+      label: 'Confirmed test difference',
+      detail: 'Two independent readings · inspect original values',
+    });
   const counts =
     s.attempts +
     '/' +
@@ -96,12 +103,25 @@ export function releaseProgress(s: ReleaseStatus) {
     'Review ' + s.operation + ' · revision ' + s.revision,
     lead,
     next,
-    'Original plan · ' + s.primary + ' fixed and up to ' + s.conditional + ' conditional positions',
+    'Original plan · ' +
+      (s.primary - (s.testsAdded ? 2 : 0)) +
+      ' fixed and up to ' +
+      s.conditional +
+      ' conditional positions',
+    ...(s.testReserve
+      ? [
+          'Pause new readers to add tests. ' +
+            formatUsdExact(s.testReserve) +
+            ' held until the option closes.',
+        ]
+      : []),
+    ...(s.testsAdded ? ['Two test readings added. Both are required.'] : []),
+    ...(s.testDifference ? ['Two independent test readings confirm a difference.'] : []),
     'Current requirement · ' +
       s.primary +
       ' fixed + ' +
       s.differences.length +
-      ' extra. Each new difference adds one required check.',
+      ' extra. Each original comparison difference adds one required check.',
     'Elapsed · ' + Math.floor(s.elapsedMs / 1000) + ' s · completion estimate unavailable',
     spending,
     counts,

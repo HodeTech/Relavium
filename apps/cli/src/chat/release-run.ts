@@ -17,7 +17,7 @@ import {
   type ReviewWindow,
 } from '@relavium/core';
 import { priceModel, estimateResolvedRequestCost } from '@relavium/llm';
-import { isBuiltInLlmProviderId } from '@relavium/shared';
+import { isBuiltInLlmProviderId, releaseTests } from '@relavium/shared';
 import { retainConnection } from '../engine/providers.js';
 import { verifiedOfficialTextRoute } from '../engine/verified-text-route.js';
 import { assertPrivateEffort } from '../authoring/private-effort.js';
@@ -84,7 +84,10 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const governor = parent?.governor;
   const reserve = governor?.reserveRelease;
   const plan = structuredClone(source.plan);
-  const positions = plan.sections.length * 10;
+  const offered = source.tests;
+  const tests = offered === undefined ? undefined : releaseTests(plan, offered);
+  if (offered !== undefined && (!tests || context.storage)) return;
+  const positions = plan.sections.length * 10 + (tests ? 2 : 0);
   if (
     !original ||
     !parent?.bindChild ||
@@ -216,9 +219,10 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     reviewBy,
     liveMs,
     positions,
+    tests,
     initial: plan.sections.length * 9,
     conditional: plan.sections.length,
-    originals: plan.sections.length * 45,
+    originals: plan.sections.length * 45 + (tests?.length ?? 0),
     requests: positions * 2,
     perReader,
     maximum: positions * perReader,
@@ -244,10 +248,21 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       const started = host.now();
       if (started < now || started >= reviewBy || !Number.isSafeInteger(started)) return;
       const expires = started + liveMs;
-      const book = new ReleaseBook(plan, { now: started, expires, residents, attempts: positions });
+      const book = new ReleaseBook(plan, {
+        now: started,
+        expires,
+        residents,
+        attempts: positions,
+        ...(tests ? { tests } : {}),
+      });
       const quota = sharedWindow(provider, started, expires);
       const { window } = quota;
-      if (window.limit < residents || !isDeepStrictEqual(plan, source.plan)) return;
+      if (
+        window.limit < residents ||
+        !isDeepStrictEqual(plan, source.plan) ||
+        !isDeepStrictEqual(tests, source.tests)
+      )
+        return;
       // Resolve live configuration before acquiring a paid hold or
       // activating a writer. A stale preview cannot own either.
       let snapshot: DelegationSessionFactoryOptions;
@@ -296,7 +311,19 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   };
 }
 
+export interface TestAddition {
+  readonly tests: NonNullable<ReturnType<typeof releaseTests>>;
+  readonly operation: string;
+  readonly revision: number;
+  readonly generation: number;
+  readonly recipient: string;
+  readonly resumeBefore: number;
+  readonly until: number;
+  readonly active: number;
+}
+
 export class ReleaseRun {
+  #addition: { view: TestAddition; reviewed: Balance } | undefined;
   readonly #id = randomUUID();
   readonly #port: Port;
   readonly #book: ReleaseBook;
@@ -344,6 +371,7 @@ export class ReleaseRun {
     return this.#done;
   }
   #changed() {
+    this.#addition = undefined;
     this.#priority = undefined;
     this.#repair = undefined;
     for (const signal of [...this.#wake]) signal();
@@ -427,10 +455,12 @@ export class ReleaseRun {
       provider: this.#port.agent.provider,
       model: this.#port.agent.model,
       effort: this.#port.agent.reasoning_effort ?? 'default',
+      testReserve: status.testOffer && this.#busy ? 2 * this.perReader : 0,
       remainingExposure: this.#busy
         ? Math.max(
             0,
-            (status.running + (status.reason ? 0 : status.ceiling - status.attempts)) *
+            (status.running +
+              (status.reason ? 0 : status.ceiling - status.attempts + (status.testOffer ? 2 : 0))) *
               this.perReader -
               (microcents - status.microcents),
           )
@@ -444,6 +474,66 @@ export class ReleaseRun {
       startsHeld: this.#pause,
       resumeBefore: this.#port.resumeBefore(status.running + status.ceiling - status.attempts),
     };
+  }
+  proposeTests() {
+    this.#addition = undefined;
+    if (!this.#busy || !this.#pause || this.#stopped || !this.#visible() || !this.#funds.current())
+      return;
+    const state = this.#book.inspect(this.#now());
+    if (!state.testOffer) return;
+    const view = Object.freeze({
+      tests: state.testOffer,
+      operation: this.#id,
+      revision: state.revision,
+      generation: state.generation,
+      recipient: this.#port.recipient,
+      until: this.#port.deadline,
+      active: state.running,
+      resumeBefore: this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2),
+    });
+    const reviewed = this.#port.balance();
+    this.#addition = { view, reviewed };
+    if (this.testsCurrent(view)) return view;
+    this.cancelTests(view);
+    return;
+  }
+  cancelTests(view: TestAddition) {
+    if (this.#addition?.view === view) this.#addition = undefined;
+  }
+  #testTime(view: TestAddition) {
+    const offer = this.#addition;
+    if (
+      !offer ||
+      offer.view !== view ||
+      this.#stopped ||
+      !this.#busy ||
+      !this.#pause ||
+      !this.#visible() ||
+      !this.#funds.current() ||
+      !isDeepStrictEqual(this.#port.balance(), offer.reviewed)
+    )
+      return;
+    const now = this.#now();
+    if (offer === this.#addition && now < view.resumeBefore) return now;
+    return;
+  }
+  testsCurrent(view: TestAddition) {
+    return this.#testTime(view) !== undefined;
+  }
+  addTests(view: TestAddition) {
+    const now = this.#testTime(view);
+    this.cancelTests(view);
+    if (now === undefined || view.active || !this.#book.addTests(view.revision, now)) return false;
+    this.#changed();
+    return true;
+  }
+  #retireTests() {
+    if (!this.#book.retireTests()) return;
+    for (const ticket of this.#funds.assignments.slice(-2)) {
+      ticket.read.release();
+      ticket.answer.release();
+    }
+    this.#changed();
   }
   #orderable() {
     if (!this.#busy || !this.#pause || this.#stopped || !this.#visible() || !this.#funds.current())
@@ -639,6 +729,16 @@ export class ReleaseRun {
           this.stop(state.reason ?? 'withdrawn');
           break;
         }
+        if (
+          state.testOffer &&
+          !(
+            this.#now() <
+            this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2)
+          )
+        ) {
+          this.#retireTests();
+          continue;
+        }
         // A hold fences new work. It cannot keep unused conditional
         // reservations alive once every required result is verified.
         if (this.#finished(state)) break;
@@ -686,6 +786,7 @@ export class ReleaseRun {
       this.stop('uncertain');
     } finally {
       await Promise.allSettled(pending);
+      this.#retireTests();
       const status = this.#book.progress(this.#now());
       // The original conditional reservation remains in the same
       // governor during deliberation. Do not spend it on a sibling.
@@ -865,7 +966,7 @@ export class ReleaseRun {
         // The current grant can start at any attempt after a repair.
         // Retire only its unused tail. Issued tickets belong to their
         // readers through settlement, including simultaneous rechecks.
-        const keep = this.#index + state.ceiling - state.attempts;
+        const keep = this.#index + state.ceiling - state.attempts + (state.testOffer ? 2 : 0);
         for (const ticket of this.#funds.assignments.slice(keep)) {
           ticket.read.release();
           ticket.answer.release();

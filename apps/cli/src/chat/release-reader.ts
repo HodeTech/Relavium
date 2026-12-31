@@ -126,7 +126,10 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       canAnswer: false,
       advertise: (name) => name === 'read_file',
     });
-    await child.session.sendMessage(JSON.stringify({ role: lease.role, paths: scope.paths }));
+    // Both fixed readings have an identical original-only brief. Keep
+    // assignment identity and independent verification on the host.
+    const role = lease.role === 'test' || lease.role === 'blind' ? 'comparison' : lease.role;
+    await child.session.sendMessage(JSON.stringify({ role, paths: scope.paths }));
   } catch {
     failed = true;
   } finally {

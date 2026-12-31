@@ -1,4 +1,4 @@
-import { ReleaseReviewSchema, type ReleaseObservation } from '@relavium/shared';
+import { ReleaseReviewSchema, releaseTests, type ReleaseObservation } from '@relavium/shared';
 import type { ToolHost, ReleaseLease } from '@relavium/core';
 import { reviewGrant } from './review-grant.js';
 import { ReviewReads } from './review-reads.js';
@@ -11,10 +11,13 @@ export function releaseInput(
   source: ReviewSourceOwner,
   reader: object,
   pages: unknown,
+  offeredTests?: unknown,
 ) {
   const parsed = ReleaseReviewSchema.safeParse(input);
   if (!parsed.success) return;
   const plan = parsed.data;
+  const tests = offeredTests === undefined ? undefined : releaseTests(plan, offeredTests);
+  if (offeredTests !== undefined && !tests) return;
   // One approval covers the whole inventory. Remember a denial even
   // inside ReviewReads, where the next owner lookup may already succeed.
   // A failed physical read alone still permits the reviewed replacement.
@@ -41,6 +44,7 @@ export function releaseInput(
   const order = plan.sections
     .flatMap((s) => [s.source, ...s.comparisons])
     .flatMap((row) => row.originals);
+  if (tests) order.push(...tests);
   const valid =
     captured.inventory.members.length === order.length &&
     order.every((item, index) => {
@@ -53,7 +57,7 @@ export function releaseInput(
     return;
   }
   const reads = new ReviewReads(captured, {
-    receiptCapacity: plan.sections.length * 50 + 5,
+    receiptCapacity: plan.sections.length * 50 + 5 + (tests ? 10 : 0),
     readBytes: 8388608,
   });
   // Keep the exact producing identity after its running scope closes.
@@ -62,6 +66,7 @@ export function releaseInput(
   const permitted = (lease: ReleaseLease) =>
     lease.originals.every((o) => captured.eligible(o.member, lease));
   return Object.freeze({
+    tests,
     get plan() {
       return structuredClone(plan);
     },

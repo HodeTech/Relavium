@@ -822,6 +822,24 @@ or after a change to the displayed terms. A move cannot release a
 hold or dispatch a request. Only a claim crossing the end of the
 rotation restores the opportunity to move.
 
+[ADR-0297](../../decisions/0297-review-additional-tests-with-a-blind-reader.md)
+allows a live-only host to pin a single optional test set after the
+original inventory. Require five distinct members `tests-1` through
+`tests-5` in that order with one unit and exact versions. Reserve two
+positions and ten readings within the existing envelope and qualify the
+expanded route. Keep those positions outside the original selector.
+Starting the review grants neither reading. Only a separate confirmation
+against the current paused revision can append the pair. Close this
+option at selection, insufficient time or the end of initial work.
+Release the unused hold before considering a replacement.
+
+Use identical comparison instructions and the same five paths in two
+isolated reader sessions. Keep the test and blind identities local.
+Require both verifications for a full close. Show a confirmed difference
+without requesting a third opinion. A single replacement remains available
+for one missing reading across the entire operation. Never grant access
+to a previous answer or save this expanded profile for recovery.
+
 The first release profile promises immediate local verification and
 operator inspection only. Consume the exact eligible handoff at capture,
 within the earliest contributing deadline, at most five minutes from its
