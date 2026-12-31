@@ -396,3 +396,34 @@ it('requires permission to inspect every locally promised result at close', () =
     supported: ['p0', 'p2', 'p3'],
   });
 });
+
+it('observes an explicit change during final use without a second inspection', () => {
+  const { reader, delivery, evidence, take, owner } = group(6, 1, 5000, undefined, dependencies);
+  let premise: ReviewLease | undefined;
+  for (let i = 0; i < 6; i++) {
+    const lease = take();
+    if (lease.position === 'p1') premise = lease;
+    const { expected, report } = evidence(lease);
+    expect(
+      delivery.capture(
+        lease,
+        {
+          ...owner(lease),
+          current: (stage) => {
+            if (stage === 'use' && lease.position === 'p2' && premise) delivery.withdraw(premise);
+            return true;
+          },
+        },
+        expected,
+        report,
+        1,
+      ),
+    ).toBe(report.verdict);
+  }
+  const selected = delivery.select('p4', reader, 1);
+  if (!selected || !premise) throw Error('Missing selection');
+  expect(delivery.withdraw({ ...premise })).toBe(false);
+  expect(delivery.consumed(selected.handle, reader, selected.report, 2)).toBe(false);
+  expect(delivery.withdraw(premise)).toBe(false);
+  expect(delivery.verify(reader, 2).supported).toEqual(['p0', 'p2', 'p3']);
+});

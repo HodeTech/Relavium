@@ -181,6 +181,17 @@ export class ReviewDelivery {
     return supported;
   }
 
+  /** An owner changing a grant during another synchronous lookup must
+   * publish the loss before returning. A late notification for the
+   * original attempt can never revoke a separately admitted replacement. */
+  withdraw(lease: ReviewLease) {
+    const entry = this.#current.get(lease.position);
+    if (!entry || entry.lease !== lease || entry.withdrawn) return false;
+    entry.withdrawn = true;
+    this.#selected.delete(entry.handle);
+    return true;
+  }
+
   /** Called by the physical owner once with its own live attempt. */
   capture(
     lease: ReviewLease,

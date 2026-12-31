@@ -491,3 +491,17 @@ it('shows a route wait only when no ready assignment can run in the supplied win
   expect(pool.expire(5000)).toEqual([]);
   expect(pool.inspect(5000, open.routes).wait).toBeUndefined();
 });
+
+it('keeps the next relay deadline during teardown with spare seats but no ready work', () => {
+  const pool = create(3, 3, 'p0', false, 2);
+  const a = take(pool),
+    b = take(pool),
+    c = take(pool);
+  expect(pool.question(a, 1, 10)).toBe(true);
+  expect(pool.question(b, 1, 11)).toBe(true);
+  expect(pool.settle(c, 'equal', 2)).toBe(true);
+  expect(pool.inspect(2, open.routes).wait).toEqual({ cause: 'questions', until: 10 });
+  expect(pool.expire(10)).toEqual([a]);
+  expect(pool.inspect(10, open.routes).wait).toEqual({ cause: 'teardown', until: 11 });
+  expect(pool.expire(11)).toEqual([b]);
+});

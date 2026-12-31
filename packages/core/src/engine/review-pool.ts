@@ -293,7 +293,9 @@ export class ReviewPool {
       if (this.#holding) return { cause: 'hold', until } as const;
       if (this.#waiting.size && (full || !ready) && this.#waiting.size === this.#live.size)
         return { cause: 'questions', until } as const;
-      if (full) return { cause: stopping ? 'teardown' : 'residents', until } as const;
+      if (full || (!ready && stopping))
+        return { cause: stopping ? 'teardown' : 'residents', until } as const;
+      if (!ready && this.#waiting.size) return { cause: 'questions', until } as const;
       if (ready && routes && !routable) return { cause: 'routes', until } as const;
       return;
     };
