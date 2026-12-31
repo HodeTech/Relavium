@@ -4806,8 +4806,8 @@ with two sections. Each reader has five seconds and two calls.
 Standalone completed in 22,976 ms, with 20 distinct sessions,
 100 verified observations in 100 reads and 40 priced requests
 at 592,072 microcents. Both inspections after reopening matched
-the expected targets, attempts and revisions. Home stopped during
-the second group of readers. Eight children started. Ten known
+the expected targets, attempts and revisions. Home stopped after
+eight children started. Ten known
 reader calls cost 128,182 microcents. Four additional calls have
 unknown usage and the ledger retains 737,284 conservative
 microcents. At 309 s one physical join was still unconfirmed.
@@ -4816,6 +4816,31 @@ attempts. Two independent read-only opens both returned 4 supported
 positions with 20 observations, 3 uncertain, position 11 pending
 and 12 unstarted. Neither could close the job. The known subtotal
 excludes 450 synthetic microcents for the greeting.
+
+#### Home receipt reconciliation
+
+In the isolated history join the pending position to its child run,
+then join child usage and the invocation on session, producer and
+ordinal. Use a read-only connection. Retain assignment numbers only.
+The assignment is the order of admission, independent of position.
+The amounts in the last column cover all readers on that row.
+
+| Assignments | Known calls | Unknown calls | Known microcents |
+|---|---:|---:|---:|
+| 1 and 2 | 4 | 0 | 50,122 |
+| 3 and 4 | 2 | 2 | 27,878 |
+| 5 and 6 | 4 | 0 | 50,182 |
+| 7 and 8 | 0 | 2 | 0 |
+
+Position 11 belonged to assignment 3. It had one priced call
+and one unknown call, with the only remaining `incomplete`
+invocation. All eight child usage rows had zero pending invocations.
+Each unknown was already counted. The unfinished position adds no
+fifth unknown. The [receipt owner](../../../../packages/db/src/session-usage-receipt.ts)
+can retain incomplete coverage after ending a pending invocation.
+Reopening cannot restore the authority to settle it. No phase
+timings in this history distinguish a dispatch delay, cancellation,
+receipt handling and final cleanup.
 
 The timeout cause inside the original pending child remains
 unattributed. Do not assume that child released or retry it. The
@@ -5024,3 +5049,36 @@ has no action and contains no originals. At 200 verify that the
 recorded call count is visible with its qualifier. Open the full
 report for starts and settlement. These controlled faults do not
 resolve the [live incident](#o--two-installed-drivers-on-flash).
+
+### L · Installed keyboard and resize check
+
+On macOS arm64 with Node 22.23.1, use the [same package control](implementation-plan.md#packaged-driver-control)
+at `39216a153`. The package-test tarball SHA-256 was
+`ac37164deef95b4ebf802215bc1df96da490987923837fc6c8a038ffc4874b95`.
+All ten installed smoke cases passed. Compare paths, byte counts
+and hashes for all 423 installed files against the producer receipt
+and verify the clean source before each terminal invocation.
+
+Launch a new macOS pseudo-terminal per case with an empty temporary
+home and project, `TERM=xterm-256color`, the [package guard](../../../../tools/cli-package/smoke/preload.mjs)
+and a synthetic offline agent. No operator home, account, model
+turn or external effect. Run the installed entry once per renderer
+with and without `--no-alt-screen`. Start at 80 × 24. Type the
+command, press Enter, resize to 56 × 16 and return to 80 × 24.
+Check the output for the requested view, the instruction to enlarge
+and the restored controls. Press Esc and then Ctrl+C twice.
+
+| Starting view | Command | Inline | Alternate | Process exit |
+|---|---|---|---|---|
+| Standalone chat | `/activity` | Agents, resize and return | Agents, resize and return | 4 on both |
+| Home landing | `/workflows` | Empty list, resize and return | Empty list, resize and return | 0 on both |
+
+The first harness polled once on stream closure and reported four
+unconfirmed exits. On fresh attempts record both interrupt messages,
+allow up to five seconds for terminal output and poll for exit every
+10 ms for up to a further second. All four returned the expected
+process status without a signal from the harness. This checks idle
+keyboard handling. It cannot resolve a running child, verify speech,
+establish human comprehension or exercise a live Home chat.
+The later label change at `96fdedc7f` was checked in the mounted
+views only.

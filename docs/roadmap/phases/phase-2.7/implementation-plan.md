@@ -1504,8 +1504,9 @@ to the production exchange. Run focused checks and two review rounds.
 
 ## Remaining qualification on development · 2026-12-31
 
-Starting at `b149d5136`, keep the [five workstream checks](README.md#what-remains-before-acceptance)
-and the [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+At `b149d5136` five workstream criteria were open. Track the
+[remaining checks](README.md#what-remains-before-acceptance) and
+the [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
 separate. The [decisions](decision-register.md) already cover each trial.
 Do not add a public switch, new grant, changed timeout, new provider,
 or a runtime dependency to meet a test. Keep all existing holds in place.

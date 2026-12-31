@@ -6,6 +6,12 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
+The [latest checkpoint](phase-2.7/README.md#what-remains-before-acceptance)
+keeps the live release pilot on hold. The [installed Home trial](phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
+stopped at twenty readers with unresolved usage. The [200-check
+comparison](phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
+measures independent batches. It grants no additional capacity.
+
 ## Goal
 
 A person can give Relavium one job, leave the division of work to the agent

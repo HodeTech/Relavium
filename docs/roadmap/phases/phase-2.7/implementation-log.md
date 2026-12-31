@@ -2353,3 +2353,55 @@ for the shorter count failed. Check the compact count and full
 report separately. All 38 selected cases passed in two files with
 one worker. Targeted compiler diagnostics, lint and formatting
 passed on eleven files. No change to grants, dispatch or settlement.
+
+### 2026-12-31 · 8 · Cumulative review and terminal checks
+
+A new reviewer examined `255332523..39216a153`. No blocker, high
+or medium finding. The remaining clipped summary at 80 columns
+was shortened at `96fdedc7f`. All 16 mounted cases passed again,
+including the full charge reminder. Scoped compiler diagnostics,
+ESLint and Prettier passed. A separate security sitting on the same
+range confirmed ownership through shutdown, anonymous expiry counts
+and the 120 synthetic observations. No new grant, endpoint, storage
+of secrets, dependency or policy decision. The final two labels and
+one test assertion change no authority.
+
+The [installed keyboard check](qualification-results.md#l--installed-keyboard-and-resize-check)
+and [grade replay](qualification-results.md#o--replay-the-sanitized-scores)
+ran offline. Repeated the [46 focused tests](#2026-12-31--review-checkpoint-on-development)
+and the separate [64-combination rehearsal](qualification-results.md#o--changing-routes-and-obligations)
+on the corrected release tree. All 47 passed. Do not sum these
+with overlapping earlier selections.
+
+The [read-only reconciliation](qualification-results.md#home-receipt-reconciliation)
+links the pending position to assignment 3. Seven selected database
+checks on child accounting, retirement and reopen passed, as did
+one CLI persistence check on late usage through cancellation.
+These isolate the accounting semantics. They cannot establish
+external billing or the reason for the blocked join.
+
+### 2026-12-31 · Review handoff
+
+Of 111 workstream checks, 108 are checked. One in L and two in O
+need further evidence. Three of twelve exit checks are complete.
+Keep the [outstanding work](README.md#what-remains-before-acceptance)
+visible. The [live incident](qualification-results.md#o--two-installed-drivers-on-flash)
+prevents expansion. No automatic retry or release. The remaining
+human and integrated evidence cannot be inferred from local results.
+No push, new PR, full suite, CI or Sonar run in Steps 7 and 8.
+
+Extend the [integrated review](#review-instructions-for-the-integrated-change)
+with this request.
+
+```text
+Review development b149d5136..96fdedc7f in apps/cli and the Phase
+2.7 records, including the documentation checkpoint that follows.
+Use the decision register, particularly ADR-0281 and ADR-0291.
+Trace worker admission, owner relay, independence and publication.
+Check that Stop, expiry, failed storage and missing receipts can
+coexist without opening another slot or hiding possible charges.
+Recompute the sanitized grades. Distinguish synthetic controls,
+installed runs, Flash calls, saved workflows and human evidence.
+Report unsupported claims and the first observable failure with a
+focused control. Keep the live Home job closed and do not resubmit.
+```

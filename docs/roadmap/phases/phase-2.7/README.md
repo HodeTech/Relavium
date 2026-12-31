@@ -2,7 +2,9 @@
 
 > Under review on `development` · 2026-12-31 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
-Start with the [six implementation steps](implementation-plan.md#delivery-sequence). The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
+Start with the [six implementation steps](implementation-plan.md#delivery-sequence)
+and [two qualification steps](implementation-plan.md#remaining-qualification-on-development--2026-12-31).
+The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
 owns scope and acceptance. [Current work](../../current.md) owns scheduling.
 Only measured profiles can be promoted. Keep the blank sections below each record for reuse.
 
@@ -22,6 +24,8 @@ routing, automatic recovery or release is approved here.
 | 4 · I–K | [Changes, readers and durability](implementation-log.md#2026-12-30--ik-implementation-review-complete) | [Authorized inspection](qualification-results.md#k--committed-results-and-independent-accounting) preserves charges without restarting work |
 | 5 · L–N | [Operator decisions, procedures and editing](implementation-log.md#2026-12-30--ln--implementation-review-complete) | [Changed obligations](qualification-results.md#m--changed-obligations-and-historical-evidence) require fresh evidence. [Coding controls](qualification-results.md#n--matched-runs-after-review) require a trusted host |
 | 6 · O | [Qualification and rollback](implementation-log.md#2026-12-30--o--controlled-qualification) | [Installed drivers](qualification-results.md#o--installed-release-drivers) used scripted providers. [Claim decisions](qualification-results.md#o--which-results-apply) name the next evidence owners |
+| 7 · D and J | [Method and peer reviews](implementation-log.md#2026-12-31--7--second-review-and-security) | [Admitted workers](qualification-results.md#d--admitted-worker-on-new-measurements) matched the root. [Fresh readers](qualification-results.md#j--relay-through-the-root-owner) corrected all four errors without adopting the four shared errors. |
+| 8 · L and O | [Installed hosts and changed examples](implementation-log.md#2026-12-31--8--installed-work-and-changed-examples) | [Both paths](qualification-results.md#l-and-o--first-review-corrections) passed 70 local jobs. [Activity](qualification-results.md#l--deadline-counts-during-settlement) preserves deadline and charge warnings. [Home](qualification-results.md#o--two-installed-drivers-on-flash) stalled at twenty on Flash. |
 
 The [follow-up plan](implementation-plan.md#remaining-work-on-development--2026-12-31)
 began with 65 unchecked workstream criteria. The [log](implementation-log.md#2026-12-31--remaining-group-1--from-permission-to-final-use)
@@ -51,7 +55,9 @@ remain. Keep the following evidence separate.
 | Owner | Evidence still required |
 |---|---|
 | L · Operator experience | Run the [operator study](operator-study.md) with at least eight people and real terminals, including inline screen readers. Repeat [cold Activity access](qualification-results.md#o--passive-activity-sampling), [stop and cleanup](qualification-results.md#o--visible-stop-and-active-readers) on those hosts. Preserve failures by renderer. |
-| O · Quality and cost | Compare team sizes, progress, repeated whole jobs and both workflow journeys on qualified models. Keep each host, size, language, route and workload distinct. The [worked example](qualification-results.md#o--deepseek-worked-limits-on-2026-12-31) passed five trials per known case with computed decisions. Keep the [charge reconciliation](qualification-results.md#o--deepseek-usage-reconciliation) and earlier missing usage visible. No larger live group is qualified. |
+| L and O · Live release | Investigate the last unconfirmed Home reader with the [stored facts](qualification-results.md#o--two-installed-drivers-on-flash). Keep the [charge reservations](qualification-results.md#o--incremental-cost-reconciliation) and earlier unknown usage. Never resubmit an uncertain request. Require a separate fresh passing twenty-reader control before testing larger sizes and recovery in both installed hosts. |
+| O · Progress and quality | [Balanced trials](qualification-results.md#o--balanced-flash-readers-on-200-checks) reached every local checkpoint but missed differences. Measure visible progress and diagnostic effort in each host. Require unseen variants and independent grading before changing routing. The [worked limits](qualification-results.md#o--deepseek-worked-limits-on-2026-12-31) cover known pairs with local decisions. |
+| O · Workflows and reliability | [Changed examples](qualification-results.md#o--source-identity-on-changed-counts) passed locally. Qualify both authored and converted journeys on new tasks, including failures, timing and human decisions. The separate model graph is outside portable conversion. [Replay](qualification-results.md#o--replay-the-sanitized-scores) checks saved grades offline. |
 | Integrated verification | Check the final revision in GitHub Actions, including applicable platform, import, coverage and packaging checks. Verify in Sonar that the six ordering findings are resolved. The [earlier checks](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification) cover a different revision. |
 
 Use the [claim decisions](qualification-results.md#o--which-results-apply),
