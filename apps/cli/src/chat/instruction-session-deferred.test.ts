@@ -505,8 +505,13 @@ it.each(['edit', 'withdraw'] as const)(
     const { session, actor, confirm } = await open();
     session.setDeferNested(() => true);
     const reader = {};
-    const authorized: ReviewGuidance['authorized'] = (item, owner) =>
-      owner === reader && item.path === 'components/account/AGENTS.md';
+    const authorized: ReviewGuidance['authorized'] = function (this: object, item, owner) {
+      return (
+        !('denied' in this && this.denied === true) &&
+        owner === reader &&
+        item.path === 'components/account/AGENTS.md'
+      );
+    };
     const unrelated = {};
     const siblingRecord = new ReviewRecord({
       reader: unrelated,
@@ -657,6 +662,13 @@ it.each(['edit', 'withdraw'] as const)(
         { audience: 'review-worker' as const },
       ])
         expect(captureReviewContext({ ...guidance, ...narrowed }, []).state).toBe('held');
+      const narrowedReceiver = { ...guidance, denied: true };
+      expect(captureReviewContext(narrowedReceiver, []).state).toBe('held');
+      narrowedReceiver.denied = false;
+      const scoped = captureReviewContext(narrowedReceiver, []);
+      if (scoped.state !== 'ready') throw Error(scoped.reason);
+      narrowedReceiver.denied = true;
+      expect(scoped.project(reader)).toBeUndefined();
       const copy = { ...guidance };
       const factsOnly = captureReviewContext(copy, []);
       if (factsOnly.state !== 'ready') throw Error(factsOnly.reason);

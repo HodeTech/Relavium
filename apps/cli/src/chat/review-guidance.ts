@@ -118,6 +118,19 @@ export function instructionReviewRecord(
         ] as const,
     ),
   );
+  const inventory = () => {
+    const versions = new Map<string, ActiveBody | undefined>();
+    try {
+      for (const item of active.projection()) {
+        const key = version(item);
+        versions.set(key, versions.has(key) ? undefined : item);
+      }
+    } catch {
+      // Missing inventory cannot renew the earlier source grants.
+      versions.clear();
+    }
+    return versions;
+  };
   const retired = new Set<string>();
   const record: ReviewRecord = new ReviewRecord({
     get reader() {
@@ -139,16 +152,7 @@ export function instructionReviewRecord(
         !matches(policy)
       )
         return false;
-      const versions = new Map<string, ActiveBody | undefined>();
-      try {
-        for (const item of active.projection()) {
-          const key = version(item);
-          versions.set(key, versions.has(key) ? undefined : item);
-        }
-      } catch {
-        // Missing inventory cannot renew the earlier source grants.
-        versions.clear();
-      }
+      const versions = inventory();
       for (const [member, binding] of bindings) {
         if (retired.has(member)) continue;
         if (
@@ -169,7 +173,18 @@ export function instructionReviewRecord(
         return !binding || (!retired.has(source.member) && source.version === binding.digest);
       }) && owner.supported(fact),
   });
-  instructionOwners.set(record, matches);
+  instructionOwners.set(record, (host) => {
+    if (!matches(host)) return false;
+    // The same method can observe different state on a different host.
+    // A reader with narrower permission cannot project the owner's facts.
+    const versions = inventory();
+    for (const [member, binding] of bindings) {
+      if (retired.has(member)) continue;
+      const item = versions.get(binding.identity);
+      if (!item || !completeReviewBody(item) || !host.authorized(item, reader)) return false;
+    }
+    return true;
+  });
   return record;
 }
 
@@ -197,15 +212,14 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
   )
     return hold('space');
   const bound = instructionOwners.get(ownerRecord);
-  if (bound && !bound(host)) return hold('unavailable');
   const view = ownerRecord.view(reader);
+  if (bound && !bound(host)) return hold('unavailable');
   if (!view || view.remaining < 1 || (recheck !== undefined && !view.outstanding.includes(recheck)))
     return hold('missing');
   // The capture describes the opening allowance. A live debit is
   // expected, while a new source revision requires a new capture.
   const recordVersion = JSON.stringify({ ...view, remaining: undefined });
   const recordCurrent = () => {
-    if (bound && !bound(host)) return false;
     const next = ownerRecord.view(reader);
     return (
       !!next &&
