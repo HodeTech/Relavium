@@ -349,6 +349,7 @@ four days after ADR-0220 was recorded.
 | 0294 | [Reorder ready sections within a release rotation](0294-reorder-ready-sections-within-a-release-rotation.md) | Accepted | 2026-12-31 |
 | 0295 | [Retire a worker question without replaying its delivery](0295-retire-a-worker-question-without-replaying-its-delivery.md) | Accepted | 2026-12-31 |
 | 0296 | [Verify durable predecessors in workflow comparisons](0296-verify-durable-predecessors-in-workflow-comparisons.md) | Accepted, amends [0292](0292-rehearse-portable-workflow-cases-without-launch-authority.md) | 2026-12-31 |
+| 0297 | [Review additional tests with a blind reader](0297-review-additional-tests-with-a-blind-reader.md) | Accepted | 2026-12-31 |
 
 ## Creating a new ADR
 
