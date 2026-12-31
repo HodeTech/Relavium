@@ -407,11 +407,40 @@ export function deliveryBaseline(
           gate.resolve();
           if (burst && n < size - 1) continue;
           const released = Math.min(size, (n + 1) * width);
-          await vi.waitFor(() => expect(terminal()).toHaveLength(released), {
-            timeout: 20_000,
-            interval: 15,
-          });
           const expectedIds = reverse ? ids.slice(-released) : ids.slice(0, released);
+          try {
+            await vi.waitFor(() => expect(terminal()).toHaveLength(released), {
+              timeout: 20_000,
+              interval: 15,
+            });
+          } catch (cause) {
+            // Keep the original deadline and failure. Diagnose only from
+            // existing observations, before cleanup opens the later gates.
+            const done = new Set(terminal().map(({ id }) => id));
+            const queued = new Set(queue.mock.calls.map(([item]) => item.worker.id));
+            const outstanding = [...assigned].flatMap(([id, position]) =>
+              expectedIds.includes(position) && !done.has(id)
+                ? [
+                    {
+                      position,
+                      captured: captured.has(id),
+                      queued: queued.has(id),
+                      state: receipts.findLast((entry) => entry.id === id)?.state ?? 'unobserved',
+                    },
+                  ]
+                : [],
+            );
+            throw new Error(
+              'Worker delivery incomplete ' +
+                JSON.stringify({
+                  released,
+                  terminal: terminal().length,
+                  pending: outstanding.length,
+                  sample: outstanding.slice(0, 8),
+                }),
+              { cause },
+            );
+          }
           expect(sorted(terminal().map((entry) => captured.get(entry.id) ?? -1))).toEqual(
             expectedIds,
           );
