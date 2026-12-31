@@ -255,12 +255,22 @@ export class ReleaseBook {
   // difference has been checked. A new repair needs its own approval.
   #pending(selection: ReturnType<ReleaseAssignments['inspect']>) {
     const pending = new Set<string>();
-    if (this.#replacement) pending.add(this.#replacement.section);
-    for (const { work, state } of this.#current.values())
-      if (state === 'running') pending.add(work.section);
-    for (const work of this.#base.values()) if (this.#eligible(work)) pending.add(work.section);
+    // A recheck or an independent test can finish without advancing
+    // selection. Neither should reopen controls on a completed section.
+    let selecting = false;
+    const include = (work: Work) => {
+      pending.add(work.section);
+      if (
+        (work.role === 'source' || work.role === 'comparison') &&
+        this.#sections.get(work.section) !== 'stopped'
+      )
+        selecting = true;
+    };
+    if (this.#replacement) include(this.#replacement);
+    for (const { work, state } of this.#current.values()) if (state === 'running') include(work);
+    for (const work of this.#base.values()) if (this.#eligible(work)) include(work);
     for (const target of selection.due) pending.add(target.section);
-    if (!selection.settled && selection.unassigned && pending.size) {
+    if (!selection.settled && selection.unassigned && selecting) {
       // Treat all unknown comparisons as equal to get the most spare
       // checks any other section could receive. This grants no target.
       const first = new Set<string>();

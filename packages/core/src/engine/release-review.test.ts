@@ -773,6 +773,27 @@ describe('additional test measurements (ADR-0297)', () => {
       expect(book.addTests(book.inspect(1).revision, 1)).toBe(false);
     },
   );
+  it('never makes a spare actionable just because the test pair is pending', () => {
+    const plan = inventory(2, (s, c) => s === 0 && (c === 1 || c === 2));
+    const book = new ReleaseBook(plan, { ...grant, attempts: 22 });
+    add(book);
+    expect(book.branch('tests', 'paused', 1)).toBe(true);
+    drain(book, 's1-c8/comparison');
+    const { sections } = book.inspect(1);
+    expect(sections.filter((row) => row.pending).map((row) => row.section)).toEqual(['tests']);
+    expect(book.branch('s0', 'stopped', 1)).toBe(false);
+    expect(book.branch('tests', 'active', 1)).toBe(true);
+    drain(book);
+    const view = book.repair(1);
+    if (!view) throw Error('Missing repair');
+    expect(book.approve(view, 23, 1)).toBe(true);
+    expect(drain(book).map((lease) => lease.subject)).toEqual(['s1-c8', 's0-c2']);
+    expect(book.inspect(1)).toMatchObject({
+      complete: true,
+      attempts: 23,
+      checked: ['s0-c1', 's0-c2'],
+    });
+  });
   it('requires both independent readings even for equal values with no selected recheck', () => {
     const book = new ReleaseBook(
       inventory(1, () => false),
