@@ -144,6 +144,21 @@ with known labels and an external grader. It gives no authority to
 automate routing. In particular, ticket 7 required both planning and
 approval checks. Off missed the exact set five times.
 
+The agreement flags are harness observations. The offline scorer below
+counts them. To check the local results independently, use the update
+of the matching case for tickets 1–6. For tickets 7–10 apply the
+following changes to the original case. Two independent calculations
+matched these expected arrays after the study. Retain every other
+array and the original gate. All four revised decisions are HOLD.
+Tickets 11 and 12 require clarification and have no revised result.
+
+| Ticket | Base case and input changes | Expected results for selected sections |
+|---|---|---|
+| 7 | Case 1. Set plan budget to 7. Append audit rows `[2,10,99,"A",0]` and `[3,10,99,"A",0]`. | Audit `[5,-1,1,3,1]`, plan `[23,5,1,3]` |
+| 8 | Case 2. Set SLO cutoff to 8 and replace test 12 with `[12,null,0,1,false]`. | Code `[5,10]`, SLO `[1,2,6,-1,4,5]`. Both inputs changed even though both results stayed the same. |
+| 9 | Case 3. Make every SLO limit strict. | SLO `[1,3,4,7,-1,5,6,8]` |
+| 10 | Case 4. No input changes. | Reuse all four arrays. |
+
 ### Interruptions and accounting
 
 Keep three unresolved attempts in the denominator and reserve USD 0.012
