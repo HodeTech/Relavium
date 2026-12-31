@@ -31,13 +31,22 @@ it('checks one dated discrepancy, explicit signs and exact aggregate claims with
   expect(report('@totals 1 0 7 +7\r\np7 adapters may14 items 0 7 +7\r\n')).toContain('Net +7');
   expect(report(example.replace('3 2 -1', '3 3 0'))).toContain('Check observed total');
   expect(report(example.replace('items 3 2 -1', 'items 3 2 1'))).toContain('adapters change');
+  expect(report(example)).toContain('Totals supplied · 1/1 changes supplied');
+  expect(report('@totals 1\np7 adapters may14 items 3 2')).toContain(
+    'No totals supplied · 0/1 changes supplied',
+  );
   expect(report('@help')).toContain('@queue');
 });
 it('counts source-relative positions and checks the complete review before showing a cutoff', () => {
   const queue = tickets.join('\n');
   const verified = report([...tickets, ...review].join('\r\n'));
-  expect(verified).toContain('Suggested c · Next a');
+  expect(verified).toContain('Suggested c · Next ID a');
   expect(verified).toContain('L3 clear, L4 failed');
+  expect(verified).toContain('3/3 review entries checked');
+  expect(report(queue)).toContain('No review supplied');
+  expect(report(queue.replaceAll('\na ', '\nnone '))).toContain('Next ID none');
+  expect(report(queue.replace('3 1', '3 2'))).toContain('No next ticket');
+  expect(report(queue.replaceAll('clear', 'failed'))).toContain('No eligible tickets');
   expect(report(queue)).toContain('Eligible order · c, a');
   for (const rows of [review.slice(0, 3), review.map((r) => r.replace('3,4', '4')), ['@review']]) {
     const held = report([...tickets, ...rows].join('\n'));

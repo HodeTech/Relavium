@@ -1,3 +1,4 @@
+import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { compareSupplied } from '../chat/comparison.js';
 import type { ComparisonPreview, ComparisonReplacement } from '../chat/comparison-host.js';
@@ -161,6 +162,85 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     expect(decide).not.toHaveBeenCalled();
   },
 );
+function visible(r: ReportRig, phrase: string) {
+  const frame = r.host.getSnapshot().frame;
+  if (!frame) throw Error('Missing comparison frame');
+  for (const renderer of ['alt', 'inline'] as const)
+    for (const cols of [80, 120]) {
+      const text = popupBoxOf(frame, {
+        renderer,
+        color: false,
+        size: { cols, rows: 24 },
+      }).rows.join('\n');
+      expect(text).toContain(phrase);
+    }
+}
+it('shows the local path and no pending remote reader steps for help and results', () => {
+  const { r, review } = arrange('home-chat');
+  visible(r, '@help');
+  for (const input of ['@help', '@queue 1 1\n@tickets\na 1 1\n@stock\na 1\n@checks\na clear']) {
+    r.host.paste(input);
+    enter(r);
+    visible(r, 'step 2 of 2');
+    visible(r, 'Local result');
+    visible(r, 'Enter close');
+    r.press('', { escape: true });
+    paint(r);
+    expect(r.step()).toBe(0);
+  }
+  expect(review).not.toHaveBeenCalled();
+});
+it('shows S2 differences on both renderers with LF and CRLF', () => {
+  for (const ending of ['\n', '\r\n']) {
+    const { r, review } = arrange('standalone-chat');
+    const source = Array.from({ length: 20 }, (_, i) => {
+      const n = i + 1;
+      const delta = n === 3 ? 2 : n === 11 || n === 20 ? -1 : 0;
+      return [
+        'store',
+        'd' + String(n).padStart(2, '0'),
+        'v1',
+        'count',
+        n % 7,
+        (n % 7) + delta,
+      ].join(' ');
+    });
+    r.host.paste(['@totals 20 63 63 0', ...source].join(ending));
+    enter(r);
+    visible(r, 'Expected 63 · Observed 63 · Net 0');
+    visible(r, 'd03, d11, d20');
+    expect(r.words()).toContain('6 → 5 · -1');
+    expect(review).not.toHaveBeenCalled();
+  }
+});
+it('keeps a full queue readable to the final record without opening readers', () => {
+  const { r, review } = arrange('home-chat');
+  const ids = Array.from({ length: 200 }, (_, i) => String(i).padStart(32, 'x'));
+  r.host.paste(
+    [
+      '@queue 200 1',
+      '@tickets',
+      ...ids.map((id) => id + ' 1 1'),
+      '@stock',
+      ...ids.map((id) => id + ' 1'),
+      '@checks',
+      ...ids.flatMap((id) => [id + ' clear', id + ' clear']),
+      '@review',
+      ...ids.map((id, i) =>
+        [id, 'eligible', i + 1, String(i * 2 + 2) + ',' + String(i * 2 + 3)].join(' '),
+      ),
+    ].join('\n'),
+  );
+  enter(r);
+  visible(r, '200/200 review entries checked');
+  const content = r.content();
+  if (content.kind !== 'report') throw Error('Missing report');
+  expect(reportLinesFit(content.lines, 66)).toBe(true);
+  r.press('', { end: true });
+  paint(r);
+  visible(r, 'L401 clear');
+  expect(review).not.toHaveBeenCalled();
+});
 it('accepts a large private table intact and rejects an invalid or oversized paste', () => {
   const { r, review } = arrange('standalone-chat');
   for (const value of ['x'.repeat(65537), table + '\n\u0019']) {

@@ -39,3 +39,4 @@ development. Track actual outcomes below and in the log.
 - 2 · Review one · Tested actual host admission and rendered Activity at 80 and 120 columns.
 - 2 · Review two · Confirmed transfer boundaries and corrected selected report state and catalog deduplication.
 - 3 · Verification and authoring · Added [declared table checks](../../../reference/cli/chat-session.md#check-totals-or-a-queue-locally) and preserved the required page sequence.
+- 3 · Review one · Three reviewers checked computation, operator controls and local-only boundaries.

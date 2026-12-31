@@ -453,17 +453,19 @@ export function openComparison(
   const spec: PopupSpec = {
     id: 'activity-comparison',
     title: 'Compare supplied values',
+    rail: 'path',
     origin,
     initialStep: run ? live : entry,
     steps: [
       {
         name: 'Supply rows',
         content: report([
-          'Paste a table or type one row. Input is hidden until checked locally.',
+          'Paste a table or type one row. Hidden until checked locally.',
+          'Type @help for local totals and queues.',
           'section member version unit expected observed',
           'Example · api latency v1 ms 40 43',
           'Use lowercase names and whole numbers. One row per line, up to 200. Use [] for no rows.',
-          'Review before sharing. Type @help for local totals and queues.',
+          'Review the local comparison before sharing any rows.',
         ]),
         textEntry: true,
         holds: 'secret',

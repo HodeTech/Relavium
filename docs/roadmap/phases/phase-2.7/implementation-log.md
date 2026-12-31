@@ -2664,3 +2664,14 @@ The scoped lint passed after three test-only corrections. CLI type
 checking passed. Both receipt replays passed. The inspected s3
 code returned 20 before and 50 after. The checker now asserts 50
 separately from the 343 cases. See the [recovery protocol](experiments/series-replay.md#recovery-prompt-v2).
+
+### 2026-12-31 · O · Campaign corrections · 3 · Review one
+
+Review of `5f95ca245` exposed ambiguous absence when the next ticket
+was named `none`. Use a distinct sentence when no successor exists.
+Show the actual supplied claim counts, distinguish calculation from
+checking and list discrepancies before the detailed rows. Use the
+current path for the popup steps. The local result ends there. The
+170 selected tests passed, including the 1,005-line queue and S2 on
+both renderers at 80 and 120 columns. No reader was started from
+these reports. Seven documentation link checks passed.

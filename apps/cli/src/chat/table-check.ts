@@ -63,7 +63,14 @@ function totals(header: string[], rows: string[][]) {
       ' different',
     'Local sums of supplied rows only. Nothing sent.',
     'Expected ' + expected + ' · Observed ' + observed + ' · Net ' + signed(check.totals.net),
+    (claim ? 'Totals supplied' : 'No totals supplied') +
+      ' · ' +
+      String(check.rows.filter((row) => row.claimedChange !== undefined).length) +
+      '/' +
+      String(rows.length) +
+      ' changes supplied',
     ...check.issues.map((issue) => 'Check ' + issue),
+    ...(check.differences.length ? ['Different · ' + check.differences.join(', ')] : []),
     ...check.rows.map(
       (row) =>
         row.section +
@@ -137,11 +144,24 @@ function queue(header: string[], rows: string[][]) {
       String(rank.size) +
       ' eligible',
     'Local check only. Nothing allocated or sent.',
+    section === 3
+      ? String(review.length) + '/' + String(count) + ' review entries checked'
+      : 'No review supplied',
+    String(check.rows.filter((row) => row.state === 'excluded').length) +
+      ' excluded · ' +
+      String(check.rows.filter((row) => row.state === 'unknown').length) +
+      ' unknown · ' +
+      String(places) +
+      ' places',
     ...(check.state === 'held'
       ? check.issues.map((issue) => 'Check ' + issue)
-      : ['Suggested ' + check.selected.join(', ') + ' · Next ' + (check.next ?? 'none')]),
+      : [
+          'Suggested ' +
+            check.selected.join(', ') +
+            (check.next ? ' · Next ID ' + check.next : ' · No next ticket'),
+        ]),
     'Require parts and clear checks. Highest score, oldest, then ID.',
-    'Eligible order · ' + (check.order.join(', ') || 'none'),
+    check.order.length ? 'Eligible order · ' + check.order.join(', ') : 'No eligible tickets',
     'Each table header is line 1.',
     ...check.rows.flatMap((row) => [
       row.id +

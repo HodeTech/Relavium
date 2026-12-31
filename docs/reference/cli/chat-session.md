@@ -1855,7 +1855,8 @@ store d02 v1 items 4 2 -2
 
 Both rows differ. The net is zero. The result retains the supplied
 order, computes observed minus expected exactly and flags disputed
-columns and changes. The count cannot detect a substituted member.
+columns and changes. Check the summary for the presence of totals
+and the number of supplied changes. The count cannot detect a substituted member.
 Check the identities and versions against your source.
 
 For the repair queue, supply the number of tickets and places, then
@@ -1892,6 +1893,8 @@ ascending ID. Here c comes before a. The two records for b disagree.
 Omit the entire `@review` section for a calculation. To check a
 review, list every ticket with status, rank and all inspection line
 numbers separated by commas. Use `-` for no rank or no record.
+The summary distinguishes a calculation without a review from a
+check of the supplied review entries.
 A missing stock row, count mismatch, incomplete or inconsistent
 review or too few eligible tickets holds the cutoff. No place is
 allocated. See the [limits](../contracts/delegation-io.md#local-table-checks).
