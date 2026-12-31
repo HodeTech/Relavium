@@ -1949,7 +1949,7 @@ key event labels have only a short repeat guard.
 
 **Local history.** Choose **Release review** to keep readings
 only for the live review. If available, **Release review with
-local history** also lets you keep original values, versions,
+history · fixed scope only** also lets you keep original values, versions,
 readers, results and gaps in unencrypted local session history.
 Read the storage terms. Press Enter and Ctrl+Y to allow storage,
 then read the launch summary and press Enter and Ctrl+Y again
