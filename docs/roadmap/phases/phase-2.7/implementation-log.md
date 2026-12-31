@@ -1614,3 +1614,21 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   changes through `f955d4b65`. No further findings. Reconciled seven
   controls in B, F, G, I and K. Level 3 remains optional. The matrix
   still has 56 open workstream checks and nine exit checks.
+
+### 2026-12-31 · Delivery, correction and independent readers
+
+- [Results](qualification-results.md#delivery-correction-and-independent-readers)
+  at `aacf48eed` and `428278851`. The initial runs passed 103 core
+  and 19 CLI cases. No live provider or new authority.
+- First reviewers identified incomplete prompt inspection and a
+  potential deadlock on a failed test. Replaced the synthetic permit
+  owner with the root check, kept the question clock monotonic and
+  matched attempt identities. At `4c8d0da2a` and `697f2fbe2` all
+  20 focused cases passed. The scripted success response had to carry
+  the actual selection ID. ESLint and focused TypeScript passed.
+- Two fresh reviewers at `ee4c29088` separated the core and CLI
+  request ceilings and identified the earlier reader denial before
+  withdrawal. `9612f397a` checked both current readers immediately
+  before withdrawal. All six peer controls passed. The root check uses
+  a controlled execution callback. Keep the ordinary streaming case
+  and the approved 100-position operator repair trial open.

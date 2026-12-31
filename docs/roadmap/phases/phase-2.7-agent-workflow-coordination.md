@@ -1067,7 +1067,7 @@ Neither optimization is a prerequisite for honest bounded scheduling.
   The same-route worker must expose its bounded wait. Keep unrelated
   eligible work moving. Test release and cancellation through teardown.
   Silence without permit occupancy is a separate control.
-- [ ] At 200 positions, 20 live slots and four requests, reproduce 20
+- [x] At 200 positions, 20 live slots and four requests, reproduce 20
   blocked questioners, 180 pending and zero active requests in the
   unreserved control with adequate frame capacity. Show the limiting
   resource locally. In the mixed control reserve one slot for
@@ -1358,7 +1358,7 @@ separately. Treat these as illustrative minimums, never production limits.
   source in the first, middle and last batch. Check the exact remaining
   eligible set and blocked derivatives. Repeat after compaction and with
   all notifications lost. Two inspections in opposite order must agree.
-- [ ] Test [progress without notifications](#progress-without-notifications)
+- [x] Test [progress without notifications](#progress-without-notifications)
   with an injected clock. Fill the return window, commit the final handoff
   as the collector sleeps and drop its notification. Repeat dropping all
   notifications. Keep local processing eligible, the parent silent and
@@ -1556,7 +1556,7 @@ journey at the authorized 100-position pilot.
   input is being rechecked. Verify the immutable control retains its
   original inventory and content. A live scan cannot assert atomic
   release-wide currency, even when every individual recheck succeeded.
-- [ ] Change or withdraw one source during synthesis. No stale result is
+- [x] Change or withdraw one source during synthesis. No stale result is
   accepted. Only affected conclusions lose support. A repeated commit
   cannot create a second accepted answer or another charge.
 - [x] In three sections with three comparisons each, reserve one recheck
@@ -1749,7 +1749,7 @@ decision. Use [cooperation patterns](../../analysis/agent-workflow-improvement/c
 
 **Acceptance**
 
-- [ ] Pilot one publisher, two permitted readers and one blind reviewer.
+- [x] Pilot one publisher, two permitted readers and one blind reviewer.
   A blocked parent does not delay the two eligible readers. Withhold the
   blind opinion until commitment. Test a targeted recheck as a distinct case.
 - [x] Give 99 reports one common source and one report a contrary

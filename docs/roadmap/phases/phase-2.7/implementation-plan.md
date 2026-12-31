@@ -797,3 +797,29 @@ One group across E, G, H and J. Use controlled requests only.
 Retain the two review rounds for the combined change. Keep direct
 worker delivery and group evidence separate. This exercise cannot
 promote automatic exchange or authorize live work.
+
+### Source observations and optional guidance · 2026-12-31
+
+Use one group for B, D and H. Preserve the scope of
+[ADR-0278](../../../decisions/0278-admit-finite-read-only-review-plans.md)
+and [ADR-0279](../../../decisions/0279-scope-live-assignment-guidance-and-facts.md).
+
+- Compare the delivered bytes in an isolated worktree with a bounded
+  supplied collection. Move the fixture's Git reference, replace or
+  remove a file, add one and edit a previously observed file during
+  a later read. A time range is the strongest available worktree
+  description. Refuse an incomplete inventory, an unsupported
+  point-in-time claim or use after loss of authority.
+- Check revocation and reader failure during revalidation, including a
+  failing clock and callbacks that close the view. Retire a failed
+  observation permanently. No workspace capture or Git execution in
+  production. Any test repository is private to its temporary directory.
+- Compare no optional method, the relevant method and an unrelated
+  method in the same root and reader controls. Inspect the physical
+  prompts. Require the boundary result independently of prompt
+  inclusion. Recheck the private record and the compaction rule.
+  These are isolation and verification controls. Leave held-out
+  selection quality to a qualified model study.
+
+Use the same small test scope and independent review sequence. No new
+tool, storage, route, policy or dependency.
