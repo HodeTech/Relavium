@@ -5,6 +5,7 @@ import { AgentSchema, SessionContextSchema, type RunEvent } from '@relavium/shar
 import { beforeAll, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { scriptProvider } from '../../test-support/scripted-comparison.js';
 import { checkedLimits } from '../../test-support/checked-limits.js';
 import { group } from '../../test-support/review-group.js';
 import type { ReviewLease } from './review-pool.js';
@@ -131,40 +132,6 @@ async function execute(source: string, inputs: Inputs) {
   expect(output.sources).toEqual(products.get('combine'));
   expect(output).toEqual(products.get('check'));
   return output;
-}
-
-function scriptProvider(
-  requests: LlmRequest[],
-  answer: (request: LlmRequest) => unknown,
-): LlmProvider {
-  return {
-    id: 'anthropic',
-    supports: {
-      tools: false,
-      streaming: true,
-      parallelToolCalls: false,
-      vision: false,
-      promptCache: false,
-      reasoning: false,
-      media: {
-        input: { image: false, audio: false, video: false, document: false },
-        outputCombinations: [],
-      },
-    },
-    generate: () => {
-      throw new Error('Unexpected non-streaming request');
-    },
-    async *stream(request) {
-      await Promise.resolve();
-      requests.push(request);
-      yield { type: 'text_delta', text: JSON.stringify(answer(request)) };
-      yield {
-        type: 'stop',
-        stopReason: 'stop',
-        usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
-      };
-    },
-  };
 }
 
 async function investigate(
@@ -729,6 +696,7 @@ it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
       }),
     );
     const active = new Map<string, { finish: number; release: () => void }>();
+    const admitted = new Map<string, number>();
     const starts = new Map<string, number>();
     const ends = new Map<string, number>();
     let tick = 0;
@@ -778,6 +746,7 @@ it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
     let join: number | undefined;
     handle.subscribe((e) => {
       if (e.type === 'human_gate:paused') resume = e.gateId;
+      if (e.type === 'node:started') admitted.set(e.nodeId, tick);
       if (e.type === 'node:started' && e.nodeId === 'collect') join = tick;
     });
     const collect = async () => {
@@ -800,10 +769,18 @@ it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
     expect(await handle.depart()).toMatchObject({ kind: 'closed' });
     expect(requests).toHaveLength(3);
     expect(join).toBe(mode === 'serial' ? 13 : mode === 'throttled' ? 10 : gated ? 12 : 8);
+    // Completion makes the successor eligible. A node slot and the
+    // provider permit can each admit it later.
+    expect(ends.get('short')).toBe(2);
+    const eligible = gated ? 9 : 2;
+    const admittedAt = mode === 'serial' ? 10 : eligible;
+    expect(admitted.get('next')).toBe(admittedAt);
+    expect(starts.get('next')).toBe(mode === 'throttled' ? 7 : admittedAt);
+    expect(admitted.get('collect')).toBe(Math.max(ends.get('next') ?? -1, ends.get('long') ?? -1));
+    expect(events.filter((e) => e.type === 'cost:attempt_settled')).toHaveLength(3);
     if (mode !== 'serial') {
       expect(starts.get('short')).toBe(0);
       expect(ends.get('long')).toBe(8);
-      expect(starts.get('next')).toBe(mode === 'throttled' ? 7 : gated ? 9 : 2);
       expect(ends.get('next')).toBe(join === 8 ? 5 : join);
     }
     expect(events.at(-1)).toMatchObject({
@@ -811,6 +788,9 @@ it.each(['parallel', 'serial', 'throttled', 'gate', 'slow observer'])(
       // This join consumes one successor and one original parallel
       // branch. ADR-0091 uses their node declaration order.
       outputs: { out: ['"long"', '"next"'] },
+      totalCostMicrocents: 3 * 17500,
+      totalTokensUsed: { input: 30, output: 15 },
+      cumulativeUnpricedCalls: 0,
     });
   },
 );

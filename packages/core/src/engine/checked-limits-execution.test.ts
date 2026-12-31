@@ -1,0 +1,302 @@
+import { expect, it, beforeAll } from 'vitest';
+import type { LlmProvider, LlmRequest } from '@relavium/llm';
+import { UsageCoverageFold, type RunEvent } from '@relavium/shared';
+import { checkedLimits } from '../../test-support/checked-limits.js';
+import { scriptProvider } from '../../test-support/scripted-comparison.js';
+import { buildRunPlan } from '../dag.js';
+import { createExpressionSandbox, type ExpressionSandbox } from '../expression/sandbox.js';
+import { parseWorkflow } from '../parser.js';
+import { BUILTIN_TOOLS } from '../tools/builtins.js';
+import { ToolPolicyError } from '../tools/errors.js';
+import { WorkflowEngine } from './engine.js';
+import { createInMemoryHost, InMemoryRunStore } from './execution-host.js';
+import { createStandardNodeExecutor } from './node-handlers/dispatcher.js';
+
+let sandbox: ExpressionSandbox;
+beforeAll(async () => {
+  sandbox = await createExpressionSandbox();
+});
+const inputs = {
+  guide: 'guide local duration < 10 s',
+  observed: 'observed local duration <= 10 s',
+};
+const good = {
+  documented: {
+    subject: 'duration',
+    profile: 'local',
+    comparison: '<',
+    value: 10,
+    unit: 's',
+    span: inputs.guide,
+  },
+  actual: {
+    subject: 'duration',
+    profile: 'local',
+    comparison: '<=',
+    value: 10,
+    unit: 's',
+    span: inputs.observed,
+  },
+};
+const model = 'claude-opus-4-8';
+const usage = { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } } as const;
+function readerOf(request: LlmRequest) {
+  const guide = JSON.stringify(request).includes(inputs.guide);
+  const observed = JSON.stringify(request).includes(inputs.observed);
+  if (guide === observed) throw Error('Expected a single clause');
+  return guide ? 'documented' : 'actual';
+}
+
+function instrument(provider: LlmProvider) {
+  const store = new InMemoryRunStore();
+  const denied: string[] = [];
+  const engine = new WorkflowEngine({
+    host: createInMemoryHost({ store }),
+    executor: createStandardNodeExecutor({
+      sandbox,
+      agent: {
+        resolveProvider: () => provider,
+        tools: BUILTIN_TOOLS,
+        registry: {
+          has: () => true,
+          list: () => [],
+          dispatch: (call) => {
+            denied.push(call.name);
+            return Promise.reject(new ToolPolicyError(call.name, 'not_granted', 'Read refused'));
+          },
+        },
+        keyFor: () => 'fixture',
+        sleep: () => Promise.resolve(),
+        now: () => 1,
+      },
+    }),
+  });
+  return { store, engine, denied };
+}
+function ledger(events: readonly RunEvent[], count: number, priced: boolean) {
+  const fold = new UsageCoverageFold();
+  for (const [i, e] of events.entries()) {
+    expect(e.sequenceNumber).toBeGreaterThan(events[i - 1]?.sequenceNumber ?? -1);
+    fold.apply(e);
+  }
+  const pending = events.filter((e) => e.type === 'cost:usage_pending');
+  const charges = events.filter((e) => e.type === 'cost:attempt_settled');
+  expect(fold.snapshot()).toMatchObject({
+    started: true,
+    coverage: { pendingInvocations: 0, unknownCalls: 0, unverified: false },
+  });
+  expect(pending).toHaveLength(count);
+  expect(charges).toHaveLength(count);
+  const identities = (rows: typeof pending | typeof charges) =>
+    rows.map((e) => JSON.stringify(e.invocation)).toSorted();
+  expect(identities(charges)).toEqual(identities(pending));
+  expect(new Set(identities(pending)).size).toBe(count);
+  let total = 0;
+  for (const row of charges) {
+    const prior = pending.filter(
+      (e) =>
+        e.invocation.ordinal === row.invocation?.ordinal &&
+        e.invocation.producerId === row.invocation.producerId,
+    );
+    expect(prior).toHaveLength(1);
+    expect(prior[0]).toMatchObject({
+      nodeId: row.nodeId,
+      invocation: row.invocation,
+      model: row.model,
+    });
+    expect(prior[0]?.sequenceNumber).toBeLessThan(row.sequenceNumber);
+    expect(row).toMatchObject({ priced, inputTokens: 10, outputTokens: 5 });
+    if (priced) expect(row.costMicrocents).toBe(17500);
+    else expect(row.costMicrocents).toBe(0);
+    total += row.costMicrocents;
+    expect(row.cumulativeCostMicrocents).toBe(total);
+  }
+  const end = events.at(-1);
+  expect(end).toMatchObject({
+    cumulativeUnpricedCalls: priced ? 0 : count,
+    usageCoverage: fold.snapshot().coverage,
+    ...(end?.type === 'run:failed'
+      ? { cumulativeCostMicrocents: total }
+      : { totalCostMicrocents: total, totalTokensUsed: { input: count * 10, output: count * 5 } }),
+  });
+  return charges;
+}
+
+it.each([
+  'slow documented',
+  'slow actual',
+  'wrong documented',
+  'wrong actual',
+  'retry',
+  'unpriced',
+] as const)(
+  'reconciles both scripted limit readers, the ordered decision and every attempt · %s',
+  async (fault) => {
+    const raw = checkedLimits();
+    const selectedModel = fault === 'unpriced' ? 'fixture-unquoted-model' : model;
+    const workflow = parseWorkflow(
+      JSON.stringify({
+        ...raw,
+        workflow: {
+          ...raw.workflow,
+          agents: raw.workflow.agents.map((agent) => ({ ...agent, model: selectedModel })),
+        },
+      }),
+    );
+    const plan = buildRunPlan(workflow);
+    expect(plan.vertices.get('rules')?.dependencies).toEqual(['check-documented', 'check-actual']);
+    const slow =
+      fault === 'slow documented' ? 'documented' : fault === 'slow actual' ? 'actual' : undefined;
+    let release = () => {};
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requests: LlmRequest[] = [];
+    const scripted = scriptProvider([], (request) => {
+      const key = readerOf(request);
+      return { ...good[key], value: fault === 'wrong ' + key ? 11 : 10 };
+    });
+    const provider: LlmProvider = {
+      ...scripted,
+      async *stream(request, key, options) {
+        requests.push(request);
+        const reader = readerOf(request);
+        if (reader === slow) await barrier;
+        if (
+          fault === 'retry' &&
+          reader === 'actual' &&
+          requests.filter((r) => readerOf(r) === 'actual').length === 1
+        ) {
+          yield {
+            type: 'error',
+            error: {
+              kind: 'overloaded',
+              retryable: true,
+              provider: 'anthropic',
+              message: 'Busy before content',
+              usage,
+            },
+          };
+          return;
+        }
+        yield* scripted.stream(request, key, options);
+      },
+    };
+    const { store, engine, denied } = instrument(provider);
+    const handle = engine.start({ workflow, inputs });
+    const fastCheck = slow === 'actual' ? 'check-documented' : 'check-actual';
+    const trace: RunEvent[] = [];
+    for await (const e of handle.events) {
+      trace.push(e);
+      if (e.type === 'node:completed' && e.nodeId === fastCheck) release();
+      if (e.type === 'human_gate:paused') {
+        expect(e.nodeId).toBe('exception');
+        await engine.resume(handle.runId, e.gateId, {
+          decision: 'rejected',
+          decidedBy: 'operator',
+        });
+      }
+    }
+    expect(await handle.depart()).toMatchObject({ kind: 'closed' });
+    expect(denied).toEqual([]);
+    const events = store.eventsFor(handle.runId);
+    const starts = events.filter((e) => e.type === 'node:started').map((e) => e.nodeId);
+    expect(starts.filter((n) => n === 'documented' || n === 'actual').toSorted()).toEqual([
+      'actual',
+      'documented',
+    ]);
+    expect(events.some((e) => e.type === 'node:retrying')).toBe(false);
+    const expected = fault === 'retry' ? 3 : 2;
+    expect(requests.map(readerOf).toSorted()).toEqual(
+      expected === 3 ? ['actual', 'actual', 'documented'] : ['actual', 'documented'],
+    );
+    for (const request of requests) {
+      expect(request.model).toBe(selectedModel);
+      expect(request.tools ?? []).toEqual([]);
+      expect(request.messages).toEqual([
+        { role: 'user', content: [{ type: 'text', text: good[readerOf(request)].span }] },
+      ]);
+    }
+    const charges = ledger(events, expected, fault !== 'unpriced');
+    expect(charges.every((c) => c.model === selectedModel)).toBe(true);
+    expect(charges.filter((c) => c.nodeId === 'documented')).toHaveLength(1);
+    expect(starts.filter((n) => n === 'same' || n === 'gap' || n === 'review')).toEqual([
+      fault.startsWith('wrong') ? 'gap' : 'review',
+    ]);
+    expect(charges.filter((c) => c.nodeId === 'actual').map((c) => c.attemptNumber)).toEqual(
+      expected === 3 ? [1, 2] : [1],
+    );
+    const completed = (id: string) =>
+      events.findIndex((e) => e.type === 'node:completed' && e.nodeId === id);
+    for (const reader of ['documented', 'actual']) {
+      expect(completed(reader)).toBeGreaterThan(-1);
+      expect(completed('check-' + reader)).toBeGreaterThan(completed(reader));
+      expect(completed('rules')).toBeGreaterThan(completed('check-' + reader));
+    }
+    if (slow) expect(completed(fastCheck)).toBeLessThan(completed(slow));
+    const wrong = fault.startsWith('wrong');
+    const decisions = events.filter((e) => e.type === 'human_gate:resumed');
+    expect(decisions).toHaveLength(wrong ? 0 : 1);
+    if (!wrong) expect(decisions[0]).toMatchObject({ decision: 'rejected', decidedBy: 'operator' });
+    expect(trace.at(-1)).toEqual(events.at(-1));
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:completed',
+      outputs: {
+        answer: {
+          outcome: wrong ? 'gap' : 'review',
+          ...(wrong ? {} : { decision: 'rejected' }),
+          sources: (['documented', 'actual'] as const).map((reader) => ({
+            reader,
+            valid: fault !== 'wrong ' + reader,
+            rule: { ...good[reader], value: fault === 'wrong ' + reader ? 11 : 10 },
+            probes:
+              fault === 'wrong ' + reader
+                ? ['unknown', 'unknown', 'unknown']
+                : ['pass', reader === 'actual' ? 'pass' : 'fail', 'fail'],
+          })),
+        },
+      },
+    });
+  },
+);
+
+it('stops a separately tool-enabled reader at policy refusal before feedback or a verdict', async () => {
+  const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: read-control
+  agents:
+    - { id: reader, model: claude-opus-4-8, provider: anthropic, tools: [read_file], system_prompt: Read one approved file }
+  nodes:
+    - { id: start, type: input }
+    - { id: inspect, type: agent, agent_ref: reader, prompt_template: 'Read one.txt' }
+    - { id: answer, type: output }
+  edges:
+    - { from: start, to: inspect }
+    - { from: inspect, to: answer }
+`);
+  const base = scriptProvider([], () => null);
+  const requests: LlmRequest[] = [];
+  const { engine, store, denied } = instrument({
+    ...base,
+    supports: { ...base.supports, tools: true },
+    async *stream(request) {
+      await Promise.resolve();
+      requests.push(request);
+      yield { type: 'tool_call_start', id: 'call', name: 'read_file' };
+      yield { type: 'tool_call_delta', id: 'call', argsJsonDelta: '{"path":"one.txt"}' };
+      yield { type: 'tool_call_end', id: 'call' };
+      yield { type: 'stop', stopReason: 'tool_use', usage };
+    },
+  });
+  const handle = engine.start({ workflow, inputs: {} });
+  const trace: RunEvent[] = [];
+  for await (const e of handle.events) trace.push(e);
+  expect(await handle.depart()).toMatchObject({ kind: 'closed' });
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.tools?.map((t) => t.name)).toEqual(['read_file']);
+  expect(denied).toEqual(['read_file']);
+  const events = store.eventsFor(handle.runId);
+  expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'answer')).toBe(false);
+  expect(trace.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'tool_denied' } });
+  ledger(events, 1, true);
+});
