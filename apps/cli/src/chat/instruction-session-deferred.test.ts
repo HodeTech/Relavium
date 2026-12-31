@@ -613,8 +613,7 @@ it.each(['edit', 'withdraw'] as const)(
                 (item.member === 'other' && item.version === 'v1'),
             ),
         },
-        actor,
-        authorized,
+        { ...shared, authorized, reader, targets: ['account'], audience: 'root' },
         [{ member: 'account', body }],
       );
       const guidance: ReviewGuidance = {
@@ -648,6 +647,26 @@ it.each(['edit', 'withdraw'] as const)(
       expect(
         record.apply(reader, { base: 1, put: [decision], resolved: [], next: 'Compare results' }),
       ).toBe('applied');
+      // Empty selections still carry the private findings. A narrower
+      // recipient, host opt-out or lost source must block that path too.
+      for (const narrowed of [
+        { instructions: () => false },
+        { authorized: () => false },
+        { active: { projection: () => [] } },
+        { targets: ['other'] },
+        { audience: 'review-worker' as const },
+      ])
+        expect(captureReviewContext({ ...guidance, ...narrowed }, []).state).toBe('held');
+      const copy = { ...guidance };
+      const factsOnly = captureReviewContext(copy, []);
+      if (factsOnly.state !== 'ready') throw Error(factsOnly.reason);
+      expect(factsOnly.project(reader)?.sections.map(unwrapUntrusted).join(' ')).toContain(
+        'Account premise',
+      );
+      copy.authorized = () => false;
+      expect(factsOnly.project(reader)).toBeUndefined();
+      copy.authorized = authorized;
+      expect(factsOnly.project(reader)).toBeUndefined();
       const selection = { body, targets: guidance.targets, mandatory: true, requiredTools: [] };
       const view = captureReviewContext(guidance, [selection]);
       if (view.state !== 'ready') throw Error(view.reason);

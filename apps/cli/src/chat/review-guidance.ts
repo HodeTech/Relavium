@@ -73,23 +73,38 @@ const version = (body: ActiveBody, requiredTools?: readonly string[]) =>
     body.included.map((item) => [subject(item.subject), item.sha256, item.realDigest]),
   ]);
 
+// Even a capture with no selected excerpts can carry derived facts.
+// Keep the binding private and let it expire with the record.
+const instructionOwners = new WeakMap<ReviewRecord, (host: ReviewGuidance) => boolean>();
+
 /** One finite set of instruction dependencies per private record. Reconcile
  * on every read or update, including a fresh projection with nothing
  * selected. An unrelated source retains its facts across a reload. A
  * retired dependency requires a new review, even if the file returns. */
 export function instructionReviewRecord(
   owner: ReviewRecordOwner,
-  active: ReviewGuidance['active'],
-  authorized: ReviewGuidance['authorized'],
+  policy: Omit<ReviewGuidance, 'record'>,
   dependencies: readonly { member: string; body: ActiveBody }[],
 ) {
   if (
+    policy.reader !== owner.reader ||
     !dependencies.length ||
     dependencies.length > 32 ||
+    dependencies.some((item) => item.body.kind !== 'nested_instruction') ||
     new Set(dependencies.map((item) => item.member)).size !== dependencies.length
   )
     throw Error('Invalid instruction dependencies.');
   const reader = owner.reader;
+  const { active, authorized, audience, instructions } = policy;
+  const targets = JSON.stringify(policy.targets);
+  const matches = (candidate: Omit<ReviewGuidance, 'record'>) =>
+    candidate.reader === reader &&
+    candidate.active === active &&
+    candidate.authorized === authorized &&
+    candidate.audience === audience &&
+    candidate.instructions === instructions &&
+    candidate.instructions() &&
+    JSON.stringify(candidate.targets) === targets;
   const bindings = new Map(
     dependencies.map(
       ({ member, body }) =>
@@ -115,7 +130,15 @@ export function instructionReviewRecord(
     resolve: (prior, next) => owner.resolve(prior, next),
     rechecked: (prior, next) => owner.rechecked?.(prior, next) === true,
     current: () => {
-      if (!owner.current() || owner.reader !== reader) return false;
+      if (
+        !owner.current() ||
+        owner.reader !== reader ||
+        !policy.enabled() ||
+        !policy.memory() ||
+        !policy.current() ||
+        !matches(policy)
+      )
+        return false;
       const versions = new Map<string, ActiveBody | undefined>();
       try {
         for (const item of active.projection()) {
@@ -131,7 +154,7 @@ export function instructionReviewRecord(
         if (
           !binding.live(() => {
             const item = versions.get(binding.identity);
-            return !!item && completeReviewBody(item) && authorized(item, reader);
+            return !!item && completeReviewBody(item) && policy.authorized(item, reader);
           })
         ) {
           retired.add(member);
@@ -146,6 +169,7 @@ export function instructionReviewRecord(
         return !binding || (!retired.has(source.member) && source.version === binding.digest);
       }) && owner.supported(fact),
   });
+  instructionOwners.set(record, matches);
   return record;
 }
 
@@ -172,6 +196,8 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
     new Set(host.targets).size !== host.targets.length
   )
     return hold('space');
+  const bound = instructionOwners.get(ownerRecord);
+  if (bound && !bound(host)) return hold('unavailable');
   const view = ownerRecord.view(reader);
   if (!view || view.remaining < 1 || (recheck !== undefined && !view.outstanding.includes(recheck)))
     return hold('missing');
@@ -179,9 +205,11 @@ function captureCurrentReview(host: ReviewGuidance, selected: readonly Selection
   // expected, while a new source revision requires a new capture.
   const recordVersion = JSON.stringify({ ...view, remaining: undefined });
   const recordCurrent = () => {
+    if (bound && !bound(host)) return false;
     const next = ownerRecord.view(reader);
     return (
       !!next &&
+      (!bound || bound(host)) &&
       next.remaining > 0 &&
       next.remaining <= view.remaining &&
       JSON.stringify({ ...next, remaining: undefined }) === recordVersion
