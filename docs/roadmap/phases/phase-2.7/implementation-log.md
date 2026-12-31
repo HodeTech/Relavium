@@ -2021,3 +2021,18 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   of another review after refusal. Both mounted expiry cases passed.
   The parent interruption is a shared session control. Keep the
   combined host requirement open through rollback verification.
+
+### 2026-12-31 · Physical peer corrections
+
+- [Plan](implementation-plan.md#physical-peer-corrections--2026-12-31)
+  and [observations](qualification-results.md#j--physical-peer-corrections).
+  At `251785cf4` passed 34 engine and nine selected CLI checks.
+  The real dispatch path used synthetic data and responses.
+- Round one and D64. At `8f7d477c0` measure the exact correction
+  separately and verify every returned ticket before group release.
+  Add actual summary and follow-up requests against an ordinary chat.
+  Nine selected CLI checks, scoped diagnostics and ESLint passed.
+- Independent second round and D64. Clear, no further code change.
+  The evidence covers audience and scripted correction accounting.
+  Matched live effectiveness remains unqualified. 12 workstream
+  and nine exit checks remain.

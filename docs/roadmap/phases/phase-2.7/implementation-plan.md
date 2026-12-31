@@ -1230,3 +1230,26 @@ unused tickets, settled cost, elapsed correction time and tokens per
 verified correction. Separate a scripted repair from model effectiveness
 or promotion. Run targeted controls and two independent rounds with
 D64. No new channel, subject, mode, dependency or persistent record.
+
+### Fresh installation and saved examples · 2026-12-31
+
+For [M3](../phase-2.7-agent-workflow-coordination.md#workflow-regression-tests)
+repeat the [workspace check](qualification-results.md#m--from-a-finished-chat-to-two-new-files)
+through the installed authoring owner. Follow the static import at
+Home's create action. Require a single exported implementation.
+Use the local prompt and host port as the operator harness. The
+installed implementation must create both files, read them back,
+review and rehearse all fourteen cases. Move only the two saved
+artifacts to a fresh project and user home. Exercise both entry
+origins. Reject an incorrect join, missing substitute and changed
+expectations. Check previous bytes, interrupt the second write,
+and prevent a single example from qualifying the complete suite.
+Include the existing denial, stale-file, decision and disabled-feature
+controls. No provider, launch, persistent user setting or live target.
+
+Use a clean local copy of the same development commit, verified
+complete native input inventory and the [package protocol](#packaged-driver-control).
+Verify the installed inventory before any import. Run only the
+procedure control with a forked worker. No local CI, full suite,
+release seal or publication. Keep the complete package matrix
+separate. Review twice with independent D64 checks.

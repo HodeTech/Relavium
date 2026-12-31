@@ -1775,7 +1775,7 @@ decision. Use [cooperation patterns](../../analysis/agent-workflow-improvement/c
   simulated broadcast attempts. Keep the broad comparison synthetic.
   With reader 74 withdrawn expect 167 directed deliveries, one missing
   current consumer and no disclosure to a blind reviewer.
-- [ ] Replay duplicates, a late older fact, cross-root addressing, expiry,
+- [x] Replay duplicates, a late older fact, cross-root addressing, expiry,
   concurrent edits, a feedback cycle and a full queue. Inspect actual
   recipient requests. No content crosses an ineligible edge, including
   through summaries. Measure useful corrections per added token and delay.

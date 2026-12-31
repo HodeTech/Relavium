@@ -3907,3 +3907,49 @@ correction both refused without transport and the unchanged
 binding reached it once. Require zero pending usage in all three.
 In the expiry arm use ten readers with a 20-second attempt limit.
 The 10/10 Activity row retained the UTC suffix in both mounts.
+
+### J · Physical peer corrections
+
+Set `RELAVIUM_COORDINATION_TIMINGS=1` on the [peer trial](../../../../apps/cli/src/chat/comparison-host.test.ts).
+Filter on `retires an addressed result`. Use the regular CLI
+session builder, provider seam, an independent parent per temporary
+project and a locally scripted text route. A sealed blind reading
+observed 4 against 7. The first two instruments both supplied 7.
+The first addressed reader agreed with the original report.
+While the next route resolved, correct both instruments to 4.
+The exchange retired the first use synchronously. The second
+reader's outdated input never reached transport. The blind result
+remained eligible. No input carried a verdict or routing label.
+
+Reject a dependency cycle before any attempt. Eight reverse
+questions filled the queue. A ninth could not replace any. After
+correction all eight remained unanswered and none could deliver.
+An older report, duplicate report, repeated notice and a second
+root on the same model could not add an exposure. Before group
+release each ticket had returned or settled. Both governors'
+exposures matched their actual charges. Disabling or reaching expiry
+during lookup left the final corrected notice unsent. Re-enabling
+did not restore authority. The ordinary turn, retained turn,
+summary input and post-summary turn matched the second chat's
+system and messages exactly. Each ordinary sequence cost another
+14,000 synthetic microcents.
+
+Use the local monotonic clock for publication through inspection of
+the stale check. Time the first replacement reader separately from
+the replay probes and second reader. One existing wrong conclusion
+changed to the correct one in each arm for 10 input and five output
+tokens and 3,500 synthetic microcents per corrected conclusion.
+The second reader never received the mistake. Its first successful
+reading does not count as another correction. The table includes
+the blind reading and excludes the four ordinary calls on each chat.
+
+| Last binding | Stale observed, ms | First corrected read, ms | Peer sends | Synthetic microcents |
+|---|---:|---:|---:|---:|
+| One tick before expiry | 0.060 | 2.571 | 4 | 14,000 |
+| Exact expiry | 0.034 | 2.287 | 3 | 10,500 |
+| Disabled | 0.039 | 3.626 | 3 | 10,500 |
+
+One sample per case from `8f7d477c0`. The fixture supplies the
+correction and answer. It tests actual handoff and the accounting
+of that correction. It cannot establish a model's ability to discover
+the error, natural token lengths or promotion of directed exchange.
