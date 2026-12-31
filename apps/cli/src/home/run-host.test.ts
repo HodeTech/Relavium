@@ -2211,10 +2211,32 @@ async function parkPair() {
   expect(pending()).toEqual([gate('a'), gate('b')].sort());
   expect(answers()).toEqual([]);
   expect(allowed()).toEqual([]);
-  const open = () => {
+  const open = (beforeAnswer?: () => Promise<void>) => {
     if (client.sqlite.open) client.sqlite.close();
     client = createClient(path);
-    return rig({ homeDir: initial.home }, cwd).host;
+    return rig(
+      {
+        homeDir: initial.home,
+        buildEngine: (options) => {
+          const current = options?.host;
+          if (!current || !beforeAnswer) return buildEngine(options);
+          return buildEngine({
+            ...options,
+            host: {
+              ...current,
+              store: {
+                ...current.store,
+                persistEvent: async (...args) => {
+                  if (args[0].type === 'human_gate:resumed') await beforeAnswer();
+                  await current.store.persistEvent(...args);
+                },
+              },
+            },
+          });
+        },
+      },
+      cwd,
+    ).host;
   };
   const home = (host: RunHost, node: string, approve: boolean) =>
     host.resume({
@@ -2223,7 +2245,7 @@ async function parkPair() {
       gate: gate(node),
       decision: approve ? approvalDecision() : rejectionDecision(),
     });
-  async function shell(node: string, approve: boolean) {
+  async function shell(node: string, approve: boolean, noop = false) {
     const capture = captureIo();
     const other = createClient(path);
     try {
@@ -2237,7 +2259,7 @@ async function parkPair() {
         },
       );
       const output = parseNdjson(capture.out()).map((e) => RunEventSchema.parse(e));
-      if (output.length) {
+      if (!noop) {
         expect(output.at(-1)?.type).toBe(
           code === EXIT_CODES.gatePaused ? 'run:paused' : 'run:completed',
         );
@@ -2245,9 +2267,14 @@ async function parkPair() {
           { runId, nodeId: node, decision: approve ? 'approved' : 'rejected' },
         ]);
         const durable = events();
-        for (const event of output) expect(durable).toContainEqual(event);
+        const answer = durable.findIndex(
+          (e) => e.type === 'human_gate:resumed' && e.nodeId === node,
+        );
+        expect(answer).toBeGreaterThan(0);
+        expect(output).toEqual(durable.slice(answer));
       } else {
         expect(code).toBe(EXIT_CODES.success);
+        expect(output).toEqual([]);
         expect(capture.err()).not.toBe('');
       }
       return { code, output };
@@ -2265,7 +2292,17 @@ async function parkPair() {
         decision: approve ? 'approved' : 'rejected',
         decidedBy: 'cli',
       });
-      expect(answer?.gateId ?? gate(id)).toBe(gate(id));
+      if (!answer) throw Error('Missing decision');
+      const preceding = events().filter(
+        (e) =>
+          e.type === 'human_gate:paused' &&
+          e.nodeId === id &&
+          e.sequenceNumber < answer.sequenceNumber,
+      );
+      expect(preceding).toMatchObject([{ runId, gateId: gate(id) }]);
+      if (answer.gateId !== undefined) expect(answer.gateId).toBe(gate(id));
+      for (const step of allowed())
+        expect(step.sequenceNumber).toBeGreaterThan(answer.sequenceNumber);
     }
     expect(allowed()).toHaveLength(a && b ? 1 : 0);
     expect(events().at(-1)).toMatchObject({
@@ -2301,28 +2338,25 @@ it.each(
   'coordinates parked Home and JSON answers $a / $b in order $order',
   async ({ a, b, order }) => {
     const pair = await parkPair();
-    let host = pair.open();
+    let blocked: unknown;
+    let host = pair.open(
+      order === 'concurrent'
+        ? async () => {
+            blocked = await pair.shell('b', b).catch((cause: unknown) => cause);
+          }
+        : undefined,
+    );
     try {
       if (order === 'concurrent') {
-        const [home, shell] = await Promise.allSettled([
-          pair.home(host, 'a', a),
-          pair.shell('b', b),
-        ]);
-        if (home.status === 'rejected') throw home.reason;
-        if (home.value.kind === 'started') await home.value.ended;
-        if (shell.status === 'rejected')
-          expect(shell.reason).toMatchObject({ code: 'run_owned_elsewhere' });
-        else expect([EXIT_CODES.gatePaused, EXIT_CODES.success]).toContain(shell.value.code);
-        expect(pair.answers().length).toBeGreaterThan(0);
-        for (const [id, value] of Object.entries({ a, b })) {
-          if (pair.answers().some((e) => e.nodeId === id)) continue;
-          expect(pair.allowed()).toEqual([]);
-          expect(pair.pending()).toEqual([pair.gate(id)]);
-          await host.close();
-          host = pair.open();
-          if (id === 'a') await started(pair.home(host, id, value));
-          else expect((await pair.shell(id, value)).code).toBe(EXIT_CODES.success);
-        }
+        const result = await started(pair.home(host, 'a', a));
+        expect(blocked).toMatchObject({ code: 'run_owned_elsewhere' });
+        expect(result).toMatchObject({ handedOff: true, terminal: { disposition: 'paused' } });
+        expect(pair.answers()).toMatchObject([{ nodeId: 'a' }]);
+        expect(pair.allowed()).toEqual([]);
+        expect(pair.pending()).toEqual([pair.gate('b')]);
+        await host.close();
+        host = pair.open();
+        expect((await pair.shell('b', b)).code).toBe(EXIT_CODES.success);
       } else {
         const first = order === 'a' ? 'a' : 'b';
         const next = first === 'a' ? 'b' : 'a';
@@ -2335,7 +2369,7 @@ it.each(
         expect(pair.pending()).toEqual([pair.gate(next)]);
         const before = pair.events();
         for (const choice of [true, false]) {
-          expect((await pair.shell(first, choice)).output).toEqual([]);
+          expect((await pair.shell(first, choice, true)).output).toEqual([]);
           expect((await pair.home(host, first, choice)).kind).toBe('settled');
         }
         expect(pair.events()).toEqual(before);
@@ -2345,7 +2379,7 @@ it.each(
       pair.verify(a, b);
       const done = pair.events();
       for (const id of ['a', 'b']) {
-        expect((await pair.shell(id, true)).output).toEqual([]);
+        expect((await pair.shell(id, true, true)).output).toEqual([]);
         expect((await pair.home(host, id, false)).kind).toBe('settled');
       }
       if (order === 'a' && a && b) {
@@ -2401,6 +2435,7 @@ it.each(['uncommitted', 'committed', 'parked'])(
   'recovers a killed decision writer · %s',
   async (boundary) => {
     const pair = await parkPair();
+    const initial = pair.events();
     client.sqlite.close();
     const child = spawnSync(
       process.execPath,
@@ -2427,6 +2462,7 @@ it.each(['uncommitted', 'committed', 'parked'])(
     expect(child.error).toBeUndefined();
     expect(child.stdout, child.stderr).toBe(boundary);
     if (process.platform !== 'win32') expect(child.signal).toBe('SIGKILL');
+    else expect(child.status).not.toBe(0);
     const missing = boundary === 'uncommitted';
     const first = pair.open();
     const before = pair.events();
@@ -2434,6 +2470,20 @@ it.each(['uncommitted', 'committed', 'parked'])(
     expect(pair.pending()).toEqual(expected);
     expect(pair.allowed()).toEqual([]);
     expect(pair.answers()).toHaveLength(missing ? 0 : 1);
+    if (missing) expect(before).toEqual(initial);
+    else if (boundary === 'committed')
+      expect(before.at(-1)).toMatchObject({
+        type: 'human_gate:resumed',
+        nodeId: 'a',
+        decision: 'approved',
+        decidedBy: 'cli',
+      });
+    else
+      expect(before.at(-1)).toMatchObject({
+        type: 'run:paused',
+        pendingGateCount: 1,
+        gateIds: [pair.gate('b')],
+      });
     await first.close();
     const host = pair.open();
     try {
@@ -2445,7 +2495,7 @@ it.each(['uncommitted', 'committed', 'parked'])(
           .changes,
       ).toBe(1);
       if (missing) await started(pair.home(host, 'a', false));
-      else expect((await pair.shell('a', false)).output).toEqual([]);
+      else expect((await pair.shell('a', false, true)).output).toEqual([]);
       expect(pair.allowed()).toEqual([]);
       expect((await pair.shell('b', true)).code).toBe(EXIT_CODES.success);
       pair.verify(!missing, true);
@@ -2454,4 +2504,41 @@ it.each(['uncommitted', 'committed', 'parked'])(
     }
   },
   WAIT_MS * 2,
+);
+
+it(
+  'fences the stale Home decision on lease transfer before append',
+  async () => {
+    const pair = await parkPair();
+    let committed: RunEvent[] | undefined;
+    let transferError: unknown;
+    const host = pair.open(async () => {
+      try {
+        const before = pair.events();
+        await expect(pair.shell('a', false)).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+        expect(pair.events()).toEqual(before);
+        expect(
+          client.sqlite.prepare('UPDATE run_leases SET expires_at=0 WHERE run_id=?').run(pair.runId)
+            .changes,
+        ).toBe(1);
+        expect((await pair.shell('a', false)).code).toBe(EXIT_CODES.gatePaused);
+        committed = pair.events();
+      } catch (err) {
+        transferError = err;
+      }
+    });
+    try {
+      const end = await started(pair.home(host, 'a', true));
+      expect(transferError).toBeUndefined();
+      expect(committed).toBeDefined();
+      expect(end.terminal).toMatchObject({ disposition: 'taken_over', safety: 6 });
+      expect(pair.events()).toEqual(committed);
+      expect(pair.pending()).toEqual([pair.gate('b')]);
+      expect((await pair.shell('b', true)).code).toBe(EXIT_CODES.success);
+      pair.verify(false, true);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
 );

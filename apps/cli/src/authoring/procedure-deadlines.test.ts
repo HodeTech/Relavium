@@ -51,8 +51,23 @@ it.each(
       expect(other.timeoutMs).toBeUndefined();
       due = target.gateId;
       await engine.resume(handle.runId, other.gateId, approvalDecision());
-      if (winner === 'human') await engine.resume(handle.runId, due, rejectionDecision());
-      host.fireTimers();
+      // Take one claim and deliver its competitor before the first
+      // continuation can finish the effect check or commit the outcome.
+      expect(host.armedCount()).toBe(1);
+      if (winner === 'human') {
+        const writing = engine.resume(handle.runId, due, rejectionDecision());
+        expect(host.armedCount()).toBe(1);
+        host.fireTimers();
+        await writing;
+      } else {
+        host.fireTimers();
+        await engine.resume(
+          handle.runId,
+          due,
+          winner === 'approve' ? rejectionDecision() : approvalDecision(),
+        );
+      }
+      expect(host.armedCount()).toBe(0);
     }
     expect((await handle.depart()).kind).toBe('closed');
     const answers = events.filter((e) => e.type === 'human_gate:resumed');
