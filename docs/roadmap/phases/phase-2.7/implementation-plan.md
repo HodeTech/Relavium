@@ -1138,3 +1138,25 @@ exceeds the admitted graph bound. Confirm no partial start.
 Retain the cancellation, nested gate, cost and parent limit tests.
 No new producer, storage or provider. Two independent review rounds
 including a separate authority check.
+
+### Scope changes and nested review · 2026-12-31
+
+Use [ADR-0279](../../../decisions/0279-scope-live-assignment-guidance-and-facts.md)
+with the existing instruction ledger, skill inventory and private
+review port. Inspect both delivered requests of a tool turn for
+the foreground and a dedicated reader. Distinguish same-name
+methods. Check the selected nested source and its companion.
+Remove or replace one after consent, switch the route, reduce
+context, turn memory off or withdraw the recipient. No new send
+after loss and no resurrection of a retired projection. Test
+the actual Auto discovery and later consent boundary while an
+unrelated reader progresses. Edit the nested file during review
+and repeat with withdrawal. Inspect the new capture independently.
+
+Use a separate fixed set for the optional selection comparison.
+Preserve the mandatory rule even with no match, conflict or an
+unavailable tool. Compare request content and independently scored
+checks by role. Controlled selection and checking cannot establish
+live model quality. No additional live traffic under the suspended
+pilot. No new recipient, grant, active catalog in a child or automatic
+skill activation. Repeat both reviews and the D64 check.

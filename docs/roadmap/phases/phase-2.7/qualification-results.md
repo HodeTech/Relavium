@@ -3690,3 +3690,30 @@ The deadline control uses a manual timer. The independent shell
 matrix, real Home deadline races, stale cards, retry clock, budget,
 secret restoration, unresolved effects, inline and named requests
 are complementary checks. No external requests.
+
+### M · Two calls to one project workflow
+
+Use [the project launch tests](../../../../apps/cli/src/run-core/composition-run.test.ts)
+with the Home and interactive command producer values. For each
+producer, the two calls read 4 and 4, then 4 and 9 after changing
+only the second input mapping. Keep that mapping and edit only the
+leaf. Its two outputs changed to 5 and 10. Check each alias at
+the parent, launch ownership and attempt, admitted snapshot and the
+previous root and child events. Each edit prevented the pending
+launch from using an earlier review. Each producer kept three roots
+and six separate child histories. These transformations cost zero.
+
+The separate price control used a scripted Haiku route with ten
+input and five output tokens per call. Each child recorded 3,500
+microcents. Both together recorded 7,000, the waiting root zero.
+No actual provider traffic. Existing sibling decision, cancellation,
+recovery, parent cap and nested deadline controls passed.
+
+With a repeated definition the reader admitted 499 nodes across
+three graphs and refused 501. At the actual [Home](../../../../apps/cli/src/home/run-host.test.ts)
+and [interactive command](../../../../apps/cli/src/commands/run.test.ts)
+entry points a recursive child, schema 9.0 and a 499-node child
+under a two-node root all failed before review and left zero runs.
+The shell also recorded no credential lookup or child progress.
+These refusal cases use the hosts. The successful binding changes
+above use their shared reader, review description and launch owner.

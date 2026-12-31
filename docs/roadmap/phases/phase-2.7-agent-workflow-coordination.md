@@ -2434,7 +2434,7 @@ node, imports a past grant or turns a new execution into a resume.
   parked run. Include an unreadable checkpoint and stale answer. Verify
   history, machine output, exit status and no duplicate decision or send.
   A saved-name request and an inline run retain their separate lifetimes.
-- [ ] With eligible authored composition change a child input mapping and
+- [x] With eligible authored composition change a child input mapping and
   an external definition independently. Check lineages, distinct occurrences
   of the same child, total cost, cancellation, nested gate identity and
   inherited limits. Reject a cycle, an unsupported version and expansion

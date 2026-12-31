@@ -1930,3 +1930,17 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   Passed 23 affected cases, then six deadline and three interruption
   checks again, scoped diagnostics and lint. Local macOS results.
   Closed the M5 matrix. 19 workstream and nine exit checks remain.
+
+### 2026-12-31 · Authored child bindings
+
+- [Plan](implementation-plan.md#authored-child-bindings--2026-12-31)
+  and [results](qualification-results.md#m--two-calls-to-one-project-workflow).
+  At `0beda57fb` passed 79 composition cases, targeted TypeScript
+  diagnostics and ESLint.
+- First review and D64. At `e1ec75c9b` check costs individually
+  in storage. Move launch denials to Home and the shell. Retain
+  the adjacent expanded sizes at the shared file owner. Passed
+  18 selected cases, scoped diagnostics and ESLint.
+- Independent second review and D64 recheck found no further issues.
+  Closed the composition control. 18 workstream and nine exit checks
+  remain.
