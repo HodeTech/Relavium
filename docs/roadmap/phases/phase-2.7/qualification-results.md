@@ -3357,3 +3357,70 @@ Separate [inline cancellation](../../../../apps/cli/src/chat/inline-worker-budge
 and [late reader](../../../../apps/cli/src/chat/release-run.test.ts)
 controls retained their original owners. The [nested receipts](#controlled-acceptance-follow-up)
 used the same root budget. No remote charges in any of these tests.
+
+### G · Exact retained and eligible messages
+
+On 2026-12-31 replay the [direct reports](../../../../apps/cli/src/commands/coordination-delivery.test-support.ts)
+with `RELAVIUM_COORDINATION_TIMINGS=1` and select `direct reports`
+in the [two hosts](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts).
+Both captured 0 through N−1 exactly once. Except in a burst the
+enqueue and new delivery sets contain that entire range. The
+[earlier measurements](#g--separate-receipt-availability-and-use)
+at 79, 81, 82 and 199 and the [80-report case](#a--ordinary-chat-and-direct-reports)
+matched again, including the serialized byte counts. Use zero-based inclusive ranges. For forward releases
+read the final and summary columns of that table as suffixes and
+the local set as the last min(N, 80) reports. At 200 by 8 the
+[direct control](#a--ordinary-chat-and-direct-reports) again gave
+1,000 file markers across requests and 400 in each summary. The
+first 80 and last 80 reports are disjoint.
+
+| 100 reports | New delivery | Final automatic | Next ordinary | Local inspection |
+|---|---|---|---|---|
+| 4 forward | All | 16–99 | 20–99 | 20–99 |
+| 4 reverse | All | 0–83 | 0–79 | 0–79 |
+| 8 forward | All | 16–99 | 24–99 | 20–99 |
+| 8 reverse | All | 0–83 | 0–75 | 0–75 and 80–83 |
+| 10 forward | All | 18–99 | 20–99 | 20–99 |
+| 10 reverse | All | 0–79 and 88–89 | 0–79 | 0–79 |
+| Together forward | 0–31 | 0–31 | 0–31 | 0–31 and 52–99 |
+| Together reverse | 68–99 | 68–99 | 68–99 | 0–47 and 68–99 |
+
+The first reverse tens check expected 80–81. The trace shows
+ascending order within a release, then an eight-report frame and
+a pair. The pair 88–89 survives in the last automatic request.
+Both repeats matched. During a burst 68 failed before enqueue.
+Inspection in the other order changed neither membership nor sends.
+These are losses on the ordinary path. Never offer its inbox as
+a guarantee of complete model input.
+
+Select `withdraws one source` in the same file. With the parent
+blocked, open and dismiss a result. All eight returns remain ready.
+Release three groups of eight. Each eight-report message is inseparable.
+Narrowing one worker's real policy in each group separately excludes
+that message and every dependent answer. After compaction the
+first two messages contribute to one summary. Losing either excludes
+that summary and leaves 16–23. Losing a member of 16–23 preserves
+the summary and excludes those eight. No settlement was reversed.
+
+The [individual receipts](../../../../packages/core/src/engine/review-delivery.test.ts)
+remain addressable independently without notifications. At the same
+seven sizes, including 81 by 1, 2, 4 and 8, inspect in both directions
+and withdraw first, middle and last in succession. The simulated consumer accepts the remaining
+N−3 projections with all five original facts each. None of the three stale projections can count.
+The [queue and reservation checks](../../../../apps/cli/src/delegation/delivery-batch.test.ts)
+separate encoded clipping, queue loss and failed holds. Reserving
+before each producer paused at 32 and kept all 100 tails under each
+of the four encodings. Two readers sharing 32 pins admitted no
+extra frame. Releasing 16 manually let the other drain its
+16 plus one new return. In the separate
+[host stop](../../../../apps/cli/src/delegation/host.test.ts), eight
+ready results belonged to the blocked lead and 24 to the root. With
+no spare reservation, stopping the lead dropped its eight deliveries
+once and made room for eight more siblings. All 32 root returns
+stayed pending until explicit acknowledgement. With one child's output store
+blocked during closure, one retention charge remained.
+After closing and joining the remaining children, each output store
+and MCP close callback had run once. The 16 MiB limit covers the ledger, including
+the fixed session charge and transfer copies. It does not measure
+process memory. The [clock control](#delivery-correction-and-independent-readers)
+still uses a synthetic longer approval.

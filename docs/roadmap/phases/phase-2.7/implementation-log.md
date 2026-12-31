@@ -1788,3 +1788,23 @@ at `202290a2e`, `4d97fb310` and `f55d31f52`.
   at settlement. All four affected tests passed. Focused diagnostics
   and ESLint passed. F has no unchecked cases. 35 workstream and nine
   exit checks remain.
+
+### 2026-12-31 · Parent input and retained reports
+
+- [Plan](implementation-plan.md#parent-input-and-retained-reports--2026-12-31)
+  and [sets](qualification-results.md#g--exact-retained-and-eligible-messages).
+  At `f04a8bf68` and `38fe2b461` all 89 receipt and inbox tests
+  passed. The first direct run passed 34 cases. Adjusted the
+  split reverse tens expectation after inspecting the release order.
+  Both repeats and 12 withdrawal controls passed.
+- First review and D64 led to `4adfd300f` and `5f87051cc`. Compare
+  actual observations and every reply, including summaries. Exercise
+  real branch stop independently of manual ledger release. All 27
+  other targeted checks passed. The stop case first sampled the
+  ledger before child closure finished. After joining cleanup all
+  three focused host stop controls passed.
+- Second independent review and D64 recheck led to `acf0b7617`.
+  Block one closure and observe its charge before release. The
+  targeted stop test, changed-file diagnostics and ESLint passed.
+  Four controlled checks closed. The separate long-lived approval
+  is still synthetic. 31 workstream and nine exit checks remain.

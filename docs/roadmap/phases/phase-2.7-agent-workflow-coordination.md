@@ -1348,11 +1348,11 @@ separately. Treat these as illustrative minimums, never production limits.
 
 **Acceptance**
 
-- [ ] Re-run the [actual parent comparison](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#test-the-actual-parent-input)
+- [x] Re-run the [actual parent comparison](../../analysis/agent-workflow-improvement/experiments-2026-12-29.md#test-the-actual-parent-input)
   in both orders, a burst and a slow drain. Record exact membership at
   capture, delivery, final input and later summary. No first or last page
   silently disappears. Closing a result pane cannot acknowledge it.
-- [ ] Exercise [combined delivery limits](#combined-delivery-limits) at
+- [x] Exercise [combined delivery limits](#combined-delivery-limits) at
   79, 80, 81, 82, 100, 199 and 200. At 81 compare release widths 1, 2,
   4 and 8. Isolate history eviction from expiry. Separately withdraw one
   source in the first, middle and last batch. Check the exact remaining
@@ -1367,7 +1367,7 @@ separately. Treat these as illustrative minimums, never production limits.
   handoff within the bound, zero new model sends and no duplicate release.
   Deliver a late duplicate. Repeat with a blocked reader and with expiry
   winning. Require the named hold or gap and no unauthorized use.
-- [ ] For 100 reports of 3,500 repeated characters plus an end marker,
+- [x] For 100 reports of 3,500 repeated characters plus an end marker,
   compare ASCII, Turkish, CJK and JSON-escaped quotes. Drain one batch per
   eight returns, then repeat with a full drain. Include an oversized single
   item. Account separately for failed holds, queue losses, clipping and
@@ -1394,7 +1394,7 @@ separately. Treat these as illustrative minimums, never production limits.
   Under existing task permission, expiry blocks model use. In a separately
   approved long-lived profile verify the first report survives detail
   eviction, then withdraw its source and verify all derived uses fail.
-- [ ] Block the parent until capacity fills. Prove bounded resident bytes,
+- [x] Block the parent until capacity fills. Prove bounded resident bytes,
   progress after release and independent stop. A terminal child status
   alone never marks a required observation delivered.
 - [x] Reproduce every [expiry count](#return-expiry-control) with the
