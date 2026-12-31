@@ -89,6 +89,7 @@ work. Retain the last supported configuration where evidence is absent.
 | Which decisions govern this change or remain open? | [Decision register](decision-register.md) |
 | What does the agent propose to change and how will it be evaluated? | [Implementation plan](implementation-plan.md) · [Campaign follow-up](campaign-follow-up.md) |
 | How will we independently test agent and workflow outcomes across team sizes and reasoning effort? | [User acceptance plan](uat/README.md) · [First campaign](uat/results-2026-12-31.md) |
+| How will we compare fresh real-world tasks across agents and workflows? | [UAT 2 design](uat-2/README.md) · Execution pending |
 | What actually changed and what remains open? | [Implementation log](implementation-log.md) |
 | What do the measurements establish for each configuration? | [Qualification results](qualification-results.md) |
 | How do we test unaided use with people? | [Operator study](operator-study.md) |
