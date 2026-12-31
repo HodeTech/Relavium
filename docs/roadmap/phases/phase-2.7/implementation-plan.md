@@ -1370,3 +1370,51 @@ samples on a shared host, allowing scheduling and packaging variation.
 Keep both measurements even on a miss. No speed or reliability
 claim. Include the same two rounds and separate D64 check. No live
 account, CI, platform sweep or full test suite.
+
+### DeepSeek follow-up under a fixed budget · 2026-12-31
+
+The maintainer authorized further DeepSeek trials up to USD 3–4.
+Use the lower figure as the operating ceiling. Keep USD 0.10 for the
+[previous calls and incomplete settlement](qualification-results.md#m--checked-source-fields-and-recorded-gate-intervals).
+This provision does not price the cancelled request. Never replay that
+operation. Start separate synthetic jobs with their own usage records.
+
+- Use the existing approved DeepSeek Flash connection through the
+  local CLI only. No account changes. No project data, secrets,
+  personal instructions, tools, fallback or memory. Isolate the test
+  files. The workflow command records synthetic history. No raw model
+  output in the evidence. Keep an append-only local reservation per
+  launch. Allow at most 700 physical attempts across the new trials,
+  charging USD 0.004 of the envelope for each possible attempt even
+  after settlement. With the earlier provision this reserves at most
+  USD 2.90. For these short text prompts, cap the expected input at
+  2,048 tokens, output at 384 and use the [higher rates](#live-limit-readings)
+  for comparison. Even without a cache discount that gives USD 0.0010752
+  per attempt. Stop on loss of pricing, authorization or usage,
+  excess usage, an open reservation, a retry or an unexpected send.
+  Compare actual receipts independently. A CLI estimate cannot establish
+  the provider invoice.
+- Reserve both possible primary attempts of every one-shot under
+  [ADR-0040](../../../decisions/0040-node-retry-budget-above-the-chain.md).
+  Set retry maximum one explicitly on each workflow agent node. Use
+  the [checked graph](../../../../packages/core/test-support/checked-limits.ts)
+  with a six-field worked example and temperature zero. Use the same
+  instruction for the two one-shot readings and the authored pair.
+  Require literal span and fields, producer, valid flag, milliseconds,
+  ordered probes, ordered merge and exact closing branch. A missing
+  operator leaves three unknowns. A different profile leaves a gap
+  even with equal durations. Sessions use an independent local decision
+  check. Keep model extraction and computed verdicts distinct.
+- Start with the inclusive/strict pair and reverse it. Include both
+  equal pairs, the absent guide operator, strict 10 s versus 10,000 ms,
+  inclusive 10 s versus 11 s and the same inclusive limit under an
+  override. Repeat in English and Turkish. Alternate the starting
+  arm. Start with one trial per cell. Keep the first observation and
+  repeat the complete matrix four more times only after the first
+  deterministic checks pass. Rotate task order and reverse the starting
+  arm between trials. Use fresh invocations, one active CLI, at most
+  two simultaneous model requests and a 60 s deadline per pair.
+  Require all five successes for each repeated pair. This consumes
+  at most 480 attempt slots. Keep a failure in the denominator. No
+  holdout, human approval, provider independence or larger group
+  qualification follows from this trial.
