@@ -66,6 +66,39 @@ describe('fixed project snapshot', () => {
       ...job,
       assignment: { ...job.assignment, inputs, tools: ['list_directory' as const] },
     };
+    const synthesis: AdaptiveOccurrence = {
+      ...job,
+      assignment: {
+        ...job.assignment,
+        id: 'join',
+        role: 'synthesis',
+        inputs: [],
+        tools: [],
+        dependsOn: ['review'],
+      },
+    };
+    for (const assignment of [
+      { ...review.assignment, choice: { key: 'choice-' + 'a'.repeat(32) } },
+      { ...review.assignment, choice: { key: 'inherit', effort: 'high' as const } },
+      { ...review.assignment, optional: true },
+      { ...review.assignment, dependsOn: ['missing'] },
+      { ...review.assignment, dependsOn: ['scout', 'scout'] },
+      { ...review.assignment, tools: [] },
+    ]) {
+      expect(() => fixedProjectWorkflow('example', [scout, { ...review, assignment }])).toThrow(
+        /requires live workflow controls/u,
+      );
+    }
+    expect(() =>
+      fixedProjectWorkflow('example', [
+        scout,
+        review,
+        {
+          ...synthesis,
+          assignment: { ...synthesis.assignment, inputs: job.assignment.inputs },
+        },
+      ]),
+    ).toThrow(/requires live workflow controls/u);
     const yaml = fixedProjectWorkflow('example', [scout, review]);
     expect(yaml).toContain('timeout_ms: 900000');
     expect(yaml).toContain('run.outputs["task-1"].report');

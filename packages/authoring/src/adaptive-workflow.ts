@@ -103,6 +103,26 @@ export function adaptiveJobDocument(job: AdaptiveOccurrence, facts?: AuthoringFa
   );
 }
 
+// A fixed file has no live recipient choice, continuation or narrower
+// source grant. Check at serialization too, even for callers outside chat.
+function portableAssignment({ assignment: a, effort }: AdaptiveOccurrence) {
+  if (
+    a.continueFrom ||
+    a.optional ||
+    a.choice.key !== 'inherit' ||
+    (a.choice.effort !== undefined && a.choice.effort !== effort) ||
+    new Set(a.dependsOn).size !== a.dependsOn.length
+  )
+    return false;
+  if (a.role === 'synthesis') return !a.inputs.length && !a.tools.length;
+  return (
+    a.tools.length > 0 &&
+    a.inputs.length === 1 &&
+    a.inputs[0]?.path === '.' &&
+    a.inputs[0]?.kind === 'directory'
+  );
+}
+
 /** Freeze only the executable topology and portable occurrences. Goals
  * and assignments are required fresh input. No report, grant, selected
  * deployment or model-generated name becomes part of the document. */
@@ -131,13 +151,8 @@ export function fixedProjectWorkflow(
     const id = ids.get(a.id) ?? invalid();
     // YAML cannot enforce a narrower filesystem scope on a later invocation.
     if (
-      a.continueFrom ||
-      a.optional ||
-      (a.role !== 'synthesis' &&
-        (a.inputs.length !== 1 ||
-          a.inputs[0]?.path !== '.' ||
-          a.inputs[0]?.kind !== 'directory')) ||
-      (i > 0 && (a.role === 'scout' || !a.dependsOn.length))
+      !portableAssignment(job) ||
+      (i === 0 ? a.dependsOn.length > 0 : a.role === 'scout' || !a.dependsOn.length)
     )
       invalid();
     const input = 'assignment_' + String(i + 1);
