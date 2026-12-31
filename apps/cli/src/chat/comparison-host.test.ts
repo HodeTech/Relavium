@@ -262,6 +262,25 @@ it.each([true, false])(
     });
     expect(tree.active).toBe(0);
     expect(requests).toHaveLength(count);
+    const payloads = requests.map((request) => {
+      const part = request.messages[0]?.content[0];
+      if (part?.type !== 'text') throw Error('Missing reader input');
+      return part.text;
+    });
+    const expected = Array.from({ length: 6 }, (_, n) =>
+      JSON.stringify({
+        member: 'member' + n,
+        version: 'v2',
+        unit: 'ms',
+        expected: 7,
+        observed: n + 4,
+      }),
+    );
+    expect(new Set(payloads.slice(0, 6))).toEqual(new Set(expected));
+    expect(payloads.slice(6)).toEqual(repair ? [expected[3]] : []);
+    expect(status.gaps).toEqual(repair ? [] : ['member3']);
+    expect(run.inspect()).toEqual(status);
+    expect(requests).toHaveLength(count);
     for (const request of requests) {
       expect(request.tools ?? []).toEqual([]);
       expect(JSON.stringify(request.messages).match(/member[0-9]/gu)).toHaveLength(1);
