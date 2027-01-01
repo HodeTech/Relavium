@@ -3569,3 +3569,40 @@ revisions follow PR 118 on development. No public package changed.
 
 Keep the [remaining plan](remaining-action-plan.md) and phase exit
 gate open. Local status does not attest remote CI or platform coverage.
+
+## 2027-01-01 · Reader timing and engineering decisions
+
+[ADR-0307](../../../decisions/0307-budget-extra-reader-time-at-claim.md)
+and the [new study](uat-2/reader-time-and-triage.md) follow the
+[earlier release failures](uat-2/recovery-and-dispatch.md#decision-on-large-groups).
+Work stayed on development.
+
+- `6b534dbee` records the decision. `bf785e043` binds the reviewed
+  range to the host offer, admission, holds and dispatch. The
+  first reviews found delayed final callbacks. `1a00903e3` rejects
+  late answers while preserving the receipts. A fresh review
+  requested the granted time in history. Repetition also reproduced
+  expiry rounding at fractional starts. `bcfb0e91c` fixes both.
+  The installed study uses that archive.
+- `21dce3d67` separates the deterministic receipt check from
+  the model votes. Two independent reviews identified rounded
+  fractions. `389c1a8f8` checks the original numeric spelling
+  and plan digest. A second round exposed a sparse in-memory
+  attempt list. `24e6cfa82` rejects that omission as well.
+- `c50eab1f5` compares engineering investigations. First reviews
+  found ambiguous inputs and a missing gate preview. `a911c38f9`
+  verifies the actual role messages, models, efforts, preview
+  and report disposition. The second round clarified two more
+  prompts in `72426b29c`. `63470e1d9` groups the same work under
+  four investigators. `712bd8b3e` isolates experiment mutations
+  and binds every case ID to its text. Independent second reviews
+  found no further blocker.
+
+The final installed cohorts covered both hosts at 200 with
+a clean review, one repair and a controlled stop. The extra limits
+did not prevent every failure. The study retains the incomplete
+sessions, stale verdict controls, and reservations independently.
+The [usage ledger](uat-2/reader-time-and-triage.md#usage-in-this-study)
+keeps scripted, priced and unresolved activity separate.
+
+The [remaining plan](remaining-action-plan.md) still owns qualification.

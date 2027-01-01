@@ -31,6 +31,9 @@ uses a clean local package and scripted replies.
 See the [two follow-up steps](implementation-plan.md#remaining-action-plan--2027-01-01),
 [implementation and corrections](implementation-log.md#2027-01-01--remaining-work-on-development)
 and [current dispositions](remaining-action-plan.md#development-disposition--2027-01-01).
+The [bounded reader and engineering trials](uat-2/reader-time-and-triage.md)
+cover installed results, incomplete runs, priced calls and the limits
+of model-only grading.
 The [reader trials](qualification-results.md#2027-01-01--direct-and-reviewed-readers)
 and [competing gate processes](qualification-results.md#u2-10--separate-shell-processes-with-identical-questions)
 are development evidence.

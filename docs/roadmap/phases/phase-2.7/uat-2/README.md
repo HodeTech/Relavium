@@ -4,6 +4,12 @@
 
 ## Execution status
 
+The [reader time and engineering study](reader-time-and-triage.md)
+records complete live 200-position reviews on both installed hosts,
+the unsuccessful attempts, and comparisons of effort, panel size,
+receipt grading and reviewed local changes. Keep the blind matrix
+and participant study separate.
+
 The [live dispatch and recovery study](recovery-and-dispatch.md)
 covers a 30-agent workflow, the reader clock and a fresh judge challenge.
 Keep the failed designs and all unresolved charges in the record.

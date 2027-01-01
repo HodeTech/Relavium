@@ -50,8 +50,13 @@ at twenty completed in standalone chat and stalled in Home.
 [Post-merge qualification](phases/phase-2.7/remaining-action-plan.md#post-merge-order)
 includes a [new installed and live study](phases/phase-2.7/uat-2/recovery-and-dispatch.md).
 Both hosts passed a clean hundred, repair and controlled stop on
-`b8f105dbe` and `2041b7763`. The latest live 200 stopped on a reader
-timeout in each host. A separate 30-agent workflow passed all four
+`b8f105dbe` and `2041b7763`. After both earlier 200-position timeouts,
+the [bounded reader study](phases/phase-2.7/uat-2/reader-time-and-triage.md)
+reached 200 verified positions both clean and with a single repair
+in each host on `bcfb0e91c`. Controlled stops preserved six verified
+positions each. Retain the multiple gaps and unresolved charges. The same study compares
+solo and team decisions, effort, output limits and two reviewed
+engineering candidates. A separate 30-agent workflow passed all four
 cases twice after corrections and two new evening cases. The
 [earlier ledger](phases/phase-2.7/uat-2/after-merge.md)
 records the previous trials, the three saved procedures and independent

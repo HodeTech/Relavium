@@ -270,3 +270,13 @@ export function triage(stage, team, effort = 'off') {
   // Mutable experiment variants must never change later tasks or schemas.
   return { workflow: globalThis.structuredClone(workflow), inputs, gold, facts };
 }
+
+// Keep the sealed comparison prompts intact for earlier trials.
+export function clarifiedTriage(stage) {
+  const result = triage(stage, 'four', 'high');
+  result.inputs.n07 = result.inputs.n07.replace(
+    'Choose refresh, overwrite or clear.',
+    'Choose refresh (require a fresh review), overwrite (write despite changes) or clear (all existing approvals are usable).',
+  );
+  return result;
+}

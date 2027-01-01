@@ -6,6 +6,12 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
+The [bounded reader and engineering study](phase-2.7/uat-2/reader-time-and-triage.md)
+records live clean, single repair and controlled stop checks at 200
+in standalone chat and Home on `bcfb0e91c`. Retain the failed trials,
+unresolved charges and grading failures. These are controlled host
+pilots. Qualification remains open.
+
 The [live dispatch and recovery study](phase-2.7/uat-2/recovery-and-dispatch.md)
 records two successful four-case runs and two evening decisions with a
 30-agent workflow after six failures in earlier designs. Both hosts

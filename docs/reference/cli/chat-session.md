@@ -2088,6 +2088,11 @@ even when another key moves the selection or closes the view. Release the key
 and press it again to act on the restored card. Terminals without
 key event labels have only a short repeat guard.
 
+- Check the active time per reader before confirming. With a range,
+  a reader can receive extra time from the remaining group budget
+  when it starts. Inspect the reader's **active limit** in Activity.
+  The claim in its attempt history keeps that limit after it finishes.
+  A late answer can still cost money even if it cannot support a result.
 - Pause new readers to let active readers finish. Pause new
   spending to hold further requests too. Sent requests can
   still incur charges. Known charges can appear before the
