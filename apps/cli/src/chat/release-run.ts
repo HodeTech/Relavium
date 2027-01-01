@@ -420,6 +420,33 @@ export class ReleaseRun {
   #now() {
     return this.#port.host.now();
   }
+  #reconcileWithdrawals() {
+    const lost = this.#port.source.withdrawn();
+    if (!lost.length) return true;
+    if (!this.#port.source.current()) {
+      this.stop('withdrawn');
+      return false;
+    }
+    this.#withdrawals++;
+    for (const reader of lost) this.#book.withdraw(reader);
+    for (const [reader, controller] of this.#active)
+      if (this.#book.withdrawn(reader)) controller.abort();
+    const state = this.#book.inspect(this.#now());
+    for (const section of state.sections)
+      if (section.state === 'stopped') this.#paused.delete(section.section);
+    this.#releaseUnused(this.#now());
+    this.#changed();
+    // A manually stopped section can retain valid paid evidence.
+    if (
+      state.sections.length &&
+      state.sections.every((s) => s.state === 'stopped') &&
+      !this.#book.progress(this.#now()).history.length
+    ) {
+      this.stop('withdrawn');
+      return false;
+    }
+    return true;
+  }
   #visible(lease?: ReleaseLease) {
     if (this.#fenced) return false;
     try {
@@ -428,31 +455,7 @@ export class ReleaseRun {
         return false;
       }
       if (this.#port.current() && this.#port.source.current()) {
-        const lost = this.#port.source.withdrawn();
-        if (lost.length) {
-          if (!this.#port.source.current()) {
-            this.stop('withdrawn');
-            return false;
-          }
-          this.#withdrawals++;
-          for (const reader of lost) this.#book.withdraw(reader);
-          for (const [reader, controller] of this.#active)
-            if (this.#book.withdrawn(reader)) controller.abort();
-          const state = this.#book.inspect(this.#now());
-          for (const section of state.sections)
-            if (section.state === 'stopped') this.#paused.delete(section.section);
-          this.#releaseUnused(this.#now());
-          this.#changed();
-          // A manually stopped section can retain valid paid evidence.
-          if (
-            state.sections.length &&
-            state.sections.every((s) => s.state === 'stopped') &&
-            !this.#book.progress(this.#now()).history.length
-          ) {
-            this.stop('withdrawn');
-            return false;
-          }
-        }
+        if (!this.#reconcileWithdrawals()) return false;
         if (this.#port.storage) this.#port.storage.ready(lease);
         return !lease || !this.#book.withdrawn(lease);
       }

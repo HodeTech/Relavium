@@ -913,6 +913,25 @@ async function buildResumeEngine(
   const { parked, saveToRoot, wiring, mcpRuntime, providers } = input;
   const { db, store, checkpointer } = parked;
   lifetime.checkpoint();
+  function resumeAccess() {
+    if (input.privateText) return privateAdmissionChecks(input.privateText, providers, db);
+    if (parked.snapshot.catalogAdmissionVersion !== null) return {};
+    // 2.5.A (ADR-0055): wire the SAME read+write fs + process ToolHost the `relavium run` path wires, jailed
+    // to the ORIGINAL run's project root (`saveToRoot` — the original `runs.project_root` when it still exists
+    // on this machine, else the resumer's cwd, exactly like the `save_to` root) at the resolved `fs_scope`. So a
+    // tool-using agent node on the FAR side of a human gate reads/writes the ORIGINAL project context
+    // (checkpoint/resume parity), not the gate caller's directory, and not `tool_unavailable`.
+    return {
+      toolEnv: {
+        operatorHomeDir: host.homeDir,
+        workspaceDir: saveToRoot,
+        commandIsolation: host.config.chat.commandIsolation,
+        extraInstructionPaths: host.config.instructions.extraFiles,
+        fsScopeTier: host.config.fsScope ?? 'sandboxed',
+        ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+      },
+    } as const;
+  }
   // The ADR-0065 §2 user-pricing overlay (2.5.G S10) — read from the SAME durable `history.db`, so the resumed
   // workflow's post-gate continuation enforces `budget.max_cost_microcents` on a user-priced model exactly like
   // the original `run` did (pre-egress + realized). Without it a gated run would silently uncap that model on the
@@ -968,25 +987,7 @@ async function buildResumeEngine(
     onLegacyMediaJobHold: lifetime.notification((nodeIds: readonly string[]) => {
       deps.io.writeErr(legacyMediaJobHoldNotice(nodeIds));
     }),
-    // 2.5.A (ADR-0055): wire the SAME read+write fs + process ToolHost the `relavium run` path wires, jailed
-    // to the ORIGINAL run's project root (`saveToRoot` — the original `runs.project_root` when it still exists
-    // on this machine, else the resumer's cwd, exactly like the `save_to` root) at the resolved `fs_scope`. So a
-    // tool-using agent node on the FAR side of a human gate reads/writes the ORIGINAL project context
-    // (checkpoint/resume parity), not the gate caller's directory, and not `tool_unavailable`.
-    ...(input.privateText
-      ? privateAdmissionChecks(input.privateText, providers, db)
-      : parked.snapshot.catalogAdmissionVersion !== null
-        ? {}
-        : {
-            toolEnv: {
-              operatorHomeDir: host.homeDir,
-              workspaceDir: saveToRoot,
-              commandIsolation: host.config.chat.commandIsolation,
-              extraInstructionPaths: host.config.instructions.extraFiles,
-              fsScopeTier: host.config.fsScope ?? 'sandboxed',
-              ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-            },
-          }),
+    ...resumeAccess(),
     host: createCliHost(store, {
       operatorHomeDir: host.homeDir,
       checkpointer,

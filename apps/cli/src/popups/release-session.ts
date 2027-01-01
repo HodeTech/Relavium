@@ -410,6 +410,14 @@ type ReleaseAction =
   | ReleasePartial
   | undefined;
 
+function discardReview(child: PopupContext, owner: ReleaseHost, run: ReleaseRun, revision: number) {
+  const status = run.inspect();
+  if (status.busy || status.revision !== revision)
+    return child.close('The review changed. No action taken.');
+  void owner.dismiss(run);
+  return child.close();
+}
+
 function applyChoice(
   run: ReleaseRun,
   choice: Exclude<ReleaseAction, undefined | { readonly discard: number }>,
@@ -770,13 +778,7 @@ export function openRelease(
       action = undefined;
       if (child.stepIndex() !== decision || !run || owner.current !== run || !choice)
         return child.close();
-      if ('discard' in choice) {
-        const status = run.inspect();
-        if (status.busy || status.revision !== choice.discard)
-          return child.close('The review changed. No action taken.');
-        void owner.dismiss(run);
-        return child.close();
-      }
+      if ('discard' in choice) return discardReview(child, owner, run, choice.discard);
       const applied = applyChoice(run, choice, allowed);
       child.setContent(live, dashboard(run.inspect()));
       child.goToStep(live);

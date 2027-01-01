@@ -8041,24 +8041,31 @@ export async function withHoistedAltScreen(
     removeExitNet();
     removeSignalNet();
     removeInterruptNet();
-    for (const fact of opts.privateExits?.facts() ?? []) {
-      const line = fact.line + '\n';
-      if (!opts.terminating?.()) await opts.writeErr(line);
-      else {
-        // Termination seals publication. The exit code already carries the
-        // failure, so a final advisory must neither block nor mask it.
-        try {
-          opts.emergencyWarning?.(line);
-        } catch {
-          /* The terminal is gone. */
-        }
+    await publishExitReport(opts, result);
+  }
+}
+
+async function publishExitReport(
+  opts: Parameters<typeof withHoistedAltScreen>[0],
+  result: HoistedLoopResult,
+) {
+  for (const fact of opts.privateExits?.facts() ?? []) {
+    const line = fact.line + '\n';
+    if (!opts.terminating?.()) await opts.writeErr(line);
+    else {
+      // Termination seals publication. The exit code already carries the
+      // failure, so a final advisory must neither block nor mask it.
+      try {
+        opts.emergencyWarning?.(line);
+      } catch {
+        /* The terminal is gone. */
       }
     }
-    if (result.summaryText !== undefined && !opts.terminating?.())
-      await opts.writeOut(`${result.summaryText}\n`);
-    if (result.errorText !== undefined && !opts.terminating?.())
-      await opts.writeErr(result.errorText);
   }
+  if (result.summaryText !== undefined && !opts.terminating?.())
+    await opts.writeOut(`${result.summaryText}\n`);
+  if (result.errorText !== undefined && !opts.terminating?.())
+    await opts.writeErr(result.errorText);
 }
 
 /**

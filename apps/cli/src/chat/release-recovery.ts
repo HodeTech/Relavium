@@ -14,14 +14,8 @@ export interface ReleaseStorage {
   readonly db: Db;
   readonly access: RecoveryAccess;
 }
-export function prepareReleaseStorage(
-  profile: ReleaseStorage,
-  plan: ReleaseReview,
-  sessionId: string,
-) {
-  const { db, access } = profile;
-  const policy = access.policyRevision();
-  if (!Number.isSafeInteger(policy) || policy < 0) return;
+
+function fixedPositions(plan: ReleaseReview) {
   const fixed: ReviewRequirement[] = [];
   const index = new Map<string, number>();
   for (const section of plan.sections) {
@@ -39,6 +33,18 @@ export function prepareReleaseStorage(
       index.set(row.id, position);
     }
   }
+  return { fixed, index };
+}
+
+export function prepareReleaseStorage(
+  profile: ReleaseStorage,
+  plan: ReleaseReview,
+  sessionId: string,
+) {
+  const { db, access } = profile;
+  const policy = access.policyRevision();
+  if (!Number.isSafeInteger(policy) || policy < 0) return;
+  const { fixed, index } = fixedPositions(plan);
   // Retained keys follow the reviewed inventory, independent of which
   // reader runs first. A section without a difference lends its slot in
   // inventory order. Only the book can actually authorize these targets.
