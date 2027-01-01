@@ -1,0 +1,10 @@
+{"source":"ba2774eb6","host":"cli","positions":20,"residents":1,"allowance":5500,"refused":false,"children":20,"scripted":40,"synthetic":18000,"elapsedMs":19142,"storeLookups":12033,"storeMs":9934,"verified":20}
+{"source":"ba2774eb6","host":"home","positions":20,"residents":1,"allowance":5500,"refused":false,"children":20,"scripted":41,"synthetic":18450,"elapsedMs":22712,"storeLookups":14058,"storeMs":11708,"verified":20}
+{"source":"ba2774eb6","host":"cli","positions":20,"residents":2,"allowance":5500,"refused":false,"children":20,"scripted":40,"synthetic":18000,"elapsedMs":22953,"storeLookups":11961,"storeMs":11575,"verified":20}
+{"source":"ba2774eb6","host":"home","positions":20,"residents":2,"allowance":5500,"refused":false,"children":20,"scripted":41,"synthetic":18450,"elapsedMs":25164,"storeLookups":13946,"storeMs":13176,"verified":20}
+{"source":"ba2774eb6","host":"cli","positions":100,"residents":2,"allowance":5500,"refused":false,"children":100,"scripted":200,"synthetic":90000,"elapsedMs":114092,"storeLookups":59571,"storeMs":59225,"verified":100}
+{"source":"ba2774eb6","host":"home","positions":100,"residents":2,"allowance":5500,"refused":false,"children":100,"scripted":201,"synthetic":90450,"elapsedMs":114927,"storeLookups":69404,"storeMs":60273,"verified":100}
+{"source":"ba2774eb6","host":"cli","positions":100,"residents":1,"allowance":5500,"refused":true,"children":0,"scripted":0,"synthetic":0}
+{"source":"ba2774eb6","host":"home","positions":100,"residents":1,"allowance":5500,"refused":true,"children":0,"scripted":1,"synthetic":450}
+{"source":"ba2774eb6","host":"cli","positions":200,"residents":2,"allowance":5500,"refused":true,"children":0,"scripted":0,"synthetic":0}
+{"source":"ba2774eb6","host":"home","positions":200,"residents":2,"allowance":5500,"refused":true,"children":0,"scripted":1,"synthetic":450}

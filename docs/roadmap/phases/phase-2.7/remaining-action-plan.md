@@ -56,6 +56,21 @@ development evidence. The primary population remains frozen at its
 original denominator. Read [live outcomes](uat-2/after-merge.md#live-release-and-accounting)
 by candidate and input before authorizing expansion.
 
+### Decisions after the installed and live checks
+
+Use these results before the older work list. A new candidate needs
+its own admission and fresh inputs. Do not reopen a prior charge to
+gather evidence.
+
+| Work | State | Next observable check |
+|---|---|---|
+| R0, R3 and R4 · Installed owners | [16 controlled cases passed](uat-2/after-merge.md#installed-timing-and-first-attempts), including the first four at 200 and two inspections per stored result. The input is supplied by the host. | Repeat the exact receipt and input under load. Separate grant checks, terminal rendering, provider time and physical close. Retain the original 60 s criterion. |
+| R1 and R5 · Usage and delivery | [Reservations remain separate](uat-2/after-merge.md#charges-carried-forward). No additional send can confirm a missing charge. | Preserve local receipts and obtain provider settlement when available. Trace the request phase, transport status and cancellation order with no raw payload. Keep untracked chain usage outside the qualified profile. |
+| R6 · Live release | [Both fresh twenties passed](uat-2/after-merge.md#fresh-tasks-after-the-host-change). [Neither hundred repair passed](uat-2/after-merge.md#hundred-position-missing-read). Live 200 remains blocked. | Distinguish an omitted slot, an incorrect verdict and an unavailable report. Preserve the dispute on any disagreement. Check the transport failure separately. Require the same-position replacement, original receipts and exact reopens in both hosts before expanding. |
+| R7 · Workflows and coding | [Saved procedures](uat-2/after-merge.md#saved-procedures-in-clean-projects) and [engineering controls](uat-2/after-merge.md#engineering-controls) exercised the underlying behavior. | Verify the registered team assignments, isolated publication review, actual decisions and platform-specific fixtures. Retain failed revisions and unrelated changes. |
+| R8 · Model evidence | [The graders missed controls](uat-2/after-merge.md#can-the-two-models-act-as-graders). The four task families do not share one useful default. | Reject empty or unbound answers before grading. Independently check source IDs, open claims, exact ties and complete disposition. Require every positive and negative control before exposing unseen equivalents. Retest output limits on new optimization tasks. |
+| R9 · Integration and people | [Package coverage passed locally](uat-2/after-merge.md#integrated-verification). The main merge checks and participant work remain open. | Confirm Windows ARM64 and Sonar on the submitted revision. Complete the operator study with actual participants, including screen reader users. Keep publication separate. |
+
 ## Development disposition · 2027-01-01
 
 The [two implementation steps](implementation-plan.md#remaining-action-plan--2027-01-01)

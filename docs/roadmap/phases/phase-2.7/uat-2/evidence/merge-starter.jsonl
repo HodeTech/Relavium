@@ -1,0 +1,24 @@
+{"platform":"linux","left":"timeout","right":"passed","exit":0,"verdict":"intermittent timeout"}
+{"platform":"linux","left":"passed","right":"timeout","exit":0,"verdict":"intermittent timeout"}
+{"platform":"linux","left":"passed","right":"passed","exit":0,"verdict":"no failure observed"}
+{"platform":"linux","left":"missing-linux","right":"missing-linux","exit":0,"verdict":"repeated missing artifact, cause unconfirmed"}
+{"platform":"linux","left":"unknown","right":"timeout","exit":0,"verdict":"insufficient evidence"}
+{"platform":"linux","left":"missing-linux","right":"missing-windows","exit":0,"verdict":"insufficient evidence"}
+{"platform":"linux","left":"passed","right":null,"exit":2,"verdict":null}
+{"platform":"linux","left":"passed","right":"missing-darwin","exit":2,"verdict":null}
+{"platform":"macos","left":"timeout","right":"passed","exit":0,"verdict":"intermittent timeout"}
+{"platform":"macos","left":"passed","right":"timeout","exit":0,"verdict":"intermittent timeout"}
+{"platform":"macos","left":"passed","right":"passed","exit":0,"verdict":"no failure observed"}
+{"platform":"macos","left":"missing-macos","right":"missing-macos","exit":0,"verdict":"repeated missing artifact, cause unconfirmed"}
+{"platform":"macos","left":"unknown","right":"timeout","exit":0,"verdict":"insufficient evidence"}
+{"platform":"macos","left":"missing-linux","right":"missing-windows","exit":0,"verdict":"insufficient evidence"}
+{"platform":"macos","left":"passed","right":null,"exit":2,"verdict":null}
+{"platform":"macos","left":"passed","right":"missing-darwin","exit":2,"verdict":null}
+{"platform":"windows","left":"timeout","right":"passed","exit":0,"verdict":"intermittent timeout"}
+{"platform":"windows","left":"passed","right":"timeout","exit":0,"verdict":"intermittent timeout"}
+{"platform":"windows","left":"passed","right":"passed","exit":0,"verdict":"no failure observed"}
+{"platform":"windows","left":"missing-windows","right":"missing-windows","exit":0,"verdict":"repeated missing artifact, cause unconfirmed"}
+{"platform":"windows","left":"unknown","right":"timeout","exit":0,"verdict":"insufficient evidence"}
+{"platform":"windows","left":"missing-linux","right":"missing-windows","exit":0,"verdict":"insufficient evidence"}
+{"platform":"windows","left":"passed","right":null,"exit":2,"verdict":null}
+{"platform":"windows","left":"passed","right":"missing-darwin","exit":2,"verdict":null}

@@ -50,7 +50,7 @@ sources. On Darwin arm64 with Node 22.23.1, a clean checkout of
 The 423-file archive SHA-256 was
 `1c6668955bfd7cdd41f4e32daf03842cb11691e90f6271b0c382a6a521354b96`.
 The separate local consumer passed 177 controls and ten smoke cases.
-Each installed trial checks the installed files against that receipt.
+Each installed trial checks the files against its own candidate receipt.
 
 ## Installed timing and first attempts
 
@@ -58,8 +58,8 @@ Each installed trial checks the installed files against that receipt.
 positions. The special six-position comparison has its own contract.
 The package controls exercise the installed chat owners through their
 injected terminal ports. They do not observe a human, terminal paint,
-an npm publication or two hundred simultaneous requests. Each repaired
-run loses the fifth read of the second position. Expect 199 attempts,
+an npm publication or two hundred simultaneous requests. Each 200-position repair
+control loses the fifth read of the second position. Expect 199 attempts,
 198 supported and no pending cost before a separate approval. A full
 recovery has 201 distinct child attempts, 402 requests, 1,004 successful
 reads and 1,000 verified observations. A clean run needs 200, 400, 1,000
@@ -257,6 +257,29 @@ preflight were supported but the parent answer failed exact agreement.
 All seven HTTP 200 responses were priced. Do not expand this live
 profile. Keep the controlled width checks separate.
 
+### Controlled width and deadline
+
+[Ten width controls](evidence/merge-width.jsonl) used the same host
+revision, 5,500 ms per reader, a ten-second close allowance and the
+real connection checks with scripted responses. A resident limit is
+an upper bound. These controls do not measure simultaneous traffic to
+a provider. No paid requests were issued. Each successful run verified
+the full set of observations, child identities and both reopens.
+
+| Positions | Resident limit | Standalone ms | Home ms |
+|---:|---:|---:|---:|
+| 20 | 1 | 19,142 | 22,712 |
+| 20 | 2 | 22,953 | 25,164 |
+| 100 | 2 | 114,092 | 114,927 |
+
+One hundred positions with one resident and two hundred with two
+were refused on each host. Both exceed the 300 s window at this
+allowance. The initial driver looked for the refusal in the preview
+instead of the separate notice, then assumed a run existed on reopen.
+The corrected checks require the explicit time notice, no current
+run, no child rows and no live charges. A scripted Home greeting is
+counted separately. The measurements do not justify a width policy.
+
 ### Charges carried forward
 
 The 39 post-merge comparison and release trials have 1,115 priced live
@@ -403,7 +426,7 @@ partition says so. A missing candidate remains a failure. This tests
 the returned optimum, leaving the narrative proof and per-pair
 justifications unmeasured.
 
-| Producer and effort | Readers | Valid outputs / 5 | Exact parts | Exact results / 5 | Producer cost |
+| Producer and effort | Readers | Completed workflows / 5 | Exact parts | Exact results / 5 | Producer cost |
 |---|---:|---:|---:|---:|---:|
 | Flash default | 1 | 1 | 1/5 | 1 | 584,387 |
 | Flash off | 1 | 5 | 0/5 | 0 | 23,820 |
@@ -417,11 +440,15 @@ justifications unmeasured.
 | Haiku 4.5 native | 20 | 5 | 25/100 | 0 | 5,598,500 |
 
 With a 2,304-token producer setting, 16 workflows failed validation.
-Only the infeasible variant produced exact results. The cross-checks
-used 1,024 tokens. They rejected all four correct answers, accepted
-19 failures and rejected the other 27. Only two correct judgments also
-had an exact independently computed answer. The 320 priced requests
-cost 12,072,638. A blind model vote alone would have been misleading.
+Of the 34 completed workflows, the reducer found no admissible
+candidate in 30. The four remaining answers correctly identified
+infeasibility. In all 46 failed cases the assessor received `null`.
+The 1,024-token cross-checks rejected all four correct answers and
+approved 19 missing candidates, ten after validation failure and nine
+after filtering. Only two correct judgments also had an exact
+independently computed answer. The 320 priced requests cost 12,072,638.
+Reject missing proposals locally before any judgment call. This test
+cannot estimate how often a plausible but wrong schedule would pass.
 
 #### Does output allowance matter?
 
@@ -512,7 +539,7 @@ Read the pending gate again before the remaining decision. A late
 duplicate exited zero with nothing to resume and no added events. An
 exploratory expectation of a nonzero duplicate exit was incorrect.
 
-The separately authored in-memory model workflow at `6a7ce32fa`
+The [separately authored model workflow](evidence/merge-policy.jsonl) at `6a7ce32fa`
 compared a strict two-second rule to an inclusive 2,000 ms rule.
 1,999 and 2,001 agreed. Only 2,000 disagreed. Approve and reject in
 separate runs and then change the second rule to strict. All three
@@ -566,7 +593,7 @@ the [registered engineering cells](engineering-projects.md).
 | N08 | Three real SQLite closes after 100 committed, 43 staged in the next transaction and 200 committed before acknowledgement recovered 100, 100 and 200 committed rows. Continuation reached exactly 300 IDs with one revision each. A rollback copy preserved the source digest. |
 | N09 | Real Darwin filesystem, two accented paths with spaces and identical basenames. The first fixture edit converted CRLF to LF and the check failed. Recreate the variation from committed bytes. The corrected copy preserved both delimiters and captions from another directory. Case lookup was insensitive. Linux and Windows are open. |
 | N11 | The live-worker selection in `src/config/resolve.test.ts` passed 26 tests. Cross six operator settings, five project and five workspace settings separately. A private mutation ignored project four under operator zero. It disagreed with the display and key in five cases. The actual resolver passed 150 of 150. Reintroducing the mutation failed the same five. Depth stayed two and the budget 35,000. |
-| N12 | Run the current CI starter through the installed `64f286e2a` CLI. Three platform labels times six valid pairs and two invalid requests produced 18 exact findings and six pre-start refusals. A platform label is input data. The starter compares supplied codes and cannot diagnose raw logs by itself. |
+| N12 | Run the [CI starter](evidence/merge-starter.jsonl) through the installed `64f286e2a` CLI. Three platform labels times six valid pairs and two invalid requests produced 18 exact findings and six pre-start refusals. A platform label is input data. The starter compares supplied codes and cannot diagnose raw logs by itself. |
 
 ### N02 and N12 · Delivery and diagnosis
 
