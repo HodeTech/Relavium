@@ -319,7 +319,7 @@ export class RunSuspensionReducer {
     ) {
       const attempts = this.#dispatchAttempts.get(event.runId);
       const life = attempts?.get(event.nodeId);
-      if (!life || life.nodeType !== 'agent' || life.nextRetry !== undefined) corruptDispatch();
+      if (life?.nodeType !== 'agent' || life.nextRetry !== undefined) corruptDispatch();
       attempts?.delete(event.nodeId);
     }
     history.authorityDecision = state;
