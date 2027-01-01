@@ -450,10 +450,22 @@ describe('chatCommand', () => {
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
+      // Synchronize with publication, regardless of how long startup took.
+      let published = (): void => undefined;
+      const token = new Promise<void>((resolve) => {
+        published = resolve;
+      });
       const done = chatCommand(
         { agent: undefined, print: 'stream a token', noInstructions: true },
         {
           ...d,
+          io: {
+            ...d.io,
+            writeOut(text) {
+              d.io.writeOut(text);
+              if (text.includes('initial token')) published();
+            },
+          },
           invocation: f.invocation,
           global: { ...d.global, json: true },
           lifecycle: {
@@ -484,7 +496,8 @@ describe('chatCommand', () => {
         },
       );
       try {
-        await vi.waitFor(() => expect(out()).toContain('initial token'));
+        await Promise.race([token, done]);
+        expect(out()).toContain('initial token');
         if (signo === 2) {
           expect(interrupt).toBeDefined();
           interrupt?.();

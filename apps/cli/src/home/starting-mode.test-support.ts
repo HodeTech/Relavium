@@ -413,6 +413,22 @@ export async function fixture(
     if (current === undefined) throw new Error('No current chat');
     return current;
   };
+  const exitToHome = async () => {
+    const { controller } = mounted;
+    const shown = deferred();
+    const check = () => {
+      if (controller.getSnapshot().mode === 'home') shown.release();
+    };
+    const unsubscribe = controller.subscribe(check);
+    try {
+      command('/exit');
+      check();
+      await Promise.race([shown.promise, outcome]);
+      expect(controller.getSnapshot().mode).toBe('home');
+    } finally {
+      unsubscribe();
+    }
+  };
   const resume = async () => {
     mounted.controller.handleKey('', { downArrow: true });
     expect(mounted.controller.getSnapshot().stripFocus).toBeDefined();
@@ -482,6 +498,7 @@ export async function fixture(
     command,
     confirmDiscard,
     ready,
+    exitToHome,
     resume,
     resize,
     outcome,
