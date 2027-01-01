@@ -184,10 +184,13 @@ export function fixedProjectWorkflow(
     const prompt = [
       'Read-only ' +
         a.role +
-        '. Return {"report":"..."} with evidence, sources and limitations in the report string.',
+        '. Return {"report":"..."}. Follow the exact report format if specified. Otherwise include evidence, sources and limitations in the report string.',
       'Goal: {{inputs.goal}}',
       'Assignment: {{inputs.' + input + '}}',
     ];
+    const listing = a.tools.length === 1 && a.tools[0] === 'list_directory';
+    if (listing)
+      prompt.push('Call list_directory exactly once with {"path":"."}. No filters or recursion.');
     const reader = 'reader-' + String(i + 1);
     if (!i) edges.push({ from: 'start', to: reader });
     edges.push({ from: reader, to: id });
@@ -206,6 +209,7 @@ export function fixedProjectWorkflow(
         // A fixed graph has no live report assessor. A parseable prefix
         // can satisfy the report schema even after a length stop.
         require_answer: true,
+        ...(listing ? { require_read: { tool: 'list_directory', path: '.' } } : {}),
         prompt_template: prompt.join('\n'),
       },
       {

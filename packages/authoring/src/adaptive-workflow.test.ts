@@ -135,6 +135,11 @@ describe('fixed project snapshot', () => {
         .filter((node) => node.type === 'agent')
         .map((node) => node.require_answer),
     ).toEqual([true, true, true, true]);
+    expect(
+      parsed.definition.workflow.nodes
+        .filter((n) => n.type === 'agent' && n.require_read)
+        .map((n) => n.id),
+    ).toEqual(['reader-1', 'reader-2']);
     expect(serializeAuthored(parsed)).toBe(joined);
     expect(joined).toContain('use the granted read tool yourself');
     expect(joined).toContain('tie rules');
