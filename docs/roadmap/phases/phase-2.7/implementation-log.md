@@ -3391,3 +3391,78 @@ Check the keyboard and mouse paths, stable selection, alerts, costs,
 branch lineage, follow-ups and command notices at the terminal floor.
 Use the scripted delivery tests and the mounted terminal fixtures.
 ```
+
+### Phase 2.7 · Reading an active delegation tree · 2027-01-01
+
+The six-worker case had two direct leads, each with two children.
+On a short terminal, progress ended mid-word and wait and comparison
+commands looked like additional workers. The screenshot also showed
+the selected task below the delivery receipt. We exercised that
+layout with the same branch and child names.
+
+Commits `968235f1c`, `074d00e2a` and `80e5c3c2c` update the existing CLI popups under
+[ADR-0145](../../../decisions/0145-the-cli-has-one-surface-language.md) and
+[ADR-0148](../../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md).
+The [chat reference](../../../reference/cli/chat-session.md#hosted-workflow-activity-in-chat)
+covers navigation and cost coverage. These changes leave scheduling,
+budgets, approval rules, storage and agent communication unchanged.
+
+**Behavior checked.** The six-worker fixture exercises both chat renderers
+at 80×24 and 120×24 with colour on and off. It selects a completed child,
+opens the inspector, moves away from Assignment and returns to the same
+worker. The 29-worker drill checks all ten roots at 80×24 on the alternate
+screen and nine plus the overflow marker inline. Other cases cover
+101 children with a name collision across pages, a waiting leaf and a
+folded branch, acknowledged failures, long labels, mixed-width text,
+three tabs, and a workflow with one of two node records retained.
+
+**First review.** Independent reviews covered geometry, worker navigation
+and status evidence. The issue key disappeared on the first branch.
+A seen failure stayed in the jump cycle and a child could hide the
+reference of an off-page parent with the same name. Compact rows could
+split a count. Estimate wrapping could change a literal private-use
+character in a path. The workflow preview could imply a final cost
+before settlement and complete coverage after truncation. Reproduced
+cases now have regression tests.
+
+**Second review.** A new set of three reviewers checked the cumulative
+diff. Going back from a recorded workflow's detail could restore the
+wrong denominator. The control menu and report now use one summary.
+A paused project remained live, which obscured the pause in the list.
+Its display now follows the observation while the run keeps its stop
+control and pending cost. A hard wrap through an estimate could expose
+an internal character. A regression test checks the exact text across
+that boundary. Temporary probes reproduced all three findings before
+the fixes. A separate 113-worker scenario kept its selection across
+page changes, a completion, a folded branch, a tab switch and inspection.
+
+**Rendering evidence.** A local Ink probe compared every non-empty
+row of the six-worker frame against the simulated terminal and checked
+cell attributes in all eight renderer, width and colour combinations.
+Selected text was bold and inverse. Unselected lead names and status
+words were bold. Task text kept its normal weight. A separate review
+checked 336 layout combinations between 80 and 400 columns.
+These checks used synthetic data. They do not count as live model
+trials or an operator study.
+
+**Local verification.** The first full CLI run identified one changed
+scope label after 40,728 passes. Keeping the fixed scope in the command
+name cleared the failure. At `074d00e2a`, the second full CLI run passed
+40,735 tests and skipped 114. Six unchanged shared packages reused
+15,527 passes and 13 skips from the local cache. After the second review,
+all 6,681 tests in the 161 affected and related CLI suites passed at
+`80e5c3c2c`. This selection included all popup tests, the terminal surface
+matrix, the adaptive project, inline workflow activity, session history,
+release checks and the worker projection. All 21 lint, typecheck and
+build tasks passed. All seven Markdown and reference checks passed.
+
+### Reviewer handoff for the worker and workflow views
+
+```text
+Review development from ddbc33dbc through 80e5c3c2c with
+relavium-reviewer. Inspect the CLI popups and live project status
+projection against ADR-0145 and ADR-0148. Check the six- and 29-worker
+cases at 80×24 with both renderers and colour off. Test issue navigation
+through folded branches and verify retained node counts after Esc.
+Check that pausing a project preserves its controls and pending cost.
+```

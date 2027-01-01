@@ -350,11 +350,14 @@ The [tool filesystem contract](../shared-core/built-in-tools.md#filesystem-permi
 
 A session **binds one agent for its whole lifetime** — there is no mid-session *agent* switching ([agent-session-spec.md](../contracts/agent-session-spec.md#what-a-session-is-and-is-not)). The **model** is switchable: **`/models`** performs a host-side **[reseat](#model-reseat-models)**, which starts a **new `AgentSession` instance** bound to the chosen model (2.5.G, [ADR-0059](../../decisions/0059-cli-mid-session-model-reseat.md)) — each instance still has exactly one model.
 
-In Home's `/agents`, highlight a valid definition to preview its file,
-provider, model, declared effort and number of declared tools. In a chat,
-`/agent` shows the current model and effort. Separate rows explain which
-workers the agent can start, whether workers can relay questions and which
-workflow tools the current mode offers.
+In Home's `/agents`, the rightmost column shows whether each definition
+is ready or invalid. Highlight a file to see its location, provider,
+model, declared effort and tool count, or the reason it could not load.
+In a chat, `/agent` shows the current model and effort. **Coordination
+in this chat** lists which workers the agent can start, whether workers
+can relay questions and which workflow tools the current mode offers.
+**Tools and instructions** shows the session's tool access and the
+start of its system prompt.
 
 - `--agent <ref>` names the `.agent.yaml` (path or `.relavium/` id). If omitted, the chat-mode default applies.
 - the model and `fallback_chain` come from that agent, exactly as a workflow `agent` node resolves them; the same fallback chain a workflow uses applies to a chat turn.
@@ -2169,7 +2172,7 @@ See [local recovery](../contracts/delegation-io.md#recoverable-review).
 ## Wait for workers
 
 Open `/activity` and choose **Agents** in Home or `relavium chat`.
-Choose **Wait for … direct workers** to follow the direct workers
+Under **Actions**, choose **Wait for … direct workers** to follow the direct workers
 running on this page for up to 30 seconds. You can close the sheet
 and type while they run. A question still follows the usual answer
 path. The clock continues while you answer.
@@ -2214,6 +2217,13 @@ inline runs and the workflow already owned by the Home
 ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
 Both Home and standalone chat add an [Offline tab](offline-tools.md#review-and-recovery)
 for this chat host's recent private jobs, package transfers and file reviews.
+
+In **Workflows**, highlight an inline run to preview its status and
+elapsed time. A paused project holds new tasks and remains open.
+Cost stays pending until the run settles. For a shortened
+history entry, read the notice and the count of retained nodes. That
+count covers only the records available for inspection.
+
 Type `/activity` or use the palette's Inspect group. With a live worker or
 workflow in the dock you can also press `Down` on an empty composer. It also opens **while a
 turn runs** as an inspection; only the saved-workflow watch/stop action waits
@@ -2518,11 +2528,23 @@ Check the actual assignment and usage in Activity.
   In **Agents**, press Space on a branch to fold or expand it.
   When you open the list with more than eight current workers, ordinary
   branches start folded. An open branch stays open as workers arrive.
-  Branches needing attention can open automatically. The counts beside a
-  branch cover its descendants. The call count, right-hand status and
-  selected cost belong to that worker. The selected child shows its parent
-  with a short reference. A finished count includes failed and stopped
-  workers. Press `Enter` to inspect the selected worker.
+  Branches needing attention can open automatically.
+- **1/2 finished** means one of the branch's two descendants has finished.
+  Finished counts include failures and stops. Calls and
+  the rightmost status belong to the worker on that row. The selection
+  preview shows its task, effort, cost and available delivery details.
+  A child identifies its parent and adds a short reference when names
+  are ambiguous or the parent is outside the page.
+- Press `n` on a live worker row to move to the next waiting question
+  or unresolved alert on the current page. The search wraps. A folded
+  branch stands in for its hidden workers. Jumping leaves alerts and
+  questions untouched. The shortcut is available when there is another
+  matching row. Check beside the tabs or the preview title for the key.
+  Acknowledged failures still show their status. They leave the issue
+  cycle when no question or alert remains. Look under **Actions** for
+  available commands.
+- Press `Enter` to inspect a worker. The summary keeps the task and
+  recorded usage in view as you move through the menu.
   Choose **Assignment**, **Chat flow** or
   **Result** to read the available details. **Children** opens the branch.
   The chat flow includes messages, tool calls and results, relayed questions
