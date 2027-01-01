@@ -81,6 +81,16 @@ it('removes only the lost comparison and checks that relied on its section', () 
     waiting: ['s0'],
   });
 });
+it('retains an independent check displaced by loss of an unrelated equal comparison', () => {
+  const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
+  const leases = drain(book);
+  const equal = leases.find((l) => l.subject === 's0-c2' && l.role === 'comparison');
+  const check = leases.find((l) => l.subject === 's0-c1' && l.role === 'recheck');
+  if (!equal || !check) throw Error('Missing leases');
+  book.withdraw(equal);
+  expect(book.evidence(check.assignment, 2)?.verdict).toBe('different');
+  expect(book.inspect(2)).toMatchObject({ verified: 19, complete: false, waiting: ['s0'] });
+});
 it('keeps a closed partial result terminal when a different reader loses its grant', () => {
   const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
   const leases = drain(book, 's0-c1/comparison');

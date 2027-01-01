@@ -54,7 +54,12 @@ function fieldError(table: string, error: z.ZodError) {
 
 /** Exact decimal output even when a sum or a single subtraction exceeds safe integer range. */
 export function verifyDeclaredTotals(count: number, input: readonly unknown[], claim?: unknown) {
-  if (!size.safeParse(count).success || input.length < 1 || input.length > 200)
+  if (
+    !size.safeParse(count).success ||
+    !Array.isArray(input) ||
+    input.length < 1 ||
+    input.length > 200
+  )
     return invalid('Supply 1 to 200 rows.');
   const parsed = z.array(countRow).safeParse(input);
   const expected = claimedTotals.optional().safeParse(claim);
@@ -140,6 +145,13 @@ export interface QueueSources {
  * The ordered ticket table defines membership. A claimed ranking must cover
  * every member and cite every inspection for that ID, including conflicts. */
 export function verifyRankedQueue(input: QueueSources) {
+  if (
+    !input ||
+    !Array.isArray(input.tickets) ||
+    !Array.isArray(input.stock) ||
+    !Array.isArray(input.inspections)
+  )
+    return invalid('Supply @tickets, @stock and @checks tables.');
   if (!size.safeParse(input.count).success) return invalid('Use a ticket count from 1 to 200.');
   if (!size.safeParse(input.places).success || input.places > input.count)
     return invalid('Places must be between one and the ticket count.');

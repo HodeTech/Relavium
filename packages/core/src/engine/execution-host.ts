@@ -135,6 +135,8 @@ export interface InterruptedRun {
   readonly workflowId: string;
   /** `true` when the run was suspended at a gate (resumable); `false` when it died mid-execution. */
   readonly resumable: boolean;
+  /** Only the composition owner may recover or terminate this prefix. */
+  readonly treeOwned?: boolean;
   /** A recorded budget rejection survived without its run terminal; derived from ordered gate history. */
   readonly budgetRejected?: boolean;
   /** The highest `sequenceNumber` already persisted for this run — the reconcile event continues from it. */
@@ -517,17 +519,14 @@ export class InMemoryRunStore implements RunStore {
           throw new CorruptRunEventError(runId, event.sequenceNumber, event.type, cause);
         }
       }
-      // The composition owner reconciles the whole tree with parent identity.
-      if (
-        events.some(
-          (e) =>
-            e.type === 'run:admission_contract' &&
-            e.version === CATALOG_ADMISSION_VERSIONS.composition,
-        )
-      )
-        continue;
+      const treeOwned = events.some(
+        (e) =>
+          e.type === 'run:admission_contract' &&
+          e.version === CATALOG_ADMISSION_VERSIONS.composition,
+      );
       interrupted.push({
         runId,
+        ...(treeOwned ? { treeOwned: true } : {}),
         workflowId: started.workflowId,
         resumable: suspension.isResumable(runId),
         ...(suspension.budgetRejections(runId).length === 0 ? {} : { budgetRejected: true }),

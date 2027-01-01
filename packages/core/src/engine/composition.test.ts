@@ -393,6 +393,27 @@ it('executes the admitted child with its own ledger and uses only the named retu
     outputs: { final: { summary: { count: 2, flag: false, label: 'ok' } } },
   });
   const recorded = store.eventsFor(childId);
+  const prefix = new InMemoryRunStore();
+  for (const event of recorded.slice(0, 2)) await prefix.persistEvent(event);
+  const recoveryHost = createInMemoryHost({ store: prefix });
+  const recovery = new WorkflowEngine({
+    host: recoveryHost,
+    executor: createStandardNodeExecutor({ sandbox }),
+  });
+  const held = {
+    runId: childId,
+    parentRunId: rootId,
+    type: 'run:cancelled',
+    timestamp: new Date(0).toISOString(),
+    sequenceNumber: 2,
+  } as const;
+  expect(await prefix.listInterruptedRuns()).toMatchObject([{ runId: childId, treeOwned: true }]);
+  expect(await recovery.reconcile()).toEqual([]);
+  await recoveryHost.terminalOutbox.put(held);
+  expect(await recovery.reconcile()).toEqual([]);
+  expect(await recovery.drainTerminalOutbox()).toEqual([]);
+  expect(await recoveryHost.terminalOutbox.list()).toEqual([held]);
+  expect(prefix.eventsFor(childId)).toEqual(recorded.slice(0, 2));
   expect(recorded.slice(0, 2)).toMatchObject([
     { type: 'run:started', sequenceNumber: 0, inputs: { count: 2, flag: false, label: 'ok' } },
     { type: 'run:admission_contract', sequenceNumber: 1, version: 3 },

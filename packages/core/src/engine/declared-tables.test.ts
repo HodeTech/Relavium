@@ -5,6 +5,14 @@ import {
   verifyRankedQueue,
 } from './declared-tables.js';
 
+it('refuses a missing table at the JavaScript boundary before checking row counts', () => {
+  for (const key of ['tickets', 'stock', 'inspections']) {
+    const queue = { count: 1, places: 1, tickets: [], stock: [], inspections: [] };
+    Reflect.deleteProperty(queue, key);
+    expect(verifyRankedQueue(queue)).toMatchObject({ state: 'invalid' });
+  }
+});
+
 const indices = Array.from({ length: 20 }, (_, i) => i + 1);
 const id = (n: number) => String(n).padStart(2, '0');
 const drawers = indices.map((i) => {

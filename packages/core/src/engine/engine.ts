@@ -8532,7 +8532,7 @@ export class WorkflowEngine {
       // `run:failed` past the held `run:completed`, and the next drain would drop that entry as already-terminal
       // — the completed run relabelled failed and its outputs gone, which is exactly what the outbox exists to
       // prevent (ADR-0078 §4). It keeps reporting `uncertain` until a drain can write what it holds.
-      if (drained.handled(run.runId)) continue;
+      if (run.treeOwned || drained.handled(run.runId)) continue;
       if (run.resumable) {
         // A run parked at a gate is intentionally left for the checkpoint/resume path (1.R):
         // rehydrating its full RunExecution from the persisted step_executions + run_events is the
@@ -8912,6 +8912,9 @@ export class WorkflowEngine {
         await this.#forgetOutbox(runId, noteFailure);
         continue;
       }
+      // Retain this entry for a bound tree reopen. The in-memory store
+      // shares an outbox between ordinary runs and composition members.
+      if (open.treeOwned) continue;
       // **A run another process is actively running must not receive a DEAD process's terminal.** The same
       // §7 hazard `reconcile()` has, and it is sharper here: the held event is a terminal a crashed process
       // built from ITS view of the run. If a live owner has since resumed that run — a gate resume, say —

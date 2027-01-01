@@ -469,9 +469,18 @@ export class ReleaseBook {
           if (child.work.after === lease.subject) retire(child);
       }
       if (lease.role === 'source' || lease.role === 'comparison') {
-        const displaced = new Set(this.#allocations.inspect().displaced);
+        // A slot can be displaced without losing its original premise.
+        // Only a check that used the denied comparison loses authority.
         for (const row of this.#current.values()) {
-          if (row.work.target && displaced.has(row.work.target)) retire(row);
+          const target = row.work.target;
+          if (
+            target &&
+            this.#current.get(target.member)?.state === 'stopped' &&
+            (lease.role === 'source'
+              ? row.lease.section === lease.section
+              : target.member === lease.subject)
+          )
+            retire(row);
         }
       }
       if (this.#accepted) {
