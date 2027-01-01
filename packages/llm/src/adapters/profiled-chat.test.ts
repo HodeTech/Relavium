@@ -2401,3 +2401,42 @@ it.each(
     expect(costTracker.cumulativeCostMicrocents).toBe(second === 3 ? 37 : 0);
   },
 );
+
+it('keeps the settled price when an untracked buffered reply is cancelled after text', async () => {
+  const controller = new AbortController();
+  const send = vi.fn<ProviderFetch>(() =>
+    Promise.resolve(
+      Response.json({
+        ...structuredReply,
+        usage: {
+          prompt_tokens: 16,
+          completion_tokens: 4,
+          total_tokens: 20,
+          prompt_tokens_details: { cached_tokens: 0 },
+          completion_tokens_details: { reasoning_tokens: 1 },
+        },
+      }),
+    ),
+  );
+  const scoped = heldRoute(send, true, 37);
+  const costTracker = new CostTracker();
+  const attempts: unknown[] = [];
+  const chain = new FallbackChain([{ provider: scoped.provider, model, maxAttempts: 1 }], {
+    keyFor: () => '',
+    sleep: () => Promise.resolve(),
+    costTracker,
+    newAbortController: () => new AbortController(),
+    setTimer: () => () => undefined,
+    onAttempt: (record) => attempts.push(record),
+  });
+  for await (const chunk of chain.stream({ ...request, signal: controller.signal })) {
+    if (chunk.type === 'text_delta') controller.abort();
+  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(send).toHaveBeenCalledOnce();
+  expect(scoped.finish).toHaveBeenCalledOnce();
+  expect(attempts).toMatchObject([
+    { usage: { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } } },
+  ]);
+  expect(costTracker.cumulativeCostMicrocents).toBe(37);
+});

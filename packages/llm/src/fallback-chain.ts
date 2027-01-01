@@ -1593,7 +1593,14 @@ export class FallbackChain {
           // Without an invocation identity there is no safe late correction.
           // An adapter footer can still be contradicted by the outstanding
           // read. Only the verified stream can make that count final.
-          if (!record.invocation && !usage && nativeReceipt?.kind === 'complete') {
+          // A fully buffered response can already have settled before
+          // its text is consumed. Cancellation cannot undo that receipt.
+          if (
+            !record.invocation &&
+            !usage &&
+            !scoped?.receipt &&
+            nativeReceipt?.kind === 'complete'
+          ) {
             usage = ownUsageEvidence({ kind: 'missing', reason: 'interrupted' });
             // The spending lease must not settle the same provisional footer.
             this.#scopedSpending.get(info)?.finishDelivered?.(usage);
