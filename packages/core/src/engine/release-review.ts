@@ -470,10 +470,14 @@ export class ReleaseBook {
   // Withdrawal can displace the first choice in a section or a spare
   // in another section. Keep dispatched evidence and its original cost.
   // A failed attempt must never give a new reader a stale selection.
+  #displaced(row: Entry) {
+    return (
+      row.state === 'missing' && !!row.work.target && !this.#allocations.current(row.work.target)
+    );
+  }
   #retireDisplaced() {
-    for (const row of this.#current.values())
-      if (row.state === 'missing' && row.work.target && !this.#allocations.current(row.work.target))
-        this.#retireReader(row);
+    for (const work of this.#replacements)
+      if (work.target && !this.#allocations.current(work.target)) this.#replacements.delete(work);
   }
   #retireDependents(lease: ReleaseLease) {
     if (lease.role === 'source') {
@@ -573,11 +577,7 @@ export class ReleaseBook {
       microcents: reliable ? microcents : undefined,
     });
     if (status === 'uncertain') this.stop('uncertain');
-    if (activation) {
-      this.#allocations.settle(activation, supported(status));
-      if (status === 'missing' && !this.#allocations.current(activation.target))
-        this.#retireReader(entry);
-    }
+    if (activation) this.#allocations.settle(activation, supported(status));
     if (work.role === 'comparison') {
       const observation = status === 'uncertain' || status === 'stopped' ? 'missing' : status;
       if (!this.#allocations.record(work.row.id, entry.revision, observation))
@@ -613,7 +613,7 @@ export class ReleaseBook {
       return;
     const current = [...this.#current.values()];
     if (current.some((e) => e.state === 'disputed')) return 'disputed';
-    const gaps = current.filter((e) => e.state === 'missing');
+    const gaps = current.filter((e) => e.state === 'missing' && !this.#displaced(e));
     if (!gaps.length) return;
     if (this.#repairCount) return 'used';
     if (gaps.length > REVIEW_LIMITS.releaseReplacements) return 'limit';
@@ -724,6 +724,7 @@ export class ReleaseBook {
           .filter((entry) => !this.#withdrawn.has(entry.lease))
           .map((entry) => {
             const { lease, state, settlement, work } = entry;
+            const displaced = this.#displaced(entry);
             return {
               attempt: lease.assignment,
               generation: lease.generation,
@@ -736,7 +737,8 @@ export class ReleaseBook {
               occurrence: lease.occurrence,
               state,
               settlement,
-              current: this.#current.get(key(work)) === entry,
+              current: !displaced && this.#current.get(key(work)) === entry,
+              ...(displaced ? { displaced: true } : {}),
               affected: work.role === 'source' ? 9 : 1,
             };
           })
@@ -760,7 +762,7 @@ export class ReleaseBook {
     const pending = this.#pending(selection);
     const verified = visible ? entries.filter((e) => supported(e.state)).length : 0;
     const missing = entries
-      .filter((e) => e.state === 'missing' || e.state === 'disputed')
+      .filter((e) => (e.state === 'missing' && !this.#displaced(e)) || e.state === 'disputed')
       .map((e) => e.lease.assignment);
     const required = this.#base.size + selection.differences.length;
     return {

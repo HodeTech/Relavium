@@ -318,6 +318,15 @@ it('cannot turn an in-flight recheck displaced before settlement into another gr
       if (!withdrawn) throw Error('No premise');
       book.withdraw(withdrawn);
       expect(book.settle(next, receipt(next, true), 2)).toBe(true);
+      expect(book.withdrawn(next)).toBe(false);
+      expect(book.disposition(next)).toBe('missing');
+      expect(book.progress(2).history.at(-1)).toMatchObject({
+        attempt: next.assignment,
+        current: false,
+        displaced: true,
+        state: 'missing',
+        settlement: { requests: 2 },
+      });
       break;
     }
     book.settle(next, receipt(next), 1);

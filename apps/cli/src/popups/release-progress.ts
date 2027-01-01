@@ -29,6 +29,10 @@ const gap = (row: Reading) =>
   row.current && ['missing', 'disputed', 'uncertain'].includes(row.state);
 const finding = (row: Reading) =>
   row.current && row.role === 'recheck' && row.state === 'different';
+function priorStatus(row: Reading) {
+  if (row.displaced) return ' · no longer selected';
+  return row.current ? '' : ' · replaced';
+}
 function priority(row: Reading) {
   if (gap(row)) return 0;
   return finding(row) ? 1 : 2;
@@ -220,7 +224,7 @@ export function releaseProgress(s: ReleaseStatus) {
   const attempts = ordered.map((row) => ({
     id: 'read/' + row.attempt,
     label: 'Attempt ' + row.attempt + ' · ' + row.section + ' · ' + row.subject,
-    detail: row.role + ' · ' + row.state + (row.current ? '' : ' · replaced'),
+    detail: row.role + ' · ' + row.state + priorStatus(row),
   }));
   return { lead, summary, ordered, detail, attempts, next, needed, spare };
 }
@@ -242,7 +246,7 @@ export function releaseAttempt(
       row.generation +
       ' · occurrence ' +
       row.occurrence +
-      (row.current ? '' : ' · replaced'),
+      priorStatus(row),
     s.provider + ' / ' + s.model + ' · ' + s.effort + ' effort',
     'One read_file call reads five supplied originals. Compare the first two integers. No other tool or skill.',
     m
