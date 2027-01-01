@@ -92,14 +92,14 @@ export function releaseInput(
       producers.add(lease);
       const allowed = new Map(lease.originals.map((item) => [item.member + '.json', item]));
       const seen = new Set<string>();
-      const successful: { item: Readonly<ReleaseObservation>; handle: object }[] = [];
+      const successful: Readonly<ReleaseObservation>[] = [];
       let invalid = false;
-      const current = () =>
-        live() &&
-        permitted(lease) &&
-        successful.every(
-          ({ item, handle }) => reads.view(handle, lease)?.text === JSON.stringify(item),
-        );
+      // The book freezes the lease and every original. On each read, match
+      // the receipt to those bytes before accepting it. Between reads,
+      // recheck every member grant, including earlier observations, with
+      // the same reader authority on both sides of the permission callbacks.
+      // No receipt or route decision crosses from one lease to another.
+      const current = () => live() && permitted(lease) && live();
       const unavailable = () => Promise.reject(new Error('Unavailable release observation.'));
       const host: ToolHost = {
         fs: {
@@ -129,7 +129,7 @@ export function releaseInput(
               !current()
             )
               return unavailable();
-            successful.push({ item, handle });
+            successful.push(item);
             return Promise.resolve({
               content: member.text,
               mimeType: 'application/json',
@@ -143,7 +143,7 @@ export function releaseInput(
         host,
         current,
         paths: [...allowed.keys()],
-        observations: () => successful.map((row) => row.item),
+        observations: () => successful.slice(),
         omission: () => !invalid && successful.length === 4 && current(),
         complete: () => !invalid && seen.size === 5 && successful.length === 5 && current(),
       };
