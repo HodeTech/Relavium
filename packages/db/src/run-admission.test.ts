@@ -156,6 +156,22 @@ describe('durable run admission contract', () => {
     expect(custody.lookup('chat', owner.runId)).toEqual(retiring);
     expect(() => add(130)).toThrow(RunAdmissionContractError);
     expect(custody.pending('chat')).toHaveLength(128);
+    // Simulate an inherited over-capacity home with interrupted retirement.
+    client.sqlite
+      .prepare(
+        'INSERT INTO private_run_custody(run_id,artifact_id,owner_session_id,source_digest,invocation_digest,retiring) SELECT ?,?,owner_session_id,source_digest,invocation_digest,1 FROM private_run_custody WHERE run_id=?',
+      )
+      .run(
+        'ffffffff-0000-4000-8000-000000000001',
+        'ffffffff-0000-4000-8000-000000000002',
+        owner.runId,
+      );
+    expect(custody.page('chat').more).toBe(true);
+    expect(() => custody.pending('chat')).toThrow();
+    const last = custody.lookup('chat', 'ffffffff-0000-4000-8000-000000000001');
+    if (!last) throw Error('Missing retirement');
+    custody.finish(last);
+    expect(custody.page('chat').more).toBe(false);
     custody.finish(retiring);
     expect(add(130)).toBeDefined();
   });

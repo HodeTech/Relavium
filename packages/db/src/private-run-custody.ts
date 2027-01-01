@@ -178,7 +178,7 @@ export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
       return row && receipt(row);
     },
 
-    pending(ownerSessionId: string): readonly PrivateRunReceipt[] {
+    page(ownerSessionId: string) {
       const rows = db
         .select()
         .from(links)
@@ -186,8 +186,15 @@ export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
         .orderBy(links.runId)
         .limit(maximumReceipts + 1)
         .all();
-      if (rows.length > maximumReceipts) refuse();
-      return rows.map(receipt);
+      return {
+        entries: rows.slice(0, maximumReceipts).map(receipt),
+        more: rows.length > maximumReceipts,
+      };
+    },
+    pending(ownerSessionId: string): readonly PrivateRunReceipt[] {
+      const page = this.page(ownerSessionId);
+      if (page.more) refuse();
+      return page.entries;
     },
 
     /** A pending cancellation and first dispatch compete for the same write
