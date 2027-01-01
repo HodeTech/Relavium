@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoTimestamp } from './iso-time.js';
 
 import { ChatTitlePurposeSchema } from './chat-title.js';
 import { MAX_MODEL_FALLBACKS, ProviderSchema } from './agent.js';
@@ -48,7 +49,7 @@ const timestampSeq = {
   cumulativeCostMicrocents: nonNegativeInt.optional(),
   cumulativeUnpricedCalls: nonNegativeInt.max(Number.MAX_SAFE_INTEGER).optional(),
   usageCoverage: UsageCoverageSchema.optional(),
-  timestamp: z.string().datetime({ offset: true }),
+  timestamp: isoTimestamp,
   sequenceNumber: nonNegativeInt,
 };
 
@@ -325,7 +326,7 @@ export const RunDispatchBlockedEventSchema = z.object({
           /** ADR-0285. Resume this exact durable start only after proof of no provider entry. */
           startedSequenceNumber: positiveInt.max(Number.MAX_SAFE_INTEGER).optional(),
           /** Original absolute deadline, when an attempt has already consumed its start basis. */
-          deadlineAt: z.string().datetime({ offset: true }).optional(),
+          deadlineAt: isoTimestamp.optional(),
         })
         .strict(),
     )
@@ -749,10 +750,10 @@ export const MediaJobSubmittedEventSchema = z.object({
   provider: ProviderSchema,
   model: nonEmptyString, // canonical model id
   modality: z.enum(MEDIA_BILLED_MODALITIES), // image | audio | video
-  startedAt: z.string().datetime({ offset: true }), // ISO-8601 job-SUBMIT time (when generateMedia returned the jobId; the deadlineAt anchor), not the node-start time
+  startedAt: isoTimestamp, // ISO-8601 job-SUBMIT time (when generateMedia returned the jobId; the deadlineAt anchor), not the node-start time
   // deadlineAt = startedAt + [defaults].media_job_deadline_ms; on resume `now > deadlineAt` short-circuits a
   // doomed re-poll. An offset is allowed, so a consumer MUST compare via Date.parse, never lexicographically.
-  deadlineAt: z.string().datetime({ offset: true }),
+  deadlineAt: isoTimestamp,
   /**
    * The exact authored billed volume at SUBMIT time (count for image, `duration_seconds` for audio/video) —
    * frozen here by [ADR-0074](../../docs/decisions/0074-durable-conservative-budget-commitments.md) §3.
@@ -808,7 +809,7 @@ export const HumanGatePausedEventSchema = z.object({
   // gate auto-resolves AND so a Phase-2 crash-resume can re-arm the timer from the persisted log (the
   // engine derives no separate gate record — execution-model.md). Absent ⇒ no timeout configured.
   timeoutAction: TimeoutActionSchema.optional(),
-  expiresAt: z.string().datetime({ offset: true }).optional(),
+  expiresAt: isoTimestamp.optional(),
   allowanceQuote: AllowanceQuoteResultSchema.optional(),
 });
 export type HumanGatePausedEvent = z.infer<typeof HumanGatePausedEventSchema>;

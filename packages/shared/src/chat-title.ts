@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { utcTime } from './iso-time.js';
 import { utf8ByteLength } from './bytes.js';
 import {
   chatName,
@@ -43,7 +44,7 @@ export const TitleClaimSchema = z
     expectedRevision: count,
     workingDir: z.string().min(1).max(32768),
     limits: z.object({ tokens: count, usd: count }).strict(),
-    startedAt: z.string().datetime(),
+    startedAt: utcTime,
   })
   .strict();
 export type TitleClaim = Readonly<z.infer<typeof TitleClaimSchema>>;

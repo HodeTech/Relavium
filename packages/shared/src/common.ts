@@ -74,16 +74,18 @@ const syntax = z.url();
 export const hasUrlSyntax = (text: string): boolean => syntax.safeParse(text).success;
 export const authoredUrl = z.string().refine(hasUrlSyntax, 'expected a URL');
 
+const observedInteger = z.number().superRefine((value, ctx) => {
+  if (!Number.isInteger(value))
+    ctx.addIssue({ code: 'invalid_type', expected: 'integer', message: 'expected an integer' });
+});
+
 /** A positive integer (>= 1). */
-export const positiveInt = z.number().positive().refine(Number.isInteger, 'expected an integer');
+export const positiveInt = observedInteger.positive();
 
 /** A non-negative integer (>= 0). */
 // Legacy usage and run events can carry observational counts beyond the
 // safe-integer range. Budget grants and session evidence apply their own caps.
-export const nonNegativeInt = z
-  .number()
-  .nonnegative()
-  .refine(Number.isInteger, 'expected an integer');
+export const nonNegativeInt = observedInteger.nonnegative();
 
 /**
  * Matches a URL that embeds credentials in its authority (`scheme://user:pass@host`).

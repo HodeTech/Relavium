@@ -16,7 +16,7 @@ import {
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { snapshotDependencyClosure } from './dependency-closure.mjs';
+import { addProducerZod, snapshotDependencyClosure } from './dependency-closure.mjs';
 import { checkClosureGuards } from './closure-smoke.mjs';
 import { systemTool } from './system-tools.mjs';
 import { verifyBaselineProvenance, checkBaselineProvenanceGuards } from './baseline-provenance.mjs';
@@ -232,6 +232,7 @@ export function prepareReplayEnvironment({
     pins,
     portableBytes,
   );
+  addProducerZod(roots.installedDependencyRoot, owned, dependencyRuntime);
   for (const file of workerFiles) {
     const bytes = readFileSync(join(owned, file));
     dependencyRuntime.files.push({

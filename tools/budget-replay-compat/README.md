@@ -103,13 +103,22 @@ The locally compiled `better-sqlite3/build/Release/better_sqlite3.node` is the e
 platform exception to portable matching. Its package version and source are pinned;
 its actual binary is copied, hashed for the invocation and checked at runtime. The
 archived baseline lockfile is immutable. The current repository lockfile can evolve;
-the check verifies the archived lockfile and reads portable packages only from the shipped byte
-archive. Ordinary installed portable dependency updates, removals, changed peers or newly present
-optionals do not change this predecessor. Only the matching installed `better-sqlite3` native
+the check verifies the archived lockfile and reads the predecessor's portable packages only from
+the shipped byte archive. Ordinary installed portable dependency updates, removals, changed peers or newly present
+optionals do not change this predecessor. For the predecessor, only the matching installed `better-sqlite3` native
 package/version is required for the current platform; its binary is intentionally invocation-specific.
 The check never installs packages or resolves dependencies over the network. Native updates must
 retain that explicit baseline platform exception; neither source, portable bytes nor pins are refreshed.
 Git and tar are invoked by absolute standard OS installation paths, not an inherited PATH entry.
+
+The current producer needs **Zod 4.6.7**. Its dependency-free runtime is
+copied from the frozen workspace install. The [capture](dependency-closure.mjs)
+checks the shared package’s installed target and the aggregate inventory
+of 258 JavaScript and JSON files before any worker runs. Update the inventory
+after reviewing a version change. Only imports from producer source may
+select this root. The previous reader and archived SDK edges retain
+their original selections. Each of the six stages checks the actual
+workspace resolution trace against its expected Zod version.
 
 All extraction, snapshots, logs, loader traces, SQLite databases, caches and
 temporary files go into one exclusive external `relavium-budget-replay-*`

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nonNegativeInt } from './common.js';
 import { REASONING_EFFORTS } from './constants.js';
 import { ownAnswerIssue } from './ask-answer.js';
 
@@ -261,12 +262,10 @@ export const DelegationSnapshotSchema = DelegationReceiptSchema.extend({
   hostLaunchEffort: z.enum(REASONING_EFFORTS).optional(),
   endedAt: z.number().int().nonnegative().optional(),
   elapsedMs: z.number().int().nonnegative(),
-  costMicrocents: z.number().int().nonnegative(),
+  costMicrocents: nonNegativeInt,
   /** False for pending, incomplete or unpriced calls. Older activity did not retain this evidence. */
   costComplete: z.boolean().optional(),
-  tokens: z
-    .object({ input: z.number().int().nonnegative(), output: z.number().int().nonnegative() })
-    .strict(),
+  tokens: z.object({ input: nonNegativeInt, output: nonNegativeInt }).strict(),
   pendingMessages: z.number().int().nonnegative(),
   resultAvailable: z.boolean(),
   /** Present after the build when the child reports its actual wiring. */

@@ -1926,6 +1926,14 @@ describe('parseStoredRunEvent — the forward-compatible read (ADR-0074 §5)', (
     executionMode: 'local' as const,
   };
 
+  it.each(['2026-12-31T21:00Z', '2026-12-31T21:00:00+0300'])(
+    'retains historical timestamp %s',
+    (timestamp) => {
+      const row = { ...known, timestamp };
+      expect(parseStoredRunEvent(row)).toEqual(row);
+    },
+  );
+
   it('parses a known event exactly as the strict schema does — validated and stripped, not passed through', () => {
     expect(parseStoredRunEvent(known)).toEqual(RunEventSchema.parse(known));
     // The other half of the same §Forward-compatibility sentence: consumers ignore unknown FIELDS too. A newer

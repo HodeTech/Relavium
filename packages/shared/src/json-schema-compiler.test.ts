@@ -333,6 +333,8 @@ describe('strict mode — what it now genuinely ENFORCES', () => {
       ['date', '2026-09-04', '2026-13-99'],
       ['time', '12:34:56Z', '12:34:56'],
       ['duration', 'P1DT2H', 'not-a-duration'],
+      ['duration', 'PT1.5H', 'PT1.5H10M'],
+      ['uuid', '00000000-0000-0000-0000-000000000001', 'not-a-uuid'],
       ['ipv4', '192.168.0.1', '999.1.1.1'],
       ['ipv6', '::1', 'not::an::address::at::all'],
     ];

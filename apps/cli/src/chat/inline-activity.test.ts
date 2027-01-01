@@ -1,8 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createInlineWorkflowActivity } from './inline-activity.js';
+import { createInlineWorkflowActivity, InlineWorkflowSnapshotSchema } from './inline-activity.js';
 
 describe('the inline workflow activity store', () => {
+  it('restores aggregate usage beyond a single call limit', () => {
+    const store = createInlineWorkflowActivity({ now: () => 42 });
+    store.start({ id: 'run-1', workflowId: 'inline-review', startedAt: 42, stop: vi.fn() });
+    const snapshot = {
+      ...store.list()[0],
+      costMicrocents: 2 ** 53,
+      tokens: { input: 2 ** 53, output: 0 },
+    };
+    expect(InlineWorkflowSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    expect(
+      InlineWorkflowSnapshotSchema.safeParse({ ...snapshot, tokens: { input: -1, output: 0 } })
+        .success,
+    ).toBe(false);
+  });
+
   it('registers a started run, records node state, and exposes a bounded snapshot', () => {
     let now = 1_000;
     const store = createInlineWorkflowActivity({ now: () => now });

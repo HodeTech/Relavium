@@ -855,7 +855,7 @@ function applyFormat(schema: z.ZodString, format: string): z.ZodString {
     case 'email':
       return schema.email();
     case 'uuid':
-      return schema.uuid();
+      return schema.regex(z.regexes.guid);
     case 'uri':
     case 'url':
       return schema.refine(hasUrlSyntax, 'expected a URL');
@@ -870,7 +870,7 @@ function applyFormat(schema: z.ZodString, format: string): z.ZodString {
       // is the opposite: it accepts a bare `12:34:56` and rejects `12:34:56Z` and `12:34:56+03:00`.
       return schema.regex(RFC_3339_FULL_TIME);
     case 'duration':
-      return schema.duration();
+      return schema.regex(z.regexes.extendedDuration);
     case 'ipv4':
       return schema.ipv4();
     case 'ipv6':

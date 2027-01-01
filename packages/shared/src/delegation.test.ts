@@ -35,6 +35,18 @@ const SNAPSHOT = {
 } as const;
 
 describe('the standardized delegation I/O contract', () => {
+  it('can reopen aggregate usage beyond a single call limit', () => {
+    const snapshot = {
+      ...SNAPSHOT,
+      tokens: { input: 2 ** 53, output: 0 },
+      costMicrocents: 2 ** 53,
+    };
+    expect(DelegationSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    expect(DelegationSnapshotSchema.safeParse({ ...snapshot, costMicrocents: 0.25 }).success).toBe(
+      false,
+    );
+  });
+
   it('accepts a bounded task with provenance-labelled context and literal files', () => {
     expect(
       DelegatedTaskInputSchema.parse({

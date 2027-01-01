@@ -41,6 +41,19 @@ const baseSession = (overrides: Record<string, unknown> = {}): unknown => ({
 });
 
 describe('SessionMessageSchema', () => {
+  it.each(['2026-12-31T21:00Z', '2026-12-31T21:00-0330'])(
+    'keeps the original clock spelling %s',
+    (timestamp) => {
+      expect(SessionMessageSchema.parse(baseMessage({ timestamp })).timestamp).toBe(timestamp);
+    },
+  );
+  it.each(['2026-12-31T21:00', '2026-12-31T21:00+2460', '2026-02-30T21:00Z'])(
+    'refuses an invalid instant %s',
+    (timestamp) => {
+      expect(SessionMessageSchema.safeParse(baseMessage({ timestamp })).success).toBe(false);
+    },
+  );
+
   it('accepts a message for each role', () => {
     for (const role of SessionMessageRoleSchema.options) {
       const content =

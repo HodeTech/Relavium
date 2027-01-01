@@ -1,5 +1,6 @@
 /** Scalar durable budget authority and frozen price evidence (ADR-0097/0100/0101). */
 import { z } from 'zod';
+import { isoTimestamp } from './iso-time.js';
 import { ProviderSchema } from './agent.js';
 import { MEDIA_BILLED_MODALITIES } from './constants.js';
 
@@ -8,11 +9,7 @@ import { MEDIA_BILLED_MODALITIES } from './constants.js';
 const normalizeZero = (value: number): number => (value === 0 ? 0 : value);
 const quantity = z.number().finite().nonnegative().transform(normalizeZero);
 // These are existing observations, not granted money. Preserve BudgetPausedEvent's range.
-const observedMicrocents = z
-  .number()
-  .nonnegative()
-  .refine(Number.isInteger)
-  .transform(normalizeZero);
+const observedInteger = z.number().nonnegative().refine(Number.isInteger).transform(normalizeZero);
 const safeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const BudgetMicrocentsSchema = safeInteger.transform(normalizeZero);
 const count = BudgetMicrocentsSchema;
@@ -167,9 +164,9 @@ export type BudgetAllowanceState = z.infer<typeof BudgetAllowanceStateSchema>;
 
 // The run/node/gate event envelope is owned by run-event.ts.
 const deadlineFields = {
-  timeoutMs: z.number().finite().int().nonnegative().transform(normalizeZero).optional(),
+  timeoutMs: observedInteger.optional(),
   timeoutAction: z.enum(['approve', 'reject']).optional(),
-  expiresAt: z.string().datetime({ offset: true }).optional(),
+  expiresAt: isoTimestamp.optional(),
 };
 export const BudgetAuthorizationStateSchema = z
   .discriminatedUnion('state', [
@@ -177,8 +174,8 @@ export const BudgetAuthorizationStateSchema = z
       .object({
         state: z.literal('paused'),
         allowance: BudgetAllowanceStateSchema,
-        spentMicrocents: observedMicrocents,
-        limitMicrocents: observedMicrocents,
+        spentMicrocents: observedInteger,
+        limitMicrocents: observedInteger,
         ...deadlineFields,
       })
       .strict(),

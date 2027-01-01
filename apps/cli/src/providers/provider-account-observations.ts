@@ -16,7 +16,10 @@ const credit = z
   .max(32)
   .regex(/^\d+(?:\.\d+)?$/u);
 const tokens = z.int().nonnegative();
-const timestamp = z.iso.datetime({ offset: true });
+const timestamp = z.union([
+  z.iso.datetime({ offset: true }),
+  z.iso.datetime({ offset: true, precision: -1 }),
+]);
 
 const payload = z.object({
   remaining_cr: z.unknown().optional(),

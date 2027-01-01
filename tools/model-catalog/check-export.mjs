@@ -1,5 +1,6 @@
-/** Offline counterpart of relavium-catalog/test/fixtures/catalog-comparison-v1/pins.json.
- * Change together with a reviewed publisher comparison when the wire contract changes. */
+/** Candidate for relavium-catalog/test/fixtures/catalog-comparison-v1/pins.json.
+ * Change only after running the publisher comparison. The Zod 4 handoff is recorded
+ * in docs/roadmap/phases/phase-2.7/pr-118-dependencies.md. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -8,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const pins = new Map([
-  ['contract.json', '770673fe3c26791a0ad2ba3c4f257b825b4c26b5840e4c217d7eff21bc98d79d'],
+  ['contract.json', '028d5afb538823424a5c544e12eac75f622a6f4a8296aeb7ed54c917fb68f704'],
   ['client-review-v1.json', 'ef5a3107ff0bba97b4668c2d5573bf7fb05c4dfc1822cdc593823bdd590c13a9'],
   ['native-review-v1.json', '3bd9ab701d72fe4d207039c79c742e86349db8b08872f56b529b8091f3d0ab2e'],
 ]);

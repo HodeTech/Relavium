@@ -47,6 +47,9 @@ export interface InlineWorkflowSnapshot {
   readonly historyNote?: string;
 }
 
+// Totals across individually bounded calls can exceed the safe integer range.
+const aggregate = z.number().nonnegative().refine(Number.isInteger);
+
 /** The durable summary shape a resumed `/activity` reads back; a damaged row is skipped, never trusted. */
 export const InlineWorkflowSnapshotSchema = z
   .object({
@@ -56,13 +59,13 @@ export const InlineWorkflowSnapshotSchema = z
     startedAt: z.number().int().nonnegative(),
     endedAt: z.number().int().nonnegative().optional(),
     elapsedMs: z.number().int().nonnegative(),
-    costMicrocents: z.number().int().nonnegative(),
+    costMicrocents: aggregate,
     costComplete: z.boolean().optional(),
     usageComplete: z.boolean().optional(),
     tokens: z
       .object({
-        input: z.number().int().nonnegative(),
-        output: z.number().int().nonnegative(),
+        input: aggregate,
+        output: aggregate,
       })
       .strict(),
     summary: z.array(InlineWorkflowNodeSchema),

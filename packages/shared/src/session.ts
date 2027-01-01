@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoTimestamp } from './iso-time.js';
 
 import { AgentSnapshotSchema } from './agent.js';
 import { kebabIdSchema, nonEmptyString, nonNegativeInt } from './common.js';
@@ -39,9 +40,6 @@ export type SessionStatus = z.infer<typeof SessionStatusSchema>;
  *  `LlmRole`, where the system prompt is a separate top-level field). */
 export const SessionMessageRoleSchema = z.enum(['system', 'user', 'assistant', 'tool']);
 export type SessionMessageRole = z.infer<typeof SessionMessageRoleSchema>;
-
-/** ISO-8601 with a required UTC `Z` or numeric offset (matches the run-event envelope's `timestamp`). */
-const isoTimestamp = z.string().datetime({ offset: true });
 
 /** The chat modes a record names: the one closed list (`constants.ts`), never `config.ts`'s schema (which imports this module's graph). */
 const RecordedChatModeSchema = z.enum(CHAT_MODES);
