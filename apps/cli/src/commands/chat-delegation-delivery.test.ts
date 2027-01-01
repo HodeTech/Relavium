@@ -4122,15 +4122,13 @@ it.each(
             return verify(signal);
           });
           const prior = requests.length;
-          await chat
-            .getSnapshot()
-            .resultChips?.submit({
-              text,
-              display: text,
-              source: { text },
-              sent,
-              pause: vi.fn<() => void>(),
-            });
+          await chat.getSnapshot().resultChips?.submit({
+            text,
+            display: text,
+            source: { text },
+            sent,
+            pause: vi.fn<() => void>(),
+          });
           expect(check).toHaveBeenCalledOnce();
           expect(requests).toHaveLength(prior);
           check.mockRestore();
