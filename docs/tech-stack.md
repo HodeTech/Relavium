@@ -102,8 +102,8 @@ adversarially reviewed by a 10-agent workflow before being locked.
 - **Monorepo**: Turborepo + pnpm workspaces (see [project-structure.md](project-structure.md))
 - **UI**: shadcn/ui + Radix on Tailwind, shared via `packages/ui`
 - **Canvas**: ReactFlow (custom node types in `packages/ui`)
-- **Schemas / types**: Zod (shared via `packages/shared` — `@relavium/shared`'s only runtime dependency) — see [ADR-0020](decisions/0020-zod-runtime-schema-library.md)
-- **Testing**: Vitest (unit), Playwright (e2e)
+- **Schemas / types**: Zod 4 (shared via `packages/shared` — `@relavium/shared`'s only runtime dependency) — see [ADR-0020](decisions/0020-zod-runtime-schema-library.md)
+- **Testing**: Vitest 4 (unit), Playwright (e2e)
 
 > Phase-2-only rows (PostgreSQL/Redis/BullMQ, Better Auth) are marked explicitly.
 > They are not part of the shipped Phase 1 stack. The **managed-inference** rows

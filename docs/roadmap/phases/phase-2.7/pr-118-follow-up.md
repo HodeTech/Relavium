@@ -1,6 +1,6 @@
 # PR 118 review follow-up
 
-> 2027-01-01 · [Workspace](README.md) · [Implementation log](implementation-log.md) · [Decisions](decision-register.md)
+> 2027-01-01 · [Workspace](README.md) · [Implementation log](implementation-log.md) · [Decisions](decision-register.md) · [Dependency review](pr-118-dependencies.md)
 
 Both reviews cover `24bd72070`. A uses the first report’s H1–H15
 numbering. B uses the second report’s B-1 and H-1–H-11. The tables

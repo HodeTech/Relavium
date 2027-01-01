@@ -3,7 +3,9 @@
 > Under review on `development` · 2027-01-01 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
 Read the [PR #118 follow-up](pr-118-follow-up.md) for corrections after
-`24bd72070` and the limits of the earlier measurements.
+`24bd72070` and the limits of the earlier measurements. The
+[dependency review](pr-118-dependencies.md) maps each Dependabot alert
+to the affected versions, the update and the verification evidence.
 
 Start with the [six implementation steps](implementation-plan.md#delivery-sequence)
 and [two qualification steps](implementation-plan.md#remaining-qualification-on-development--2026-12-31).
