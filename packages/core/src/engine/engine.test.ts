@@ -3285,6 +3285,44 @@ describe('WorkflowEngine — `merge_strategy: first` waits for every branch', ()
 // --- condition skip-propagation + fan-in over a skipped branch --------------------------------
 
 describe('WorkflowEngine — condition skip-propagation', () => {
+  it.each(['branch', 'default', 'parallel', 'ordinary', 'extra', 'implicit'])(
+    'orders a template read without reviving a skipped route (%s)',
+    async (route) => {
+      const immediate = route === 'branch' || route === 'default';
+      const fallback = route === 'default';
+      const extra = route === 'extra' ? '    - { from: start, to: reader }' : '';
+      const spec = workflow(`  id: control
+  agents:
+    - { id: audit, provider: anthropic, model: claude-haiku-4-5, system_prompt: Report }
+  nodes:
+    - { id: start, type: input }
+    - { id: decision, type: condition, expression: 'false', branches: [{when: true, target_node: ${fallback ? 'stop' : immediate ? 'reader' : 'fork'}}], default: ${fallback ? 'reader' : 'stop'} }
+    - { id: fork, ${route === 'parallel' ? 'type: parallel, parallel_of: [reader]' : "type: transform, transform: '1'"} }
+    - { id: reader, type: agent, agent_ref: audit, prompt_template: '{{run.outputs["start"] | json}}' }
+    - { id: stop, type: output }
+  edges:
+    - { from: start, to: decision }
+${route === 'ordinary' || route === 'extra' ? '    - { from: fork, to: reader }' : ''}
+${extra}`);
+      const events = await drain(
+        engineWith({
+          decision: () => ({ kind: 'branch', output: false, selected: ['stop'] }),
+        }).start({ workflow: spec }),
+      );
+      const live = route === 'extra' || route === 'implicit';
+      expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'reader')).toBe(live);
+      if (!live)
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'node:skipped',
+            nodeId: 'reader',
+            reason: immediate ? 'branch_not_taken' : 'upstream_unreachable',
+          }),
+        );
+      expect(events.at(-1)?.type).toBe('run:completed');
+    },
+  );
+
   const CONDITIONAL = `  id: cond
   nodes:
     - { id: start, type: input }
