@@ -311,6 +311,14 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   );
   const guided = builtInWiredPrompt(latest.tools);
   expect(guided).toContain('delegate_task');
+  expect(guided).toContain('self-contained text');
+  expect(guided).toContain('at most 10 delegate_task calls and END THAT REPLY');
+  expect(guided).toContain('With more than 16 calls the entire reply is rejected');
+  expect(guided).toContain('tools: []');
+  expect(guided).toContain('requested length, language and format');
+  expect(guided).toContain('mandatory gaps');
+  expect(latest.systemPrompt).not.toContain('tools: []');
+  expect(builtInWiredPrompt(['read_file'])).not.toContain('tools: []');
   expect(guided).toContain('Between groups never read ordinary status');
   expect(guided).toContain('even explicit inherit');
   expect(guided).toContain('After ALL launches collect only IDs from this request');
