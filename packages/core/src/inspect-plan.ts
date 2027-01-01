@@ -169,7 +169,7 @@ function inspect(vertex: PlanVertex, plan: RunPlan, stage: number) {
     ...(config.kind === 'agent' &&
       config.node.require_read && {
         requiredRead: config.node.require_read.tool,
-        pinnedRead: !!config.node.require_read.snapshot_input,
+        snapshotInput: config.node.require_read.snapshot_input,
       }),
     validatedOutput:
       ('output_schema' in config.node && config.node.output_schema !== undefined) ||

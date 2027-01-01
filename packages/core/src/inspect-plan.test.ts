@@ -184,3 +184,38 @@ it('charges both serialized copies, the array and every separator at the size li
     expect(() => reviewConcatSize([1], bad)).toThrow(RangeError);
   }
 });
+
+it('separates the local read check from model-facing prompt inputs', () => {
+  const graph = inspectRunPlan(
+    plan({
+      id: 'review',
+      inputs: ['goal', 'expected'].map((name) => ({ name, type: 'string', required: true })),
+      agents: [
+        {
+          id: 'reader',
+          provider: 'anthropic',
+          model: 'claude-opus-4-8',
+          system_prompt: 'Inspect.',
+          tools: ['list_directory'],
+        },
+      ],
+      nodes: [
+        {
+          id: 'read',
+          type: 'agent',
+          agent_ref: 'reader',
+          require_answer: true,
+          require_read: { tool: 'list_directory', path: '.', snapshot_input: 'expected' },
+          prompt_template: '{{inputs.goal}}',
+        },
+        { id: 'end', type: 'output' },
+      ],
+      edges: [{ from: 'read', to: 'end' }],
+    }),
+  );
+  expect(graph.steps[0]).toMatchObject({
+    read: { inputs: ['goal'] },
+    snapshotInput: 'expected',
+    requiredRead: 'list_directory',
+  });
+});

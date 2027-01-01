@@ -1,4 +1,9 @@
-import { byCodeUnit, type WorkflowAttemptEvidence, type WorkflowNode } from '@relavium/shared';
+import {
+  byCodeUnit,
+  utf8ByteLength,
+  type WorkflowAttemptEvidence,
+  type WorkflowNode,
+} from '@relavium/shared';
 import { z } from 'zod';
 import { BUILTIN_TOOLS } from './builtins.js';
 import type { ToolCallPart, ToolDef, ToolReadScope } from './types.js';
@@ -6,6 +11,7 @@ import type { ToolCallPart, ToolDef, ToolReadScope } from './types.js';
 type Requirement = NonNullable<Extract<WorkflowNode, { type: 'agent' }>['require_read']>;
 const file = z.object({
   content: z.string(),
+  sizeBytes: z.number().int().nonnegative(),
   range: z.undefined().optional(),
   media: z.undefined().optional(),
 });
@@ -22,7 +28,8 @@ function gap(
 ): WorkflowAttemptEvidence['readGap'] {
   if (tool === 'read_file') {
     const result = file.safeParse(value);
-    if (!result.success) return 'result';
+    if (!result.success || utf8ByteLength(result.data.content) !== result.data.sizeBytes)
+      return 'result';
     return snapshot !== undefined && result.data.content !== snapshot ? 'snapshot' : undefined;
   }
   const result = listing.safeParse(value);

@@ -638,6 +638,8 @@ workflow:
     'length',
     'unknown',
     'valid',
+    'read-no-answer',
+    'read-bad-snapshot',
     'read-lost',
     'read-wrong',
     'read-valid',
@@ -677,6 +679,12 @@ workflow:
           },
         }),
       );
+      const read = workflow.workflow.nodes.find((n) => n.id === 'read');
+      if (read?.type === 'agent') {
+        if (mode === 'read-no-answer') Object.assign(read, { require_answer: false });
+        if (mode === 'read-bad-snapshot')
+          Object.assign(read.require_read ?? {}, { snapshot_input: 'absent' });
+      }
       const store = new InMemoryRunStore(JSON.stringify(workflow));
       const host = createInMemoryHost({ store });
       const runId = '11111111-2222-4333-8444-555555555555';
@@ -728,7 +736,7 @@ workflow:
                 evidence: {
                   stage: 'generation' as const,
                   send: 'received' as const,
-                  ...(mode === 'read-valid'
+                  ...(mode === 'read-valid' || mode === 'read-bad-snapshot'
                     ? { verifiedRead: 'list_directory' as const }
                     : mode === 'read-wrong'
                       ? { verifiedRead: 'read_file' as const }
@@ -776,7 +784,9 @@ workflow:
         const events = await drain(await request);
         expect(events.at(-1)?.type).toBe('run:completed');
       } else {
-        await expect(request).rejects.toThrow('Cannot verify the stored required answer.');
+        if (mode === 'read-bad-snapshot' || mode === 'read-no-answer')
+          await expect(request).rejects.toThrow(/required|require_read|snapshot/iu);
+        else await expect(request).rejects.toThrow('Cannot verify the stored required answer.');
         expect(store.eventsFor(runId)).toEqual(prefix);
       }
     },
@@ -2942,6 +2952,9 @@ describe('required read before a workflow handoff (ADR-0309)', () => {
   ];
   it.each([
     'file',
+    'unicode',
+    'short',
+    'unclosed',
     'directory',
     'omitted',
     'different',
@@ -2957,7 +2970,7 @@ describe('required read before a workflow handoff (ADR-0309)', () => {
     'wrong-answer',
     'oversized',
   ])('checks the producing attempt and independent answer (%s)', async (trial) => {
-    const file = ['file', 'old', 'oversized', 'wrong-answer'].includes(trial);
+    const file = ['file', 'unicode', 'short', 'old', 'oversized', 'wrong-answer'].includes(trial);
     const tool = file ? 'read_file' : 'list_directory';
     const path = file ? 'manifest.txt' : '.';
     const workflow = parseWorkflow(`schema_version: '1.0'
@@ -2990,10 +3003,11 @@ workflow:
           writeFile: () => Promise.reject(new Error('unexpected write')),
           readFile: () => {
             reads++;
-            const content = trial === 'oversized' ? 'x'.repeat(500000) : 'A';
+            const content =
+              trial === 'oversized' ? 'x'.repeat(500000) : trial === 'unicode' ? 'İş' : 'A';
             return Promise.resolve({
               content,
-              sizeBytes: content.length,
+              sizeBytes: trial === 'short' ? 1000 : trial === 'unicode' ? 4 : content.length,
               lastModified: 't',
               mimeType: 'text/plain',
             });
@@ -3021,7 +3035,7 @@ workflow:
           ...(trial === 'recursive' ? { recursive: true } : {}),
         }),
       },
-      { type: 'tool_call_end', id },
+      ...(trial === 'unclosed' ? [] : [{ type: 'tool_call_end' as const, id }]),
     ];
     const stop = { type: 'stop', stopReason: 'tool_use', usage } as const;
     const scripts: StreamChunk[][] = [];
@@ -3040,15 +3054,24 @@ workflow:
     const snapshot = file
       ? trial === 'old'
         ? 'B'
-        : 'A'
+        : trial === 'unicode'
+          ? 'İş'
+          : 'A'
       : trial === 'old-directory'
         ? '[]'
         : '[["A","file"]]';
     const events = await drain(engine.start({ workflow, inputs: { snapshot } }));
     if (
-      ['old', 'old-directory', 'omitted', 'filtered', 'later', 'oversized', 'incomplete'].includes(
-        trial,
-      )
+      [
+        'short',
+        'old',
+        'old-directory',
+        'omitted',
+        'filtered',
+        'later',
+        'oversized',
+        'incomplete',
+      ].includes(trial)
     ) {
       const readGap = trial.startsWith('old')
         ? 'snapshot'
@@ -3059,14 +3082,16 @@ workflow:
             : 'result';
       expect(events.find((e) => e.type === 'node:failed')).toMatchObject({ evidence: { readGap } });
     }
-    const ok = trial === 'file' || trial === 'directory';
+    const ok = trial === 'unicode' || trial === 'file' || trial === 'directory';
     expect(
       events.at(-1)?.type,
       JSON.stringify(events.filter((e) => e.type === 'node:failed')),
     ).toBe(ok ? 'run:completed' : 'run:failed');
     expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'combine')).toBe(ok);
     expect(reads).toBe(
-      ['omitted', 'different', 'twice', 'filtered', 'recursive'].includes(trial) ? 0 : 1,
+      ['unclosed', 'omitted', 'different', 'twice', 'filtered', 'recursive'].includes(trial)
+        ? 0
+        : 1,
     );
     if (ok)
       expect(events.find((e) => e.type === 'node:completed' && e.nodeId === 'read')).toMatchObject({

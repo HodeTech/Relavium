@@ -239,6 +239,31 @@ function producerShapes(plan: RunPlan, input: Known) {
   return { conditional, outputs, invalidMerge };
 }
 
+// Apply the same read declaration rules to live and frozen workflows.
+// Do not reinterpret unrelated templates in a previously admitted run.
+export function validateReadBindings(definition: Workflow, plan: RunPlan): void {
+  const inputs = new Map(definition.workflow.inputs?.map((item) => [item.name, item]));
+  for (const vertex of plan.vertices.values()) {
+    const { config } = vertex;
+    if (config.kind !== 'agent') continue;
+    const field = 'node `' + vertex.id + '`.';
+    const read = config.node.require_read;
+    if (read) {
+      const tools = config.node.tools ?? config.resolvedAgent?.tools;
+      if (!config.node.require_answer || tools?.length !== 1 || tools[0] !== read.tool)
+        fail(
+          field + 'require_read',
+          'A required read needs a required answer and the matching tool alone.',
+        );
+      if (read.snapshot_input !== undefined) {
+        const input = inputs.get(read.snapshot_input);
+        if (input?.type !== 'string' || !input.required)
+          fail(field + 'require_read', 'The snapshot must be a required public string input.');
+      }
+    }
+  }
+}
+
 /** ADR-0301. Validate only fields evaluated as public templates. Context
  * resolves eagerly at launch. System text is literal, JS is sandbox-owned,
  * and save_to has a separate run.id grammar. Never evaluate a filter here. */
@@ -251,6 +276,7 @@ export function checkProducerBindings(
   definition: Workflow,
   plan: RunPlan,
 ): ReadonlyMap<string, Known> {
+  validateReadBindings(definition, plan);
   const inputs = new Map(definition.workflow.inputs?.map((item) => [item.name, item]));
   const properties = Object.fromEntries(
     [...inputs].map(([key, input]) => {
@@ -384,20 +410,6 @@ export function checkProducerBindings(
           config.node.duration_seconds !== undefined)
       )
         fail(field + 'require_answer', 'Required answers support only text and structured text.');
-      const read = config.node.require_read;
-      if (read) {
-        const tools = config.node.tools ?? config.resolvedAgent?.tools;
-        if (!config.node.require_answer || tools?.length !== 1 || tools[0] !== read.tool)
-          fail(
-            field + 'require_read',
-            'A required read needs a required answer and the matching tool alone.',
-          );
-        if (read.snapshot_input !== undefined) {
-          const input = inputs.get(read.snapshot_input);
-          if (input?.type !== 'string' || !input.required)
-            fail(field + 'require_read', 'The snapshot must be a required public string input.');
-        }
-      }
       check(field + 'prompt_template', templateReferences(config.node.prompt_template ?? ''));
     } else if (config.kind === 'human_in_the_loop') {
       for (const site of vertex.inputSites) check(site.location, site.references);

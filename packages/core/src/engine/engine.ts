@@ -91,7 +91,7 @@ import {
   type ProviderId,
 } from '@relavium/llm';
 
-import { validateLaunchBindings } from '../interpolation/bindings.js';
+import { validateLaunchBindings, validateReadBindings } from '../interpolation/bindings.js';
 import { answerFailure } from './deliverable.js';
 import { buildRunPlan, type BuildRunPlanOptions } from '../dag.js';
 import { InterpolationError, WorkflowContextError, WorkflowValidationError } from '../errors.js';
@@ -499,7 +499,9 @@ function retainedDescendant(binding: CompositionBinding | undefined): boolean {
 function ownRequiredDefinition<T extends StartInput | ResumeFromCheckpointInput>(input: T): T {
   if (
     input.composition ||
-    !input.workflow.workflow.nodes.some((node) => node.type === 'agent' && node.require_answer)
+    !input.workflow.workflow.nodes.some(
+      (node) => node.type === 'agent' && (node.require_answer || node.require_read),
+    )
   )
     return input;
   const copy: unknown = JSON.parse(JSON.stringify(input.workflow));
@@ -7736,6 +7738,7 @@ export class WorkflowEngine {
       if (issue && !retainedChild) throw issue;
     } else assertPinnedAnswers(input.workflow, plan);
     if (!retainedChild) validateLaunchBindings(input.workflow, plan);
+    else validateReadBindings(input.workflow, plan);
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
     // row, so a caller retrying with corrected inputs is not reasoning about a half-created run. It sits
@@ -8180,6 +8183,7 @@ export class WorkflowEngine {
     );
     await this.#releaseFenceOnThrow(input.runId, fence, () => {
       if (!input.composition) assertPinnedAnswers(input.workflow, plan);
+      validateReadBindings(input.workflow, plan);
       // ADR-0195. A proven budget rejection closes the run without dispatch.
       if (!rejectsPendingBudget && hasInactiveCheckpointRoute(plan, checkpoint))
         throw new EngineStateError(

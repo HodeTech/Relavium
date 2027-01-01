@@ -959,7 +959,7 @@ async function streamOneTurn(
   if (
     (stopReason === 'tool_use' &&
       (acc.ambiguousCalls ||
-        (params.dispatchContext.requireClosedCalls &&
+        ((params.dispatchContext.requireClosedCalls || params.requiredRead) &&
           acc.toolOrder.some((id) => !acc.toolArgs.get(id)?.ended)))) ||
     (stopReason === 'stop' && (acc.ambiguousCalls || acc.toolOrder.length > 0))
   ) {
