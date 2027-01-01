@@ -279,6 +279,21 @@ test('serial diagnostic inputs rotate references and preserve the actual quantit
     for (const edition of [1, 2]) {
       const { inputs, workflow } = proposal(stage, 'deepseek-flash', 7, edition);
       equal(workflow.workflow.max_parallel, 1);
+      for (const model of ['deepseek-flash', 'claude-haiku-4-5']) {
+        const solo = proposal(stage, model, 1, edition);
+        const team = proposal(stage, model, 7, edition);
+        deepStrictEqual(team.inputs, inputs);
+        deepStrictEqual(
+          JSON.parse(solo.inputs.network),
+          Object.values(inputs).map((record) => JSON.parse(record)),
+        );
+        for (const variant of [solo, team]) {
+          const parsed = parseWorkflow(JSON.stringify(variant.workflow)).workflow;
+          equal(parsed.max_parallel, 1);
+          ok(parsed.agents.every((agent) => agent.model === model && !agent.tools.length));
+          deepStrictEqual(variant.gold.proposal, proposal(stage, model, 1).gold.proposal);
+        }
+      }
       for (const row of original.records) {
         const fresh = JSON.parse(inputs[row.hub]);
         const { orders, stock, lane } = fresh;

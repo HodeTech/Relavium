@@ -147,6 +147,12 @@ describe('createModelCatalogPort', () => {
       connected = false;
       expect(route.valid()).toBe(false);
       connected = true;
+      const selected = before.find((entry) => entry.modelId === 'deepseek-flash');
+      if (!selected) throw new Error('Missing selected model');
+      expect(port.changePreference(selected, { hidden: true })).toBe('saved');
+      expect([route.valid(), route.returns()]).toEqual([false, false]);
+      expect(port.changePreference(selected, { hidden: false })).toBe('saved');
+      expect(route.valid()).toBe(true);
       revision++;
       expect(route.returns()).toBe(false);
     } finally {
