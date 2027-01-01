@@ -133,6 +133,76 @@ describe('Activity worker inspection', () => {
     },
   );
 
+  it('starts the 29-agent drill at branch level, keeps the focus and exposes progress at 80 columns', async () => {
+    const { projection, owner, open, rig } = arrange();
+    for (let i = 1; i <= 10; i++) {
+      const name = 'branch-' + String(i);
+      const settled = {
+        ...worker(name),
+        name,
+        startedAt: i,
+        status: 'completed' as const,
+        resultAvailable: true,
+        effort: 'max' as const,
+        calls: 3,
+        costMicrocents: 213328,
+        costComplete: true,
+        task: 'Read-only delegation drill in the Relavium workspace',
+      };
+      projection.register(settled, undefined, owner);
+      projection.recordDelivery(name, 1, 'Ready for main agent', false);
+      for (const leaf of i === 9 ? ['a'] : ['a', 'b']) {
+        const id = 'b' + String(i) + '-leaf-' + leaf;
+        projection.register(
+          { ...settled, id, name: id, depth: 2, calls: 2, successes: 2 },
+          name,
+          owner,
+        );
+      }
+    }
+    open();
+    await painted(rig);
+    const screen = (cols: number, renderer: 'inline' | 'alt', color: boolean) => {
+      const frame = rig.host.getSnapshot().frame;
+      if (!frame) throw new Error('Missing Activity');
+      return popupBoxOf(frame, { renderer, color, size: { cols, rows: 24 } }).rows.join('\n');
+    };
+    expect(select(rig)).toBe('delegate:branch-1');
+    for (const renderer of ['alt', 'inline'] as const) {
+      for (const cols of [80, 120]) {
+        const text = screen(cols, renderer, false);
+        expect(text).toContain('10 top-level');
+        expect(text).toContain('19 nested');
+        expect(text).toContain('29 finished');
+        // The inline list keeps ten slots including the overflow affordance.
+        if (renderer === 'alt') expect(text).toContain('branch-10');
+        else expect(text).toContain('branch-9');
+        expect(text).toContain('2 hidden');
+        expect(text).toContain('Space');
+        expect(text).not.toContain('leaf-');
+        expect(text).toContain('Host max');
+        expect(text).toContain('0.00213328');
+        expect(text).toContain('Ready for main agent');
+      }
+    }
+    rig.press(' ');
+    expect(select(rig)).toBe('delegate:branch-1');
+    const expanded = screen(80, 'alt', true);
+    expect(expanded).toContain('L2 b1-leaf-a');
+    expect(expanded).toContain('2 calls');
+    expect(expanded).not.toContain('b2-leaf');
+    rig.press('', { downArrow: true });
+    rig.press('r');
+    await settleWork();
+    expect(select(rig)).toBe('delegate:b1-leaf-a');
+    rig.press('', { upArrow: true });
+    rig.press(' ');
+    expect(screen(80, 'alt', true)).not.toContain('leaf-');
+    for (let i = 1; i < 10; i++) rig.press('', { downArrow: true });
+    expect(select(rig)).toBe('delegate:branch-10');
+    expect(screen(80, 'inline', false)).toContain('branch-10');
+  });
+
   it('shows each host assignment, its own cost and missing reports across a 20-worker page', async () => {
     const { projection, owner, port, open, rig } = arrange();
     for (let i = 0; i < 20; i++)

@@ -129,6 +129,16 @@ describe('the fields', () => {
     expect(body).not.toMatch(/File\s/u);
   });
 
+  it('separates the current assignment, relay and workflow offers above the tool list', () => {
+    const tools = ['delegate_task', 'ask_user', 'delegation_control', 'run_workflow'];
+    const view = boundAgentView(definition({ tools }), undefined, { wiredTools: tools });
+    const text = drawn(view);
+    expect(text).toMatch(/Assignments +Temporary workers only/u);
+    expect(text).toMatch(/Questions +Relay available where granted/u);
+    expect(text).toMatch(/Workflows +Run only. No workflow publishing/u);
+    expect(text.indexOf('Questions')).toBeLessThan(text.indexOf('Tools'));
+  });
+
   it('shows the effort the session uses, and the declared one beside it where they differ', () => {
     const view = boundAgentView(definition({ reasoning_effort: 'low' }), 'high');
     expect(agentReportLines(view).join('\n')).toMatch(/Reasoning effort\s+high \(declared: low\)/u);

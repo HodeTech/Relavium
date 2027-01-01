@@ -1827,7 +1827,7 @@ it.each([
       },
       { parallelToolCalls: true },
     );
-    const { built, handler, persister, close } = await openChat(root, false, true, {
+    const { built, handler, persister, chat, close } = await openChat(root, false, true, {
       inline,
       children: root,
       ...(staggered ? {} : { maxActive: 30 }),
@@ -1905,6 +1905,12 @@ it.each([
       const leaves = tree.filter((w) => w.depth === 2);
       expect(leaves).toHaveLength(20);
       expect(new Set(leaves.map((w) => w.id)).size).toBe(20);
+      const notices = chat.getSnapshot().state.transcript.filter((row) => row.role === 'notice');
+      const groups = notices.filter((row) => row.nested);
+      expect(groups.reduce((n, row) => n + (row.nested?.started ?? 0), 0)).toBe(20);
+      expect(groups.reduce((n, row) => n + (row.nested?.completed ?? 0), 0)).toBe(20);
+      expect(groups.length).toBeLessThan(10);
+      expect(notices.some((row) => row.text.includes('its result will be delivered'))).toBe(false);
       expect(
         leaves.every((w) => w.calls === 2 && w.successes === 2 && w.status === 'completed'),
       ).toBe(true);

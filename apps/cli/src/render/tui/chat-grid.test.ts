@@ -11,7 +11,14 @@ import {
 } from './chat-grid.js';
 import { homeMargin, homeRailWidth } from './home-layout.js';
 
-const ROLES: readonly MarginRole[] = ['yourTurn', 'toolCall', 'modelSwitch', 'agent'];
+const ROLES: readonly MarginRole[] = [
+  'yourTurn',
+  'toolCall',
+  'modelSwitch',
+  'agent',
+  'agentActivity',
+  'notice',
+];
 const FORMS: readonly MarginForm[] = ['glyph', 'ascii', 'word'];
 
 describe('the chat grid (MVP-11 unit 9): the numbers the plan’s frames carry', () => {
@@ -107,7 +114,17 @@ describe('the margin cell: composed from product constants, exactly the margin w
       modelSwitch: 'note',
       agent: 'agent',
       notice: 'note',
+      agentActivity: 'note',
     });
+  });
+
+  it('distinguishes host agent activity from a model reply without moving the content column', () => {
+    for (const form of ['glyph', 'ascii'] as const) {
+      expect(marginCell('agentActivity', chatGrid(80), form)).toBe('agent ');
+      expect(marginCell('agentActivity', chatGrid(120), form)).toBe('agent   ');
+      expect(marginCell('agentActivity', chatGrid(24), form)).toBe('    ');
+    }
+    expect(marginCell('agentActivity', chatGrid(80), 'word')).toBe('note  ');
   });
 
   it('draws nothing for a reply in the full-screen forms (a reply has no marker) and for no role', () => {

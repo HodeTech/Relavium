@@ -255,6 +255,37 @@ describe('the delegated-agents dock', () => {
     view.unmount();
   });
 
+  it('keeps the waiting count and opener on one line when a large mixed tree overflows', () => {
+    const workers = [
+      worker({ id: 'question', question: 'Which project?' }),
+      worker({ id: 'active' }),
+      ...Array.from({ length: 29 }, (_, i) =>
+        worker({ id: String(i), status: 'completed', endedAt: 1 }),
+      ),
+    ];
+    const view = render(
+      createElement(
+        Box,
+        { width: 64 },
+        createElement(AgentsPanel, {
+          workers,
+          workflows: 2,
+          nowMs: 2,
+          state: { open: false, selected: 0 },
+          columns: 64,
+          color: false,
+        }),
+      ),
+    );
+    const text = withoutStyles(view.lastFrame() ?? '');
+    expect(text).toContain('1 waiting');
+    expect(text).toContain('1 running');
+    expect(text).toContain('2 workflows');
+    expect(text).toContain('Down open');
+    expect(text.split('\n')).toHaveLength(1);
+    view.unmount();
+  });
+
   it('shows newly active and waiting workers ahead of old settlements on overflow', () => {
     const workers = [
       ...Array.from({ length: 7 }, (_, index) =>

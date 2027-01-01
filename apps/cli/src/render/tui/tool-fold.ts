@@ -344,8 +344,22 @@ export function detailRows(
         toolId: 'Note',
         outcome: 'unknown',
         group: { id, expanded: !!expanded, size: 1 },
-        disclosure: { summary, note: true, ...(expanded ? { body: item.text } : {}) },
+        disclosure: {
+          summary,
+          note: true,
+          ...(expanded && !item.nested ? { body: item.text } : {}),
+        },
       });
+      // A fixed-height note preview cannot reach the last event in native scrollback.
+      if (expanded && item.nested) {
+        for (const line of item.text.split('\n')) {
+          result.push({
+            toolId: 'Note',
+            outcome: 'unknown',
+            disclosure: { summary: line, note: true, body: line },
+          });
+        }
+      }
       continue;
     }
     if (item.role !== 'tools') continue;

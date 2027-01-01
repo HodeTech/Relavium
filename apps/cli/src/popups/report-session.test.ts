@@ -274,6 +274,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') return;
     expect(content.lead).toContain('1 inline workflow');
+    expect(content.lead).toContain('1 running');
     expect(content.lead).not.toContain('No background work');
     expect(content.rows.map((row) => row.id)).toContain('inline:run-1');
     r.show();

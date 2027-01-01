@@ -1,4 +1,4 @@
-import { assignmentWords } from '../chat/assignment-support.js';
+import { assignmentFacts } from '../chat/assignment-support.js';
 /**
  * The `/agent` popup ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1,
  * [MVP-11 §4.4](../../../../docs/roadmap/phases/mvp-11.md#44-reports-and-settings-as-popups)): the agent the CURRENT chat is bound to, read-only,
@@ -84,6 +84,17 @@ function toolsField(view: BoundAgentView): string[] {
   return rows.map((row, index) => `${index === 0 ? fieldLead('Tools') : fieldLead('')}${row}`);
 }
 
+function capabilityFields(view: BoundAgentView) {
+  if (!view.assignments) return [];
+  const facts = assignmentFacts(view.assignments);
+  return [
+    ...field('Assignments', facts.launch),
+    ...(facts.relay ? field('Questions', facts.relay) : []),
+    ...field('Workflows', facts.workflows),
+    ...(facts.save ? field('Save agent', facts.save) : []),
+  ];
+}
+
 /**
  * The report's lines: the agent's title, a blank row, then one field per row, each wrapped to the popup's width: the name (and that it is the
  * built-in agent), the file label, the provider and the model, the temperature, the reasoning effort the session uses (with the declared one
@@ -104,7 +115,7 @@ export function agentReportLines(view: BoundAgentView): readonly string[] {
       detail.temperature === undefined ? NOT_SET : String(detail.temperature),
     ),
     ...field('Reasoning effort', effortText(scrubbed)),
-    ...(scrubbed.assignments ? field('Assignments', assignmentWords(scrubbed.assignments)) : []),
+    ...capabilityFields(scrubbed),
     ...toolsField(scrubbed),
     ...field('System prompt', detail.promptHead === '' ? EMPTY_PROMPT : detail.promptHead),
   ];

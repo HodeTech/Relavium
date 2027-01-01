@@ -972,7 +972,20 @@ export function openHostedActivityPopup(
   };
   const agentRows = (): PopupListRow[] => {
     const rows: PopupListRow[] = privateRows('agent');
-    if (tree.current.length) rows.push(sectionRow('agents-current', tree.pageLabel || 'Current'));
+    // The pinned overview already identifies the only group. Leave room
+    // for all ten top-level agents on a standard 24-row terminal.
+    const overviewOnly =
+      tree.overview &&
+      !tree.earlier.length &&
+      !tree.previous &&
+      !tree.next &&
+      !rows.length &&
+      !integration &&
+      !release?.current &&
+      !comparison?.current &&
+      !wait?.current();
+    if (tree.current.length && !overviewOnly)
+      rows.push(sectionRow('agents-current', tree.pageLabel || 'Current'));
     if (tree.previous)
       rows.push({ id: 'previous-workers', label: 'Previous workers', enterVerb: 'previous' });
     const action = waitRows();
@@ -1163,6 +1176,7 @@ export function openHostedActivityPopup(
     const earlier = tree.earlier.length;
     return [
       workerCountsText(tree.counts, ' · '),
+      tree.overview,
       ...(tree.unresolved
         ? [String(tree.unresolved) + (tree.unresolved === 1 ? ' alert' : ' alerts')]
         : []),
@@ -1175,6 +1189,12 @@ export function openHostedActivityPopup(
   const workflowsLead = (): string => {
     if (operation?.kind === 'workflow') return 'Private workflow · inspect or stop';
     const current = countInline();
+    const activity = new Map<string, number>();
+    for (const run of inlineRuns) {
+      if (port.history?.inline.has(run.id)) continue;
+      const status = inlineStatusWord(run);
+      activity.set(status, (activity.get(status) ?? 0) + 1);
+    }
     const earlier = inlineRuns.length - current;
     const workflowStatus = () => {
       if (state.launching) return 'Starting';
@@ -1190,6 +1210,7 @@ export function openHostedActivityPopup(
         ...(current
           ? [String(current) + (current === 1 ? ' inline workflow' : ' inline workflows')]
           : []),
+        ...Array.from(activity, ([status, count]) => String(count) + ' ' + status),
         ...(savedStatus ? ['Saved run · ' + savedStatus] : []),
         ...(earlier ? [String(earlier) + ' earlier'] : []),
       ].join(' · ') || 'No workflows.'
@@ -1387,7 +1408,7 @@ export function openHostedActivityPopup(
       steps: [
         {
           name: 'Activity',
-          legendKeep: ['Enter', '↑', '←/→'],
+          legendKeep: ['Enter', 'Space', '↑', '←/→'],
           content: contentFor(tab),
           controls: [{ key: 'r', verb: 'refresh' }],
           enter: 'details',

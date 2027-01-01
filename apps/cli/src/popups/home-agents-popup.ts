@@ -82,6 +82,24 @@ function titleOf(row: AgentRow): string {
   return row.name !== undefined && row.name !== row.slug ? stored(row.name, NAME_COLUMNS) : '';
 }
 
+// The catalog describes a file. Only the running session knows its actual grant.
+function declaredPreview(row: AgentRow) {
+  const detail = row.detail;
+  if (row.state !== 'ready' || !detail) return [];
+  const count = detail.tools.length + detail.toolsMore;
+  return [
+    'Model   ' +
+      stored(detail.provider, 16, 'unknown') +
+      ' / ' +
+      stored(detail.model, 32, 'unknown'),
+    'Declared effort ' +
+      stored(detail.reasoningEffort ?? 'not set', 12, 'not set') +
+      ' · ' +
+      String(count) +
+      (count === 1 ? ' tool' : ' tools'),
+  ];
+}
+
 /** The list: a heading with the count, then a row per agent file, each ending with its state in a glyph and a word. */
 export function agentsListContent(rows: readonly AgentRow[]): PopupContent {
   if (rows.length === 0) return AGENTS_EMPTY_CONTENT;
@@ -105,6 +123,7 @@ export function agentsListContent(rows: readonly AgentRow[]): PopupContent {
           row.state === 'ready'
             ? { status: 'completed', words: 'ready' }
             : { status: 'failed', words: 'invalid' },
+        effectDetails: declaredPreview(row),
         // Under the list while highlighted: where the agent's file is, or why it cannot be opened (the reason first, so a cut takes its end).
         effect:
           row.state === 'ready'

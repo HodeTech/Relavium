@@ -22,7 +22,7 @@ describe('a row’s mark is a role of a closed set, never a text', () => {
     expectTypeOf<DisplayLine['margin']>().toEqualTypeOf<MarginRole | undefined>();
     expectTypeOf<string>().not.toExtend<MarginRole>();
     expectTypeOf<MarginRole>().toEqualTypeOf<
-      'yourTurn' | 'toolCall' | 'modelSwitch' | 'agent' | 'notice'
+      'yourTurn' | 'toolCall' | 'modelSwitch' | 'agent' | 'notice' | 'agentActivity'
     >();
     // @ts-expect-error a glyph is not a role: no text, a model's or a person's, can be a row's mark
     const forged: DisplayLine = { text: 'x', style: 'user', margin: GLYPHS.yourTurn.glyph };
@@ -37,9 +37,10 @@ describe('a row’s mark is a role of a closed set, never a text', () => {
     expect(marginCell.length).toBe(3);
   });
 
-  it('the role set is the five roles the words name, and each draws only the table’s mark or its word', () => {
+  it('the role set is the six roles the words name, and each draws only the table’s mark or its word', () => {
     expect(Object.keys(MARGIN_WORDS).sort()).toEqual([
       'agent',
+      'agentActivity',
       'modelSwitch',
       'notice',
       'toolCall',
@@ -52,6 +53,8 @@ describe('a row’s mark is a role of a closed set, never a text', () => {
     expect(marginCell('modelSwitch', grid, 'ascii').trim()).toBe(GLYPHS.modelSwitch.ascii);
     expect(marginCell('agent', grid, 'glyph').trim()).toBe(''); // a reply has no glyph
     expect(marginCell('agent', grid, 'word').trim()).toBe('agent');
+    expect(marginCell('agentActivity', grid, 'word').trim()).toBe('note');
+    expect(marginCell('agentActivity', grid, 'glyph').trim()).toBe('agent');
     expect(marginCell('notice', grid, 'glyph').trim()).toBe('note');
     expect(marginCell('notice', grid, 'word').trim()).toBe('note');
   });

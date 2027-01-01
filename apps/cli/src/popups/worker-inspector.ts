@@ -19,6 +19,8 @@ import {
   attachmentReview,
 } from './attachment-review.js';
 import {
+  branchProgress,
+  callCount,
   recordedParent,
   liveWorkerElapsed,
   refreshControl,
@@ -30,7 +32,7 @@ import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js
 import { copyReport } from './popup-copy.js';
 import type { PopupContext } from './popup-host.js';
 import { POPUP_TEXT_COLUMNS } from './popup-text.js';
-import { formatElapsed, formatTimestamp } from '../render/notation.js';
+import { formatElapsed, formatTimestamp, formatWorkerCost } from '../render/notation.js';
 import { intentLabels } from '../delegation/report-selection.js';
 import type { ReportOpenRequest } from './report-port.js';
 
@@ -181,6 +183,11 @@ export function inspectWorker(
       return workerParent(op, evidence);
     };
     const parent = parentName();
+    // Keep the complete reference in Result. Do not spend the summary on an opaque id.
+    const parentLabel = live?.parentId
+      ? (op?.worker(live.parentId)?.name ?? 'Parent unavailable')
+      : parent;
+    const owner = clipLine(flowLine(parentLabel), 21);
     const delivery = live ? op?.delivery?.(id, live.revision) : saved?.delivery;
     const status = workerStatus(shown);
     const task = clipLine(flowLine(shown.task), 48);
@@ -204,10 +211,8 @@ export function inspectWorker(
           }[availability]);
       return [
         historical ? 'Recorded earlier · read-only' : status,
-        ...(context ? [context] : []),
-        ...(evidence
-          ? ['Level ' + String(evidence.depth), 'from ' + clipLine(flowLine(parent), 21)]
-          : []),
+        ...(shown.question && !historical ? ['Awaiting relay through ' + owner] : []),
+        ...(evidence ? ['Level ' + String(evidence.depth), 'from ' + owner] : []),
         source,
         ...(evidence
           ? [
@@ -219,9 +224,7 @@ export function inspectWorker(
         ...(availability && shown.status === 'completed'
           ? ['Earlier findings are historical. Recheck current inputs.']
           : []),
-        ...(shown.question && !historical
-          ? ['Awaiting relay through ' + clipLine(flowLine(parent), 20)]
-          : []),
+        ...(context ? [context] : []),
       ].join(' · ');
     };
     const lead = describeWorker();
@@ -238,12 +241,23 @@ export function inspectWorker(
         id: 'assignment',
         label: 'Assignment',
         detail: assignmentStatus(),
+        ...(live
+          ? {
+              effect: [
+                callCount(live),
+                formatElapsed(shown.elapsedMs),
+                formatWorkerCost(live).full,
+              ].join(' · '),
+            }
+          : {}),
       });
     if (transcript !== undefined)
       rows.push({
         id: 'chat',
         label: 'Chat flow',
-        detail: String(transcript.length) + ' recorded entries',
+        detail:
+          String(transcript.length) +
+          (transcript.length === 1 ? ' recorded entry' : ' recorded entries'),
       });
     rows.push({
       id: 'read',
@@ -309,7 +323,7 @@ export function inspectWorker(
           {
             id: 'children',
             label: 'Children',
-            detail: String(live.descendants.current) + ' descendants',
+            detail: branchProgress(live, true),
           },
           { id: 'fold', label: 'Fold or expand branch' },
         );

@@ -3500,7 +3500,8 @@ export function createChatLineHandler(
     sent: boolean;
     response: 'finished' | 'interrupted' | 'unknown';
   }
-  const reportProgress = interactive ? workerNotices(emitOutput) : emitOutput;
+  const agentNoticeOutput = (text: string) => publishOutput(text, { agentActivity: true });
+  const reportProgress = interactive ? workerNotices(agentNoticeOutput) : emitOutput;
   const inbox: WorkerInbox = new WorkerInbox(
     (source, check) => delegationHost?.isDeliveryPending(source, check) === true,
     (source) => {
@@ -3651,7 +3652,7 @@ export function createChatLineHandler(
       if (attempt.sent) delegatedDeliveryFailures = 0;
     } catch {
       // A delivery fault must not end the chat; the result stays recorded in /activity and the transcript says so.
-      emitOutput('A worker result could not be delivered. Open /activity to read it.');
+      agentNoticeOutput('A worker result could not be delivered. Open /activity to read it.');
       threw = true;
       delegatedDeliveryFailures += 1;
     } finally {
@@ -3681,7 +3682,7 @@ export function createChatLineHandler(
     if (deliveryPaused) {
       // The model may already have received this batch. Keep the worker
       // result in /activity, never put the uncertain delivery back on a timer.
-      emitOutput(
+      agentNoticeOutput(
         'Worker delivery paused. Check provider usage and open /activity to read the result.',
       );
       return;
@@ -3691,7 +3692,9 @@ export function createChatLineHandler(
       inbox.restore(frames.map((frame) => frame.source));
       if (!threw) delegatedDeliveryFailures += 1;
       if (delegatedDeliveryFailures >= 3 && !threw)
-        emitOutput('Worker delivery paused after repeated unsuccessful turns. Open /activity.');
+        agentNoticeOutput(
+          'Worker delivery paused after repeated unsuccessful turns. Open /activity.',
+        );
       scheduleDelegatedDelivery(1_000);
     } else scheduleDelegatedDelivery(500);
   }
@@ -3794,6 +3797,9 @@ export function createChatLineHandler(
             built.workOwner?.assertAdmitting();
           },
           onLaunch: store.observeLaunch,
+          ...(interactive
+            ? { onNested: (event) => !noticesStopped() && store.observeNested(event) }
+            : {}),
           onSettled: enqueueDelegatedResult,
           onDelivery: activityJournal.delivery,
           onSettledActivity: (outcome) => {
@@ -4814,7 +4820,7 @@ export function createChatLineHandler(
         if (kind === 'delegated') {
           // A worker result is host-delivered context, not something the person typed. It gets a transcript
           // marker, never a user row (the durable user-role message still carries the framed result).
-          if (display !== undefined) emitOutput(display);
+          if (display !== undefined) agentNoticeOutput(display);
           return;
         }
         userShown = true;

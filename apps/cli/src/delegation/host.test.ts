@@ -205,6 +205,7 @@ function rig(options?: {
   readonly choices?: import('./worker-choices.js').WorkerChoices;
   readonly childCostLimit?: number;
   readonly maxActive?: number;
+  readonly onNested?: DelegationHostOptions['onNested'];
   readonly maxDepth?: number;
   readonly endpoint?: 'official' | 'custom';
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
@@ -327,6 +328,7 @@ function rig(options?: {
     },
     onSettledActivity: (outcome) => journal.push(outcome),
     onSettled: options?.onSettled ?? ((outcome) => outcomes.push(outcome)),
+    ...(options?.onNested ? { onNested: options.onNested } : {}),
     onProgress: (notice) => notices.push(notice),
   });
   const port = createDelegationPort();
@@ -337,6 +339,28 @@ function rig(options?: {
 describe('the delegation host (2.6.N)', () => {
   afterEach(() => {
     sequence = 0;
+  });
+
+  it('distinguishes a refused child from a start at the live ceiling without changing its receipt', async () => {
+    const observe = vi.fn<NonNullable<DelegationHostOptions['onNested']>>(() => true);
+    const { host, built, children } = rig({ hang: true, maxActive: 1, onNested: observe });
+    try {
+      await host.delegateTask({ name: 'Lead', task: 'Read the release notes' });
+      const nested = built[0]?.options.delegation;
+      if (!nested) throw new Error('Missing delegation');
+      expect(await nested.delegateTask({ name: 'Child', task: 'Verify changes' })).toEqual({
+        status: 'refused',
+        reason: 'This chat already has 1 live worker. This request did not start.',
+      });
+      expect(observe).toHaveBeenCalledExactlyOnceWith({
+        parent: 'Lead',
+        status: 'refused',
+        atCapacity: true,
+      });
+    } finally {
+      children[0]?.release();
+      await host.close();
+    }
   });
 
   it('hands the reviewed deployment to a specialist and its nested worker', async () => {

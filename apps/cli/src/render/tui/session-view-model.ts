@@ -207,12 +207,14 @@ export interface TurnSummary {
 export interface LaunchCounts {
   readonly count: number;
   readonly attention: number;
+  readonly grantsOnly?: true;
 }
 
 export type NoticeHeading =
   | string
   | Readonly<{ summary: string; compact: string }>
-  | Readonly<{ informational: true }>;
+  | Readonly<{ informational: true }>
+  | Readonly<{ agentActivity: true }>;
 
 /** One rendered transcript entry — a user line, a completed assistant turn, or a command-output notice. */
 export type TranscriptEntry =
@@ -224,6 +226,9 @@ export type TranscriptEntry =
       /** Live completion without model text. Preserve the same accounting as a text reply. */
       readonly turn?: TurnSummary;
       readonly launches?: LaunchCounts;
+      /** A host-authored delegation receipt. This never represents a model reply. */
+      readonly agentActivity?: true;
+      readonly nested?: { readonly started: number; readonly completed: number };
       /** Only host-authored informational records. The original stays available to inline and copy. */
       readonly disclosure?: {
         readonly id: string;
@@ -695,6 +700,9 @@ export function appendNotice(
       role: 'notice',
       text,
       ...(hostLead === undefined ? {} : { hostLead }),
+      ...(typeof heading === 'object' && 'agentActivity' in heading
+        ? { agentActivity: true as const }
+        : {}),
       ...(typeof heading === 'object' && 'informational' in heading
         ? { informational: true as const }
         : {}),

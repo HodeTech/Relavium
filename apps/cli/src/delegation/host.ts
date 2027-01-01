@@ -89,6 +89,7 @@ import {
   createDelegationPort,
   type DelegationDelegates,
   type LaunchObservation,
+  type NestedProgress,
   type PendingToolRead,
 } from './port.js';
 import { looksLikeProviderKey } from '../render/provider-key-shape.js';
@@ -214,6 +215,7 @@ export interface DelegationHostOptions {
   }) => void;
   /** The owning renderer returns true only after matching its in-flight call. */
   readonly onLaunch?: (callId: string, launch: LaunchObservation) => boolean;
+  readonly onNested?: (event: NestedProgress) => boolean;
   /** A short, secret-free notice for the live transcript. */
   readonly onProgress: (notice: string) => void;
   /** The parent's abort signal: every worker is stopped and closed when it fires. */
@@ -646,6 +648,9 @@ function workerUsage(worker: Worker) {
   return { tokens: { input, output }, complete };
 }
 
+const treeFull =
+  'The delegation tree has reached its live-worker ceiling. This request did not start.';
+
 function refusal(reason: string): { readonly status: 'refused'; readonly reason: string } {
   return { status: 'refused', reason };
 }
@@ -684,6 +689,9 @@ export class DelegationHost {
   readonly #rootOperator?: WorkerActivity;
   #preserveReports = false;
   #parentId?: string;
+  // Local provenance only. Keep classification off the receipt sent to the model.
+  readonly #noSlot = new WeakSet<DelegationLaunch>();
+  #parentName?: string;
   #usageParent: import('@relavium/db').SessionChildOwner | undefined;
   #recipientSessionId: string | undefined;
   #closing?: Promise<void>;
@@ -729,6 +737,15 @@ export class DelegationHost {
     ];
   }
 
+  #nestedProgress(event: NestedProgress): boolean {
+    try {
+      return this.#options.onNested?.(event) === true;
+    } catch {
+      // Presentation is advisory. Keep the original progress path available.
+      return false;
+    }
+  }
+
   #observeLaunch(callId: string | undefined, launch: LaunchObservation): boolean {
     if (this.#depth !== 0 || !callId) return false;
     try {
@@ -745,7 +762,15 @@ export class DelegationHost {
       result: Promise<DelegationLaunch>,
     ) => {
       const launch = await result;
-      if (launch.status === 'refused') this.#observeLaunch(callId, launch);
+      if (launch.status === 'refused') {
+        if (this.#parentName === undefined) this.#observeLaunch(callId, launch);
+        else
+          this.#nestedProgress({
+            status: 'refused',
+            parent: this.#parentName,
+            atCapacity: this.#noSlot.has(launch),
+          });
+      }
       return launch;
     };
     return {
@@ -2041,9 +2066,7 @@ export class DelegationHost {
       return refusal('Model sharing permission changed. Review again.');
     const reopening = worker.status === 'completed' && !worker.turnRunning;
     if (reopening && !this.#tree.admit()) {
-      return refusal(
-        'The delegation tree has reached its live-worker ceiling. This request did not start.',
-      );
+      return refusal(treeFull);
     }
     const sender = operator ? 'operator' : 'agent';
     const followUp = {
@@ -2244,11 +2267,17 @@ export class DelegationHost {
     };
   }
 
+  #capacityRefusal(reason: string) {
+    const result = refusal(reason);
+    this.#noSlot.add(result);
+    return result;
+  }
+
   #reserveWorker() {
     if (this.#options.usageStopped?.()) return refusal(USAGE_HOLD);
     const maxActive = this.#options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE;
     if (maxActive > 0 && this.#tree.active >= maxActive)
-      return refusal(
+      return this.#capacityRefusal(
         `This chat already has ${String(maxActive)} live worker${maxActive === 1 ? '' : 's'}. This request did not start.`,
       );
     const cap = this.#options.parentMaxCostMicrocents ?? 0;
@@ -2264,10 +2293,7 @@ export class DelegationHost {
       return refusal('The chat budget is nearly spent; delegated work cannot start now.');
     // The worker builder validates the actual reviewed price and every
     // pre-egress cap. A provider identifier alone says nothing about price.
-    if (!this.#tree.admit())
-      return refusal(
-        'The delegation tree has reached its live-worker ceiling. This request did not start.',
-      );
+    if (!this.#tree.admit()) return this.#capacityRefusal(treeFull);
     return undefined;
   }
   #retainRoute(worker: Worker, input: LaunchInput, disclosures: Set<string>) {
@@ -2477,7 +2503,7 @@ export class DelegationHost {
       workerId: id,
       omitted: input.omitted.length > 0,
     });
-    if (!worker.summarized)
+    if (!worker.summarized && !this.#reportNested(worker, 'started'))
       this.#options.onProgress(
         `${input.source === 'catalog' ? 'Agent' : 'Worker'} ${worker.name} started · its result will be delivered to the chat.`,
       );
@@ -2695,6 +2721,7 @@ export class DelegationHost {
     });
     nested.#projection = this.#projection;
     nested.#parentId = worker.id;
+    nested.#parentName = worker.displayName;
     nested.#usageParent = worker.usageOwner;
     nested.#recipientSessionId = built.sessionId;
     if (built.liveEvidence) nested.bindEvidence(built.liveEvidence);
@@ -3687,8 +3714,19 @@ export class DelegationHost {
       this.#postOutcome(outcome);
     this.#announceSettlement(worker);
   }
+  #reportNested(worker: Worker, status: 'started' | 'completed') {
+    return (
+      this.#parentName !== undefined &&
+      this.#nestedProgress({ parent: this.#parentName, name: worker.displayName, status })
+    );
+  }
+
   #announceSettlement(worker: Worker) {
-    if (worker.summarized && worker.status === 'completed') return;
+    if (
+      worker.status === 'completed' &&
+      (worker.summarized || this.#reportNested(worker, 'completed'))
+    )
+      return;
     if (worker.status === 'completed')
       this.#options.onProgress(`${worker.name} completed · /activity has its result.`);
     else

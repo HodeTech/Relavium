@@ -69,7 +69,7 @@ const ALLOWED: readonly Allowance[] = [
   },
   {
     characters: /[−≥⌃]/u,
-    files: ['render/provider-key-shape.ts', 'render/tui/run-card-model.ts', 'test-support.ts'],
+    files: ['render/provider-key-shape.ts', 'render/tui/author-line.ts', 'test-support.ts'],
     reason:
       'a character a PATTERN matches (the minus sign among the dashes of a key, the Mac control sign of a chord token) or a figure in a message (`≥1`); none is drawn as a marker',
   },

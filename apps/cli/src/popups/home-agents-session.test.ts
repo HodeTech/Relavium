@@ -55,6 +55,11 @@ describe('the list', () => {
     // Under the list while highlighted: the file, or why the agent cannot be opened.
     expect(content.rows[1]?.effect).toBe('.relavium/agents/commit-reviewer.agent.yaml');
     expect(content.rows[2]?.effect).toBe('Cannot open: agent.model: required');
+    expect(content.rows[1]?.effectDetails).toEqual([
+      'Model   anthropic / claude-sonnet-5-5',
+      'Declared effort not set · 2 tools',
+    ]);
+    expect(content.rows[2]?.effectDetails).toEqual([]);
     expect(rig.highlighted()).toBe('agent:0');
   });
 

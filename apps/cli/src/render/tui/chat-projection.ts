@@ -7,6 +7,7 @@ import {
   turnAdvice,
 } from './chat-recovery.js';
 import { tokenComponents } from '../receipt-text.js';
+import { TERMINAL_TOO_SMALL_TEXT } from './home-floor.js';
 import { launchText } from './launch-summary.js';
 import { toolOutcome } from './tool-fold.js';
 import { NETWORK_RESULT_WITHHELD, NETWORK_TOOL_UNAVAILABLE } from '@relavium/core';
@@ -1126,10 +1127,20 @@ function entryRows(
       // Fit the complete receipt first, using the same cells as the viewport.
       // A resize may remove or restore the disclosure without changing its state.
       if (entry.disclosure) {
+        // A static, unprojected view cannot toggle this group.
+        if (entry.nested && entry.disclosure.expanded === undefined)
+          return hangingRows(
+            [entry.disclosure.summary, TERMINAL_TOO_SMALL_TEXT]
+              .join(' · ')
+              .replaceAll(' · ', legendSeparator(plainFormInForce())),
+            'notice',
+            cols,
+            'notice',
+          ).map((line) => ({ ...line, muted: true }));
         const original = screenText(first).replaceAll(' · ', legendSeparator(plainFormInForce()));
         if (
           entry.disclosure.expanded === undefined ||
-          (!original.includes('\n') && displayWidth(original) <= cols)
+          (!entry.nested && !original.includes('\n') && displayWidth(original) <= cols)
         )
           return hangingRows(original, 'notice', cols, 'notice').map((line) => ({
             ...line,
@@ -1163,12 +1174,18 @@ function entryRows(
             cols,
             line.margin ?? (index === 0 && header.length === 0 ? 'notice' : undefined),
           ).map((row) =>
-            !entry.informational && !entry.disclosure ? row : { ...row, muted: true as const },
+            entry.informational || entry.disclosure || entry.agentActivity
+              ? { ...row, muted: true as const }
+              : row,
           ),
         ),
       );
     };
-    return noticeContent();
+    const lines = noticeContent();
+    const firstLine = lines[0];
+    if (entry.agentActivity && firstLine?.margin === 'notice')
+      lines[0] = { ...firstLine, margin: 'agentActivity' };
+    return lines;
   }
   // Markdown can consume the last visible characters. Judge the body
   // after layout and marker removal so a lone summary keeps full contrast.

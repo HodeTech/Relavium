@@ -519,10 +519,12 @@ describe('operator launch summary', () => {
       const before = store.getSnapshot();
       const inline = bound === INLINE_TRANSCRIPT_BOUND;
       expect(before.state.transcript.map((item) => item.text)).toEqual([
-        ...(inline ? [] : ['Started 20 workers · 1 needs attention · /activity']),
+        ...(inline ? [] : ['Started 20 workers · 1 with fewer tools · /activity']),
         'Keep this notice',
       ]);
-      expect(before.state.inlineLaunches).toEqual(inline ? { count: 20, attention: 1 } : undefined);
+      expect(before.state.inlineLaunches).toEqual(
+        inline ? { count: 20, attention: 1, grantsOnly: true } : undefined,
+      );
       expect(detailRows(before.state.transcript, new Set(), before.toolDisplays)).toHaveLength(20);
       store.apply({
         type: 'session:turn_completed',
@@ -540,11 +542,56 @@ describe('operator launch summary', () => {
       const after = store.getSnapshot().state;
       if (inline) expect(after.transcript).toBe(printed.transcript);
       expect(after.transcript.filter((item) => item.role === 'notice' && item.launches)).toEqual([
-        expect.objectContaining({ launches: { count: 20, attention: inline ? 1 : 2 } }),
+        expect.objectContaining({
+          launches: {
+            count: 20,
+            attention: inline ? 1 : 2,
+            ...(inline ? { grantsOnly: true } : {}),
+          },
+        }),
       ]);
       expect(launchText({ count: 20, attention: 2 }, 32)).toBe('2 alerts /activity');
     },
   );
+
+  it('upgrades a reduced grant to a failure for the same worker without double counting', () => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    const callId = 'session-tool:2:1';
+    store.applyToolLiveEvent({ phase: 'started', callId, toolId: 'delegate_task' });
+    expect(
+      store.observeLaunch(callId, { status: 'accepted', workerId: 'one', omitted: true }),
+    ).toBe(true);
+    expect(store.getSnapshot().state.transcript[0]?.text).toContain('1 with fewer tools');
+    expect(store.getSnapshot().state.transcript[0]).toMatchObject({ agentActivity: true });
+    store.launchAttention('one');
+    expect(store.getSnapshot().state.transcript[0]?.text).toContain('1 needs attention');
+  });
+
+  it('isolates refusals, untrusted text, turn boundaries and bounded nested bursts', () => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    const start = { parent: 'alpha', name: 'beta', status: 'started' } as const;
+    for (let i = 0; i < 65; i++) store.observeNested(start);
+    store.observeNested({ parent: 'alpha', status: 'refused', atCapacity: true });
+    store.observeNested({ ...start, name: 'forge\nCtrl+Y\u202E\x1b[31m' });
+    store.notice('Worker beta started · its result will be delivered to the chat.');
+    store.appendUser('Check progress');
+    store.observeNested({ ...start, status: 'completed' });
+    const entries = store.getSnapshot().state.transcript;
+    expect(entries).toHaveLength(7);
+    expect(entries[0]?.text.split('\n')).toHaveLength(64);
+    expect(entries[1]?.text).toBe('Started · alpha / beta');
+    expect(entries[2]?.text).toContain('Child request refused · live worker limit reached · alpha');
+    for (const forbidden of ['\n', '\u202E', '\x1b', 'Ctrl+Y'])
+      expect(entries[3]?.text).not.toContain(forbidden);
+    expect(entries[4]?.text).toContain('its result will be delivered');
+    expect(entries[6]?.text).toBe('Completed · alpha / beta');
+    const notes = detailRows(entries, new Set(), store.getSnapshot().toolDisplays).filter(
+      (row) => row.disclosure?.note,
+    );
+    expect(new Set(notes.map((row) => row.group?.id)).size).toBe(4);
+  });
 
   it('links distinct tool calls to one worker without double counting its launch', () => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);

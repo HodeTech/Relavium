@@ -321,6 +321,17 @@ export function AgentsPanel(
         if (review.length + (plain ? 12 : 9) <= (props.columns ?? 80)) return review;
         return focus;
       }
+      // Prefer a specific question count to a generic alert count. Keep
+      // distinct attention totals when a waiting worker also has an alert.
+      const room = (props.columns ?? 80) - (plain ? 12 : 9);
+      const progress = [
+        'Activity',
+        ...(counts.waiting ? [String(counts.waiting) + ' waiting'] : []),
+        ...(unresolved ? [alerts(unresolved)] : []),
+        ...(counts.running ? [String(counts.running) + ' running'] : []),
+        ...(workflows ? [workflowWords] : []),
+      ].join(separator);
+      if (counts.waiting && !counts.failed && progress.length <= room) return progress;
       return [
         'Activity',
         ...(attention ? [alerts(attention)] : []),

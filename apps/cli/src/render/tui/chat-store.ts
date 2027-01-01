@@ -91,8 +91,8 @@ import {
   type QueueState,
   type QueuedMessage,
 } from './type-ahead-queue.js';
-import type { LaunchObservation } from '../../delegation/port.js';
-import { createLaunchSummary } from './launch-summary.js';
+import type { LaunchObservation, NestedProgress } from '../../delegation/port.js';
+import { appendNestedProgress, createLaunchSummary } from './launch-summary.js';
 
 import {
   REVIEWER_BOUNDS,
@@ -295,6 +295,7 @@ export interface ChatStoreController extends ChatStore {
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
   observeLaunch: (callId: string, launch: LaunchObservation) => boolean;
+  observeNested: (event: NestedProgress) => boolean;
   launchAttention: (workerId: string) => void;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
   /**
@@ -1390,6 +1391,12 @@ export function createChatStore(
       retainToolDisplays();
       flush();
     },
+    observeNested: (event) => {
+      if (sealed) return false;
+      state = appendNestedProgress(state, event);
+      flush();
+      return true;
+    },
     observeLaunch: (callId, launch) => {
       if (sealed) return false;
       const next = launches.observe(state, callId, launch);
@@ -2277,7 +2284,7 @@ export function createChatStore(
     notice: (text, hostLead, summary) => {
       // Strip control sequences (keep intended newlines) — command output can't inject ANSI/OSC into the view.
       const noticeHeading = () => {
-        if (summary === undefined || (typeof summary === 'object' && 'informational' in summary))
+        if (summary === undefined || (typeof summary === 'object' && !('summary' in summary)))
           return summary;
         if (typeof summary === 'string') return sanitizeInline(summary);
         return {

@@ -1,6 +1,6 @@
 import { foldLineSeparators } from '../../popups/frame-model.js';
 import { inertLegendText } from './legend.js';
-import { authorLine } from './run-card-model.js';
+import { authorLine } from './author-line.js';
 
 /**
  * The full scrub of the words a Home flow draws in its popup that a project, a file, a provider, a model or a person wrote

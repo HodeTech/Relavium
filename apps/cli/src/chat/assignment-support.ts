@@ -32,17 +32,17 @@ function workflowTools(s: AssignmentSupport) {
   if (s.inline) return 'Run only. No workflow publishing.';
   return s.publish ? 'Publish only. No workflow runs.' : 'No workflow tools here.';
 }
+export function assignmentFacts(s: AssignmentSupport) {
+  const relay = s.relay ? 'Relay available where granted.' : 'No question relay.';
+  return {
+    launch: workers(s) + '.',
+    relay: s.catalog || s.temporary ? relay : undefined,
+    workflows: workflowTools(s),
+    save: s.save ? undefined : 'Save agents through operator-reviewed authoring.',
+  };
+}
+
 export function assignmentWords(s: AssignmentSupport): string {
-  const launch = workers(s);
-  const availability = s.relay ? ' Relay available where granted.' : ' No question relay.';
-  const relay = s.catalog || s.temporary ? availability : '';
-  const workflows = workflowTools(s);
-  return (
-    launch +
-    '.' +
-    relay +
-    ' ' +
-    workflows +
-    (s.save ? '' : ' Save agents through operator-reviewed authoring.')
-  );
+  const facts = assignmentFacts(s);
+  return [facts.launch, facts.relay, facts.workflows, facts.save].filter(Boolean).join(' ');
 }

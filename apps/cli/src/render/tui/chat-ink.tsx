@@ -399,14 +399,24 @@ function TranscriptLine(
 ): ReactElement {
   const { entry, color } = props;
   const grid = chatGrid(props.columns ?? 80);
-  const lines = transcriptRows(
-    [entry],
-    grid,
-    color,
-    props.displays,
-    props.previous,
-    usePlainGlyphs(color),
-  );
+  const plain = usePlainGlyphs(color);
+  const separator = legendSeparator(plain);
+  // Static scrollback cannot repaint a growing receipt. Point to the live
+  // list without printing a stale count. Keep the speaker word for replies.
+  const printed: TranscriptEntry =
+    entry.role === 'notice' && entry.agentActivity
+      ? {
+          role: 'notice',
+          agentActivity: true,
+          text:
+            'Agent activity' +
+            separator +
+            (entry.nested
+              ? '/activity' + separator + '/details when idle'
+              : entry.text.replaceAll(' · ', separator)),
+        }
+      : entry;
+  const lines = transcriptRows([printed], grid, color, props.displays, props.previous, plain);
   useLayoutEffect(() => {
     if (entry.role === 'notice' && lines.length > 0) props.acknowledgement?.inlineNotice(entry);
   }, [entry, props.acknowledgement, lines.length]);
@@ -2091,7 +2101,11 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       )}
 
       {viewport === undefined && state.inlineLaunches && (
-        <Text wrap="truncate-end">
+        <Text
+          {...colorProps(color, ROLE_COLOUR.secondary)}
+          {...dimProps(color)}
+          wrap="truncate-end"
+        >
           {launchText(state.inlineLaunches, hostColumns, plain ? ' | ' : ' · ')}
         </Text>
       )}

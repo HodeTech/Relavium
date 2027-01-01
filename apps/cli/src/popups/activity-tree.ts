@@ -9,6 +9,7 @@ import {
 import { countWorkers } from '../delegation/worker-counts.js';
 import type { HostedActivityPort } from '../home/hosted-activity.js';
 import { flowLine } from '../render/tui/flow-text.js';
+import { displayWidth, padTo } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { formatElapsed, formatWorkerCost } from '../render/notation.js';
 import type { PopupListRow } from './frame-model.js';
@@ -80,6 +81,41 @@ function priority(worker: ActivityWorker): string {
   ].join(' · ');
 }
 
+// The usual 24-row sheet has room for eight workers, plus the selected preview.
+const OPEN_TREE_ROWS = 8;
+
+export function callCount(worker: ActivityWorker): string {
+  const { calls, errors } = worker;
+  const count = String(calls) + (calls === 1 ? ' call' : ' calls');
+  return errors ? count + ' · ' + String(errors) + (errors === 1 ? ' error' : ' errors') : count;
+}
+
+export function branchProgress(worker: ActivityWorker, open: boolean): string {
+  const { current, running, idle, finished } = worker.descendants;
+  if (!current) return '';
+  const count = String(current) + (open ? ' nested' : ' hidden');
+  const progress =
+    priority(worker) ||
+    [
+      ...(running ? [String(running) + ' running'] : []),
+      ...(idle ? [String(idle) + ' idle'] : []),
+      ...(finished ? [String(finished) + ' finished'] : []),
+    ].join(' · ');
+  return progress ? count + ' · ' + progress : count;
+}
+
+function reportStatus(worker: ActivityWorker) {
+  if (worker.status === 'completed') return worker.resultAvailable ? 'local report' : 'no report';
+  if (worker.status === 'failed') return worker.resultAvailable ? 'partial report' : 'no report';
+  return '';
+}
+
+function treeLabel(name: string, level: number, branch: boolean, open: boolean) {
+  const indent = '  '.repeat(Math.min(4, Math.max(0, level - 1)));
+  const marker = open ? '- ' : '+ ';
+  return indent + (branch ? marker : '') + 'L' + String(level) + ' ' + name;
+}
+
 interface Cursor {
   readonly parent?: string;
   readonly offset: number;
@@ -96,7 +132,7 @@ interface PageFrame {
 export class ActivityTree {
   readonly #operator: WorkerActivity | undefined;
   readonly #roots: ((offset: number) => WorkerPage) | undefined;
-  readonly #folded = new Set<string>();
+  readonly #folded = new Map<string, boolean>();
   readonly #earlierFolded = new Set<string>();
   readonly #path: PageFrame[] = [];
   #cursor: Cursor = { offset: 0 };
@@ -128,6 +164,19 @@ export class ActivityTree {
   }
   get unresolved(): number {
     return this.#page?.unresolved ?? 0;
+  }
+  get overview(): string {
+    const page = this.#page;
+    if (
+      !page ||
+      this.parent !== undefined ||
+      !this.#operator?.branch ||
+      page.counts.current <= OPEN_TREE_ROWS
+    )
+      return '';
+    const roots = page.workers.length + page.omitted;
+    const nested = page.counts.current - roots;
+    return nested > 0 ? String(roots) + ' top-level · ' + String(nested) + ' nested' : '';
   }
   get pageLabel(): string {
     const page = this.#page;
@@ -184,14 +233,20 @@ export class ActivityTree {
     });
     this.#order = ordered.map((row) => row.id);
     this.#visible = [];
+    const previouslyOpen = new Set(this.#expanded);
     this.#expanded.clear();
+    const crowded = page.counts.current > OPEN_TREE_ROWS;
+    // Never close a branch underneath its reader. New busy branches with
+    // questions or alerts start open, unless explicitly folded by the user.
+    const folded = (worker: ActivityWorker) =>
+      this.#folded.get(worker.id) ??
+      (crowded && !previouslyOpen.has(worker.id) && !attention(worker));
     // Reserve a whole sibling set before descending. Additional children
     // remain discoverable via Children, even when the drawing budget is full.
     let left = ACTIVITY_PAGE_SIZE * 3 - page.workers.length;
     const append = (worker: ActivityWorker): void => {
       this.#visible.push(worker);
-      if (!worker.descendants.current || this.#folded.has(worker.id) || !op.branch || left <= 0)
-        return;
+      if (!worker.descendants.current || !op.branch || left <= 0 || folded(worker)) return;
       const children = op.branch(worker.id);
       if (children.omitted > 0 || children.workers.length > left || children.workers.length === 0)
         return;
@@ -237,7 +292,10 @@ export class ActivityTree {
 
   children(id: string): string | undefined {
     if (!this.#operator?.branch) return;
-    if (this.#folded.delete(id)) this.refresh();
+    if (!this.#expanded.has(id)) {
+      this.#folded.set(id, false);
+      this.refresh();
+    }
     const firstChild = this.#visible.find((row) => row.parentId === id);
     if (firstChild) return 'delegate:' + firstChild.id;
     this.#path.push({ cursor: this.#cursor, focus: 'delegate:' + id, order: this.#order });
@@ -295,12 +353,12 @@ export class ActivityTree {
       const original = render(row);
       const item = evidence(row);
       const folded = this.#earlierFolded.has(row.id);
-      const prefix = children ? (folded ? '+ ' : '- ') : '';
+
       result.push({
         ...original,
         label:
           item && (item.depth > 1 || children)
-            ? prefix + 'L' + String(item.depth) + ' ' + original.label
+            ? treeLabel(original.label, item.depth, !!children, !folded)
             : original.label,
         ...(children
           ? { controls: [refreshControl, { key: ' ', verb: folded ? 'expand' : 'fold' }] }
@@ -317,10 +375,10 @@ export class ActivityTree {
       this.refresh();
       return 'delegate:' + id;
     }
-    if (this.#expanded.has(id)) this.#folded.add(id);
-    else if (!this.#folded.delete(id)) return this.children(id);
+    const open = this.#expanded.has(id);
+    this.#folded.set(id, open);
     this.refresh();
-    if (!this.#folded.has(id) && !this.#expanded.has(id)) return this.children(id);
+    if (!open && !this.#expanded.has(id)) return this.children(id);
     return 'delegate:' + id;
   }
   rows(): PopupListRow[] {
@@ -339,47 +397,41 @@ export class ActivityTree {
       if (names.has(name)) duplicates.add(name);
       names.add(name);
     }
-    return this.#visible.map((worker) => {
+    const labels = this.#visible.map((worker) => {
+      const name = clipLine(flowLine(worker.name), 16);
+      const unique = duplicates.has(name)
+        ? '#' + activityReference('worker', worker.id) + ' ' + name
+        : name;
+      return treeLabel(
+        unique,
+        worker.depth,
+        worker.descendants.current > 0,
+        this.#expanded.has(worker.id),
+      );
+    });
+    // Align the metrics without letting a long or duplicate label steal another row's space.
+    const column = Math.min(22, Math.max(0, ...labels.map((label) => displayWidth(label))));
+    return this.#visible.map((worker, index) => {
       const branch = worker.descendants.current > 0;
       const open = this.#expanded.has(worker.id);
       const state = workerStatus(worker);
-      const condition = priority(worker);
-      const name = clipLine(flowLine(worker.name), 16);
-      const marker = open ? '-' : '+';
-      const label = [
-        branch ? marker : '',
-        'L' + String(worker.depth),
-        duplicates.has(name) ? '#' + activityReference('worker', worker.id) : '',
-        name,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const family = worker.depth > 1 ? 'from ' + clipLine(workerParent(op, worker), 14) : '';
+      const label = labels[index] ?? '';
       const same = shared.has(flowLine(worker.task).trim());
-      const workerReport = () => {
-        if (worker.status === 'completed') {
-          if (worker.resultAvailable) return 'local report';
-          return 'no report';
-        }
-        if (worker.status === 'failed') {
-          if (worker.resultAvailable) return 'partial report';
-          return 'no report';
-        }
-        return '';
-      };
-      const report = workerReport();
+      const report = reportStatus(worker);
       const delivery = op?.delivery?.(worker.id, worker.revision);
       const cost = formatWorkerCost(worker).full;
+      const alert = op?.alert?.(worker.id)?.reason;
+      const elapsed = formatElapsed(liveWorkerElapsed(worker));
+      const flat = !branch && worker.depth === 1;
       const detail = [
-        branch && !open ? String(worker.descendants.current) + ' hidden' : '',
-        condition,
-        op?.alert?.(worker.id)?.reason ?? '',
-        report,
-        ...(worker.effort ? ['host ' + worker.effort] : []),
-        ...(same ? ['same task summary'] : []),
-        clipLine(flowLine(worker.task), 32),
-        family,
-        formatElapsed(liveWorkerElapsed(worker)),
+        branchProgress(worker, open),
+        alert,
+        flat && !same ? clipLine(flowLine(worker.task), 18) : '',
+        callCount(worker),
+        !branch ? elapsed : '',
+        ...(flat
+          ? [report, worker.effort ? 'host ' + worker.effort : '', same ? 'same task summary' : '']
+          : []),
       ]
         .filter(Boolean)
         .join(' · ');
@@ -388,13 +440,16 @@ export class ActivityTree {
       if (op?.previewStop(worker.id)) controls.push(stopControl);
       return {
         id: 'delegate:' + worker.id,
-        label,
+        label: padTo(label, column),
         detail,
-        effect: [report, 'Host ' + (worker.effort ?? 'unset'), cost].filter(Boolean).join(' · '),
+        effect: [report, 'Host ' + (worker.effort ?? 'unset'), cost, elapsed]
+          .filter(Boolean)
+          .join(' · '),
         effectDetails: [
+          ...(alert ? ['Alert · ' + flowLine(alert)] : []),
           ...(delivery ? ['Delivery · ' + clipLine(flowLine(delivery), 46)] : []),
           (same ? 'Task (same task summary) · ' : 'Task · ') +
-            clipLine(flowLine(worker.task), same ? 28 : 48),
+            clipLine(flowLine(worker.task), same ? 35 : 52),
         ],
         tag: state,
         enterVerb: 'inspect',
