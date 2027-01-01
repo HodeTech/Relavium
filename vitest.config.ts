@@ -7,7 +7,7 @@ function fromActiveRoot(glob: string): string {
   const root = process
     .cwd()
     .replaceAll('\\', '/')
-    .replace(/[?*\[\]{}()!+@]/gu, '\\$&');
+    .replace(/[?*[\]{}()!+@]/gu, String.raw`\$&`);
   return root + '/' + glob;
 }
 
