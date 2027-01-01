@@ -231,60 +231,74 @@ for (const separateEndpoint of [false, true])
     }
   });
 
-it('an installed OpenAI SDK pending body read keeps its exact fence after bounded stream failure', async () => {
-  const entered = latch<void>();
-  const bodyRead = latch<void>();
-  let body: ReadableStreamDefaultController<Uint8Array> | undefined;
-  let calls = 0;
-  const p = createOpenAiAdapter({
-    maxRetries: 0,
-    fetch: () => {
-      calls++;
-      entered.resolve();
-      return Promise.resolve(
-        new Response(
-          new ReadableStream<Uint8Array>(
-            {
-              start: (c) => {
-                body = c;
+it.each(['settled', 'rejected'])(
+  'an installed OpenAI SDK pending body read keeps its fence through %s cancellation',
+  async (outcome) => {
+    const entered = latch<void>();
+    const bodyRead = latch<void>();
+    const release = latch<void>();
+    let cancellations = 0;
+    let calls = 0;
+    const p = createOpenAiAdapter({
+      maxRetries: 0,
+      fetch: () => {
+        calls++;
+        entered.resolve();
+        return Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                async cancel() {
+                  cancellations++;
+                  await release.promise;
+                  if (outcome === 'rejected') throw new Error('controlled cancellation failure');
+                },
+                pull: () => {
+                  bodyRead.resolve();
+                },
               },
-              pull: () => {
-                bodyRead.resolve();
-              },
-            },
-            { highWaterMark: 0 },
+              { highWaterMark: 0 },
+            ),
+            { headers: { 'content-type': 'text/event-stream' } },
           ),
-          { headers: { 'content-type': 'text/event-stream' } },
-        ),
-      );
-    },
-  });
-  const run = start(p, false);
-  try {
-    await entered.promise;
-    // This zero-high-water stream reports actual SDK reader demand, without a timing guess.
-    await bodyRead.promise;
-    const fence = await run.host.runLeases.read(run.handle.runId);
-    expect(fence).toBeDefined();
-    run.clock.fire();
-    await run.drained;
-    expect(run.events.at(-1)?.type).toBe('run:failed');
-    expect(calls).toBe(1);
-    expect(await run.host.runLeases.read(run.handle.runId)).toEqual(fence);
-    expect(run.host.livenessCount()).toBe(1);
-    if (body === undefined) throw new Error('SDK response body was not installed');
-    body.close();
-    body = undefined;
-    await until(async () => (await run.host.runLeases.read(run.handle.runId)) === undefined);
-    expect(run.host.livenessCount()).toBe(0);
-    expect(calls).toBe(1);
-  } finally {
-    body?.close();
-    run.clock.fire();
-    await run.drained;
-    await until(async () => (await run.host.runLeases.read(run.handle.runId)) === undefined);
-  }
-});
+        );
+      },
+    });
+    const run = start(p, false);
+    try {
+      await entered.promise;
+      // This zero-high-water stream reports actual SDK reader demand, without a timing guess.
+      await bodyRead.promise;
+      const fence = await run.host.runLeases.read(run.handle.runId);
+      expect(fence).toBeDefined();
+      run.clock.fire();
+      await run.drained;
+      expect(run.events.at(-1)?.type).toBe('run:failed');
+      expect(calls).toBe(1);
+      expect(await run.host.runLeases.read(run.handle.runId)).toEqual(fence);
+      expect(run.host.livenessCount()).toBe(1);
+      // Cancellation closes the stream controller immediately. Ownership
+      // extends through settlement of the underlying source cancellation.
+      expect(cancellations).toBe(1);
+      const coverage = async () =>
+        (await run.host.checkpointer.load(run.handle.runId))?.usageCoverage?.coverage;
+      const unknown = { unverified: false, pendingInvocations: 0, unknownCalls: 1 };
+      expect(await coverage()).toEqual(unknown);
+      release.resolve();
+      await until(async () => (await run.host.runLeases.read(run.handle.runId)) === undefined);
+      expect(run.host.livenessCount()).toBe(0);
+      expect(calls).toBe(1);
+      expect(cancellations).toBe(1);
+      expect(await coverage()).toEqual(unknown);
+      expect(run.events.at(-1)?.type).toBe('run:failed');
+    } finally {
+      release.resolve();
+      run.clock.fire();
+      await run.drained;
+      await until(async () => (await run.host.runLeases.read(run.handle.runId)) === undefined);
+    }
+  },
+);
 
 function turn(p: LlmProvider): AgentTurnParams {
   return {
