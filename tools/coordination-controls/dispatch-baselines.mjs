@@ -9,6 +9,7 @@ const decide =
   'If any status is unknown return {"state":"hold","stops":"","pallets":0,"cost":0,"net":0,"watch":""}. Otherwise select exactly three open hubs including at least one priority. Use whole loads with total pallets <=16 and total fees <=95. Maximize total net, then minimize fees, then take alphabetically earliest stops. Return state "ready", stops (a single string of sorted lowercase names separated by commas without spaces), totals as pallets, cost and net, and watch (the selected hubs with exactly 60 minutes in the same string format, or "none").';
 
 export function proposal(stage, model, width, edition = 0) {
+  assert(['baseline', 'missing', 'restored'].includes(stage));
   assert([0, 1, 2].includes(edition));
   assert(width === 1 || width === 7);
   const {

@@ -44,10 +44,12 @@ export function choices(rows) {
 }
 
 export function exercise(stage) {
-  assert(['baseline', 'missing', 'restored'].includes(stage));
-  const changed = stage !== 'baseline';
+  const rush = stage === 'rush' || stage === 'surcharge';
+  assert(rush || ['baseline', 'missing', 'restored'].includes(stage));
+  const changed = stage === 'missing' || stage === 'restored';
+  const revision = rush ? '-4' : changed ? '-2' : '-1';
   const rows = hubs.map((hub, i) => {
-    const reference = hub.toUpperCase() + (changed ? '-2' : '-1');
+    const reference = hub.toUpperCase() + revision;
     const orders = {
       reference: 'O-' + reference,
       booked: [10, 9, 8, 12, 7, 6][i],
@@ -71,7 +73,20 @@ export function exercise(stage) {
       fee: [35, 24, 25, 34, 20, 13][i],
     };
     const priority = i === 0 || i === 2;
-    const rate = [35, 30, 34, 40, 24, 44][i];
+    // An evening truck adds Fatsa and can carry only five for Deniz.
+    // The two leaders at cost 95 both lose eligibility after a one-unit fee change.
+    if (rush) {
+      lane.inclusive = true;
+      lane.fee = [36, 30, 30, 29, 20, 13][i];
+      if (hub === 'deniz') {
+        lane.limit = 5;
+        if (stage === 'surcharge') {
+          lane.fee++;
+          lane.reference = 'L-DENIZ-5';
+        }
+      }
+    }
+    const rate = (rush ? [42, 40, 40, 52, 24, 44] : [35, 30, 34, 40, 24, 44])[i];
     const demand = orders.booked - orders.cancelled;
     const supply = stock.available - stock.reserved - stock.quarantine;
     const status = !lane.confirmed

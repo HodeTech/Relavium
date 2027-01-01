@@ -234,6 +234,41 @@ test('the workflow itself filters costs above 95 before planning', () => {
   }
 });
 
+test('an evening tie at both ceilings changes after one revised lane fee', async () => {
+  const { inputs, plans } = exercise('rush');
+  const changed = exercise('surcharge');
+  deepStrictEqual(
+    Object.keys(inputs).filter((k) => inputs[k] !== changed.inputs[k]),
+    ['lanedeniz'],
+  );
+  const winner = { stops: 'ada,bursa,deniz', pallets: 16, cost: 95, net: 617 };
+  const revised = { stops: 'ada,deniz,fatsa', pallets: 15, cost: 79, net: 609 };
+  deepStrictEqual(plans.slice(0, 2), [winner, { ...winner, stops: 'ada,corum,deniz' }]);
+  deepStrictEqual(changed.optimum, revised);
+  for (const [stage, plan, watch, eligible] of [
+    ['rush', winner, 'ada', 15],
+    ['surcharge', revised, 'ada,fatsa', 13],
+  ]) {
+    const { end, handed, gates, transforms } = await simulate(stage, undefined, 'approved');
+    equal(handed.length, 30);
+    equal(gates, 1);
+    equal(end.type, 'run:completed');
+    deepStrictEqual(end.outputs.answer, { state: 'ready', plan, watch });
+    const valid = transforms.get('options').filter(Boolean);
+    equal(valid.length, eligible);
+    deepStrictEqual(
+      valid.sort((a, b) => b.net - a.net || a.cost - b.cost),
+      exercise(stage).plans,
+    );
+  }
+  const stale = await simulate('surcharge', { planner: winner }, 'approved');
+  equal(stale.gates, 0);
+  deepStrictEqual(stale.end.outputs.answer, { state: 'hold' });
+  const partial = await simulate('surcharge', { manifest: { watch: 'ada' } }, 'approved');
+  equal(partial.gates, 1);
+  deepStrictEqual(partial.end.outputs.answer, { state: 'hold' });
+});
+
 test('the proposal arms receive identical source records with no expected answers', () => {
   for (const stage of ['baseline', 'missing', 'restored']) {
     const { inputs } = exercise(stage);
