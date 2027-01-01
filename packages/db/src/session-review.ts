@@ -89,6 +89,58 @@ function matches(h: Header, s: Slot | undefined, p: Position | undefined) {
 function alive(h: Header, now: number) {
   if (!Number.isSafeInteger(now) || now < h.admittedAt || now >= h.expiresAt) denied();
 }
+function item(tx: TxDb, h: Header, position: number) {
+  const s = tx
+    .select()
+    .from(slots)
+    .where(and(eq(slots.operation, h.operation), eq(slots.position, position)))
+    .get();
+  const p = tx
+    .select()
+    .from(positions)
+    .where(and(eq(positions.operation, h.operation), eq(positions.position, position)))
+    .get();
+  if (!p || !s || !matches(h, s, p) || s.state === 'withdrawn') denied();
+  return { p, s };
+}
+function setPosition(tx: TxDb, h: Header, p: Position) {
+  const change = { ...p, digest: positionDigest(h, p) };
+  if (
+    tx
+      .update(positions)
+      .set(change)
+      .where(and(eq(positions.operation, h.operation), eq(positions.position, p.position)))
+      .run().changes !== 1
+  )
+    denied();
+}
+function setSlot(tx: TxDb, h: Header, s: Slot) {
+  const change = { ...s, digest: slotDigest(h, s) };
+  if (
+    tx
+      .update(slots)
+      .set(change)
+      .where(and(eq(slots.operation, h.operation), eq(slots.position, s.position)))
+      .run().changes !== 1
+  )
+    denied();
+}
+
+function attribution(tx: TxDb, sessionId: string, operation: string) {
+  return tx
+    .select({ binding: links, usage })
+    .from(links)
+    .leftJoin(
+      usage,
+      and(eq(links.childRunId, usage.childRunId), eq(links.assignment, usage.assignment)),
+    )
+    .where(and(eq(links.sessionId, sessionId), eq(links.operation, operation)))
+    .orderBy(links.attempt)
+    .limit(cap.attempts)
+    .all()
+    .map(({ binding, usage }) => ({ ...binding, usage }));
+}
+
 /** Include two payload envelopes per position plus the private index,
  * owner, identifiers and all 201 attribution rows in the logical limit. */
 export function reviewRetentionBytes(plan: readonly Requirement[]) {
@@ -108,8 +160,7 @@ export function createSessionReviewStore(db: Db, now: () => number) {
     requireVisibleSession(tx, key.sessionId);
     const h = tx.select().from(sets).where(eq(sets.operation, key.operation)).get();
     if (
-      !h ||
-      h.reader !== 2 ||
+      h?.reader !== 2 ||
       h.sessionId !== key.sessionId ||
       h.scope !== key.scope ||
       h.digest !== headerDigest(h)
@@ -126,42 +177,6 @@ export function createSessionReviewStore(db: Db, now: () => number) {
       denied();
     alive(h, now());
     return h;
-  }
-  function item(tx: TxDb, h: Header, position: number) {
-    const s = tx
-      .select()
-      .from(slots)
-      .where(and(eq(slots.operation, h.operation), eq(slots.position, position)))
-      .get();
-    const p = tx
-      .select()
-      .from(positions)
-      .where(and(eq(positions.operation, h.operation), eq(positions.position, position)))
-      .get();
-    if (!p || !s || !matches(h, s, p) || s.state === 'withdrawn') denied();
-    return { p, s };
-  }
-  function setPosition(tx: TxDb, h: Header, p: Position) {
-    const change = { ...p, digest: positionDigest(h, p) };
-    if (
-      tx
-        .update(positions)
-        .set(change)
-        .where(and(eq(positions.operation, h.operation), eq(positions.position, p.position)))
-        .run().changes !== 1
-    )
-      denied();
-  }
-  function setSlot(tx: TxDb, h: Header, s: Slot) {
-    const change = { ...s, digest: slotDigest(h, s) };
-    if (
-      tx
-        .update(slots)
-        .set(change)
-        .where(and(eq(slots.operation, h.operation), eq(slots.position, s.position)))
-        .run().changes !== 1
-    )
-      denied();
   }
   function create(
     audience: ReviewAudience,
@@ -326,20 +341,6 @@ export function createSessionReviewStore(db: Db, now: () => number) {
     });
   }
 
-  function attribution(tx: TxDb, sessionId: string, operation: string) {
-    return tx
-      .select({ binding: links, usage })
-      .from(links)
-      .leftJoin(
-        usage,
-        and(eq(links.childRunId, usage.childRunId), eq(links.assignment, usage.assignment)),
-      )
-      .where(and(eq(links.sessionId, sessionId), eq(links.operation, operation)))
-      .orderBy(links.attempt)
-      .limit(cap.attempts)
-      .all()
-      .map(({ binding, usage }) => ({ ...binding, usage }));
-  }
   function snapshot(tx: TxDb, key: ReviewKey) {
     const h = header(tx, key);
     const rows = new Map(

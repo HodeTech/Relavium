@@ -200,7 +200,8 @@ function childPage(tx: TxDb, { sessionId, parentChildRunId, after }: ChildCostQu
   if (!session) return;
   const visible = eq(children.sessionId, sessionId);
   let ancestor = parentChildRunId;
-  for (let depth = 1; ancestor !== undefined; depth++) {
+  let depth = 1;
+  while (ancestor !== undefined) {
     if (depth > DELEGATION_MAX_DEPTH) return;
     const parent = tx
       .select()
@@ -209,6 +210,7 @@ function childPage(tx: TxDb, { sessionId, parentChildRunId, after }: ChildCostQu
       .get();
     if (!parent) return;
     ancestor = parent.parentChildRunId ?? undefined;
+    depth++;
   }
   const page = tx
     .select()

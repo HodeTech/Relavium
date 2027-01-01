@@ -3,10 +3,14 @@ import { REVIEW_LIMITS, RelaviumError } from '@relavium/shared';
 import { and, eq, inArray, lte, sql } from 'drizzle-orm';
 import type { Db, TxDb } from './client.js';
 import { childBoundary } from './child-continuation.js';
-import { sessionChildContinuations, sessionChildUsage } from './schema.js';
 import { withoutBusyWait } from './connection-settings.js';
 import { withBusyRetry } from './retry.js';
-import { sessionArtifacts as rows, sessionArtifactSets as sets } from './schema.js';
+import {
+  sessionArtifacts as rows,
+  sessionChildContinuations,
+  sessionChildUsage,
+  sessionArtifactSets as sets,
+} from './schema.js';
 import { confirmSessionChild, type SessionChildOwner } from './session-child-usage.js';
 import { requireVisibleSession } from './session-visibility.js';
 
@@ -61,6 +65,17 @@ function alive(h: Header, time: number) {
     throw new SessionArtifactError();
 }
 
+function get(tx: TxDb, h: Header, position: number) {
+  const entry = tx
+    .select()
+    .from(rows)
+    .where(and(members(h), eq(rows.position, position)))
+    .get();
+  if (!entry || position < 1 || position > h.positions || seal(h, entry) !== entry.digest)
+    throw new SessionArtifactError();
+  return entry;
+}
+
 /** The DB binds opaque payloads to their owner and exact attempt. A digest detects
  * accidental storage damage. The CLI still validates the content and the audience.
  * Only the writer returned by create can advance positions. Reads mint no writer. */
@@ -71,7 +86,7 @@ export function createSessionArtifactStore(db: Db, now: () => number) {
   function header(tx: TxDb, key: SessionArtifactKey) {
     requireVisibleSession(tx, key.sessionId);
     const h = tx.select().from(sets).where(keyOf(key)).get();
-    if (!h || h.reader !== 1 || h.digest !== headerDigest(h)) throw new SessionArtifactError();
+    if (h?.reader !== 1 || h.digest !== headerDigest(h)) throw new SessionArtifactError();
     alive(h, now());
     return h;
   }
@@ -84,17 +99,6 @@ export function createSessionArtifactStore(db: Db, now: () => number) {
     if (updated.changes !== 1) throw new SessionArtifactError();
     alive(h, now());
   }
-  function get(tx: TxDb, h: Header, position: number) {
-    const entry = tx
-      .select()
-      .from(rows)
-      .where(and(members(h), eq(rows.position, position)))
-      .get();
-    if (!entry || position < 1 || position > h.positions || seal(h, entry) !== entry.digest)
-      throw new SessionArtifactError();
-    return entry;
-  }
-
   function create(sessionId: string, scope: string, positions: number, deadline: number) {
     const admittedAt = now();
     if (

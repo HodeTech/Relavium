@@ -72,8 +72,7 @@ export function childBoundary(tx: TxDb, sessionId: string, childRunId: string) {
   const row = rows[0];
   if (
     rows.length !== 1 ||
-    !row ||
-    row.assignment !== 1 ||
+    row?.assignment !== 1 ||
     row.calls !== 1 ||
     row.pending ||
     row.unpriced ||
