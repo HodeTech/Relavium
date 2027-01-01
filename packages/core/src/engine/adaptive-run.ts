@@ -286,7 +286,8 @@ export class AdaptiveRun {
     )
       return;
     const synthesis = Number(!!this.#plan.synthesis);
-    if (this.#jobs.size + synthesis >= cap.tasks) return { limitedBy: 'tasks' } as const;
+    const taskSlots = cap.tasks - this.#jobs.size - synthesis;
+    if (taskSlots < 1) return { limitedBy: 'tasks' } as const;
     const revisions = cap.revisions - this.#revision - synthesis;
     if (revisions < 1) return { limitedBy: 'revisions' } as const;
     // Revise, observe, join and an observation after any synthesis.
@@ -311,7 +312,16 @@ export class AdaptiveRun {
       cap.perRevision - workerRequestReserve - 1,
       available - (oneReadRepairIncluded ? repair : 0),
     );
-    return { workerRequests, oneReadRepairIncluded } as const;
+    // workerRequests assumes a single observation. Separate completions
+    // can each need a planner request AND an operation. Add back that
+    // first observation when sizing a wave with one per reviewer.
+    const maxOneReadWave = Math.min(
+      this.#concurrency,
+      taskSlots,
+      operations + 1 - (oneReadRepairIncluded ? 2 : 0),
+      Math.floor((workerRequests + 1) / (oneRead + 1)),
+    );
+    return { workerRequests, maxOneReadWave, oneReadRepairIncluded } as const;
   }
   #tick(now: number) {
     if (!Number.isFinite(now) || now < this.#now || now >= this.#deadline) this.stop('interrupted');

@@ -182,6 +182,9 @@ describe('workflow planning under restricted read grants', () => {
         });
         expect(prompt.includes('plan.reviewers lists permitted choices')).toBe(mode === 'review');
         expect(prompt.includes('firstWaveIfIndependent')).toBe(mode === 'review');
+        expect(prompt.includes('nextReviewBudget.workerRequests')).toBe(mode === 'review');
+        expect(prompt.includes('Subtract one per extra planner call')).toBe(mode === 'review');
+        expect(prompt.includes('reviewEffortIfDelegated')).toBe(mode === 'review' && discovery);
         expect(prompt.includes('28 worker requests')).toBe(mode === 'review');
         expect(prompt.includes('usable reports')).toBe(mode === 'review');
         expect(prompt.includes('Repairs and continuations')).toBe(mode === 'review');
