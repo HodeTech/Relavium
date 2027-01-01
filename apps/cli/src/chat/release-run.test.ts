@@ -466,6 +466,23 @@ it.each(
         r.press('', { escape: true });
         show();
         await release.dismiss(active);
+        if (mode === 'approve') {
+          // Model the persisted aftermath of a disconnect across three readers.
+          client.sqlite.exec(`UPDATE session_child_usage SET
+            pending_invocations = (rowid = 1), unknown_calls = (rowid = 2),
+            unpriced_calls = (rowid = 3) WHERE rowid <= 3`);
+          select('review-history');
+          select(entry.key.operation);
+          select('summary');
+          expect(r.words()).toContain('1 pending · 1 unknown · 1 unpriced calls');
+          expect(r.words()).toContain('Attempts without a usage record · 0');
+          client.sqlite.exec(
+            'UPDATE session_child_usage SET pending_invocations=0, cost_microcents=cost_microcents+5 WHERE rowid=1',
+          );
+          enter();
+          expect(r.words()).not.toContain('1 pending');
+          expect(history.inspect(entry.key).exposure.pending).toBe(0);
+        }
         const selectRemoval = () => {
           select('review-history');
           select(entry.key.operation);
