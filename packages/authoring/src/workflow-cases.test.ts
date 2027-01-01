@@ -23,7 +23,7 @@ it.each(['compare', 'joint-approval'] as const)(
     const examples = suppliedExamples(objective, 'trial');
     const result = reviewProcedure(procedureDraft(examples, 'trial'), examples);
     expect(result.missing).toEqual([]);
-    expect(result.suite.cases.length).toBe(objective === 'compare' ? 14 : 12);
+    expect(result.suite.cases).toHaveLength(objective === 'compare' ? 14 : 12);
     for (const sample of result.suite.cases) expect(workflow).not.toContain(sample.id);
   },
 );

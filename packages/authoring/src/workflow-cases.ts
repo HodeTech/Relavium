@@ -27,7 +27,9 @@ export function pairDirections(
     const left = values[item.left],
       right = values[item.right];
     if (left === undefined || right === undefined) return refuse('A comparison needs both values.');
-    return left === right ? 0 : left > right ? 1 : -1;
+    if (left === right) return 0;
+    if (left > right) return 1;
+    return -1;
   });
 }
 
