@@ -150,6 +150,9 @@ function checkRelease(row) {
     return;
   }
   equal(last.unknown, false);
+  // A superseded missing read stays visible in the attempt history.
+  deepStrictEqual(last.bad, first.bad);
+  if (mode !== 'repair') deepStrictEqual(last.bad, []);
   if (size === 200 && mode === 'clean') {
     deepStrictEqual(allowances, { 10000: 200 });
     equal(row.registeredToJoin.past5400, row.host === 'home' ? 13 : 0);
@@ -262,8 +265,11 @@ test('reader outcomes keep unresolved exposure separate and enforce cohort prere
     ok(phase('usage unresolved').at >= phase('reader timeout').at);
   }
   const accepted = new Set();
+  let previous = 0;
   for (const row of all) {
     const { cohort, source, size, host, mode, settled, passChecks } = row;
+    ok(cohort >= previous);
+    previous = cohort;
     equal(source, 'bcfb0e91c');
     ok([6, 20, 100, 200].includes(size));
     ok(['home', 'cli'].includes(host));
@@ -275,6 +281,8 @@ test('reader outcomes keep unresolved exposure separate and enforce cohort prere
       equal(row.children, 6);
       equal(row.comparison.attempts, 6);
       equal(row.comparison.complete, true);
+      equal(row.comparison.pass, true);
+      deepStrictEqual(row.comparison.gaps, []);
       equal(row.comparison.uncertain, false);
       equal(row.comparison.check, 'agrees');
       equal(row.calls, 7);
@@ -288,6 +296,14 @@ test('reader outcomes keep unresolved exposure separate and enforce cohort prere
       for (const owner of ['cli', 'home'])
         for (const step of ['clean', 'repair', 'interrupt'])
           ok(accepted.has([100, owner, step].join('/')));
+    if (size === 200 && mode !== 'clean') {
+      ok(accepted.has('3/200/cli/clean'));
+      ok(accepted.has('4/200/home/clean'));
+    }
+    if (cohort >= 6) {
+      for (const owner of ['cli', 'home']) ok(accepted.has([5, 200, owner, 'interrupt'].join('/')));
+    }
+    if (cohort === 7) ok(accepted.has('6/200/cli/repair'));
     if (passChecks) {
       equal(settled, true);
       equal(row.unknown, 0);
@@ -447,6 +463,10 @@ function checkTriage(trials, clarified = false) {
         deepStrictEqual(row.summaries[id], { ...gold[id], blockers: gold[id].blockers - 1 });
       }
     }
+    if (row.effort === 'low' && row.stage === 'redacted') {
+      deepStrictEqual(row.n02, { action: 'both', count: 2 });
+      deepStrictEqual(row.misses, ['n02']);
+    }
     equal(key, row.hash);
     equal(row.settled, true);
     equal(row.closed, true);
@@ -470,6 +490,7 @@ function checkTriage(trials, clarified = false) {
       deepStrictEqual(row.gates, []);
       continue;
     }
+    equal(row.error, null);
     deepStrictEqual(
       row.handoffs,
       Array({ solo: 0, panel: 4, mixed: 4, four: 2 }[row.team]).fill(true),

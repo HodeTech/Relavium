@@ -3605,4 +3605,11 @@ sessions, stale verdict controls, and reservations independently.
 The [usage ledger](uat-2/reader-time-and-triage.md#usage-in-this-study)
 keeps scripted, priced and unresolved activity separate.
 
+Two independent rounds reviewed the evidence from `d710435e7`.
+`d39f692ac` corrects the timing total and opening charges, records
+the exact N07 decision error, checks the reviewed states and isolates
+local store time. The second review tightened the chronological
+prerequisites, treatment of disputed attempts and invalid responses.
+The original provider outcomes remain unchanged.
+
 The [remaining plan](remaining-action-plan.md) still owns qualification.

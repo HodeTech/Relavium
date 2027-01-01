@@ -221,12 +221,13 @@ isolated preflight checks. A pre-dispatch check initially expected
 copied count to the recorded 335 before opening a reservation.
 The driver sampled the event loop at 25 ms resolution from process
 setup through exit. Across 593 observations, p95 was
-1021 ms, p99 was 1456 ms and the maximum was
-4081 ms. The one-minute system load sampled at startup
+1,021 ms, p99 was 1,456 ms and the maximum was
+4,081 ms. The one-minute system load sampled at startup
 and every ten seconds ranged from 11.54 to
 22.32 on 18 logical processors. These samples
 include setup and inspection. They cannot attribute the earlier
 failure to a particular component.
+
 Registration to join alone exceeded 5,400 ms for twelve attempts
 and reached 8,301 ms. No deadline or concurrency change was made
 between these inventories. Profile work on the main thread before
@@ -334,8 +335,10 @@ Show each proposed finding to the simulated owner. Script a decline
 for the redacted case and approve the two other versions only if all
 results and transfers match. Reject even one wrong result, including
 a wrong count hidden by two correct summaries. Verify delivery of
-the twelve proposed findings on approval and an empty report on
-refusal. This checks a workflow decision and transfer. Readers had
+the twelve proposed findings on approval and a null report on
+refusal. In the triage ledgers, `delivered: true` means the final
+report matched the owner's decision, including `null` after refusal.
+Use `observed` to determine the decision. Readers had
 no tools or working tree access in this exercise. It does not
 qualify edits, interrupted writes, rollback or the full N matrix.
 
@@ -423,8 +426,10 @@ decision as above. Retain [all twelve runs](evidence/triage-four.jsonl).
 | High | 11 | 11 | 11 | 0 | 12 | 59.017 | 2,018,037 |
 
 The four low-effort investigators matched the solo low-effort scores
-but took longer and cost more. Both inferred the missing order in the
-second version. High effort reproduced the same N07 action error in
+but took longer and cost more. On the redacted N02 both reported
+`both` with a count of two. Only the packaging fault was proven.
+The expected response was `gap` with a count of one.
+High effort reproduced the same N07 action error in
 all three versions. These trials changed grouping, prompts and
 aggregation together. They cannot isolate team size. There were two
 validation failures at medium. The ledger sums provider tokens across
@@ -589,6 +594,13 @@ They cannot reconstruct an unrecorded provider response. Use
 `node --test tools/ci/markdown-links.test.mjs tools/ci/skill-parity.test.mjs`
 to check navigation and guide parity.
 
+All 88 coordination checks and 15 navigation and parity checks passed.
+A separate local exercise changed one saved record at a time in
+disposable copies. The checks rejected all 15 variants. They covered
+missing comparison evidence, a false pass flag, out-of-order cohorts,
+a second unresolved dispute after repair, excess time, contradictory
+delivery and approval states, missing content identity and charges.
+The unmodified data passed before and after.
 The local CLI selection passed 513 tests and skipped 21. The
 installed controls above ran separately. CLI and tools type checks,
 test isolation, dependency and import restrictions passed. This
