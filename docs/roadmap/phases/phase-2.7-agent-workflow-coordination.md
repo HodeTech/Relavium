@@ -6,6 +6,12 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
+The [reader and coordination study](phase-2.7/uat-2/reader-coordination.md)
+measures authorization work on each host, checks proposed team sizes
+and separates validated report delivery from source accuracy. Keep
+the [remaining gates](phase-2.7/uat-2/reader-coordination.md#action-plan)
+open for asynchronous access, independent evidence and comparative testing.
+
 The [scale and quality follow-up](phase-2.7/uat-2/scale-and-quality.md)
 records 197 of 197 selected positions after four replacements on
 each live host. Keep the full-capacity refusal. Controlled team size,

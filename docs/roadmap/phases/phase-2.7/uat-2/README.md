@@ -4,6 +4,12 @@
 
 ## Execution status
 
+The [reader and coordination study](reader-coordination.md) traces
+the account checks, compares turn delays and scores 37 live fixed
+workflows against their inputs. One request remains unresolved and
+two planned workflows were withheld. Keep these exploratory cases
+separate from the blind campaign.
+
 The [scale and quality study](scale-and-quality.md) reports two live
 four-gap repairs on a 200-position plan, 248 chat submissions,
 diagnosis and grader controls, twelve physical project candidates

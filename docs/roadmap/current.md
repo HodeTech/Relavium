@@ -47,6 +47,12 @@ preserved correct results under shared error. Keep original-source
 checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
 at twenty completed in standalone chat and stalled in Home.
+
+The [reader and coordination study](phases/phase-2.7/uat-2/reader-coordination.md)
+records fewer account checks and shorter peak event loop delays in
+paired development runs. It keeps one new unresolved request and
+two unstarted workflows outside the registered campaigns.
+
 The [latest installed and live checks](phases/phase-2.7/uat-2/scale-and-quality.md)
 cover 200-position repairs with spare capacity, uneven team sizes
 and local verification of model returns. Two additional usage records

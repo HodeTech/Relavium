@@ -63,8 +63,16 @@ Use these results before the older work list. A new candidate needs
 its own admission and fresh inputs. Do not reopen a prior charge to
 gather evidence.
 
+Start with the [reader and coordination plan](uat-2/reader-coordination.md#action-plan)
+for R0, R1, R3 and R7. The source changes combine exact same-operation
+checks, yield before fresh admissions, show available first-wave
+capacity and reject incomplete or blank reports in new fixed files.
+Preserve the interrupted parallel review, including the unknown
+charge. Do not reissue it or fill the two withheld positions by retry.
+Keep native asynchronous access and independent tool receipts open.
+
 Use the [scale and quality follow-up](uat-2/scale-and-quality.md)
-for the latest development observations. Preserve the earlier profiles
+for the preceding installed observations. Preserve the earlier profiles
 below as history.
 
 - R0 and R3 passed both new installed control matrices. The synchronous
