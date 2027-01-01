@@ -356,6 +356,7 @@ four days after ADR-0220 was recorded.
 | 0301 | [Require a usable text answer before workflow consumption](0301-require-a-usable-text-answer-before-workflow-consumption.md) | Accepted | 2027-01-01 |
 | 0302 | [Check assigned records before accepting a final list](0302-check-assigned-records-before-accepting-a-final-list.md) | Accepted | 2027-01-01 |
 | 0303 | [Finish direct launches before automatic delivery](0303-finish-direct-launches-before-automatic-delivery.md) | Accepted, amends [0300](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | 2027-01-01 |
+| 0304 | [Separate completed direct reads from new assignments](0304-separate-completed-direct-reads-from-new-assignments.md) | Accepted | 2027-01-01 |
 
 ## Creating a new ADR
 
