@@ -190,6 +190,10 @@ pass. No CI, platform qualification or production approval is inferred.
 
 ## Record verification
 
+On 2027-01-01 the expanded inventory comprised 3,534 JSON Lines rows in
+33 files under `evidence/`. A fresh parse confirmed these counts.
+The following record describes the original verification.
+
 Validated 3,364 rows in 29 JSON Lines files and six JSON-compatible
 fixture files, including checks for duplicate object keys. The offline
 calculation below reproduced the totals and medians. All seven

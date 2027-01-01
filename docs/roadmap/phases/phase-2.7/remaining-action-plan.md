@@ -639,7 +639,7 @@ listed separately to avoid treating them as extra exit conditions.
   `pnpm coverage`, `pnpm coverage:enforced` and `pnpm coverage:web` as
   applicable, at least 90% lines and branches in core, LLM and MCP,
   native and Windows checks, package smoke, compatibility and required
-  GitHub Actions. Verify the six ordering findings in Sonar on that head.
+  GitHub Actions. Check the Sonar gate on that head. Track the six `S2871` sorts from `35c1636eb` separately from the earlier issue inventory.
   Keep failures and reruns. Local checks cannot close missing CI.
 - [ ] **11 · R9.** Verify strict TypeScript, no `any` or unsafe casts,
   import zones, zero platform imports in core, provider seam,

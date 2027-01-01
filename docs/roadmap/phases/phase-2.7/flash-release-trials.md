@@ -14,8 +14,10 @@ or change any shipped setting.
 
 Six [synthetic cases](flash-cases.jsonl) form three pairs of increasing
 size. Each pair requires one SHIP and one HOLD. Each case has four
-obligations. An independent Python checker recomputed both revisions of
-all six cases from the data, including all feasible portfolios. A local
+obligations. The original trial reported a separate Python check
+of both revisions of all six cases, including all feasible portfolios.
+The checker, revision and its output were not retained here. Treat
+this as a trial note without independent reproduction evidence. A local
 JavaScript implementation used a separate search over dependency-ordered
 jobs and evaluated fixed functions. No model-generated code ran.
 

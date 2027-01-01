@@ -196,8 +196,9 @@ pnpm --filter relavium exec vitest run src/render/tui/chat-recovery.test.ts --ma
 
 ## Corrective sequence
 
-The following are proposals for review. The first two increments work
-under the current direct-call contract. A general guarantee for the
+D1–D3 describe the implementation sequence now recorded in
+[the decision register](decision-register.md). D4 remains an acceptance
+exercise. The first two increments use the direct-call contract. A general guarantee for the
 requested shape needs enforcement beyond prompt wording.
 
 ### D1 · Make the refusal inspectable

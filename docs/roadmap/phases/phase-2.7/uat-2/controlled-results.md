@@ -76,8 +76,13 @@ three-pair rows in [the input list](evidence/local-inputs.jsonl).
 
 | Path | Result | Operator boundary |
 |---|---|---|
-| [Home](evidence/home.jsonl) | 16/16 exact. 16 starts, 176 completed nodes, 16 completions, zero paid starts | Selected the workflow with `/workflows`, entered all six values and checked the summary. After the first manual run the driver waited 5 s at each complete prompt before confirming and checked that no additional completion had appeared |
-| [Interactive shell](evidence/interactive.jsonl) | 16/16 exact. Twelve more launches with one field omitted named the missing field and exited 2 | Fresh process and profile per input, real terminal without JSON mode. Omission checks here used the visible error. JSON automation separately checked absence of run events |
+| [Home](evidence/home.jsonl) | 16/16 recorded correct inputs, projections, joins and answers with zero recorded cost | Selected the workflow with `/workflows`, entered all six values and checked the summary. After the first manual run the driver waited 5 s at each complete prompt before confirming and checked that no additional completion had appeared |
+| [Interactive shell](evidence/interactive.jsonl) | 16/16 recorded correct projections, joins and answers, zero cost and exit 0. Twelve more launches with one field omitted named the missing field and exited 2 | Fresh process and profile per input, real terminal without JSON mode. Omission checks here used the visible error. JSON automation separately checked absence of run events |
+
+The operator column describes the procedure. The retained summaries
+do not independently establish per-node event counts, the absence of
+paid starts, the five-second wait or the exact terminal interactions.
+The shell rows have no separate input-match flag.
 
 Both compared each labelled source projection, the ordered merge, the
 consumer and the returned answer. Home reused one isolated operator

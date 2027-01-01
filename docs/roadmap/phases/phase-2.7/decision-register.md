@@ -165,6 +165,7 @@ links the following decisions to tests and outstanding qualifications.
 | [ADR-0301](../../../decisions/0301-require-a-usable-text-answer-before-workflow-consumption.md) and its clarifications | Check fresh bindings before execution. Guard consumption and recheck stored evidence on an explicit required answer | Preserve ordinary empty results, existing checkpoint identity and the live JSON projection. No substitution of a human response for the agent |
 | [ADR-0302](../../../decisions/0302-check-assigned-records-before-accepting-a-final-list.md) | Compare supplied observations and final selections separately against a local assignment | No change to data custody, dispatch or transfer. A match does not prove who collected the supplied records |
 | [ADR-0303](../../../decisions/0303-finish-direct-launches-before-automatic-delivery.md) | Ask for consecutive launches during the user's turn. Restrict automatic batches of single-read results to status and text | No new launch authority, replacement reads or retries. Mixed batches retain the ordinary relay |
+| [ADR-0304](../../../decisions/0304-separate-completed-direct-reads-from-new-assignments.md) | Keep completed direct reads separate from a new independent assignment | Preserve transfer checks when a result is reused. |
 
 Earlier workflow, provider, grant, spending, publication and integration
 decisions remain in force. Keep a new group tool, automatic expansion

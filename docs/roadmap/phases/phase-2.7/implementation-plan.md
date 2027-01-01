@@ -7,6 +7,10 @@ Keep observed outcomes in the [implementation log](implementation-log.md).
 The [campaign follow-up](campaign-follow-up.md) owns the three
 correction steps after the matched experiments and UAT.
 
+For [ADR-0304](decision-register.md), the later Activity and agent changes
+and the two reviews of `24bd72070`, see the [implementation log](implementation-log.md)
+and [follow-up](pr-118-follow-up.md). Earlier assessments retain their original scope.
+
 ## Package template
 
 ### [Workstream and package title]
@@ -614,7 +618,10 @@ port. Supply renderer acknowledgements and simulate operator choices
 in memory. Keep the [screen tests](#operator-decisions) separate.
 
 Time confirmation through the last checked disposition including the
-scripted repair. Allow 60 seconds. Require the incomplete disposition
+scripted repair. Allow 60 seconds. Set `RELAVIUM_RELEASE_TIMING=1`
+for this qualification. A functional run alone checks the same evidence
+and ledger and reports elapsed time without passing the timing gate.
+Require the incomplete disposition
 before repair, approval for one more attempt, the same number of
 distinct child runs as attempts and exactly two calls per child.
 Check the operator's required, verified and observed totals. Close

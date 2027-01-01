@@ -5,8 +5,9 @@
 Use the [workflow format](../../../../reference/contracts/workflow-yaml-spec.md),
 [portable examples](../../../../reference/contracts/workflow-cases.md),
 [operator steps](../../../../reference/cli/chat-session.md#review-and-rehearse-a-workflow)
-and [CLI operations](../../../../reference/cli/commands.md). These are test
-instructions. No graph, example file or run has been created.
+and [CLI operations](../../../../reference/cli/commands.md). This is the original test
+design. The [execution record](execution-record.md) and
+[controlled results](controlled-results.md) describe the later fixtures and runs.
 
 ## Three end-to-end jobs
 

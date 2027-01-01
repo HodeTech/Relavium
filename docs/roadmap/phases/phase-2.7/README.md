@@ -2,6 +2,9 @@
 
 > Under review on `development` · 2027-01-01 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
+Read the [PR #118 follow-up](pr-118-follow-up.md) for corrections after
+`24bd72070` and the limits of the earlier measurements.
+
 Start with the [six implementation steps](implementation-plan.md#delivery-sequence)
 and [two qualification steps](implementation-plan.md#remaining-qualification-on-development--2026-12-31).
 The [phase](../phase-2.7-agent-workflow-coordination.md#workstreams)
@@ -89,7 +92,7 @@ remain. Keep the following evidence separate.
 | L and O · Live release | Investigate the last unconfirmed Home reader with the [stored facts](qualification-results.md#o--two-installed-drivers-on-flash). Keep the [charge reservations](qualification-results.md#o--incremental-cost-reconciliation) and earlier unknown usage. Never resubmit an uncertain request. Require a separate fresh passing twenty-reader control before testing larger sizes and recovery in both installed hosts. |
 | O · Progress and quality | [Balanced trials](qualification-results.md#o--balanced-flash-readers-on-200-checks) reached every local checkpoint but missed differences. Measure visible progress and diagnostic effort in each host. Require unseen variants and independent grading before changing routing. The [worked limits](qualification-results.md#o--deepseek-worked-limits-on-2026-12-31) cover known pairs with local decisions. |
 | O · Workflows and reliability | [Changed examples](qualification-results.md#o--source-identity-on-changed-counts) passed locally. Qualify both authored and converted journeys on new tasks, including failures, timing and human decisions. The separate model graph is outside portable conversion. [Replay](qualification-results.md#o--replay-the-sanitized-scores) checks saved grades offline. |
-| Integrated verification | Check the final revision in GitHub Actions, including applicable platform, import, coverage and packaging checks. Verify in Sonar that the six ordering findings are resolved. The [earlier checks](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification) cover a different revision. |
+| Integrated verification | Check the final revision in GitHub Actions, including applicable platform, import, coverage and packaging checks. Check the Sonar gate and its new issues separately from the [earlier issue inventory](pr-118-review.md#original-sonar-report). The [earlier checks](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification) cover a different revision. |
 
 Use the [claim decisions](qualification-results.md#o--which-results-apply),
 [diagnostic procedure](qualification-results.md#o--diagnose-a-reported-gap)

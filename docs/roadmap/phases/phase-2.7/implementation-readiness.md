@@ -5,6 +5,10 @@
 Record what the implementing agent can establish on the inspected revision.
 Separate observed behavior from design intent and prior qualification.
 
+For [ADR-0304](decision-register.md), the later Activity and agent changes
+and the two reviews of `24bd72070`, see the [implementation log](implementation-log.md)
+and [follow-up](pr-118-follow-up.md). Earlier assessments retain their original scope.
+
 ## Assessment template
 
 ### [Workstream or capability under assessment]

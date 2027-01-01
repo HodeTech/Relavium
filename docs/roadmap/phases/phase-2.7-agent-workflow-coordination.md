@@ -2999,7 +2999,9 @@ planned capabilities, real-model trials and all release gates open.
    close private resources and revoke future transfer. Never convert an
    accepted group into many individual calls as a fallback. Explain how
    much work remains, what can still settle and which actions need review.
-5. Test application rollback against the supported store version. If older
+5. Test application rollback against the supported store version.
+   Follow [compatibility and rollback](../../reference/cli/commands.md#compatibility-and-rollback)
+   for all four operator preferences, backups and separate homes. If older
    readers cannot safely open a newer store, keep the compatible reader and
    disable the feature in place. Never discard history to force downgrade.
    Re-enable only after reproducing the failure, verifying the fix, retesting

@@ -890,6 +890,12 @@ seat time through last delivery. The oracle knows service times.
 
 The first exploratory reverse case changed the chain itself. The
 recorded replay keeps the same ten jobs and nine edges.
+A later [service control](../../../../tools/coordination-controls/service.mjs)
+replay on 2027-01-01 pinned all 16 deterministic p95 tuples and checked
+the admitted route at every claim. For reverse chain arrival it observed
+110, 120, 130, 2 and 220 in the column order above. Preserve the earlier
+row as historical. The other fifteen tuples matched.
+
 Keep rotation. Offsetting tied its p95 finish and raised the worst
 flat finish from 135 to 140 in the forward order. The critical-path
 policy delayed other branches even with perfect duration estimates.
@@ -912,6 +918,12 @@ the first held a permit. Shared capacity ends at the process boundary.
 | Fixed at two | 722 | 722 |
 | Fixed at four | 430 | 430 |
 | Four with reduction and recovery | 436 | 436 |
+
+The 436-tick row belongs to this earlier simulation. Recovery is a
+policy simulated by the harness. The later
+[pressure control](../../../../tools/coordination-controls/pressure.mjs)
+produced 450 ticks without retry and 454 with retry on 2027-01-01.
+These numbers do not establish automatic recovery in production.
 
 All eight cases used 201 starts. The extra physical call followed
 a confirmed refusal with zero charge. Each accepted simulated call
@@ -2774,6 +2786,11 @@ key took 222 ms. Keep the first observation in the sample. The 100 ms
 input feedback target holds at p95 for this controlled workload.
 Real terminals, stop feedback and resource settlement still require
 separate evidence.
+
+Compare like measurements. The [first driver](#o--visible-partial-progress)
+and [revised driver](#o--dock-feedback-after-review) measured 111 and
+34 ms assisted launch p95. The independent passive sample above
+measured 33 ms. There is no passive 111 ms baseline.
 
 ### O · Visible stop and active readers
 
@@ -4728,7 +4745,7 @@ At 200 overlapping, trial 0 added 110 and trials 2 and 4 missed
 126. All other answers were exact. Across 3,250 calls and
 2,876,817 microcents, 9,988/10,000 rows were correct. With 11
 misses among 250 planted differences, 38/50 jobs were exact.
-Both first and final `pass^5` were 6/10. No trial exceeded 600 s.
+Six of ten groups passed all five repetitions (`pass^5`). This study records a single outcome per trial with no repair stage. No trial exceeded 600 s.
 All jobs reached each local progress checkpoint.
 
 A fresh WorkflowEngine and sandbox per job verified the same 200
@@ -4911,7 +4928,9 @@ conversion, approval or restart follows.
 For Steps 7 and 8 the local Flash ledger contains 6,102,671
 microcents including twelve scripted turns of 450 each. Known
 external charges are 6,097,271 microcents (USD 0.06097271).
-Count the two earlier uncertain reservations of 4,000,000 each
+Two earlier reservations lack traceable operation IDs in the retained
+ledger. Treat them as unverified conservative allowances, outside
+known charges. Count the two allowances of 4,000,000 each
 and the full 16,400,000 for the Home release, replacing its known
 subtotal. The resulting internal exposure is USD 0.30369089
 against USD 20. This bound is for the incremental trials only.
@@ -5253,9 +5272,11 @@ package claims in their own evidence sets.
 The [24 process trials](uat-2/evidence/gate-recheck-2027-01-01.jsonl)
 used a development build on macOS arm64, Node 22.23.1, with the
 second review changes to shell notices. This is a local build with
-a disposable home and project per run. The [festival graph](uat-2/fixtures/festival.relavium.yaml)
-had the same message on both gates, “Review festival proposal (simulation
-only)”. No provider, tool, key or external effect was needed. A separate
+a disposable home and project per run. The [festival source](uat-2/fixtures/festival.relavium.yaml)
+labels the gates `first` and `second`. The replay records `sameLabel: true`.
+To reproduce that variant, set both `message_template` fields to
+“Review festival proposal (simulation only)” in a disposable copy. Preserve
+both distinct IDs. The retained rows do not pin the modified YAML bytes. No provider, tool, key or external effect was needed. A separate
 setup probe was excluded. Each operation below opened a new CLI process.
 
 1. For YY, YN, NY and NN, launch each of three schedules twice. Reverse

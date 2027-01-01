@@ -1235,6 +1235,10 @@ paths in the LCOV report gives these line and branch totals.
 
 The subsequent corrections in `3b2a0a137`, `37d4c5182`,
 `edd9f8521` and `72bfce78a` left these package sources unchanged.
+This statement covers only those four corrections and the three
+LCOV packages. The CLI changed during that interval. Later development
+through `24bd72070` changed core as well. The count and percentages
+above are historical and cannot qualify a later revision.
 Their 18-file diff SHA-256 was
 `3502fae4a6811874701b51badc7c9acca1f07aa6920e4f60c1cf6e202d7d6d5f`.
 All 21 static tasks, isolation, standards, links, engine and CLI
@@ -1521,7 +1525,7 @@ updates the CLI guide. See the [specific expected outcomes](qualification-result
 
 The earlier successful local and required CI checks cover
 `35c1636eb` only. Verify the final integrated revision with GitHub
-Actions. Check the six ordering findings separately. An earlier
+Actions. Check the six `S2871` sorts from `35c1636eb` separately. The earlier [Ordering category](pr-118-review.md#original-sonar-report) includes several rules. An earlier
 pass or a static review cannot close a runtime acceptance case.
 [Phase acceptance](README.md#what-remains-before-acceptance) remains
 open. No funded calls, participant trials, broader exposure, merge
@@ -3466,3 +3470,20 @@ cases at 80×24 with both renderers and colour off. Test issue navigation
 through folded branches and verify retained node counts after Esc.
 Check that pausing a project preserves its controls and pending cost.
 ```
+
+### PR 118 · Two independent reports on 24bd72070 · 2027-01-01
+
+The [follow-up](pr-118-follow-up.md) maps both reports to changes,
+regression checks and remaining qualification. The initial corrections
+ran from `49ec3480d` through `1c2fb7d56`. A first review led to
+`b05e910fe` through `d6b301106` for tree deadlines, custody, Home
+handoffs, spending holds and the service controls. A second review led
+to `f06d66250`, `f07fc654e` and `5f198abef` for retained outcomes,
+independent comparisons, recovery above the receipt limit and
+authority at commit. No change to the public rollout decision.
+
+For review, open Activity while a worker question owns an edited
+draft. Delay the opening and send the next key before the frame
+mounts. Then withdraw one source during a reordered saved review,
+reduce the remaining budget and inspect the unaffected evidence.
+Change the policy during the next write and verify rollback.
