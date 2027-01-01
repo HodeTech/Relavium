@@ -26,6 +26,7 @@ A plan is a `workflowId`, a topological `order` (vertex ids), a `vertices` map, 
 | `id` | The authored node id — also the vertex id (no synthetic vertices are created). |
 | `type` | The **engine** node type ([node-types.md §engine enum](node-types.md)) — `parallel`→`fan_out`, `merge`→`fan_in`, `human_gate`→`human_in_the_loop`; the rest keep their authored type. |
 | `dependencies` | Vertex ids this vertex depends on (its in-edges) — drives the run loop's completion-gated readiness. |
+| `routingDependencies` | On a vertex that mixes incoming routes with additional data reads, only these predecessors can activate work. When absent, use all `dependencies`. |
 | `dependents` | Vertex ids that depend on this one (its out-edges) — drives skip-propagation past an untaken `condition` branch. |
 | `ancestors` | The **transitive dependency closure** — every vertex this one is ordered after, in code-unit order. A **different, larger set** than `dependencies` and deliberately not unified with it: `dependencies` answers *what must settle before this dispatches*, `ancestors` answers *what this node is ordered after*, which is what an expression's `run.outputs` visibility is defined by ([ADR-0093](../../decisions/0093-an-expression-sees-only-what-it-is-ordered-after.md) §1). |
 | `inputSites` | The vertex's own **un-evaluated** `{{ … }}` template sites — *what to resolve*, never resolved values (see below). |

@@ -506,31 +506,6 @@ function ownRequiredDefinition<T extends StartInput | ResumeFromCheckpointInput>
   return { ...input, workflow: WorkflowSchema.parse(copy) };
 }
 
-// ADR-0306. Keep all inferred data edges in the plan. A template
-// reference can order work, but cannot reopen a skipped control path.
-// Index only validated routing edges once, also on reconstruction.
-function incomingRoutes({ workflow }: WorkflowDefinition) {
-  const routes = new Map<string, Set<string>>();
-  function link(from: string, to: string) {
-    const sources = routes.get(to);
-    if (sources) sources.add(from);
-    else routes.set(to, new Set([from]));
-  }
-  for (const edge of workflow.edges) {
-    // A handled condition edge is already materialized by its branch.
-    if (!edge.from.includes(':')) link(edge.from, edge.to);
-  }
-  for (const node of workflow.nodes) {
-    if (node.type === 'parallel') {
-      for (const id of node.parallel_of) link(node.id, id);
-    } else if (node.type === 'condition') {
-      for (const branch of node.branches) link(node.id, branch.target_node);
-      if (node.default !== undefined) link(node.id, node.default);
-    }
-  }
-  return routes;
-}
-
 function assertPinnedAnswers(definition: WorkflowDefinition, plan: RunPlan) {
   const inline = new Set(
     definition.workflow.agents?.flatMap((agent) => ('id' in agent ? [agent.id] : [])),
@@ -979,7 +954,6 @@ class RunExecution {
 
   readonly #plan: RunPlan;
   readonly #workflow: WorkflowDefinition;
-  readonly #routes: ReadonlyMap<string, ReadonlySet<string>>;
   readonly #inputs: Readonly<Record<string, unknown>>;
   readonly #maskedInputs: Record<string, unknown>;
   /** The names of `secret`-typed inputs — threaded to handlers so they keep raw secrets out of outputs. */
@@ -1313,7 +1287,6 @@ class RunExecution {
     this.#hostWork = new HostWorkRegistry(params.runId, () => this.#wakeDeparture());
     this.#plan = params.plan;
     this.#workflow = params.workflow;
-    this.#routes = incomingRoutes(params.workflow);
     this.#inputs = params.inputs;
     this.#executionMode = params.executionMode;
     this.#catalogAdmissionVersion = params.catalogAdmissionVersion;
@@ -6708,9 +6681,7 @@ class RunExecution {
     if (vertex.dependencies.length === 0) {
       return true; // a root vertex (e.g. an `input`) is always live
     }
-    const routes = this.#routes.get(vertex.id);
-    for (const dep of vertex.dependencies) {
-      if (routes && !routes.has(dep)) continue;
+    for (const dep of vertex.routingDependencies ?? vertex.dependencies) {
       const state = this.#states.get(dep);
       if (state?.status !== 'completed') {
         continue; // an unknown, skipped, or failed dependency carries no live edge
@@ -6759,9 +6730,7 @@ class RunExecution {
    * unreachable upstream reports `branch_not_taken`.
    */
   #skipReason(vertex: PlanVertex): NodeSkippedReason {
-    const routes = this.#routes.get(vertex.id);
-    for (const dep of vertex.dependencies) {
-      if (routes && !routes.has(dep)) continue;
+    for (const dep of vertex.routingDependencies ?? vertex.dependencies) {
       const depVertex = this.#plan.vertices.get(dep);
       if (depVertex?.type === 'condition' && this.#states.get(dep)?.status === 'completed') {
         return 'branch_not_taken';

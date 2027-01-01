@@ -3285,6 +3285,59 @@ describe('WorkflowEngine — `merge_strategy: first` waits for every branch', ()
 // --- condition skip-propagation + fan-in over a skipped branch --------------------------------
 
 describe('WorkflowEngine — condition skip-propagation', () => {
+  it('restores a pending decision without reviving an approval through its template', async () => {
+    const definition = workflow(`  id: route-resume
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: human_gate, gate_type: approval, message_template: review }
+    - { id: decision, type: condition, expression: 'false', branches: [{when: true, target_node: approve}], default: stop }
+    - { id: approve, type: human_gate, gate_type: approval, message_template: '{{run.outputs["start"] | json}}' }
+    - { id: stop, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: review, to: decision }`);
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const build = () =>
+      engineWith(
+        {
+          review: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+          decision: () => ({ kind: 'branch', output: false, selected: ['stop'] }),
+        },
+        host,
+      );
+    const handle = build().start({ workflow: definition });
+    const { runId } = handle;
+    let gateId: string | undefined;
+    for await (const event of handle.events) {
+      if (event.type === 'run:paused') {
+        gateId = event.gateIds?.[0];
+        await handle.depart();
+        break;
+      }
+    }
+    if (!gateId) throw new Error('No gate');
+    await drain(
+      await build().resumeFromCheckpoint({
+        runId,
+        workflow: definition,
+        gateId,
+        decision: { decision: 'approved', decidedBy: 'operator' },
+      }),
+    );
+    const events = store.eventsFor(runId);
+    expect(events.at(-1)?.type).toBe('run:completed');
+    expect(events.filter((e) => e.type === 'node:started' && e.nodeId === 'start')).toHaveLength(1);
+    expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'approve')).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'node:skipped',
+        nodeId: 'approve',
+        reason: 'branch_not_taken',
+      }),
+    );
+  });
+
   it.each(['branch', 'default', 'parallel', 'ordinary', 'extra', 'implicit'])(
     'orders a template read without reviving a skipped route (%s)',
     async (route) => {

@@ -175,6 +175,8 @@ export interface PlanVertex {
   readonly type: EngineNodeType;
   /** Vertex ids this vertex depends on (its in-edges) — drives the run loop's completion-gated readiness. */
   readonly dependencies: readonly string[];
+  /** Live paths on mixed control/data vertices. If absent, all dependencies can activate this vertex. */
+  readonly routingDependencies?: readonly string[];
   /** Vertex ids that depend on this one (its out-edges) — drives skip-propagation. */
   readonly dependents: readonly string[];
   /**
