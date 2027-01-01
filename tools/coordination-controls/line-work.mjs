@@ -74,6 +74,12 @@ function summarize(task, values) {
 export function lineWork(task, width) {
   if (![1, 2, 20].includes(width)) throw Error('Unknown partition');
   const values = source(task);
+  const prefix = task === 'S2' ? 'd' : 't';
+  if (
+    values.length !== 20 ||
+    values.some((v, i) => v.id !== prefix + String(i + 1).padStart(2, '0'))
+  )
+    throw Error('Invalid source membership');
   const properties =
     task === 'S2'
       ? { id: string, expected: integer, counted: integer }
@@ -101,7 +107,7 @@ export function lineWork(task, width) {
     },
   };
   const batches = Array.from({ length: width }, (_, i) =>
-    values.slice((i * 20) / width, ((i + 1) * 20) / width),
+    values.slice((i * values.length) / width, ((i + 1) * values.length) / width),
   );
   const packets = batches.map((batch) =>
     [

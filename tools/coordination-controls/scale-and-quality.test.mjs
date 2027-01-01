@@ -204,6 +204,8 @@ test('retain missing grades, wrong binary votes and wrong causes separately', ()
 });
 
 test('source-checked workflow rejects reordered, missing, invented and duplicate rows', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../fixtures/line-work.json', data), 'utf8'));
+  equal(digest(fixture), '1a76dfd054ca768045575a4a2ff69945daf3b3d0453de40538f646043b3e9e20');
   const jobs = rows('scale-workflow');
   equal(jobs.length, 12);
   const keys = new Set();
