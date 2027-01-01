@@ -15,13 +15,16 @@ import { inspectNativeAssets, nativeSourceBinding } from '../native-fs/assets.mj
 import { NATIVE_TARGETS } from '../native-fs/catalog.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const [, , source, target, artifact] = process.argv;
+const [, , source, target, mode] = process.argv;
 assert.ok(
-  process.argv.length === 4 || (process.argv.length === 5 && artifact),
+  process.argv.length === 4 || (process.argv.length === 5 && mode === '--artifact'),
   'NATIVE_CLI_ARGUMENTS',
 );
 // build.py launches this helper inside the disposable payload's dependency directory.
-// Only the input artifact is configurable. Extraction requires a fresh fixed child.
+// build.py bounds and stages two ordinary files outside the payload. Neither the
+// artifact directory nor the destination is selected by a command line path.
+assert.equal(basename(process.cwd()), 'node_modules', 'NATIVE_CLI_WORKSPACE');
+const artifact = join(process.cwd(), '..', '..', 'package-input');
 const destination = join(process.cwd(), 'relavium');
 const pins = JSON.parse(readFileSync(new URL('runtime-pins.json', import.meta.url), 'utf8'));
 assert.deepEqual(Object.keys(pins.targets).sort(byCodeUnit), NATIVE_TARGETS);
@@ -38,7 +41,6 @@ function materialize() {
   assert.equal(receipt.dirty, false);
   const bytes = boundedFile(join(artifact, receipt.tarball), ARCHIVE_LIMITS.compressedBytes);
   assert.equal(sha256(bytes), receipt.tarballSha256);
-  assert.equal(basename(process.cwd()), 'node_modules', 'NATIVE_CLI_WORKSPACE');
   mkdirSync(destination, { mode: 0o700 });
   readUstar(gunzipSync(bytes, { maxOutputLength: ARCHIVE_LIMITS.expandedBytes }), {
     admitPath: assertPublicPackagePath,
@@ -55,10 +57,10 @@ function materialize() {
   return receipt.tarballSha256;
 }
 
-const npmSha256 = artifact ? materialize() : null;
+const npmSha256 = mode === '--artifact' ? materialize() : null;
 const { manifest } = inspectNativeAssets(join(destination, 'dist/native-fs'), {
   binding: nativeSourceBinding(root),
-  complete: Boolean(artifact),
+  complete: mode === '--artifact',
 });
 assert.ok(manifest.assets.some((entry) => entry.target === target));
 process.stdout.write(JSON.stringify({ npmSha256 }));

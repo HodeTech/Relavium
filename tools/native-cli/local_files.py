@@ -131,8 +131,15 @@ def _publish_entry(entry, output):
     if entry.name != "runtime":
         entry.rename(destination)
         return
+    move_runtime_tree(entry, destination)
+
+
+def move_runtime_tree(entry, destination):
+    """Only retry a busy runtime directory, never a release action."""
     source = entry.lstat()
-    claimed = output.lstat()
+    claimed = destination.parent.lstat()
+    _check(source, True, False)
+    _check(claimed, True, False)
     for delay in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6):
         try:
             entry.rename(destination)
@@ -142,7 +149,7 @@ def _publish_entry(entry, output):
                 raise
         time.sleep(delay)
         if not (os.path.samestat(source, entry.lstat())
-                and os.path.samestat(claimed, output.lstat())):
+                and os.path.samestat(claimed, destination.parent.lstat())):
             raise OSError("staging or output changed")
     entry.rename(destination)
 

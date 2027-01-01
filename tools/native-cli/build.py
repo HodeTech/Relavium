@@ -20,7 +20,7 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from local_files import publish_tree, read_file
+from local_files import ordinary, publish_tree, read_file, write_file
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -253,12 +253,37 @@ def development(dest):
                         ignore=shutil.ignore_patterns("metafile-esm.json"))
 
 
+def stage_candidate(artifact, scratch):
+    """Bound the copy before the independent package, archive and origin checks."""
+    ordinary(artifact, directory=True)
+    receipt = "package-test-receipt.json"
+    with os.scandir(artifact) as entries:
+        names = []
+        for entry in entries:
+            require(len(names) < 2, "unexpected package inputs")
+            names.append(entry.name)
+    require(len(names) == 2 and receipt in names, "missing package inputs")
+    names.remove(receipt)
+    archive = names[0]
+    require(re.fullmatch(r"relavium-[0-9][0-9a-zA-Z.+-]*\.tgz", archive),
+            "unexpected package name")
+    staged = scratch / "package-input"
+    staged.mkdir(mode=0o700)
+    # Match the limits in verifyPackageArtifact. The JS verifier rechecks the
+    # receipt, exact name, source binding and archive contents before extraction.
+    for name, limit in ((receipt, 512 * 1024), (archive, 16 * 1024 * 1024)):
+        write_file(staged / name, read_file(artifact / name, limit))
+
+
 def candidate(dest, artifact, source, target, node):
     require(dest.name == "relavium", "unexpected candidate destination")
     args = [node.absolute(), HERE / "candidate.mjs", source, target]
     if artifact:
         require(not run(["git", "status", "--porcelain"], quiet=True), "dirty candidate checkout")
-        args.append(artifact.absolute())
+        require(dest.parent.name == "node_modules" and dest.parent.parent.name == "payload",
+                "unexpected package workspace")
+        stage_candidate(artifact.absolute(), dest.parents[2])
+        args.append("--artifact")
     else:
         dest.mkdir()
         development(dest)
