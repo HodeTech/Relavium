@@ -81,6 +81,20 @@ it('removes only the lost comparison and checks that relied on its section', () 
     waiting: ['s0'],
   });
 });
+it('keeps a closed partial result terminal when a different reader loses its grant', () => {
+  const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
+  const leases = drain(book, 's0-c1/comparison');
+  const view = book.partial(1);
+  const revoke = leases.find((l) => l.subject === 's1-c1');
+  if (!view || !revoke) throw Error('Missing partial');
+  expect(book.acceptPartial(view, 1)).toBe(true);
+  book.withdraw(revoke);
+  expect(book.progress(2)).toMatchObject({
+    reason: 'stopped',
+    canRepair: false,
+    partialAccepted: false,
+  });
+});
 function drain(book: ReleaseBook, fail?: string, reverse = false, now = 1) {
   const all: ReleaseLease[] = [];
   for (;;) {

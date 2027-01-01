@@ -474,7 +474,10 @@ export class ReleaseBook {
           if (row.work.target && displaced.has(row.work.target)) retire(row);
         }
       }
-      if (this.#accepted) this.#accepted = false;
+      if (this.#accepted) {
+        this.#accepted = false;
+        this.stop('stopped');
+      }
       this.#endOfferIfIdle();
     }
     this.#change();

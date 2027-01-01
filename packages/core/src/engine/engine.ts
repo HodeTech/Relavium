@@ -2675,7 +2675,9 @@ class RunExecution {
       authorized =
         this.#executionMode === 'local' &&
         (this.#composition
-          ? isBoundComposition(this.#composition, this.runId, this.#workflow)
+          ? // A claimed decision just passed #canCommitTreeDecision. Do not
+            // run another scope callback after the ancestor deadline checks.
+            claimed || isBoundComposition(this.#composition, this.runId, this.#workflow)
           : this.#checkDispatchAdmission !== undefined &&
             this.#checkPrivateContinuation?.(this.runId) === true);
     } catch {
