@@ -311,6 +311,8 @@ function rig(options?: {
         options?.hangSecondTurnOnly === true ? 2 : undefined,
         options?.childPrice,
       );
+      if (childOptions.singleRead)
+        child.wiredTools.splice(0, child.wiredTools.length, childOptions.singleRead.tool);
       if (childOptions.modelDeployment)
         child.context = { modelDeployment: childOptions.modelDeployment };
       if (options?.failStart)
@@ -579,7 +581,7 @@ describe('the delegation host (2.6.N)', () => {
     const sixth = await host.delegateTask({ name: 'sixth', task: 'hold' });
     expect(sixth).toEqual({
       status: 'refused',
-      reason: 'This chat already has 5 live workers. Wait for one to finish or stop one.',
+      reason: 'This chat already has 5 live workers. This request did not start.',
     });
     const secret = await host.delegateTask({
       name: 'leak',
@@ -1946,6 +1948,42 @@ describe('the delegation host (2.6.N)', () => {
         expect(host.stop(lead.worker.id)).toBe(false);
       } finally {
         children[2]?.release();
+        await host.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(['timeout', 'stop'])(
+    'retains an incomplete listing across %s while awaiting a reply',
+    async (ending) => {
+      vi.useFakeTimers();
+      const { host, built, outcomes, journal } = rig({ hang: true, workerTimeoutMs: 100 });
+      try {
+        const launch = await host.delegateTask({
+          name: 'Reader',
+          task: 'List the directory',
+          single_read: true,
+          tools: ['list_directory'],
+        });
+        if (launch.status !== 'accepted') throw Error(launch.reason);
+        const read = built[0]?.options.singleRead;
+        if (!read) throw Error('Missing single-read assignment');
+        expect(read.check([{ name: 'list_directory' }])).toBeUndefined();
+        read.dispatch('list_directory');
+        read.result(true, false, { entries: [], truncated: true, incomplete: true });
+        const timeout = ending === 'timeout';
+        if (timeout) await vi.advanceTimersByTimeAsync(100);
+        else expect(host.stop(launch.worker.id)).toBe(true);
+        await vi.advanceTimersByTimeAsync(0);
+        const [snapshot] = host.list();
+        expect(snapshot?.status).toBe(timeout ? 'failed' : 'stopped');
+        expect(snapshot?.error?.match(/Directory listing cut short/gu)).toHaveLength(1);
+        expect(snapshot?.error?.includes('time limit')).toBe(timeout);
+        expect(snapshot?.resultAvailable).toBe(false);
+        expect(outcomes).toHaveLength(timeout ? 1 : 0);
+        expect(journal.at(-1)?.worker.error).toBe(snapshot?.error);
+      } finally {
         await host.close();
         vi.useRealTimers();
       }
@@ -6595,6 +6633,7 @@ it.each(
     };
     const visible = (text: string) =>
       vi.waitFor(() => expect(m.text()).toContain(text), { timeout: 3000 });
+    const shown = vi.spyOn(m.store, 'acknowledgeQuestionFrame');
     const draft = 'Yarım kalan taslak';
     const request: AskUserRequest = {
       questions: repeatedQuestion.questions.map((q) => ({ ...q, question: 'Retiring choice?' })),
@@ -6654,6 +6693,12 @@ it.each(
         registry.dispatch(call, guard.context(call, context, evidence)),
       ).rejects.toBeInstanceOf(ToolCancelledError);
       await visible('Retiring choice?');
+      // A rendered string does not establish that the current card owns input.
+      await vi.waitFor(() => {
+        const frame = m.store.getSnapshot().questionFrame;
+        expect(frame).toBeDefined();
+        expect(shown.mock.calls.some(([seen]) => seen === frame)).toBe(true);
+      });
       await expect(approval()).rejects.toMatchObject({ name: 'AbortError' });
       await press('\u001b[1;5B');
       await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
@@ -6711,6 +6756,7 @@ it.each(
       expect(host.stop(second.worker.id)).toBe(true);
       await expect(two).resolves.toEqual({ kind: 'skipped' });
     } finally {
+      shown.mockRestore();
       approve.abort();
       m.store.sealToolPreviews();
       m.unmount();

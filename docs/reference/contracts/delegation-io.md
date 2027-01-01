@@ -66,6 +66,9 @@ keeps automatic delivery from authorizing new starts. An automatic turn
 carrying only direct single-read outcomes can check `delegation_status`
 and answer. It cannot replace an incomplete read. A directory listing
 cut short can record a successful tool execution and a failed assignment.
+If the host already saw the incomplete read when the answer timed out
+or the operator stopped it, keep that observation alongside the final
+status. An operator stop still produces no automatic delivery.
 Count each assignment once across status and notifications. Report gaps
 without replaying starts. A new human instruction is subject to the
 normal checks.

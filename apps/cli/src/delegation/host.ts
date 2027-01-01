@@ -2026,7 +2026,7 @@ export class DelegationHost {
     const reopening = worker.status === 'completed' && !worker.turnRunning;
     if (reopening && !this.#tree.admit()) {
       return refusal(
-        'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',
+        'The delegation tree has reached its live-worker ceiling. This request did not start.',
       );
     }
     const sender = operator ? 'operator' : 'agent';
@@ -2233,7 +2233,7 @@ export class DelegationHost {
     const maxActive = this.#options.maxActive ?? DELEGATION_DEFAULT_MAX_ACTIVE;
     if (maxActive > 0 && this.#tree.active >= maxActive)
       return refusal(
-        `This chat already has ${String(maxActive)} live worker${maxActive === 1 ? '' : 's'}. Wait for one to finish or stop one.`,
+        `This chat already has ${String(maxActive)} live worker${maxActive === 1 ? '' : 's'}. This request did not start.`,
       );
     const cap = this.#options.parentMaxCostMicrocents ?? 0;
     if (
@@ -2250,7 +2250,7 @@ export class DelegationHost {
     // pre-egress cap. A provider identifier alone says nothing about price.
     if (!this.#tree.admit())
       return refusal(
-        'The delegation tree has reached its live-worker ceiling. Wait for one to finish or stop one.',
+        'The delegation tree has reached its live-worker ceiling. This request did not start.',
       );
     return undefined;
   }
@@ -2677,7 +2677,7 @@ export class DelegationHost {
   async #runTurn(worker: Worker, text: string, followUp?: string): Promise<void> {
     const built = worker.built;
     if (built === undefined || worker.status === 'stopped') {
-      worker.status = 'stopped';
+      this.#markStopped(worker);
       await this.#settle(worker);
       return;
     }
@@ -3501,7 +3501,7 @@ export class DelegationHost {
         this.#sealAssistant(worker);
         // A timeout already recorded the graver disposition; the cancellation it requested must not downgrade it.
         if (worker.status !== 'failed') {
-          worker.status = 'stopped';
+          this.#markStopped(worker);
           worker.lastTurn = { status: 'stopped' };
         }
         this.#appendTranscript(worker, { role: 'notice', text: 'The worker was stopped.' });
@@ -3511,9 +3511,16 @@ export class DelegationHost {
     }
   }
 
+  #markStopped(worker: Worker): void {
+    worker.status = 'stopped';
+    if (worker.singleRead?.failure) worker.error = worker.singleRead.failure;
+  }
+
   #fail(worker: Worker, error: string): void {
     worker.status = 'failed';
-    worker.error = error;
+    const readFailure = worker.singleRead?.failure;
+    worker.error =
+      readFailure && !error.startsWith(readFailure) ? readFailure + ' ' + error : error;
     // A previous answer is retained for an explicit stop only. A failed turn
     // may return its own partial text, never a queued or provisional answer.
     delete worker.result;
@@ -3547,7 +3554,7 @@ export class DelegationHost {
       }
       return;
     }
-    worker.status = 'stopped';
+    this.#markStopped(worker);
   }
 
   /**
@@ -3559,7 +3566,7 @@ export class DelegationHost {
   #stop(worker: Worker): boolean {
     // A worker draining its own workers still owns live work even after its last turn completed.
     if (isSettled(worker.status) && worker.settling !== true) return false;
-    worker.status = 'stopped';
+    this.#markStopped(worker);
     if (this.#depth === 0) worker.selection?.finish();
     this.#tree.reports.settle(worker.id, false, this.#options.now(), () => undefined);
     worker.settling = false;

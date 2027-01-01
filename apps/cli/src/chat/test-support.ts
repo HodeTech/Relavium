@@ -89,8 +89,12 @@ export function scriptedResolver(
   scripts: StreamChunk[][],
   id: ProviderId = 'anthropic',
   onRequest?: (request: LlmRequest) => void,
+  options?: { readonly parallelToolCalls: boolean },
 ): ProviderResolver {
-  const provider = scriptedProvider(scripts, id, onRequest);
+  const scripted = scriptedProvider(scripts, id, onRequest);
+  const provider = options
+    ? { ...scripted, supports: { ...scripted.supports, ...options } }
+    : scripted;
   return {
     resolveProvider: (requested) => (requested === id ? provider : undefined),
     keyFor: () => 'test-key',

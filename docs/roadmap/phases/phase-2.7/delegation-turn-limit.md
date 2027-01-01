@@ -70,9 +70,11 @@ starts and a parent lookup on automatic delivery. The host rejects
 both, allows status and restores normal reads on a new user turn.
 The other control sends two launch rounds in the original turn and
 gets twenty distinct returns. A third run collects the twenty reports
-in one bounded status request. The nested checks give a lead the
-status grant, then omit it in a second run. Both reject a substitute
-read and preserve the immediate parent's role. These checks cover
+in one bounded status request. A serial control sends one launch
+per reply in the same user turn and collects all twenty reports.
+The nested checks run with and without the status grant. A substitute
+read fails in both cases. If the lead calls an ungranted status tool,
+its assignment fails and the root receives no invented success. These checks cover
 execution with a scripted planner. Whether Flash follows the new guidance in a fresh
 live chat remains unmeasured.
 

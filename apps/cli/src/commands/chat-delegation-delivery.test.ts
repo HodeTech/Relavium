@@ -1187,7 +1187,9 @@ it.each([false, true])(
       workerToolRound(['observe', 'delegation_status', {}]),
       ...Array.from({ length: 11 }, () => textTurn('Reported.')),
     ];
-    const parent = scriptedResolver(rounds, 'openai', (r) => requests.push(r));
+    const parent = scriptedResolver(rounds, 'openai', (r) => requests.push(r), {
+      parallelToolCalls: true,
+    });
     let started = 0;
     const { built, handler, persister, close } = await openChat(parent, false, true, {
       inline,
@@ -1282,12 +1284,13 @@ it.each([false, true])(
 );
 
 it.each([
-  { inline: false, wait: false },
-  { inline: true, wait: false },
-  { inline: true, wait: true },
+  { inline: false, wait: false, width: 10 },
+  { inline: true, wait: false, width: 10 },
+  { inline: true, wait: true, width: 10 },
+  { inline: false, wait: true, width: 1 },
 ])(
-  'returns twenty distinct single reads in two model replies · inline $inline wait $wait',
-  async ({ inline, wait }) => {
+  'returns twenty distinct single reads · inline $inline wait $wait width $width',
+  async ({ inline, wait, width }) => {
     const reports = Array.from(
       { length: 20 },
       (_, i) => 'read-marker-' + String(i).padStart(2, '0') + '-end',
@@ -1308,16 +1311,19 @@ it.each([
         },
       ];
     });
+    const launches = [];
+    for (let start = 0; start < requests.length; start += width)
+      launches.push(workerToolRound(...requests.slice(start, start + width)));
     const root = scriptedResolver(
       [
-        workerToolRound(...requests.slice(0, 10)),
-        workerToolRound(...requests.slice(10)),
+        ...launches,
         ...(wait ? [workerToolRound(['collect', 'delegation_status', { wait_ms: 5000 }])] : []),
         textTurn('Awaiting receipts.'),
         ...reports.map(() => textTurn('Recorded.')),
       ],
       'openai',
       (r) => roots.push(r),
+      { parallelToolCalls: width > 1 },
     );
     let builtCount = 0;
     const { built, handler, persister, close } = await openChat(root, false, true, {
@@ -1385,6 +1391,7 @@ it.each([
       const initial = roots[0];
       expect(initial?.system).toContain('NEXT tool round of the SAME user turn');
       expect(initial?.system).toContain('one call per reply on single-call routes');
+      expect(initial?.system).toContain('Only when the user requests 20 additional workers');
       expect(initial?.system).toContain('delegation_status with bounded wait_ms');
       const description = (id: string) => initial?.tools?.find((t) => t.name === id)?.description;
       expect(description('delegate_task')).toContain('same user turn, before reading reports');
@@ -1397,12 +1404,12 @@ it.each([
       expect(receipt).toMatchObject({ result: { status: 'accepted' } });
       expect(JSON.stringify(receipt)).toContain('before reading reports or ending this turn');
       if (wait) {
-        expect(roots).toHaveLength(4);
+        expect(roots).toHaveLength(launches.length + 2);
         const collected = z
           .object({
             result: z.array(z.object({ status: z.literal('ok'), result: z.string() })),
           })
-          .parse(toolOutput(roots[3], 'collect'));
+          .parse(toolOutput(roots.at(-1), 'collect'));
         expect(collected.result.map((item) => item.result).sort()).toEqual(reports);
       } else {
         expect(JSON.stringify(roots[3]?.messages)).toContain('Count each worker ID once');
@@ -1676,9 +1683,14 @@ it.each([true, false])(
   },
 );
 
-it.each([true, false])(
-  'restricts a nested single-read return to the lead grant · status %s',
-  async (status) => {
+it.each([
+  { status: true, observe: true },
+  { status: false, observe: false },
+  { status: false, observe: true },
+])(
+  'restricts a nested single-read return to the lead grant · status $status observe $observe',
+  async ({ status, observe }) => {
+    const refused = !status && observe;
     writeFileSync(join(cwd, 'one.txt'), 'nested source');
     const roots: LlmRequest[] = [];
     const leads: LlmRequest[] = [];
@@ -1698,7 +1710,7 @@ it.each([true, false])(
         ]),
         textTurn('Waiting for the result.'),
         workerToolRound(['substitute', 'read_file', { path: 'one.txt' }]),
-        ...(status ? [workerToolRound(['observe', 'delegation_status', {}])] : []),
+        ...(observe ? [workerToolRound(['observe', 'delegation_status', {}])] : []),
         textTurn('Lead reviewed.'),
       ],
       'openai',
@@ -1743,12 +1755,19 @@ it.each([true, false])(
         expect(toolOutput(leads[4], 'observe')).toMatchObject({
           result: [{ status: 'ok', worker: { status: 'completed' } }],
         });
+      else if (refused) {
+        expect(leads).toHaveLength(4);
+        expect(handler.delegationHost?.list()[0]?.error).toContain(
+          'delegation_status` is not granted',
+        );
+      }
       expect(roots[0]?.tools?.map((t) => t.name)).toContain('read_file');
-      expect(JSON.stringify(roots[0]?.messages)).toContain('Lead reviewed.');
+      if (refused) expect(JSON.stringify(roots[0]?.messages)).not.toContain('Lead reviewed.');
+      else expect(JSON.stringify(roots[0]?.messages)).toContain('Lead reviewed.');
       expect(JSON.stringify(roots[0]?.messages)).not.toContain('Child reviewed.');
       const tree = handler.reports?.activity?.delegations?.operator?.snapshot();
       expect(tree?.workers).toMatchObject([
-        { id: launch.worker.id, depth: 1, status: 'completed' },
+        { id: launch.worker.id, depth: 1, status: refused ? 'failed' : 'completed' },
         { parentId: launch.worker.id, depth: 2, status: 'completed', calls: 1, successes: 1 },
       ]);
     } finally {
