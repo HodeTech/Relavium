@@ -965,6 +965,45 @@ it('uses one frozen reader allowance for scheduling, confirmation and selective 
   expect(run.approve(repair, repair.required)).toBe(false);
   expect(requests).toHaveLength(38);
 });
+it.each([false, true])(
+  'counts the elapsed reader wave only on the active clock (%s)',
+  async (elapsed) => {
+    const { context, input, requests, policy } = await rig(20);
+    let wall = context.host.now();
+    let monotonic = performance.now();
+    const offer = reviewRelease(
+      {
+        ...context,
+        host: { ...context.host, now: () => wall },
+        readReaderMs: () => 5400,
+      },
+      input,
+    );
+    if (!offer) throw Error('Missing offer');
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => monotonic);
+    policy.onSend = () => {
+      // 53 waves and close leave 3800 ms. Existing readers have
+      // already used 4000 ms, leaving 1400 ms for their answers.
+      if (requests.length === 1) {
+        wall += 4000;
+        if (elapsed) monotonic += 4000;
+      }
+      // Stop the short probe once one reader reaches its second handoff.
+      if (requests.at(-1)?.messages.some((m) => m.role === 'tool')) wall += 300000;
+    };
+    try {
+      const run = offer.confirm(offer.view);
+      if (!run) throw Error('No readers');
+      cleanups.push(() => run.close());
+      await run.done;
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.some((r) => r.messages.some((m) => m.role === 'tool'))).toBe(elapsed);
+      expect(run.inspect().complete).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
 it('checks elapsed time at dispatch even before a delayed expiry timer fires', async () => {
   const { preview, policy, requests } = await rig(2);
   const real = performance.now.bind(performance);

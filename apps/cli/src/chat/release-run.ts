@@ -367,6 +367,7 @@ export class ReleaseRun {
   #queued = 0;
   readonly #timings = new Map<number, { phase: ReaderPhase; at: number }[]>();
   readonly #active = new Map<ReleaseLease, AbortController>();
+  readonly #elapsed = new Map<ReleaseLease, () => number>();
   readonly #acknowledged = new Map<ReleaseLease, { requests: number; microcents: number }>();
   readonly #wake = new Set<() => void>();
   #funds: Funds;
@@ -561,7 +562,7 @@ export class ReleaseRun {
       captured: this.#port.storage?.count(),
       spendingHeld: this.#spending,
       startsHeld: this.#pause,
-      resumeBefore: this.#port.resumeBefore(status.running + status.ceiling - status.attempts),
+      resumeBefore: this.#resumeBefore(status),
     };
   }
   proposeTests() {
@@ -578,7 +579,7 @@ export class ReleaseRun {
       recipient: this.#port.recipient,
       until: this.#port.deadline,
       active: state.running,
-      resumeBefore: this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2),
+      resumeBefore: this.#resumeBefore(state, 2),
     });
     const reviewed = this.#port.balance();
     this.#addition = { view, reviewed };
@@ -852,6 +853,27 @@ export class ReleaseRun {
     this.#changed();
     return true;
   }
+  // The original bound includes the active wave at its full allowance.
+  // It is also safe to wait for every resident, then schedule *all*
+  // unstarted readers with the same serial-chain and close reserves.
+  // Use the tighter of the two bounds. Never credit an idle slot, a
+  // clock jump, time on hold or progress by just the fastest reader.
+  #resumeBefore(state: { running: number; ceiling: number; attempts: number }, extra = 0) {
+    const waiting = state.ceiling - state.attempts + extra;
+    const original = this.#port.resumeBefore(state.running + waiting);
+    if (
+      !state.running ||
+      this.#elapsed.size !== state.running ||
+      this.#active.size !== state.running
+    )
+      return original;
+    const after = this.#port.resumeBefore(waiting);
+    if (after <= original) return original;
+    let slowest = this.#port.readerMs;
+    for (const elapsed of this.#elapsed.values()) slowest = Math.min(slowest, elapsed());
+    return Math.max(original, after - this.#port.readerMs + Math.floor(slowest));
+  }
+
   async #drain() {
     const pending = new Set<Promise<void>>();
     const { tree, window } = this.#port;
@@ -867,22 +889,14 @@ export class ReleaseRun {
           this.stop(state.reason ?? 'stopped');
           break;
         }
-        if (
-          state.testOffer &&
-          !this.#testWindow(
-            this.#now(),
-            this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2),
-          )
-        ) {
+        if (state.testOffer && !this.#testWindow(this.#now(), this.#resumeBefore(state, 2))) {
           this.#retireTests();
           continue;
         }
         // A hold fences new work. It cannot keep unused conditional
         // reservations alive once every required result is verified.
         if (this.#finished(state)) break;
-        if (
-          !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))
-        ) {
+        if (!(this.#now() < this.#resumeBefore(state))) {
           this.stop('stopped');
           break;
         }
@@ -985,6 +999,14 @@ export class ReleaseRun {
     const deadlineTimer = setTimeout(expire, Math.max(0, deadline - this.#now()));
     let remaining = this.#port.readerMs;
     let started = performance.now();
+    let suspended = false;
+    this.#elapsed.set(
+      lease,
+      () =>
+        this.#port.readerMs -
+        remaining +
+        (suspended ? 0 : Math.max(0, performance.now() - started)),
+    );
     let timer = setTimeout(expire, remaining);
     let permit: object | undefined;
     let calls = 0;
@@ -1006,12 +1028,14 @@ export class ReleaseRun {
       if (!held() || !current()) return;
       clearTimeout(timer);
       remaining -= Math.max(0, performance.now() - started);
+      suspended = true;
       if (remaining <= 0) {
         expire();
         return;
       }
       return this.#wait().finally(() => {
         started = performance.now();
+        suspended = false;
         timer = setTimeout(expire, remaining);
       });
     };
@@ -1049,9 +1073,7 @@ export class ReleaseRun {
         dispatchable: () => {
           if (!current() || !this.#visible(lease)) return false;
           const state = this.#book.inspect(this.#now());
-          if (
-            !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))
-          ) {
+          if (!(this.#now() < this.#resumeBefore(state))) {
             this.stop();
             return false;
           }
@@ -1135,6 +1157,7 @@ export class ReleaseRun {
       if (invoked || this.#acknowledged.has(lease)) this.stop('uncertain');
       else receipt = { ...receipt, uncertain: false };
     } finally {
+      this.#elapsed.delete(lease);
       clearTimeout(timer);
       clearTimeout(deadlineTimer);
       controller.signal.removeEventListener('abort', cancel);
