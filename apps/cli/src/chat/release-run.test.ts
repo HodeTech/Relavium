@@ -15,8 +15,73 @@ import { popupGeometry } from '../popups/geometry.js';
 import { currentStep, highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
 import { ReleaseHost } from './release-host.js';
+import { releaseAnswer } from './release-reader.js';
 import { releaseInput } from './release-input.js';
 import { reviewRelease, type ReleaseContext, type ReleaseRun } from './release-run.js';
+
+it('decodes only explicit slots without borrowing an observed fact or moving a gap', () => {
+  const paths = ['c.json', 'b.json', 'a.json', 'd.json', 'q.json'];
+  const answer = {
+    unit: 'ms',
+    version: 'stale',
+    values: [8, null, 0, 5, -11],
+    verdict: 'incomplete',
+  };
+  const body = JSON.stringify(answer);
+  expect(releaseAnswer(body, paths)).toEqual({
+    verdict: 'incomplete',
+    observations: [
+      { member: 'c', version: 'stale', unit: 'ms', value: 8 },
+      { member: 'a', version: 'stale', unit: 'ms', value: 0 },
+      { member: 'd', version: 'stale', unit: 'ms', value: 5 },
+      { member: 'q', version: 'stale', unit: 'ms', value: -11 },
+    ],
+  });
+  for (const invalid of [
+    [...paths, 'x.json'],
+    paths.slice(1),
+    paths.map(() => 'c.json'),
+    ['c', ...paths.slice(1)],
+  ])
+    expect(releaseAnswer(body, invalid)).toBeUndefined();
+  for (const malformed of [
+    { ...answer, values: [1, 1, 1, 1] },
+    { ...answer, extra: 1 },
+    { ...answer, values: [1, 1, 1, 1, '1'] },
+  ])
+    expect(releaseAnswer(JSON.stringify(malformed), paths)).toEqual(malformed);
+});
+
+it.each(['complete', 'gap', 'verdict'])(
+  'checks ordered reader reports against actual independent reads (%s)',
+  async (mode) => {
+    const { preview, policy } = await rig(2, mode === 'gap');
+    policy.reverseReads = true;
+    policy.ordered = true;
+    policy.wrongVerdict = mode === 'verdict';
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    await run.done;
+    const frame = run.inspect();
+    if (mode === 'verdict') {
+      expect(frame.verified).toBe(0);
+      expect(frame.history[0]?.settlement?.dispute).toBe('verdict');
+      expect(releaseAttempt(frame, 1)).toContain('Verdict conflicts with the first two values');
+      expect(JSON.stringify(releaseProgress(frame))).toContain('Verdict conflicts');
+      expect(run.repair()).toBeUndefined();
+    } else if (mode === 'gap') {
+      expect(frame.verified).toBe(18);
+      expect(run.repair()?.subject).toBe('s0-c1');
+    } else
+      expect(frame).toMatchObject({
+        complete: true,
+        verified: 20,
+        observations: 100,
+        requests: 40,
+      });
+  },
+);
 
 it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ sections, fail }))))(
   'checks $sections release sections with a post-admission fifth-read fault $fail',

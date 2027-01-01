@@ -40,6 +40,35 @@ function receipt(lease: ReleaseLease, fail = false) {
     microcents: 7,
   };
 }
+it.each(['reads', 'report', 'observations', 'coverage', 'verdict'])(
+  'identifies the disputed boundary without retaining reader text (%s)',
+  (reason) => {
+    const book = new ReleaseBook(inventory(1), { ...limits, attempts: 10 });
+    const lease = book.claim(1);
+    if (!lease) throw Error('missing source');
+    const r = receipt(lease);
+    const observations = r.reads.map((o, i) =>
+      reason === 'observations' && i === 1 ? { ...o, version: 'untrusted' } : o,
+    );
+    const answer =
+      reason === 'report'
+        ? { untrusted: true }
+        : {
+            observations: reason === 'coverage' ? observations.slice(1) : observations,
+            verdict: reason === 'verdict' ? 'different' : 'equal',
+          };
+    book.settle(
+      lease,
+      { ...r, answer, reads: reason === 'reads' ? [...r.reads, ...r.reads] : r.reads },
+      2,
+    );
+    const frame = book.progress(3);
+    expect(frame.history[0]).toMatchObject({ state: 'disputed', settlement: { dispute: reason } });
+    expect(JSON.stringify(frame)).not.toContain('untrusted');
+    expect(book.repair(3)).toBeUndefined();
+  },
+);
+
 it.each([0, 3, 4, 5])('requires a truthful single omission for repair with %i reads', (count) => {
   for (const verdict of ['incomplete', 'equal', 'malformed']) {
     const book = new ReleaseBook(inventory(1), { ...limits, attempts: 10 });

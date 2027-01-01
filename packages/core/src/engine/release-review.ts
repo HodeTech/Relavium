@@ -33,12 +33,14 @@ export interface ReleaseLease {
   readonly originals: readonly Readonly<ReleaseObservation>[];
   readonly expires: number;
 }
+type Dispute = 'reads' | 'report' | 'observations' | 'coverage' | 'verdict';
 interface Entry {
   readonly work: Work;
   readonly lease: ReleaseLease;
   readonly activation: ReturnType<ReleaseAssignments['claim']>;
   state: Disposition | 'running';
   settlement?: {
+    readonly dispute?: Dispute;
     readonly missing: readonly string[];
     readonly requests: number | undefined;
     readonly microcents: number | undefined;
@@ -101,17 +103,23 @@ function verify(row: ReleaseRow, receipt: ReleaseReceipt) {
   const seen = compareObservations(expected, observed.success ? observed.data : []);
   const reads = seen.verified.size;
   const report = ReleaseReturnSchema.safeParse(receipt.answer);
+  let dispute: Dispute | undefined;
+  const reject = (reason: Dispute): Disposition => {
+    dispute = reason;
+    return 'disputed';
+  };
   const decide = (): Disposition => {
     if (receipt.uncertain) return 'uncertain';
     if (!observed.success || seen.repeated || seen.foreign.length || seen.conflicts.length)
-      return 'disputed';
+      return reject('reads');
     // A known local refusal before any send can only be retried through
     // a fresh operator decision. Never infer an omission from bad model text.
     if (!receipt.requests && !receipt.microcents && !reads && receipt.answer === undefined)
       return 'missing';
-    if (!report.success || receipt.requests < 2) return 'disputed';
+    if (!report.success || receipt.requests < 2) return reject('report');
     const claim = compareObservations(expected, report.data.observations);
-    if (claim.conflicts.length || claim.foreign.length || claim.repeated) return 'disputed';
+    if (claim.conflicts.length || claim.foreign.length || claim.repeated)
+      return reject('observations');
     if (
       reads === 4 &&
       report.data.verdict === 'incomplete' &&
@@ -119,11 +127,11 @@ function verify(row: ReleaseRow, receipt: ReleaseReceipt) {
       claim.missing[0] === seen.missing[0]
     )
       return 'missing';
-    if (reads !== 5 || claim.missing.length) return 'disputed';
+    if (reads !== 5 || claim.missing.length) return reject('coverage');
     const verdict = claim.differences.length ? 'different' : 'equal';
-    return verdict === report.data.verdict ? verdict : 'disputed';
+    return verdict === report.data.verdict ? verdict : reject('verdict');
   };
-  return { reads, result: decide(), missing: seen.missing };
+  return { reads, result: decide(), missing: seen.missing, dispute };
 }
 
 /** ADR-0288. Synchronous transitions. The foreground host owns the
@@ -525,7 +533,7 @@ export class ReleaseBook {
       this.#requests += requests;
       this.#microcents += microcents;
     }
-    const { reads, result, missing } = measure(receipt.reads, 16384)
+    const { reads, result, missing, dispute } = measure(receipt.reads, 16384)
       ? verify(
           work.row,
           measure(receipt.answer, 32768) ? receipt : { ...receipt, answer: undefined },
@@ -533,6 +541,7 @@ export class ReleaseBook {
       : {
           reads: 0,
           result: 'disputed' as const,
+          dispute: 'reads' as const,
           missing: work.row.originals.map((o) => o.member),
         };
     this.#reads += reads;
@@ -546,6 +555,7 @@ export class ReleaseBook {
             : result;
     entry.state = status;
     entry.settlement = Object.freeze({
+      ...(status === 'disputed' && dispute ? { dispute } : {}),
       missing: Object.freeze(missing),
       requests: reliable ? requests : undefined,
       microcents: reliable ? microcents : undefined,

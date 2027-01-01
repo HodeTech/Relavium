@@ -6,6 +6,13 @@ import type { PopupListRow } from './frame-model.js';
 
 export type ReleaseStatus = ReturnType<ReleaseRun['inspect']>;
 type Reading = ReleaseStatus['history'][number];
+const disputeLabels = {
+  reads: 'Invalid or repeated read',
+  report: 'Missing or invalid reader report',
+  observations: 'Reported values or identities conflict with the originals',
+  coverage: 'Read and report coverage differ',
+  verdict: 'Verdict conflicts with the first two values',
+} as const;
 const gap = (row: Reading) =>
   row.current && ['missing', 'disputed', 'uncertain'].includes(row.state);
 const finding = (row: Reading) =>
@@ -53,7 +60,9 @@ function findingRows(
       detail:
         (failedReads.length
           ? 'Missing read ' + first.firstMissingRead + ' · ' + failedReads[0]
-          : first.state) +
+          : first.settlement?.dispute
+            ? disputeLabels[first.settlement.dispute]
+            : first.state) +
         ' · ' +
         affected +
         ' affected',
@@ -208,6 +217,7 @@ export function releaseAttempt(
         (m.microcents === undefined ? 'cost unresolved' : formatUsdExact(m.microcents)) +
         (row.state === 'uncertain' ? ' known · unknown exposure' : '')
       : 'Active reader. Sent requests can still incur charges.',
+    ...(m?.dispute ? [disputeLabels[m.dispute]] : []),
     ...(m?.missing.length ? ['Missing · ' + m.missing.join(', ')] : []),
     ...(gap(row)
       ? ['Affects ' + row.affected + ' positions. The gap cannot support a complete answer.']

@@ -84,6 +84,8 @@ function controls() {
     failRecheck: false,
     reader: true,
     reverseReads: false,
+    ordered: false,
+    wrongVerdict: false,
     denyOnFifth: 0,
     denyInside: 0,
     denyGrant: '',
@@ -537,6 +539,21 @@ export function readerFixture(
       const verdict = readVerdict();
       if (late && observations[0]?.member === 's0-c0-m0')
         await new Promise((resolve) => setTimeout(resolve, 100));
+      if (policy.ordered) {
+        const first = observations[0];
+        yield* textTurn(
+          JSON.stringify({
+            unit: first?.unit,
+            version: first?.version,
+            values: Array.from(
+              { length: 5 },
+              (_, i) => observations.find((item) => item.member.endsWith('-m' + i))?.value ?? null,
+            ),
+            verdict: policy.wrongVerdict ? 'different' : verdict,
+          }),
+        );
+        return;
+      }
       yield* textTurn(JSON.stringify({ observations, verdict }));
     },
   };
