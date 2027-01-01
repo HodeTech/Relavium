@@ -133,6 +133,108 @@ describe('Activity worker inspection', () => {
     },
   );
 
+  it('separates six live agents from actions and keeps the selected assignment in view', async () => {
+    const waits = new SiblingWaits(
+      () => 0,
+      () => () => ({ id: 'lead', state: 'running' }),
+      vi.fn(),
+    );
+    const { projection, owner, open, rig } = arrange(waits.controls);
+    const startedAt = Date.now() - 5000;
+    for (const [lead, children] of [
+      ['docs-lead', ['readme-glossary', 'root-roadmap']],
+      ['standards-lead', ['claude-commit-style', 'standards-index']],
+    ] as const) {
+      projection.register({ ...worker(lead), name: lead, startedAt, calls: 2 }, undefined, owner);
+      for (const name of children) {
+        projection.register(
+          {
+            ...worker(name, 2),
+            name,
+            startedAt,
+            calls: 2,
+            task: 'Check ' + name,
+            ...(name === 'readme-glossary'
+              ? { status: 'completed' as const, elapsedMs: 5000, resultAvailable: true }
+              : {}),
+          },
+          lead,
+          owner,
+        );
+      }
+    }
+    projection.recordDelivery('readme-glossary', 1, 'Ready for immediate parent', false);
+    open();
+    await painted(rig);
+    rig.press('', { downArrow: true });
+    expect(select(rig)).toBe('delegate:readme-glossary');
+    const screen = (cols: number, renderer: 'inline' | 'alt', color: boolean) => {
+      const frame = rig.host.getSnapshot().frame;
+      if (!frame) throw new Error('Missing Activity');
+      return popupBoxOf(frame, { renderer, color, size: { cols, rows: 24 } }).rows.join('\n');
+    };
+    for (const renderer of ['inline', 'alt'] as const) {
+      for (const cols of [80, 120]) {
+        for (const color of [false, true]) {
+          const text = screen(cols, renderer, color);
+          expect(text).toContain('5 running · 1 finished · 2 top-level · 4 nested');
+          expect(text).toMatch(/docs-lead +1\/2 finished · 2 calls +[^ ]+ running/u);
+          expect(text).toContain('L2 claude-commit-style');
+          expect(text).toMatch(/Actions[\s\S]+Wait for 2 direct workers/u);
+          expect(text).toContain('Agent · readme-glossary');
+          expect(text).toContain('Task · Check readme-glossary');
+          expect(text).toContain('Parent · docs-lead');
+          expect(text).toContain('Ready for immediate parent');
+        }
+      }
+    }
+    rig.press('', { return: true });
+    await painted(rig);
+    rig.press('', { downArrow: true });
+    const inspector = screen(80, 'alt', false);
+    expect(inspector).toMatch(/readme-glossary · completed/u);
+    expect(inspector).toContain('2 calls · 5s');
+    expect(inspector).toMatch(/\n +Task · Check readme-glossary/u);
+    expect(inspector).toContain('Level 2 · from docs-lead');
+    rig.press('', { escape: true });
+    expect(select(rig)).toBe('delegate:readme-glossary');
+  });
+
+  it('jumps between visible issues without acting on them, including folded branches', async () => {
+    const { projection, owner, open, rig, stop } = arrange();
+    projection.register({ ...worker('parent'), name: 'Parent' }, undefined, owner);
+    projection.register(
+      { ...worker('leaf', 2), name: 'Leaf', question: 'Ready?' },
+      'parent',
+      owner,
+    );
+    projection.register({ ...worker('ordinary'), name: 'Ordinary' }, undefined, owner);
+    projection.register(
+      { ...worker('review'), name: 'Review', reducedGrant: true },
+      undefined,
+      owner,
+    );
+    open();
+    await painted(rig);
+    expect(select(rig)).toBe('delegate:parent');
+    rig.press('n');
+    expect(select(rig)).toBe('delegate:leaf');
+    rig.press('n');
+    expect(select(rig)).toBe('delegate:review');
+    rig.press('n');
+    expect(select(rig)).toBe('delegate:leaf');
+    rig.press('', { home: true });
+    rig.press(' ');
+    rig.press('n');
+    expect(select(rig)).toBe('delegate:review');
+    rig.press('n');
+    expect(select(rig)).toBe('delegate:parent');
+    expect(rig.words()).toContain('1 hidden · 1 waiting');
+    expect(projection.operator.alert?.('review')).toBeDefined();
+    expect(projection.operator.worker('leaf')?.question).toBe('Ready?');
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it('starts the 29-agent drill at branch level, keeps the focus and exposes progress at 80 columns', async () => {
     const { projection, owner, open, rig } = arrange();
     for (let i = 1; i <= 10; i++) {
@@ -493,7 +595,7 @@ describe('Activity worker inspection', () => {
     open();
     await painted(r);
     expect(select(r)).toBe('delegate:root');
-    expect(r.content()).toMatchObject({ lead: '3 running · 1 waiting' });
+    expect(r.content()).toMatchObject({ lead: '3 running · 1 waiting · 2 top-level · 2 nested' });
     expect(list).not.toHaveBeenCalled();
     r.press(' ');
     expect(r.words()).toContain('2 hidden · 1 waiting');
@@ -536,7 +638,9 @@ describe('Activity worker inspection', () => {
     r.press('', { return: true });
     await painted(r);
     const summary = r.content();
-    expect(summary.kind === 'list' && summary.lead).toContain('Selected model · Launch effort off');
+    expect(summary.kind === 'list' && summary.leadDetails).toContain(
+      'Selected model · Launch effort off',
+    );
     expect(select(r)).toBe('assignment');
     r.press('', { return: true });
     expect(r.words()).toContain('First\n  \n');
@@ -958,7 +1062,7 @@ it('keeps Children within the open tree and names the owner of a waiting relay',
   r.press('', { return: true });
   await painted(r);
   const menu = r.content();
-  expect(menu.kind === 'list' && menu.lead).toContain('Awaiting relay through Parent');
+  expect(menu.kind === 'list' && menu.leadDetails).toContain('Awaiting relay through Parent');
   r.press('', { escape: true });
   r.press('', { upArrow: true });
   expect(select(r)).toBe('delegate:root');

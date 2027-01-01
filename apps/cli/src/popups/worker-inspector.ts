@@ -27,6 +27,7 @@ import {
   stopControl,
   workerParent,
   workerStatus,
+  workerRole,
 } from './activity-tree.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { copyReport } from './popup-copy.js';
@@ -210,24 +211,28 @@ export function inspectWorker(
             'no-history': 'Same agent · no earlier conversation',
           }[availability]);
       return [
-        historical ? 'Recorded earlier · read-only' : status,
+        ...(historical ? ['Recorded earlier · read-only'] : []),
         ...(shown.question && !historical ? ['Awaiting relay through ' + owner] : []),
-        ...(evidence ? ['Level ' + String(evidence.depth), 'from ' + owner] : []),
-        source,
+        evidence ? 'Level ' + String(evidence.depth) + ' · from ' + owner + ' · ' + source : source,
+        'Task · ' + task,
         ...(evidence
           ? [
-              clipLine(flowLine(evidence.model), 22),
-              'Launch effort ' + (evidence.effort ?? 'unset'),
+              clipLine(flowLine(evidence.model), 30) +
+                ' · Launch effort ' +
+                (evidence.effort ?? 'unset'),
+              [
+                callCount(evidence),
+                formatElapsed(shown.elapsedMs),
+                formatWorkerCost(evidence).full,
+              ].join(' · '),
             ]
           : []),
-        'Task · ' + task,
         ...(availability && shown.status === 'completed'
           ? ['Earlier findings are historical. Recheck current inputs.']
           : []),
         ...(context ? [context] : []),
-      ].join(' · ');
+      ];
     };
-    const lead = describeWorker();
     const rows: PopupListRow[] = [];
     const assignmentStatus = () => {
       if (assignment) {
@@ -241,15 +246,6 @@ export function inspectWorker(
         id: 'assignment',
         label: 'Assignment',
         detail: assignmentStatus(),
-        ...(live
-          ? {
-              effect: [
-                callCount(live),
-                formatElapsed(shown.elapsedMs),
-                formatWorkerCost(live).full,
-              ].join(' · '),
-            }
-          : {}),
       });
     if (transcript !== undefined)
       rows.push({
@@ -269,6 +265,14 @@ export function inspectWorker(
         id: 'history',
         label: 'Earlier reports',
         detail: String(history.length) + ' retained · Read only',
+      });
+    if (op)
+      rows.push({
+        id: 'actions',
+        label: 'Actions',
+        section: true,
+        sectionStyle: 'divider',
+        enabled: false,
       });
     if (op?.previewForget?.(id))
       rows.push({ id: 'forget', label: 'Forget context', detail: 'Review scope and consequences' });
@@ -342,21 +346,24 @@ export function inspectWorker(
       return { canStop, alert };
     };
     const { canStop, alert } = addControlRows();
-    const workerState = (): 'failed' | 'completed' | 'cancelled' | 'pending' => {
-      if (status === 'failed') return 'failed';
-      if (status === 'completed') return 'completed';
-      if (status === 'stopped') return 'cancelled';
-      return 'pending';
-    };
     const summary: PopupContent = {
       kind: 'list',
-      lead,
       heading: {
-        status: workerState(),
+        status: workerRole(shown),
         statusWord: status,
-        text: flowLine(shown.name),
+        text: clipLine(flowLine(shown.name), 46) + ' · ' + status,
       },
-      rows,
+      leadDetails: describeWorker(),
+      rows: [
+        {
+          id: 'inspection',
+          label: 'Inspect',
+          section: true,
+          sectionStyle: 'divider',
+          enabled: false,
+        },
+        ...rows,
+      ],
     };
     const readResult = () => {
       const resultHeading = () => {

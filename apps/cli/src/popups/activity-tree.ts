@@ -8,6 +8,7 @@ import {
 } from '../delegation/worker-activity.js';
 import { countWorkers } from '../delegation/worker-counts.js';
 import type { HostedActivityPort } from '../home/hosted-activity.js';
+import type { StatusGlyphRole } from '../render/tui/glyphs.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { displayWidth, padTo } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
@@ -30,6 +31,24 @@ export function workerStatus(worker: DelegationSnapshot): string {
   )
     return 'waiting';
   return worker.status;
+}
+
+export function workerRole(worker: DelegationSnapshot): StatusGlyphRole {
+  if (workerStatus(worker) === 'waiting') return 'warning';
+  switch (worker.status) {
+    case 'starting':
+      return 'starting';
+    case 'running':
+      return 'running';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'stopped':
+      return 'cancelled';
+    case 'idle':
+      return 'pending';
+  }
 }
 
 export function workerParent(op: WorkerActivity | undefined, worker: ActivityWorker): string {
@@ -93,9 +112,11 @@ export function callCount(worker: ActivityWorker): string {
 export function branchProgress(worker: ActivityWorker, open: boolean): string {
   const { current, running, idle, finished } = worker.descendants;
   if (!current) return '';
+  const issues = priority(worker);
+  if (open && !issues && !idle) return String(finished) + '/' + String(current) + ' finished';
   const count = String(current) + (open ? ' nested' : ' hidden');
   const progress =
-    priority(worker) ||
+    issues ||
     [
       ...(running ? [String(running) + ' running'] : []),
       ...(idle ? [String(idle) + ' idle'] : []),
@@ -108,6 +129,10 @@ function reportStatus(worker: ActivityWorker) {
   if (worker.status === 'completed') return worker.resultAvailable ? 'local report' : 'no report';
   if (worker.status === 'failed') return worker.resultAvailable ? 'partial report' : 'no report';
   return '';
+}
+
+function workerLabel(worker: ActivityWorker): string {
+  return clipLine(flowLine(worker.name), 21);
 }
 
 function treeLabel(name: string, level: number, branch: boolean, open: boolean) {
@@ -167,13 +192,7 @@ export class ActivityTree {
   }
   get overview(): string {
     const page = this.#page;
-    if (
-      !page ||
-      this.parent !== undefined ||
-      !this.#operator?.branch ||
-      page.counts.current <= OPEN_TREE_ROWS
-    )
-      return '';
+    if (!page || this.parent !== undefined || !this.#operator?.branch) return '';
     const roots = page.workers.length + page.omitted;
     const nested = page.counts.current - roots;
     return nested > 0 ? String(roots) + ' top-level · ' + String(nested) + ' nested' : '';
@@ -381,16 +400,44 @@ export class ActivityTree {
     if (!open && !this.#expanded.has(id)) return this.children(id);
     return 'delegate:' + id;
   }
+  // One stop per visible issue. Skip an open ancestor whose only issue is
+  // already represented by a child. A folded branch stands in for its subtree.
+  #issues(): Set<string> {
+    const issues = new Set<string>();
+    for (const worker of this.#visible) {
+      if (
+        workerStatus(worker) === 'waiting' ||
+        worker.status === 'failed' ||
+        this.#operator?.alert?.(worker.id) ||
+        (!this.#expanded.has(worker.id) && attention(worker))
+      )
+        issues.add(worker.id);
+    }
+    return issues;
+  }
+
+  nextIssue(id: string): string | undefined {
+    const from = this.#visible.findIndex((worker) => worker.id === id);
+    if (from < 0) return;
+    const issues = this.#issues();
+    for (let step = 1; step < this.#visible.length; step++) {
+      const next = this.#visible[(from + step) % this.#visible.length];
+      if (next && issues.has(next.id)) return 'delegate:' + next.id;
+    }
+    return;
+  }
+
   rows(): PopupListRow[] {
     const op = this.#operator;
     // Compare only summaries already visible on this bounded page. Similar
     // wording alone cannot establish that two workers did the same job.
+    const issues = this.#issues();
     const briefs = new Set<string>();
     const shared = new Set<string>();
     const names = new Set<string>();
     const duplicates = new Set<string>();
     for (const worker of this.#visible) {
-      const name = clipLine(flowLine(worker.name), 16);
+      const name = workerLabel(worker);
       const task = flowLine(worker.task).trim();
       if (task && briefs.has(task)) shared.add(task);
       briefs.add(task);
@@ -398,7 +445,7 @@ export class ActivityTree {
       names.add(name);
     }
     const labels = this.#visible.map((worker) => {
-      const name = clipLine(flowLine(worker.name), 16);
+      const name = workerLabel(worker);
       const unique = duplicates.has(name)
         ? '#' + activityReference('worker', worker.id) + ' ' + name
         : name;
@@ -413,7 +460,7 @@ export class ActivityTree {
       return duplicates.has(name) ? clipLine(label, 26) : label;
     });
     // Align the metrics without letting a long or duplicate label steal another row's space.
-    const column = Math.min(22, Math.max(0, ...labels.map((label) => displayWidth(label))));
+    const column = Math.min(26, Math.max(0, ...labels.map((label) => displayWidth(label))));
     return this.#visible.map((worker, index) => {
       const branch = worker.descendants.current > 0;
       const open = this.#expanded.has(worker.id);
@@ -430,15 +477,18 @@ export class ActivityTree {
       const family = parent
         ? 'Parent · ' +
           clipLine(flowLine(parent.name), 24) +
-          ' · #' +
-          activityReference('worker', parent.id)
+          (duplicates.has(workerLabel(parent)) || !names.has(workerLabel(parent))
+            ? ' · #' + activityReference('worker', parent.id)
+            : '')
         : '';
       const flat = !branch && worker.depth === 1;
+      const progress = branchProgress(worker, open);
+      const calls = callCount(worker);
+      const summary = [progress, alert && flowLine(alert)].filter(Boolean).join(' · ');
       const detail = [
-        branchProgress(worker, open),
-        alert,
+        summary,
         flat && !same ? clipLine(flowLine(worker.task), 18) : '',
-        callCount(worker),
+        calls,
         !branch ? elapsed : '',
         ...(flat
           ? [report, worker.effort ? 'host ' + worker.effort : '', same ? 'same task summary' : '']
@@ -448,23 +498,40 @@ export class ActivityTree {
         .join(' · ');
       const controls = [refreshControl];
       if (branch && op?.branch) controls.push({ key: ' ', verb: open ? 'fold' : 'expand' });
+      if (issues.size > Number(issues.has(worker.id)))
+        controls.push({ key: 'n', verb: 'next issue' });
       if (op?.previewStop(worker.id)) controls.push(stopControl);
       return {
         id: 'delegate:' + worker.id,
         label: conditions || alert ? label : padTo(label, column),
         detail,
+        previewTitle: 'Agent · ' + flowLine(worker.name),
         effect: [report, 'Host ' + (worker.effort ?? 'unset'), cost, elapsed]
           .filter(Boolean)
           .join(' · '),
         effectDetails: [
           ...(alert ? ['Alert · ' + flowLine(alert)] : []),
           ...(conditions ? ['Children · ' + conditions] : []),
-          ...(family ? [family] : []),
-          ...(delivery ? ['Delivery · ' + clipLine(flowLine(delivery), 46)] : []),
           (same ? 'Task (same task summary) · ' : 'Task · ') +
             clipLine(flowLine(worker.task), same ? 35 : 52),
+          ...(family ? [family] : []),
+          ...(delivery ? ['Delivery · ' + clipLine(flowLine(delivery), 46)] : []),
         ],
-        tag: state,
+        columns: {
+          strongLabel: branch,
+          attention: Boolean(conditions || alert),
+          compact: summary
+            ? [
+                summary,
+                [conditions || progress, alert && flowLine(alert)].filter(Boolean).join(' · '),
+              ]
+            : [
+                [calls, elapsed, report].filter(Boolean).join(' · '),
+                calls + ' · ' + elapsed,
+                calls,
+              ],
+        },
+        tail: { status: workerRole(worker), words: state },
         enterVerb: 'inspect',
         controls,
       };

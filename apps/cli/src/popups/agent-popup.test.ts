@@ -133,6 +133,8 @@ describe('the fields', () => {
     const tools = ['delegate_task', 'ask_user', 'delegation_control', 'run_workflow'];
     const view = boundAgentView(definition({ tools }), undefined, { wiredTools: tools });
     const text = drawn(view);
+    expect(text).toContain('Coordination in this chat');
+    expect(text).toContain('Tools and instructions');
     expect(text).toMatch(/Assignments +Temporary workers only/u);
     expect(text).toMatch(/Questions +Relay available where granted/u);
     expect(text).toMatch(/Workflows +Run only. No workflow publishing/u);

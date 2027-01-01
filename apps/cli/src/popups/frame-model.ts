@@ -35,6 +35,7 @@ import {
   glyph,
   plainFormInForce,
   statusCell,
+  toneOf,
   type GlyphRole,
   type StatusGlyphRole,
 } from '../render/tui/glyphs.js';
@@ -147,6 +148,15 @@ export interface PopupListRow {
    * never the only carrier of the state, because the words always follow it.
    */
   readonly tail?: PopupRowTail | undefined;
+  /** Keep a short status at the right edge. Try whole, host-ordered summaries before cutting prose. */
+  readonly columns?: {
+    readonly strongLabel?: boolean;
+    readonly compact?: readonly string[];
+    readonly attention?: boolean;
+  };
+  /** A title in the existing gap above this row's preview. */
+  readonly previewTitle?: string;
+
   /** `false` ⇒ the row cannot act: it is drawn dim with `reason`, the arrows skip it and `Enter` on it answers nothing. */
   readonly enabled?: boolean | undefined;
   readonly reason?: string | undefined;
@@ -274,6 +284,8 @@ type PopupBodyContent =
           }
         | undefined;
       readonly lead?: string | undefined;
+      /** Separate host-supplied facts following the heading. Each is scrubbed and wrapped independently. */
+      readonly leadDetails?: readonly string[];
       /**
        * The row the highlight goes to when these rows land on a step that showed none before (a list read in the popup's own work, `/workflows`
        * reopened on the workflow it was left on): by id, and only for a row that can act. Once a list is in place the highlight stays on the row it
@@ -442,8 +454,10 @@ function effectRows(row: PopupListRow | undefined, width: number): readonly stri
   if (row?.effect === undefined || row.section === true) return [];
   const cue = row.effectTone === 'warn' && plainFormInForce() ? `${glyph('warning')} ` : '';
   return [
-    ...wrapRows(`${cue}${popupText(row.effect)}`, width),
-    ...(row.effectDetails ?? []).flatMap((line) => wrapRows(popupText(line), width)),
+    ...wrapEstimate(`${cue}${popupText(row.effect)}`, width, (text) => wrapRows(text, width)),
+    ...(row.effectDetails ?? []).flatMap((line) =>
+      wrapEstimate(popupText(line), width, (text) => wrapRows(text, width)),
+    ),
   ];
 }
 
@@ -477,7 +491,8 @@ function effectBlock(
   const tone = highlighted?.effectTone === 'warn' ? 'notice' : 'message';
   const shown = effectRows(highlighted, width).map((text) => bodyLine(tone, text, width));
   while (shown.length < room) shown.push(bodyLine('text', '', width));
-  return [bodyLine('text', '', width), ...shown];
+  const divider = highlighted?.previewTitle;
+  return [divider ? titleRule(popupText(divider), width) : bodyLine('text', '', width), ...shown];
 }
 
 /** The index of `field`'s option `id`, else of its `initial` option, else the first: where a field opens and where it stays when it is rebuilt. */
@@ -733,10 +748,22 @@ export function wrapRows(text: string, width: number): readonly string[] {
   return rows.length === 0 ? [''] : rows;
 }
 
-function listLeadRows(lead: string | undefined, width: number): readonly string[] {
-  return lead === undefined
-    ? []
-    : wrapEstimate(popupText(lead), width, (grouped) => wrapRows(grouped, width));
+function listLeadRows(
+  content: Extract<PopupContent, { kind: 'list' }>,
+  width: number,
+): SheetLine[] {
+  const lines: SheetLine[] = [];
+  const add = (text: string) => {
+    const rows = wrapEstimate(popupText(text), width, (grouped) => wrapRows(grouped, width));
+    for (const row of rows) lines.push(bodyLine('message', row, width));
+  };
+  if (content.lead !== undefined) add(content.lead);
+  if (content.heading)
+    lines.push(
+      bodyLine(content.leadDetails ? 'heading' : 'message', headingText(content.heading), width),
+    );
+  for (const fact of content.leadDetails ?? []) add(fact);
+  return lines;
 }
 
 /**
@@ -817,9 +844,8 @@ export function naturalBodyRows(
       const cap = content.page === true ? Number.POSITIVE_INFINITY : maxListRows;
       return (
         filterRows +
-        (content.heading === undefined ? 0 : 1) +
         (content.tabs === undefined ? 0 : 1) +
-        listLeadRows(content.lead, innerWidth ?? FLOOR_INNER_WIDTH).length +
+        listLeadRows(content, innerWidth ?? FLOOR_INNER_WIDTH).length +
         Math.min(cap, Math.max(1, content.rows.length)) +
         (room === 0 ? 0 : 1 + room)
       );
@@ -867,9 +893,8 @@ export function bodyPageRows(
       const room = effectRoom(content.rows, geometry.innerWidth);
       const above =
         filterRows +
-        Number(content.heading !== undefined) +
         Number(content.tabs !== undefined) +
-        listLeadRows(content.lead, geometry.innerWidth).length;
+        listLeadRows(content, geometry.innerWidth).length;
       const free = Math.max(1, geometry.bodyRows - above - (room === 0 ? 0 : 1 + room));
       return content.page === true ? free : Math.min(geometry.listRows, free);
     }
@@ -884,6 +909,45 @@ export function bodyPageRows(
 /** A row of the body: `text` clipped to the inner width (the frame pads it), in a kind the painter styles. */
 function bodyLine(kind: SheetLine['kind'], text: string, width: number): SheetLine {
   return { kind, text: clipPopupLine(text, width) };
+}
+
+const statusRoles = {
+  green: 'ok',
+  red: 'danger',
+  yellow: 'warn',
+  cyan: 'accent',
+  gray: 'dim',
+  magenta: 'code',
+} as const;
+
+/** Match the terminal's cell widths for layout and UTF-16 offsets for styling. */
+function columnLine(
+  row: PopupListRow,
+  tail: PopupRowTail,
+  selected: boolean,
+  width: number,
+): SheetLine {
+  const state = tailText(row).trimStart();
+  const room = width - displayWidth(state) - TAG_GAP;
+  if (room < 3) return bodyLine(rowKind(row, selected), state, width);
+  const name = marker(selected) + ' ' + popupText(row.label);
+  const detailRoom = room - displayWidth(name) - 2;
+  const options = [row.detail ?? '', ...(row.columns?.compact ?? [])];
+  const detail = options.map(popupText).find((item) => displayWidth(item) <= detailRoom);
+  const left = clipPopupLine(name + '  ' + (detail ?? popupText(row.detail ?? '')), room).trimEnd();
+  const text = left + ' '.repeat(room - displayWidth(left) + TAG_GAP) + state;
+  if (selected) return bodyLine('selected', text, width);
+  const spans: SheetSpan[] = [];
+  if (row.columns?.strongLabel && left.length > 2)
+    spans.push({ from: 2, to: Math.min(name.trimEnd().length, left.length), role: 'strong' });
+  if (row.columns?.attention && left.length > name.length + 2)
+    spans.push({ from: name.length + 2, to: left.length, role: 'warn' });
+  spans.push({
+    from: text.length - state.length,
+    to: text.length,
+    role: statusRoles[toneOf(tail.status)],
+  });
+  return clippedLine('row', text, spans, width);
 }
 
 /** The marker column of a list row: the selection glyph when selected, a space otherwise. */
@@ -1018,6 +1082,16 @@ function listLines(
       if (row === undefined) continue;
       if (row.section === true && row.sectionStyle === 'divider' && !caret) {
         out.push(titleRule(popupText(row.label), width));
+        continue;
+      }
+      if (
+        row.columns &&
+        row.tail &&
+        row.enabled !== false &&
+        row.estimate === undefined &&
+        row.tag === undefined
+      ) {
+        out.push(columnLine(row, row.tail, index === selected, width));
         continue;
       }
       out.push(
@@ -1207,10 +1281,7 @@ export function popupBody(
     }
     case 'list': {
       if (content.tabs !== undefined) lines.push(listTabRow(content.tabs, width));
-      for (const line of listLeadRows(content.lead, width))
-        lines.push(bodyLine('message', line, width));
-      if (content.heading !== undefined)
-        lines.push(bodyLine('message', headingText(content.heading), width));
+      lines.push(...listLeadRows(content, width));
       // The rows the filter leaves (the highlighted row is an index into them), and under them the highlighted row's effect.
       const shown = filterListRows(content.rows, state.filter);
       lines.push(

@@ -140,7 +140,10 @@ export function comparisonRow(owner: Owner): PopupListRow {
     : {
         id: 'comparison',
         label: 'Compare supplied values',
-        detail: 'Check expected and observed integers locally',
+        detail: 'Local checks · tables and queues',
+        previewTitle: 'Compare supplied values',
+        effect: 'Paste expected and observed integers to check them locally.',
+        effectDetails: ['Type @help for local totals and queues.'],
         enterVerb: 'open',
       };
 }
