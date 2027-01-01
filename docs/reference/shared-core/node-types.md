@@ -24,9 +24,9 @@ A node is one vertex of a workflow's directed graph. The same conceptual node sh
 | Loop | `LoopNode` | *(reserved)* | `loop` | Iterate a subgraph over a collection. |
 | Human gate | `HumanGateNode` | `human_gate` | `human_in_the_loop` | Pause for human approval / input / review. |
 | Output | `OutputNode` | `output` | `output` | Terminal node capturing the final result. |
-| Subworkflow | `subworkflow` (1.1) | — | `subworkflow` | Join an independently recorded child run. |
+| Subworkflow | — *(no editor)* | `subworkflow` (1.1) | `subworkflow` | Join an independently recorded child run. |
 
-> **Why the names differ.** The canvas favors visual clarity (`FanOutNode` / `AggregatorNode` read better on a diagram), the YAML favors author ergonomics (`parallel` / `merge`), and the engine enum is the superset that also carries internal-only types (`tool`, `loop`, `subworkflow`). The **YAML `type` is the authoritative authored value**; the canvas and engine map onto it. Note that the single authored `parallel` construct expands into **two distinct engine node types** — `fan_out` (the split) and `fan_in` (the aggregating join) — because the engine executes the split and the join as separate vertices with separate config. The full engine enum is `agent | condition | tool | transform | input | output | loop | fan_out | fan_in | human_in_the_loop | subworkflow`.
+> **Why the names differ.** The canvas favors visual clarity (`FanOutNode` / `AggregatorNode` read better on a diagram), the YAML favors author ergonomics (`parallel` / `merge`), and the engine enum is the superset that also carries internal-only types (`tool`, `loop`). The **YAML `type` is the authoritative authored value**; the canvas and engine map onto it. Note that the single authored `parallel` construct expands into **two distinct engine node types** — `fan_out` (the split) and `fan_in` (the aggregating join) — because the engine executes the split and the join as separate vertices with separate config. The full engine enum is `agent | condition | tool | transform | input | output | loop | fan_out | fan_in | human_in_the_loop | subworkflow`.
 
 ### Three layers, three counts (intentional, not drift)
 

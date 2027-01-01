@@ -18,6 +18,14 @@ Uzun bir sohbette eski bir raporun satırı hâlâ görünse bile içeriğine er
 
 Alt ajanlar izin verilen dosyaları ve Git’i inceleyebilir, yerel arama yapabilir ve ortak sınırlar içinde görev verebilir. Dosya düzenleyemez, komut çalıştıramaz, onay veremez, MCP veya Web kullanamazlar. Soruları sohbete gelebilir. İşin bitmesi ve sonucun iletilmesi ayrı aşamalardır. İletim durakladıysa veya belirsizse yeni iş istemeden önce Activity’yi ve sağlayıcıdaki kullanımı kontrol edin.
 
+## Doğrudan bir ajan başlatın ve izleyin
+
+Üst ajan boştayken ekleri kaldırın ve `/spawn <agent> <task>` komutunu kullanın. Katalogdaki ajan kimliğini yazın. Örneğin `/spawn reader Sürüm notlarını karşılaştır`. Onaylamadan önce alıcıyı, araçları, maliyeti ve görevi kontrol edin. Sonuç üst ajanın modeline iletilebilir.
+
+`/tell <worker> <message>` komutuna doğrudan görevlendirdiğiniz etkin ajanın tam kimliğini yazın. Sıradaki talimatın süresi beş dakika sonra dolabilir. İletimi Activity üzerinden kontrol edin. Bir soruyu yanıtlamak için soru kartını kullanın.
+
+Activity içinde **Agents** → **Actions** → **Wait for … direct workers** ile bu sayfadaki ajanları 30 saniyeye kadar izleyebilirsiniz. Çalışma sürerken sohbete dönebilirsiniz.
+
 ## Çalışırken bir farkı inceleyin
 
 İki sohbet ekranında da taslağınız dururken Activity’yi açmak için Ctrl+Down tuşlarına basın. Bekleyen soruyu yanıtlamak için sohbete dönün. Başka bir pencere odaktaysa önce onu kapatın. Terminal kısayolu kendisi kullanıyorsa iki tur arasında `/activity` yazın.
@@ -29,7 +37,7 @@ api latency v1 ms 40 43
 api retries v1 count 2 2
 ```
 
-Gecikme değerleri farklı, yeniden deneme sayıları eşit. Bu yerel kontrol yalnızca verdiğiniz tabloyu kullanır. Projenizi okumaz ve satırları sohbete eklemez. Çalışan istemeden önce `/settings delegation` ayarlarını kontrol edin. Varsayılan olarak aynı görev ağacında en fazla 20 çalışan etkin olabilir. Proje bu sınırı düşürebilir. Sınırı yükseltmek sağlayıcının veya iş akışının o kadar işi aynı anda çalıştırabileceğini garanti etmez.
+Gecikme değerleri farklı, yeniden deneme sayıları eşit. Bu yerel kontrol yalnızca verdiğiniz tabloyu kullanır. Projenizi okumaz ve satırları sohbete eklemez. Çalışan istemeden önce `/settings delegation` ayarlarını kontrol edin. Varsayılan ayar aynı görev ağacındaki etkin ajan sayısını 20 ile sınırlar. Proje bunu düşürebilir. Bu sınır 20 ajanın birlikte tamamlanacağını garanti etmez. Home üzerinde DeepSeek Flash ile yapılan 20 ajanlı bir denemede ilerleme durdu. Küçük bir grupla başlayın, ilerlemeyi ve maliyeti kontrol edip sonraki grubun büyüklüğünü sağlayıcıya göre seçin.
 
 Ek okuyucular, modelin son kontrolü ve **Release review** ayrı pilot erişimi gerektirir. Varsayılan olarak kapalıdır. Sürüm incelemesinde her karşılaştırma için beş değer okunur. Farkı ayrıca bağımsız bir okuyucu denetler. Kullanılabilir kapasiteyi, hedefi, harcama sınırını ve gerekli kararları başlamadan önce görebilirsiniz. Tüm sayfaları okuyun. Koşulları kabul ediyorsanız Enter’a, ardından Ctrl+Y’ye basın.
 

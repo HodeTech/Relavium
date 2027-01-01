@@ -106,8 +106,9 @@ inputs without defaults. Each producer is a transform. Require exactly one
 observation per producer equal to `{label, value}`, with the bound input
 name and its supplied value. In item order and left before right, require
 their exact array in the `combine` concat merge, followed by the `check`
-transform and sole `answer` output. Require the same strict report at the
-consumer, output and terminal result. It contains `unit`, `sources` equal
+transform and sole `answer` output. Structural review checks the graph
+and bindings. Rehearsal checks the observed values and requires the same
+strict report at the consumer, output and terminal result. It contains `unit`, `sources` equal
 to the join and `direction` equal to the independent oracle. The older
 [example](../../analysis/agent-workflow-improvement/workflow-controls-2026-12-30.md)
 without units requires an explicitly reviewed revision.

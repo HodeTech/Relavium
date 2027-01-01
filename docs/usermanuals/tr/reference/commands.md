@@ -14,6 +14,7 @@ Home'u açmak için `relavium` yazın. Kullanılabilir komutlara `/` ile göz at
 Ctrl+P turlar arasında taslağınızı koruyarak ayarları açar. [Yerel kayıt ve destek raporları](diagnose-mode.md) için Home’da veya sohbette `/settings diagnostics` kullanın.
 
 - **İnceleme** — `/agent` etkin ajanı, `/activity` alt ajanları ve iş akışlarını, `/details` araç etkinliğini, `/cost` ise token kullanımını, tahmini maliyeti, modelleri, bağlamı ve bütçeleri gösterir. Raporu kopyalamak için `c` tuşuna basın.
+- **Görevlendirme** — `/spawn <agent> <task>` ile görevi inceleyip başlatın. `/tell <worker> <message>` ile doğrudan çalışana talimat verin. [Activity ile izleyin](../agents/delegation.md).
 - **Denetim** — `/mode` davranışı değiştirir. `/permissions` izinleri, `/undo` geri alınabilir dosya değişikliklerini gösterir. `/models` modeli değiştirir. `/effort` akıl yürütme düzeyini gösterir. `/thinking` destekleniyorsa ilgili görünümü açıp kapatır.
 - **Bağlam** — `/context` içinde bir kaynak veya bölüm seçin ve ayrıntılar için Enter tuşuna basın. Yönlendirmeleri `/notes`, `/remember` ve `/skills` ile yönetin. `/compact` özetler. `/trim` bağlamı daraltır. `/clear` yeni konuşma başlatır.
 - **Çalışmayı saklayın** — `/rename` ile [sohbet adını](../chat/sessions.md) düzenleyin. Ctrl+X ardından `r` taslağı korur. `/copy-last` ve `/copy` panoya kopyalamayı dener. `/scrollback` terminal geçmişini kullanır ve `/export` iş akışı hazırlar.

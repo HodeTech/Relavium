@@ -176,6 +176,7 @@ erDiagram
     }
     run_admission_writes {
         uuid run_id PK
+        integer private_delivery
     }
     run_leases {
         uuid run_id PK, FK
@@ -703,7 +704,7 @@ nor normalized to evade its exact identity comparison.
 > gate or media job. `active_run_dispatch_holds` derives the active state
 > from block/release events. SQLite guards protect active v2 run writes
 > and event history even for an already-open incompatible writer. The
-> internal table `run_admission_writes(run_id TEXT PRIMARY KEY NOT NULL)`
+> internal table `run_admission_writes(run_id TEXT PRIMARY KEY NOT NULL, private_delivery INTEGER DEFAULT 0 NOT NULL)`
 > carries a current-writer witness only inside a history transaction and
 > is empty at commit; it is not an invocation grant or a replacement for
 > the exact lease and append checks. A release appends its verified event

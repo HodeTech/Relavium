@@ -169,7 +169,7 @@ four days after ADR-0220 was recorded.
 | 0114 | [In-house markdown rendering for the chat transcript](0114-in-house-markdown-rendering-for-the-chat-transcript.md) | Accepted | 2026-11-05 |
 | 0115 | [One interrupt keymap for the interactive CLI](0115-one-interrupt-keymap-for-the-interactive-cli.md) | Accepted, amended by 0137 and 0221 | 2026-11-05 |
 | 0116 | [The built-in chat agent can edit, and the starting mode is configurable](0116-the-built-in-chat-agent-can-edit-and-the-starting-mode-is-configurable.md) | Accepted, amended by 0118, 0130, 0174 and 0217 | 2026-11-05 |
-| 0117 | [A denied tool call returns to the model](0117-a-denied-tool-call-returns-to-the-model.md) | Accepted | 2026-11-05 |
+| 0117 | [A denied tool call returns to the model](0117-a-denied-tool-call-returns-to-the-model.md) | Accepted, amended 2026-12-31 | 2026-11-05 |
 | 0118 | [A command outside the allowlist asks instead of failing](0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) | Accepted | 2026-11-05 |
 | 0119 | [An interrupted turn stays in the session as a content-free marker](0119-an-interrupted-turn-stays-as-a-content-free-marker.md) | Accepted, amended by [0300](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | 2026-11-05 |
 | 0120 | [The toolbelt grows, and a tool call shows what it does](0120-the-toolbelt-grows-and-a-tool-call-shows-what-it-does.md) | Accepted | 2026-11-05 |
@@ -254,7 +254,7 @@ four days after ADR-0220 was recorded.
 | 0199 | [Chat can request bounded independent text perspectives](0199-chat-can-request-bounded-independent-text-perspectives.md) | Accepted | 2026-12-05 |
 | 0200 | [Chat delegation runs on independent read-only child sessions](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) | Accepted, amended by 0202, 0203, 0214 and 0222, refined by [0245](0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md), amends the single-activity clause of [0194](0194-chat-authoring-prepares-private-run-artifacts-and-an-explicit-library.md) | 2026-12-05 |
 | 0201 | [An ephemeral specialist is a reviewed, clamped definition](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | Accepted, partially superseded by 0240 (route and effort inheritance), amended by [0300](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | 2026-12-05 |
-| 0202 | [Delegation limits and budgets are operator controls](0202-delegation-limits-and-budgets-are-operator-controls.md) | Accepted, amended by 0214; amends 0200 | 2026-12-06 |
+| 0202 | [Delegation limits and budgets are operator controls](0202-delegation-limits-and-budgets-are-operator-controls.md) | Accepted, amends 0200, amended by 0214 and on 2026-12-30 | 2026-12-06 |
 | 0203 | [A delegated worker can ask and delegate within the same boundary](0203-a-delegated-worker-can-ask-and-delegate-within-the-same-boundary.md) | Accepted; amends 0200 | 2026-12-06 |
 | 0204 | [A model-authored workflow runs inline read-only, or as a saved run the person confirms](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md) | Accepted | 2026-12-06 |
 | 0205 | [Relavium ships a product-owned built-in skill library](0205-relavium-ships-a-product-owned-built-in-skill-library.md) | Accepted, amends [0152](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | 2026-12-06 |
@@ -352,7 +352,7 @@ four days after ADR-0220 was recorded.
 | 0297 | [Review additional tests with a blind reader](0297-review-additional-tests-with-a-blind-reader.md) | Accepted | 2026-12-31 |
 | 0298 | [Stop chat spending on unknown usage](0298-stop-chat-spending-on-unknown-usage.md) | Accepted | 2026-12-31 |
 | 0299 | [Verify declared tables before relying on a summary](0299-verify-declared-tables-before-relying-on-a-summary.md) | Accepted | 2026-12-31 |
-| 0300 | [Bound a direct reader and explain a rejected reply](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | Accepted, amends [0119](0119-an-interrupted-turn-stays-as-a-content-free-marker.md), [0201](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | 2027-01-01 |
+| 0300 | [Bound a direct reader and explain a rejected reply](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | Accepted, amended by 0303, amends [0119](0119-an-interrupted-turn-stays-as-a-content-free-marker.md), [0201](0201-an-ephemeral-specialist-is-a-reviewed-clamped-definition.md) | 2027-01-01 |
 | 0301 | [Require a usable text answer before workflow consumption](0301-require-a-usable-text-answer-before-workflow-consumption.md) | Accepted | 2027-01-01 |
 | 0302 | [Check assigned records before accepting a final list](0302-check-assigned-records-before-accepting-a-final-list.md) | Accepted | 2027-01-01 |
 | 0303 | [Finish direct launches before automatic delivery](0303-finish-direct-launches-before-automatic-delivery.md) | Accepted, amends [0300](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | 2027-01-01 |

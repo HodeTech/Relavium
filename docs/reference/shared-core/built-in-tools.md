@@ -774,9 +774,9 @@ ends it before another model round.
 
 | Class | Model-facing text |
 |---|---|
-| Evidence transfer (`transfer`) | No current approval covers this evidence and destination. No approval is waiting for this action. Keep any required independent check pending. |
-| Stale evidence (`stale_transfer`) | Evidence or recipient approval is no longer current. Activity shows recorded results. No approval is waiting for this action. |
-| Question relay (`relay`) | No answer was relayed. Check the current question and use its exact live answer. |
+| Evidence transfer (`transfer`) | No current transfer approval covers this evidence and destination. Nothing was sent or changed by this action. Do not retry or suggest switching modes. Use only current results. Keep required independent review pending. No approval is waiting for this action. Activity shows recorded results. For independent work the user can start a new chat with only the new instructions. |
+| Stale evidence (`stale_transfer`) | The evidence or recipient approval is no longer current. Nothing was sent or changed by this action. Do not retry or suggest switching modes. Use only current results. Keep required independent review pending. No approval is waiting for this action. Activity shows recorded results. For independent work the user can start a new chat with only the new instructions. |
+| Question relay (`relay`) | No answer was relayed. Check the current question in Activity. Use only its exact live answer. Do not retry the old answer. |
 | Local chat search limit ([ADR-0225](../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)) | Search limit reached for this turn. This search was not sent. Answer from available results, state any gaps and do not retry. |
 | Local skip after a failed search ([ADR-0260](../../decisions/0260-finish-chat-after-a-failed-search.md)) | The previous search failed. This search was not sent. Answer from available results, state any gaps and do not retry or switch services. |
 | Local chat page limit | Page limit reached for this turn. This page was not requested. Use the available evidence, state any gaps and do not retry. |

@@ -27,7 +27,11 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 
 İsteğe bağlı [iş akışı araçlarını](../agents/authoring.md) gizlemek için **Compare workflow runs**, **Rehearse workflow examples** ve **Workflow examples** seçeneklerini kapatıp `/create` ekranını yeniden açın. İş akışları, kayıtlı örnekler ve çalıştırma geçmişi korunur. Bekleyen kararları ve başlamış işleri Home’dan kontrol edin.
 
-Bu ayarları tanımayan eski bir sürüme dönmeden önce `f` ile dosya yolunu doğrulayın. Yalnızca yukarıdaki üç iş akışı ayarından kayıtlı olanların satırlarında, ayar kapalı olsa bile, `d` tuşuna basın. Dosyada `workflow_comparison`, `workflow_rehearsal` ve `workflow_examples` anahtarlarının kalmadığını kontrol edin. Eski sürüm geçmişi okuyamıyorsa araçları kapatıp geçmişle uyumlu sürümü kullanmaya devam edin.
+**Stop on unknown usage** başlangıçta kapalıdır. Açarsanız yeni sohbetlerde kullanım kaydı eksik olduğunda sohbet ve alt ajanlar yeni model çağrısı başlatamaz. Daha önce gönderilen istekler ücretlendirilebilir. `/cost --receipts` çıktısını ve sağlayıcı hesabını kontrol edin. Tahmini tutarın serbest bırakılması kesin ücreti doğrulamaz.
+
+Eski sürüme dönmeden önce yeni iş başlatmayı durdurun. Devam eden işlerin bitmesini bekleyin. Bekleyen ücretleri uyumlu sürümde kontrol edin. Veri yazan tüm süreçleri kapatıp operatör dizininin tamamını izinleriyle yedekleyin. Eski sürümü ayrı bir dizinde, yükseltme öncesine ait doğrulanmış bir yedekle kullanın. Kurtarma için yeni dizini olduğu gibi saklayın.
+
+Eski sürüm için hazırlanan ayar dosyası kopyasını uyumlu sürümde açın. `--config` ile seçilen dosya dahil yolu `f` ile doğrulayın. Desteklenmeyen kayıtlı ayarları kapalı olsalar bile `d` ile kaldırın. Dosyada `workflow_comparison`, `workflow_rehearsal`, `workflow_examples` ve `stop_on_unknown_usage` kalmadığını doğrulayın. Eski sürüm bu harcama denetimini uygulayamaz.
 
 ## Doctor yalıtılmış testler için Node kullanamıyorsa
 

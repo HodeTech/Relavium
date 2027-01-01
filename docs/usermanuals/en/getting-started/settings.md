@@ -27,7 +27,11 @@ In `/settings delegation`, **Live workers** sets your limit for a new chat. Choo
 
 To hide the optional [workflow tools](../agents/authoring.md), switch off **Compare workflow runs**, **Rehearse workflow examples** and **Workflow examples**, then reopen `/create`. This preserves workflows, saved examples and run history. Check pending decisions and any work already launched in Home.
 
-Before using an older build that cannot read these settings, press `f` to confirm the file. Press `d` only on the three workflow switches above that have a saved value, including off. Check that `workflow_comparison`, `workflow_rehearsal` and `workflow_examples` are absent from the file. If the older build cannot read your history, keep using the compatible build with the tools disabled.
+**Stop on unknown usage** starts off. Enable it for new chats to block new model calls from the chat and its workers if a usage receipt is missing. Calls already sent can still incur charges. Check `/cost --receipts` and your provider account. Releasing an estimate cannot confirm the charge.
+
+Before returning to an older build, stop new work and let active work settle. Resolve pending charges with the compatible version. Close all writers and back up the complete operator home with its permissions. Use a separate home with a verified pre-upgrade backup for the older version. Keep the newer home intact for recovery.
+
+In the configuration copy for the older version, use a compatible build. Press `f` to verify the path, including a file selected with `--config`. Use `d` to remove each unsupported saved setting, even if it says Off. Verify that `workflow_comparison`, `workflow_rehearsal`, `workflow_examples` and `stop_on_unknown_usage` are absent. An older build cannot enforce this spending stop.
 
 ## When Doctor can’t use Node for isolated tests
 

@@ -18,6 +18,14 @@ In a long chat, older reports can become unavailable before their rows disappear
 
 Workers can inspect permitted files and Git, search locally and delegate within shared limits. They cannot edit files, run commands, approve actions or use MCP or Web. A question can reach you in chat. Completion and delivery are separate. If delivery is paused or uncertain, inspect Activity and provider usage before requesting more work.
 
+## Start and follow a direct worker
+
+When the parent is idle, remove attachments and enter `/spawn <agent> <task>`. Use a catalog ID, for example `/spawn reader Compare the release notes`. Check the recipient, tools, cost and task before approving. The result can reach the parent model.
+
+Use `/tell <worker> <message>` with the exact live direct worker ID. A queued instruction can expire after five minutes. Check Activity for delivery. Answer a question using its card.
+
+In Activity, choose **Agents** → **Actions** → **Wait for … direct workers** to follow the workers on this page for up to 30 seconds. You can return to chat while they run.
+
 ## Inspect a difference while you work
 
 Press Ctrl+Down in either chat to inspect Activity with a draft in the composer. Return to chat to answer a pending question. If another popup has focus, close it first. If your terminal captures the shortcut, use `/activity` between turns.
@@ -29,7 +37,7 @@ api latency v1 ms 40 43
 api retries v1 count 2 2
 ```
 
-Latency differs and the retry counts match. This local check uses only your table. It does not read a project or add the rows to chat. Before asking for workers, check `/settings delegation`. The default allows up to 20 active workers across the tree. A project can lower the limit. A larger setting gives no guarantee that a provider or workflow can use that many slots.
+Latency differs and the retry counts match. This local check uses only your table. It does not read a project or add the rows to chat. Before asking for workers, check `/settings delegation`. The default setting limits the whole tree to 20 active workers. A project can lower it. This limit does not promise that 20 will finish together. A 20-worker Home trial with DeepSeek Flash stalled. Start with a small group, check progress and cost, then size the next group for your provider.
 
 Additional readers, a final model check and **Release review** require a separately enabled pilot. They are off by default. A supplied release uses five readings per comparison and an extra reader to check a difference. The enabled size, destination, spending limit and required decisions appear before launch. Read every page. Only confirm with Enter and Ctrl+Y if you accept those terms.
 

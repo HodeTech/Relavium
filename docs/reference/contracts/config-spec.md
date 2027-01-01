@@ -533,9 +533,15 @@ startup-mode revocation and budget observations still apply.
 | `workflow_rehearsal` | With examples enabled, offer a deliberate isolated rehearsal. No live recipients, tools or real approvals. |
 | `workflow_comparison` | Compare two finished runs in this project. With examples and rehearsal enabled, also compare freshly rehearsed checks. |
 
+The separate optional boolean `stop_on_unknown_usage` in the same
+operator `[preferences]` defaults to `false`. New chats with it enabled
+block further model starts across their worker tree when usage is uncertain.
+Check [receipts](../cli/chat-session.md) before continuing.
+
 Use [Agents & budgets](../cli/settings.md#agents--budgets) to edit them.
 Before [rollback](../../roadmap/phases/phase-2.7-agent-workflow-coordination.md#rollout-and-rollback),
-remove each present row with `d`, including saved `false` values.
+follow [compatibility and rollback](../cli/commands.md#compatibility-and-rollback).
+Remove all four keys that are present with `d`, including saved `false` values.
 Check that the selected file no longer contains these keys. Keep a
 compatible history reader when the store cannot be downgraded safely.
 The [case file](workflow-cases.md) cannot change execution.

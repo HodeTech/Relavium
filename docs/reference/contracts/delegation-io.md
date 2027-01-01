@@ -836,9 +836,9 @@ lines. No format can become a reader input or a model check.
 - [ADR-0302](../../decisions/0302-check-assigned-records-before-accepting-a-final-list.md)
   adds `@coverage count`. Supply `@source` and exactly 1–200 independent
   rows in source order, one per unique ID. Follow with `@observed` and
-  0–200 rows in any order or `@final count` with 1–200 IDs, one per line,
+  0–200 rows in any order or `@final count` with 0–200 IDs, one per line,
   or both sections in that order. Use a single `[]` for a zero-length
-  list. Both row types use `id reader version include|exclude`. The three
+  list, including after `@final 0`. Both row types use `id reader version include|exclude`. The three
   identifiers in this format alone preserve case and leading zeroes.
   Use 1–32 ASCII letters, digits, underscores or hyphens, starting with a
   letter or digit. Each source needs exactly one matching observation,

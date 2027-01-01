@@ -823,6 +823,13 @@ recovery files or erase a hold to make a run disappear. Keep the
 newer home and compatible build available for outstanding recovery.
 Check for existing paid work before launching a replacement.
 
+In the copy intended for an earlier CLI, remove unsupported
+`[preferences]` keys. Even `false` fails strict parsing. Use a compatible
+build and [Agents & budgets](settings.md#agents--budgets) to remove
+`workflow_examples`, `workflow_rehearsal`, `workflow_comparison` and
+`stop_on_unknown_usage` if present. Check the file selected by `--config`.
+An older build cannot enforce the stop on missing usage receipts.
+
 An earlier CLI can describe an unfamiliar event as unreadable (0.1.1)
 or damaged (0.2.0 reading a later dispatch hold). These messages alone
 do not establish corruption. Reopen with the compatible build and

@@ -12,7 +12,7 @@ The wire- and file-level agreements between surfaces, the engine, and the user's
 
 | Doc | Purpose |
 | --- | --- |
-| [contracts/workflow-yaml-spec.md](contracts/workflow-yaml-spec.md) | The canonical `.relavium.yaml` workflow file format (v1.0) — fields, node types, edges, triggers, interpolation, full example. |
+| [contracts/workflow-yaml-spec.md](contracts/workflow-yaml-spec.md) | The canonical `.relavium.yaml` workflow file format (v1.0 / v1.1) — fields, node types, edges, triggers, interpolation, full example. |
 | [contracts/workflow-cases.md](contracts/workflow-cases.md) | Optional local comparison and decision cases, rehearsal and evidence. |
 | [contracts/agent-yaml-spec.md](contracts/agent-yaml-spec.md) | The `.agent.yaml` / inline agent schema — model, provider, system prompt, retry, fallback chain. |
 | [contracts/agent-session-spec.md](contracts/agent-session-spec.md) | The `AgentSession` runtime contract — the agent-first entry point: lifecycle, message shape, context, and export-to-workflow contract. |

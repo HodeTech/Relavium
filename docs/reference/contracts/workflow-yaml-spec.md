@@ -1,4 +1,4 @@
-# Workflow YAML Specification (v1.0)
+# Workflow YAML Specification (v1.0 / v1.1)
 
 - **Status**: Stable
 - **File extension**: `.relavium.yaml` (or any `*.yaml` inside a project's `.relavium/` directory)

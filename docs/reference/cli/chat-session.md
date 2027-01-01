@@ -532,6 +532,9 @@ Already dispatched calls can settle. Inspect `/cost --receipts` and
 the provider account. Reopening checks saved usage again, including
 unsettled invocations. An estimate release cannot confirm usage.
 The default is off. Standalone workflows have separate accounting.
+An earlier CLI can reject even a saved `false`. Follow
+[compatibility and rollback](commands.md#compatibility-and-rollback)
+before changing builds.
 
 ### Start or steer a worker
 

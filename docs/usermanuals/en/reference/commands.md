@@ -14,6 +14,7 @@ Type `relavium` to open Home. Type `/` to browse the available commands or `/hel
 Ctrl+P opens Settings between turns and keeps your draft. Use `/settings diagnostics` on Home or in chat for [local recording and support reports](diagnose-mode.md).
 
 - **Inspect** — `/agent` shows the current agent. `/activity` shows workers and workflows. `/details` shows tool activity. `/cost` groups token use, estimated spend, model activity, context and budgets. Press `c` to copy the report.
+- **Delegate** — `/spawn <agent> <task>` starts a reviewed assignment. `/tell <worker> <message>` steers a live direct worker. [Follow progress in Activity](../agents/delegation.md).
 - **Control** — `/mode` changes behavior. `/permissions` reviews grants. `/undo` reviews reversible file changes. `/models` changes the model. `/effort` reports reasoning effort. `/thinking` toggles the display when available.
 - **Context** — Open `/context`, select a source or section and press Enter for details. Use `/notes`, `/remember` and `/skills` to manage guidance. `/compact` summarizes. `/trim` narrows context. `/clear` starts fresh.
 - **Keep work** — `/rename` edits a [chat name](../chat/sessions.md). Ctrl+X then `r` preserves the draft. `/copy-last` and `/copy` request a clipboard copy. `/scrollback` uses terminal history and `/export` prepares a workflow.

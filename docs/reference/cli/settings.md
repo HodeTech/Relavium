@@ -160,6 +160,13 @@ Other chat limits, request reviews and service limits still apply.
 
 ## Agents & budgets
 
+**Stop on unknown usage** is off by default. Turn it on for subsequent
+chats to block new model requests by the chat and its workers after an
+uncertain usage receipt. Active requests can finish and incur charges.
+Inspect `/cost --receipts` and the provider account. A released estimate
+does not settle usage. See [chat spending](chat-session.md)
+and the [rollback procedure](commands.md#compatibility-and-rollback).
+
 The three [local workflow controls](../contracts/config-spec.md#local-workflow-review)
 start off. Enable **Workflow examples** to design a comparison or
 two approvals in `/author`, or prepare a separate human review of
@@ -168,7 +175,8 @@ to test a selected procedure without launching it. Enable **Compare
 workflow runs** to inspect two finished runs in the current project.
 Reopen the authoring action after changing a setting. These preferences
 give no approval to read a project file, write one or launch a run.
-Before using an older CLI, press `d` on each saved row, including
+Before using an older CLI, press `f` to verify the file. Press `d` on
+each saved workflow switch and on **Stop on unknown usage**, including
 a saved off value. Verify removal in the selected operator file,
 including one selected by `--config`. Keep a compatible reader for
 history that an older version cannot safely open.
