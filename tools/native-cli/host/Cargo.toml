@@ -24,7 +24,7 @@ sha2 = "0.10"
 hex = "0.4"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
-zip = { version = "6", default-features = false, features = ["deflate"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 # Local HTTPS rehearsal server uses the same TLS stack as the client.
