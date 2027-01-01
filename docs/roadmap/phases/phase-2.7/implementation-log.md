@@ -3139,3 +3139,130 @@ profile ran. The required delivery is missing. Preserve the hold until
 a complete matching inventory passes the ordinary assembly, archive
 and installation checks. No alternate binary, combined cross-run set,
 remote retry or publication was used.
+
+### Follow-up · User turns and automatic returns
+
+The [second supplied conversation](delegation-turn-limit.md#ten-starts-and-ten-refusals)
+had ten accepted IDs and a normal stop. The automatic delivery then
+carried ten refused starts. Do not combine it with the earlier width
+incident or either usage hold. Inspecting the typed records started
+no new worker and changed no user session.
+
+Two preflight reviews checked the decision, including the timing of
+transfer checks and the difference between a status observation and a
+new assignment. At `11801335b` record [ADR-0303](../../../decisions/0303-finish-direct-launches-before-automatic-delivery.md).
+At `871f141c0` clarify consecutive tool rounds, narrow the automatic
+tool offer and check the same permission again before dispatch.
+Only the immediate parent receives the live classification. The host
+distinguishes a cut-short listing from an unverified answer. Do not
+use report text or a stored transcript to choose an origin.
+
+**First review.** Three readers examined admission and transfer,
+model-visible behavior and the tests. At `458555189` reconcile the
+one-off notice with the prohibition on saving a single-read assignment.
+Keep an incomplete listing visible even when a blank reply or output
+limit ends the worker. Report free live slots in root launch receipts
+without granting or reserving them. Direct a single-call route to
+use serial rounds. Confirm the guidance on the initial request and
+verify the registered IDs in a status response.
+
+The [scripted CLI controls](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts)
+start real child sessions on temporary files. Keep these checks
+separate from a paid planner trial.
+
+| Control | Observed result |
+|---|---|
+| Stop after ten on each CLI host | Ten distinct workers, nine complete, one cut-short listing. All ten later launches and the substitute read refused. Status contains all ten IDs. A fresh human turn can read again |
+| Two rounds of ten on each host | Twenty distinct reports through automatic delivery, one read per assignment and forty child requests per run |
+| Two rounds and a bounded wait in Home | One status response carried all twenty reports. Four root requests including the final response. No extra automatic turn |
+| Lead with and without the status grant | A single-read grandchild returns only to the lead. A substitute read fails in both cases. The ordinary lead's report reaches the root |
+| Mixed question and single-read inbox | Relay remains available. New launches remain unavailable |
+| Twelve live slots with one already occupied, then an uncapped tree | Admission closes at the first tree's limit. The second tree reports the missing live ceiling. Neither receipt reserves capacity |
+
+The pre-correction scoped CLI run passed 1,108 checks in 30 files with
+one skip. The first review corrections passed 30 selected checks.
+Counts overlap. Two diagnostic controls repeated on the changed
+delivery file still distinguished a held response at position 136
+from a missing terminal observation at position 143. Both deliberately
+failed the same 63-of-64 assertion with different capture and enqueue
+evidence. The historical timeout remains unexplained.
+
+**Second review.** Two fresh code reviewers and an independent
+defensive reviewer examined `934c7330e..458555189`. The defensive
+review had no findings. The others identified two medium and three
+low findings. At `b348d080f` make the twenty-worker example conditional
+on that exact request. A refusal must not direct the planner to cancel
+an existing worker. Preserve a known incomplete read on timeout or
+operator stop. A stop still spends no parent turn. Exercise an
+ungranted status call as well as the no-call case. Only the former
+fails the lead. The child result remains local to the lead.
+
+A serial fixture with one launch per reply collected all twenty
+reports with a bounded wait. The parallel fixtures explicitly declare
+multi-call support. Both are scripted. These controls cannot verify
+a live model's decision to request the right number of workers.
+
+**Mounted controls.** A repeat of the workspace tests during correction
+passed 15,526 package checks with 13 skips. It passed the delivery
+file, including the previously stalled row. The CLI reported 40,678
+passes, 114 skips and one failure. The standalone session picker's
+display stayed empty after a paste. In the [earlier remote CLI
+shard](https://github.com/HodeTech/Relavium/actions/runs/53056053690/job/164290749411)
+a worker question appeared but the mounted Home did not show
+Activity after the chord. Both tests passed on isolated repeat.
+Output capture alone does not establish that the mounted card is
+ready. At `b348d080f` wait for the real picker flush and the matching
+question frame before sending input. Keep the production visibility
+checks, input sequence, timeouts and assertions. Twelve mounted
+cases passed on repeat. The initial failure causes remain unproven.
+
+**Independent close-out review.** A fresh D64 reviewer and a separate
+defensive reviewer each checked `934c7330e..b348d080f` and reported
+no blocker, high, medium or low finding. The new [installed check](qualification-results.md#installed-controls-for-the-second-chat)
+qualifies the earlier product commit `458555189` only.
+
+**Local workspace recheck.** The product tree at `b348d080f` passed
+`pnpm turbo run lint typecheck --concurrency=1` (20 tasks),
+`pnpm turbo run test --concurrency=1` (14 tasks, 12 cached),
+`pnpm turbo run build` (seven tasks), `pnpm lint:test-isolation` and
+`pnpm db:sync-check`. Shared package totals were 15,526 passed and
+13 skipped. The CLI passed 40,684 with 114 skipped. All 243
+delivery tests, 258 delegation host tests and eight mounted picker
+tests passed. This yields 56,210 passes and 127 skips. Keep the opt-in installed
+runs and the two deliberate diagnostic failures separate. This is a
+workspace recheck. CI, release approval, live planner performance and
+human acceptance each need their own evidence.
+
+**CI follow-up.** On the earlier `458555189` revision,
+[CLI shard 2](https://github.com/HodeTech/Relavium/actions/runs/53059148455/job/164300733772)
+observed `starts` instead of `row/m1` after Up in Home.
+The tested string could also match a notification. The popup accepts
+navigation only on an acknowledged frame. The original job did not
+record the acknowledgement state. At `c6ef02aa3` require the actual
+comparison row and the current snapshot's acknowledgement before the
+single input. No timeout or runtime change. Include the wait in time
+from warning inspection to opening the detail. Do not interpret that
+as keystroke latency. The full comparison file passed all 100 tests.
+Six timed cases also passed with no timed-out reader, at findings 1,
+100 and 199 on each renderer. Prettier, ESLint and CLI type checking
+passed. Two reviewers followed by two fresh reviewers reported no
+findings. This test-only correction followed the full workspace run.
+Remote CI has not established a pass for this change.
+
+### Maintainer review prompt
+
+```text
+Review development from bb520508a through HEAD with relavium-reviewer.
+Follow AGENTS.md and CLAUDE.md. Read the Phase 2.7 remaining action plan,
+its incident analysis and implementation log, ADR-0300 through ADR-0303
+and the linked amendments. Check shared, core, DB, LLM, authoring and CLI
+boundaries, migrations, public contracts and tests. Reconcile the two chat
+incidents against the separate group, worker, tool and usage receipts.
+Check same-turn launches, automatic permissions, mixed and nested returns,
+partial reads, late settlement, workflow answer requirements, checkpoint
+resume, decision freshness and independent coverage before consumption.
+Check product and qualification evidence separately. Preserve the two
+usage holds, native package requirements and independent study populations.
+Use offline fixtures. Report confirmed issues by severity with file, line,
+impact and a regression control. Give a separate acceptance disposition.
+```

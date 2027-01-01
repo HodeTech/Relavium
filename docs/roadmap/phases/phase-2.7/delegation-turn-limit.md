@@ -76,7 +76,9 @@ The nested checks run with and without the status grant. A substitute
 read fails in both cases. If the lead calls an ungranted status tool,
 its assignment fails and the root receives no invented success. These checks cover
 execution with a scripted planner. Whether Flash follows the new guidance in a fresh
-live chat remains unmeasured.
+live chat remains unmeasured. The [local package control](qualification-results.md#installed-controls-for-the-second-chat)
+also returned all twenty markers on both installed drivers using a
+scripted provider.
 
 ## Incident and impact
 

@@ -201,6 +201,17 @@ discarded after aggregation. The sanitized data supports count and
 field audits. Exact replay of transient UI states and full regrading of
 past responses are unavailable.
 
+### Installed recheck on 2027-01-01
+
+Read the [local package controls](../qualification-results.md#installed-controls-for-the-second-chat)
+and [separate observations](evidence/installed-2027-01-01.jsonl).
+These rows describe one clean source, its local archive and scripted
+driver controls. Count no new provider charges, live submissions or
+independent grades. The original inventory above predates these rows.
+A direct check counts workers started in two launch rounds. A reviewed
+check counts positions over a pool of at most four live workers.
+Keep those measurements separate.
+
 ## Recheck the retained counts offline
 
 Run from this directory with Node. The calculation reads only the
@@ -219,6 +230,42 @@ const unique = rows => {
   assert.equal(byId.size, rows.length)
   return byId
 }
+const installed = unique(read('installed-2027-01-01'))
+assert.equal(installed.size, 26)
+assert.equal(installed.get('local-package').files, 425)
+for (const home of [false, true]) {
+  const direct = installed.get('direct-' + home)
+  assert.deepEqual([direct.requested, direct.started, direct.exactResults, direct.reads,
+    direct.childRequests, direct.pending, direct.unknown, direct.unpriced], [20, 20, 20, 20, 40, 0, 0, 0])
+  for (const repair of [false, true]) {
+    const extra = Number(repair)
+    assert.equal(installed.get('comparison-' + home + '-' + repair).attempts, 6 + extra)
+    for (const size of [20, 100, 200]) {
+      const r = installed.get('group-' + size / 10 + '-' + home + '-' + repair)
+      if (size === 200 && (home || repair)) {
+        assert.equal(r.outcome, home ? 'time-limit' : 'pre-repair-history')
+        assert.equal(r.reopen, 'not-checked')
+        if (home) assert.ok(r.elapsed > 60000)
+        else assert.deepEqual([r.visibleRows, r.expectedRows], [0, 199])
+        continue
+      }
+      assert.equal(r.outcome, 'passed')
+      assert.deepEqual([r.home, r.size, r.repair, r.requests, r.reads, r.observations],
+        [home, size, repair, 2 * (size + extra), 5 * size + 4 * extra, 5 * size])
+      assert.ok(r.elapsed > 0 && r.elapsed <= 60000)
+    }
+  }
+  for (const action of ['disable', 'stop'])
+    assert.equal(installed.get('rollback-' + action + '-' + home).passed, true)
+}
+const late = installed.get('repeat-20-true-false')
+assert.ok(late.outcome === 'time-limit' && late.elapsed > 60000)
+const retry = installed.get('repeat-20-false-true')
+assert.deepEqual([retry.preRepair.attempts, retry.preRepair.verified, retry.preRepair.canRepair],
+  [199, 198, true])
+assert.deepEqual([retry.outcome, retry.requests, retry.observations, retry.reads],
+  ['passed', 402, 1000, 1004])
+assert.equal(installed.get('author').passed, true)
 const planned = unique(read('population'))
 const registered = unique(read('registration'))
 const live = unique(read('live'))

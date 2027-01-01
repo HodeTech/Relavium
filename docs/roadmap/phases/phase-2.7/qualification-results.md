@@ -5320,3 +5320,99 @@ prompts had a resolving witness and were admitted. The other 432 were
 refused. No discrepancy in either direction in this set. This check
 does not generalize to arbitrary schemas, conditional survivors, custom
 expressions or a reference to the wrong source with the right type.
+
+### Installed controls for the second chat
+
+The [new run](https://github.com/HodeTech/Relavium/actions/runs/53059148455)
+on `4585551895b69ff8c7ef39aaa41894c02d58fe92` provided all eight native
+artifacts in its first attempt, including Intel macOS. Check each ZIP
+against its GitHub digest, then verify the source, producer, native
+inventory and execution evidence through the repository assembler.
+No earlier artifact was reused. A plain source archive passed native
+assembly but failed package production with `PACKED_CLI_CHILD_FAILED`.
+The producer needs the checkout identity. Use a clean checkout of the
+same commit and repeat assembly.
+
+**Local package test.** The producer and consumer ran on Darwin arm64,
+Node 22.23.1 and pnpm 9.12.3. The archive had 5,342,607 bytes.
+SHA-256 was `e05ca7765a4e677fcd63646008ed2e3ae8cb4bc38b288727a60b815ea317490a`.
+The consumer passed 177 controls and ten smoke cases. A separate
+source-map run passed all 37 controls. Reinstall the locally produced
+archive under the consumer compatibility overrides. Check all 425 files
+against its receipt before each fork and again after the runs. Follow the
+[installed procedure](implementation-plan.md#packaged-driver-control).
+Do not infer coverage of other systems, publication or the later
+`b348d080f` changes from this local artifact.
+
+**Direct assignments.** Use a separate temporary test fixture with
+the [installed driver](../../../../apps/cli/src/chat/installed-driver.test-support.ts).
+Keep the installed code unchanged. Set the trial's live limit to 20,
+enable multi-call replies in the scripted provider and catalog and
+supply no review or comparison pilot. For each driver in a fresh
+fork, create twenty small files with distinct line markers in the
+temporary project. Home uses a separate opening greeting. Submit the
+supplied Turkish request for twenty workers and one tool call each.
+Program two rounds of ten individually named `delegate_task` calls
+with `single_read: true` and only `read_file`. The scripted child
+returns its marker only after observing the corresponding tool result.
+Request status with a 15-second bound and end the turn.
+
+| Installed driver | Parent requests after greeting | Distinct child IDs | Exact reads and returned markers | Scripted child requests | Pending, unknown or unpriced child calls |
+|---|---:|---:|---:|---:|---:|
+| Standalone | 4 | 20 | 20 | 40 | 0 |
+| Home | 4 | 20 | 20 | 40 | 0 |
+
+Check the initial instruction, distinct IDs, completed status, exact
+marker set and two settled requests per child
+against the local session store. The fixture used synthetic provider
+usage. The parent text was scripted. The measurement establishes
+delivery to the parent, without grading a final synthesis, autonomous
+planning, a live Flash account or a human-visible render.
+
+**Other installed controls.** Keep the [sanitized records](uat-2/evidence/installed-2027-01-01.jsonl)
+apart from live work. The authoring example, four rollback cases and
+four six-reader comparison cases passed in separate forks. The
+[reviewed release](../../../../apps/cli/src/chat/release-installed.test.ts)
+uses four active slots and five source observations per position. A
+repair requires one explicit replacement with four additional reads.
+These jobs use the installed synthetic route. They do not measure
+unrestricted teams of that size.
+
+| Positions | Standalone | Home | Standalone with repair | Home with repair |
+|---:|---:|---:|---:|---:|
+| 20 | 8.92 s | 14.64 s | 13.83 s | 18.10 s |
+| 100 | 22.60 s | 26.51 s | 18.66 s | 28.12 s |
+| 200 | 44.16 s | Failed at 62.06 s | Failed before repair | Failed at 68.64 s |
+
+The table retains the first run of every cell. Nine of twelve passed.
+The two Home misses occurred at the 60-second assertion, before final
+counts or the reopened ledger were verified. A new project and process
+for the clean Home case measured 61.10 seconds, another miss. The first
+Home miss overlapped the start of a separate CLI test. The repeat did
+not. Machine load varied. Do not infer an isolated cause or a timing
+improvement from this sample.
+
+The first standalone repair control returned zero history rows when
+199 were expected before repair. The test stopped there. This does
+not prove zero attempted work. [Progress](../../../../packages/core/src/engine/release-review.ts)
+withholds history on expiry or withdrawal. The original observation
+contains neither a reason nor an attempt total. Do not infer one.
+
+A separate offline repeat on the same archive added a counter print
+immediately before the existing pre-repair assertion. It showed 199
+attempts, 199 history rows, 198 verified positions, 398 requests, no
+pending reader and a repair offer. After one approved replacement it
+passed in 38.41 seconds with 402 child requests, 1,004 reads and
+1,000 observations. This does not recover the first failed trial.
+The [offline check](uat-2/execution-record.md#recheck-the-retained-counts-offline)
+keeps both repeats separate from the twelve first runs.
+
+**Disposition.** Keep 200 positions outside the qualified profile.
+Reproduce on a matching final package. On isolated runs record the
+admission, reader, commit and Home publication times separately,
+including the high percentiles per assignment. Record the status
+reason, visible history count, attempted assignments and outstanding
+usage before validating the first repair view. Check active permissions
+and the expiry clock if history is withheld. Never show withdrawn
+observations to make the count pass. Retest all four cells under the
+same deadline and check both reopened stores. Retain every miss.

@@ -27,7 +27,12 @@ The [second UAT](phases/phase-2.7/uat-2/results-2026-12-31.md) recorded
 90 development submissions, including a completed workflow with an empty
 required answer. The [action register](phases/phase-2.7/remaining-action-plan.md#development-disposition--2027-01-01)
 tracks two further implementation steps. Direct chat can explain a refused
-response and request one successful read per child. Workflow authors can
+response and request one successful read per child.
+[Automatic returns](phases/phase-2.7/delegation-turn-limit.md#ten-starts-and-ten-refusals)
+cannot authorize the rest of an unfinished group. Both
+[installed controls](phases/phase-2.7/qualification-results.md#installed-controls-for-the-second-chat)
+delivered twenty distinct direct reports with a scripted planner.
+Workflow authors can
 require a confirmed answer and check reader coverage separately. Keep
 the [measured development profiles](phases/phase-2.7/qualification-results.md#2027-01-01--direct-and-reviewed-readers)
 separate from live and installed acceptance.

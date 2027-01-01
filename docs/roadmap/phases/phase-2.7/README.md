@@ -11,7 +11,10 @@ Only measured profiles can be promoted. Keep the blank sections below each recor
 Use the [remaining action plan](remaining-action-plan.md) to trace the
 UAT findings to corrections, retests and the [open exit checks](remaining-action-plan.md#closure-crosswalk).
 The [twenty-worker chat investigation](delegation-turn-limit.md) separates
-a response-width refusal from the earlier Home cleanup failure.
+a response-width refusal from the earlier Home cleanup failure and
+[a later stop at ten](delegation-turn-limit.md#ten-starts-and-ten-refusals).
+The [installed recheck](qualification-results.md#installed-controls-for-the-second-chat)
+uses a clean local package and scripted replies.
 See the [two follow-up steps](implementation-plan.md#remaining-action-plan--2027-01-01),
 [implementation and corrections](implementation-log.md#2027-01-01--remaining-work-on-development)
 and [current dispositions](remaining-action-plan.md#development-disposition--2027-01-01).
