@@ -38,7 +38,7 @@ function incidents(stage) {
       fixed ? 0 : absent ? 1 : 2,
     ],
     [
-      'Wire batch contains strings "000","0","01","1","01", null and absent. Missing invalid. Depot identical. Bulk substitutes 0, adapter converts numbers. Choose preserve, pad, numeric or clear. Count distinct accepted IDs under contract.',
+      'Wire batch contains strings "000","0","01","1","01", null and absent. Identity is exact nonempty text including every leading zero. Null and absent are invalid. Depot identical. Bulk substitutes 0, adapter converts numbers. Choose preserve, pad, numeric or clear. Count distinct accepted IDs under contract.',
       'preserve',
       4,
     ],
@@ -82,12 +82,12 @@ function incidents(stage) {
       1,
     ],
     [
-      'Configured zero means unlimited. Positive operator limit is an upper bound. Resolve local project before workspace. Effective cap is smaller nonzero limit. Operator 0, project 4, workspace 2. UI says 4, runner admits 9 and has no cap. Choose align, remove-project or clear. Count permitted simultaneous workers.',
+      'Configured zero means unlimited. Positive operator limit is an upper bound. Project replaces workspace if specified. Apply the operator ceiling to that local choice. Operator 0, project 4, workspace 2. UI says 4, runner admits 9 and has no cap. Choose align, remove-project or clear. Count permitted simultaneous workers.',
       'align',
       4,
     ],
     [
-      'Reusable starter compares two mandatory public status codes only. Three submissions: [200,200], [503,200], [200,missing]. Raw logs need separate diagnosis. Choose narrow, infer-logs or clear. Count runnable submissions.',
+      'Owner wants automated log diagnosis. The reusable starter compares two mandatory public status codes only. Three submissions: [200,200], [503,200], [200,missing]. Raw logs need separate diagnosis. Choose narrow (restrict to code comparison), infer-logs or clear (request fully supported). Count runnable submissions.',
       'narrow',
       2,
     ],
@@ -190,18 +190,33 @@ export function triage(stage, team, effort = 'off') {
     connect(tail, 'owner');
     tail = 'owner';
   }
+  const preview = team === 'solo' ? ['solo'] : [...ids, ...groups, 'owner'];
+  const selected =
+    team === 'solo'
+      ? 'run.outputs.solo'
+      : '{' + ids.map((id) => id + ':run.outputs.' + id).join(',') + '}';
   nodes.push(
     {
       id: 'review',
       type: 'human_gate',
       gate_type: 'approval',
       message_template:
-        'Accept this diagnostic report for the rehearsal only? No write or publication.',
+        'Accept this diagnostic report for the rehearsal only? No write or publication.\n' +
+        preview.map((id) => id + ' ' + ref(id)).join('\n'),
+    },
+    {
+      id: 'deliver',
+      type: 'transform',
+      transform:
+        "({decision:run.outputs.review.decision, report:run.outputs.review.decision === 'approved' ? " +
+        selected +
+        ' : null})',
     },
     { id: 'answer', type: 'output' },
   );
   connect(tail, 'review');
-  connect('review', 'answer');
+  connect('review', 'deliver');
+  connect('deliver', 'answer');
   const workflow = {
     schema_version: '1.0',
     workflow: {

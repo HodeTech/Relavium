@@ -12,6 +12,30 @@ import { defaultProviders, effortTiersFor } from '../../packages/llm/dist/index.
 
 const sandbox = await createExpressionSandbox();
 
+const panels = ['intake', 'quality', 'continuity', 'policy'];
+function verifyRequest(request, provider, member, team, effort, inputs, replies) {
+  const senior = panels.includes(member) || member === 'owner';
+  const haiku = team === 'mixed' && senior;
+  equal(provider, haiku ? 'anthropic' : 'deepseek');
+  equal(request.model, haiku ? 'claude-haiku-4-5' : 'deepseek-flash');
+  equal(request.reasoningEffort, haiku ? undefined : (effort ?? 'off'));
+  equal(request.maxTokens, 8192);
+  deepStrictEqual(request.tools ?? [], []);
+  equal(request.messages.length, 1);
+  const text = request.messages[0].content[0].text;
+  for (const [id, input] of Object.entries(inputs))
+    equal(text.includes(input), member === id || member === 'solo');
+  if (member === 'owner')
+    ok(text.endsWith(panels.map((id) => JSON.stringify(replies[id], null, 2)).join(' ')));
+  else if (senior) {
+    const offset = panels.indexOf(member) * 3;
+    const reports = Object.keys(inputs)
+      .slice(offset, offset + 3)
+      .map((id) => replies[id]);
+    ok(text.endsWith(JSON.stringify(reports, null, 2)));
+  }
+}
+
 async function simulate(stage, team, decision, fault, effort) {
   const { gold, workflow, inputs } = triage(stage, team, effort);
   const replies = { ...gold };
@@ -32,6 +56,7 @@ async function simulate(stage, team, decision, fault, effort) {
           async *stream(request) {
             const member = /You are ([a-z0-9]+) in/u.exec(request.system)?.[1];
             ok(Object.hasOwn(replies, member));
+            verifyRequest(request, id, member, team, effort, inputs, replies);
             handed.push(member);
             yield { type: 'text_delta', text: JSON.stringify(replies[member]) };
             yield {
@@ -67,6 +92,9 @@ async function simulate(stage, team, decision, fault, effort) {
       if (event.nodeId.endsWith('join')) merges[event.nodeId] = event.output;
     }
     if (event.type === 'human_gate:paused') {
+      for (const [id, row] of Object.entries(results)) {
+        ok(event.message.includes(id + ' ' + JSON.stringify(row, null, 2)));
+      }
       const verdict = assessment(gold, results).exact ? decision : 'rejected';
       gates.push(verdict);
       await engine.resume(h.runId, event.gateId, { decision: verdict, decidedBy: 'fixture-owner' });
@@ -88,6 +116,11 @@ async function simulate(stage, team, decision, fault, effort) {
     }
   }
   equal(end.outputs.answer.decision, gates[0]);
+  const report =
+    team === 'solo'
+      ? results.solo
+      : Object.fromEntries(Object.keys(inputs).map((id) => [id, results[id]]));
+  deepStrictEqual(end.outputs.answer.report, gates[0] === 'approved' ? report : null);
 }
 for (const effort of ['low', 'medium', 'high', 'max']) {
   test('Flash effort ' + effort + ' keeps the same task and tool scope', () =>
