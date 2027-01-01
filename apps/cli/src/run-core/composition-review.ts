@@ -147,7 +147,9 @@ export function treeReview(
           details.push(
             'One complete ' +
               node.require_read.tool +
-              (node.require_read.snapshot_input ? ' · snapshot required' : ' · at read time'),
+              (node.require_read.snapshot_input
+                ? ' · checked locally against input ' + node.require_read.snapshot_input
+                : ' · at read time'),
           );
         if (node.require_answer)
           details.push('Required answer · a blank or incomplete response stops this workflow.');

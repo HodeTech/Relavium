@@ -20,7 +20,9 @@ function properties(step: Step) {
     rows.push(
       'One complete ' +
         step.requiredRead +
-        (step.pinnedRead ? ' · checked against input' : ' · at read time'),
+        (step.snapshotInput
+          ? ' · checked locally against input ' + step.snapshotInput
+          : ' · at read time'),
     );
   if (step.requiredAnswer) rows.push('Required answer · incomplete or blank output stops the run');
   if (step.validatedOutput) rows.push('Output schema checked at runtime');
