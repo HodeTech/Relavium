@@ -3320,3 +3320,74 @@ usage holds, native package requirements and independent study populations.
 Use offline fixtures. Report confirmed issues by severity with file, line,
 impact and a regression control. Give a separate acceptance disposition.
 ```
+
+### Phase 2.7 · Agent updates and Activity · 2027-01-01
+
+[Chat controls](../../../reference/cli/chat-session.md#delegated-work-in-chat)
+and the [chat grid](../../../reference/cli/surface-language.md#5-the-chat-grid)
+describe the two renderers. This CLI change covers the live transcript,
+operator commands, session display on resume, the Activity dock and popup,
+the worker inspector and the agent definition and current agent views.
+It leaves scheduling, grants, approvals, result delivery, journal retention
+and model input unchanged.
+
+**Evidence.** The workload that prompted this change had ten top-level
+workers, nineteen accepted children and one refusal. We exercised the
+29-worker layout in a rendered popup at 80×24 and 120×24. The 80-column
+full-screen view kept all ten roots visible. Inline kept the tenth
+reachable by keyboard. In full screen, 38 consecutive start and completion
+notices shared one group. In inline Details, the keyboard reached the last
+of 38 events and closed the group. A refusal split the group and stayed
+visible. In a longer sequence the 65th event started a second group.
+The scripted chat tests checked twenty direct workers followed by
+ten leads with twenty children and two tool calls per child. These checks used local simulated terminals and scripted
+providers. They do not extend the live UAT or the operator study.
+
+**Corrections and review.** Moving the shared text cleaner out of the run
+card removed a module cycle that affected native prompt timing during
+initialization. The native prompt checks passed without changes to
+deadlines. The first independent round covered the activity list and
+inspector, transcript controls and worker delivery. We reproduced missing
+notice styles in operator and resume paths, ambiguous follow-up counts
+and third-level names, clipped wide names, inaccessible group controls
+on members and loss of branch context or keyboard hints on a short screen.
+The regression cases include duplicate names, a 16-child branch, a
+no-mouse resize, both chat hosts and a comparison of the terminal
+attributes of a normal reply, a workspace note and an agent receipt.
+
+**Second review.** Three fresh readers checked the cumulative change.
+When a person was reading earlier messages, an event added to the same
+group did not trigger the new-message indicator. In Details a newly inserted group or a
+growing group could move the highlight away from the selected call. At
+80 columns, padding on a folded branch could conceal a failure alongside
+a question and an alert. All five regression cases failed before the
+corrections and passed after them. The host now tracks new events in the
+last group, keeps the selection on the same call and gives alerts priority
+over column alignment. The selected branch also lists these conditions.
+
+**Local verification.** In the full CLI run 40,714 checks passed and 114
+were skipped. Six checks failed in three files. Four still expected the
+full return-to-chat instruction, which the compact footer had shortened.
+The tab shortcut moved to the tabs row where it fits. Two Home tests
+failed to observe the return to Home under load. One HTTP check also
+timed out during a parallel rerun before its approval step. All 99 tests
+in those three files passed in a single-worker rerun with their original
+deadlines. The full run did not pass in one invocation. The six shared
+packages recorded 15,527 passes and 13 skips.
+
+After the second round, one standalone Activity shortcut check missed
+its expected frame. Its 142-test file passed in isolation. All 1,477 tests
+across the final 19 affected suites then passed together with two workers
+on `e958222af`. Lint, type checks and the build passed on the same CLI
+sources. The full CLI suite was not rerun after the second review.
+
+### Reviewer handoff for the Activity changes
+
+```text
+Review development from e546be5ef through e958222af with
+relavium-reviewer. Read ADR-0145 and ADR-0220. Trace typed host events
+from delegation to the chat store, resume and both terminal renderers.
+Check the keyboard and mouse paths, stable selection, alerts, costs,
+branch lineage, follow-ups and command notices at the terminal floor.
+Use the scripted delivery tests and the mounted terminal fixtures.
+```

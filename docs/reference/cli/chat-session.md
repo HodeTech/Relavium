@@ -350,6 +350,12 @@ The [tool filesystem contract](../shared-core/built-in-tools.md#filesystem-permi
 
 A session **binds one agent for its whole lifetime** — there is no mid-session *agent* switching ([agent-session-spec.md](../contracts/agent-session-spec.md#what-a-session-is-and-is-not)). The **model** is switchable: **`/models`** performs a host-side **[reseat](#model-reseat-models)**, which starts a **new `AgentSession` instance** bound to the chosen model (2.5.G, [ADR-0059](../../decisions/0059-cli-mid-session-model-reseat.md)) — each instance still has exactly one model.
 
+In Home's `/agents`, highlight a valid definition to preview its file,
+provider, model, declared effort and number of declared tools. In a chat,
+`/agent` shows the current model and effort. Separate rows explain which
+workers the agent can start, whether workers can relay questions and which
+workflow tools the current mode offers.
+
 - `--agent <ref>` names the `.agent.yaml` (path or `.relavium/` id). If omitted, the chat-mode default applies.
 - the model and `fallback_chain` come from that agent, exactly as a workflow `agent` node resolves them; the same fallback chain a workflow uses applies to a chat turn.
 - For fresh chats without an authored selection, follow the [model selection order](../shared-core/provider-and-model-resolution.md#selection-order). The [configuration reference](../contracts/config-spec.md) defines the `[chat]` defaults for model, filesystem scope, command allowlist and conversation limits.
@@ -587,16 +593,22 @@ Your sent messages and the agent's replies wrap at **84 cells** or the available
 whichever is smaller. On a wide terminal, the prompt, tool rows and notices can use the
 full content column. See [ADR-0220](../../decisions/0220-use-shared-terminal-roles-and-a-readable-content-grid.md).
 
-Below 28 columns the grid first narrows the margin to keep sixteen columns available for text. Each margin takes `floor((columns − 16) / 2)` columns, with a minimum of zero. A full-screen mark needs room in the margin. The `›` and `>` marks fit from 22 columns and `note` fits from 26. Inline places the word above the text when the margin cannot fit the word and a space. Below five columns new inline entries wait for enough width to show the longest role. While a suspended terminal reports zero or an invalid width, the transcript waits and the controls keep an 80-column grid.
+Below 28 columns the grid first narrows the margin to keep sixteen columns available for text. Each margin takes `floor((columns − 16) / 2)` columns, with a minimum of zero. A full-screen mark needs room in the margin. The `›` and `>` marks fit from 22 columns, `note` fits from 26 and `agent` fits from 28. Inline places the word above the text when the margin cannot fit the word and a space. Below five columns new inline entries wait for enough width to show the longest role. While a suspended terminal reports zero or an invalid width, the transcript waits and the controls keep an 80-column grid.
 
 ### The speaker marker
 
-Who spoke is told in the margin, and **a row's mark is data the host sets, never a character of the row's text**: each row carries a role from a closed set (your turn, a tool call, a model switch, a reply, a notice), the host sets it from what the entry is, and the margin cell is drawn from the role alone. No string a model or a person wrote can stand where a mark does; a reply row that begins with `›` is text in the content column.
+Who spoke is told in the margin, and **a row's mark is data the host sets, never a character of the row's text**: each row carries a role from a closed set (your turn, a tool call, a model switch, a reply, an agent update, a notice), the host sets it from what the entry is, and the margin cell is drawn from the role alone. No string a model or a person wrote can stand where a mark does; a reply row that begins with `›` is text in the content column.
 
 - **Your message** starts with a bold `›` in the full-screen margin (`>` without colour), followed by two spaces. Only the first visual row is bold. Continuation rows use normal weight.
 - **A reply** is plain and unmarked: its margin is blank (the inline renderer's word is below).
 - **Tool calls** use `▸` (`->` without colour) in the margin. The text gives the tool name, outcome and any available target or change count. An arrow introduces a visible target. With colour enabled, routine tool names and targets use the palette's secondary grey at normal intensity. The outcome keeps its own colour and word. During a paid search and after a successful response, the search details and `May use credits` use the same grey. This includes `No matches`. Warnings such as a search limit, denied calls, failures and uncertain outcomes keep full contrast. Long rows wrap under the first line. Omitted calls have their own count. See [tool groups](#selection-copy-and-the-documents).
-- **Notices** start with `note` in the margin. With colour enabled, [informational notes](#selection-copy-and-the-documents) use the palette's secondary grey with faint intensity for both the margin and the one-line text. Other notices keep a dim margin and normal foreground text. The host gives the question record its own `›` and the model switch its own `⇄` (`<->` in plain form) on the first row of each line that carries that lead.
+- **Agent updates** use `agent` in the full-screen margin. With colour enabled,
+  the label and the entire message use the same faint secondary grey as an
+  informational note. This includes the live worker count, refusals, `/spawn`
+  and `/tell` receipts and [expanded child events](#delegated-work-in-chat).
+  Restored automatic deliveries keep the label when a structured record
+  confirms their origin. Ambiguous legacy deliveries keep the `note` label.
+- **General notices** start with `note` in the margin. With colour enabled, [informational notes](#selection-copy-and-the-documents) use the palette's secondary grey with faint intensity for both the margin and the one-line text. Other notices keep a dim margin and normal foreground text. The host gives the question record its own `›` and the model switch its own `⇄` (`<->` in plain form) on the first row of each line that carries that lead.
 
 ### Wrapping and blank rows
 
@@ -621,7 +633,7 @@ A sheet's rule and key rows and a popup keep their own geometry ([ADR-0147](../.
 
 ### The inline renderer's words
 
-The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form. It shows `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on ordinary notices and model switches. The words are a closed set of plain ASCII, so they read the same in every terminal and locale. They stand at the margin's first column with at least one blank column before the content or on their own line. The person's `you` is bold in the accent. A wrapped row hangs under the text.
+The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form. It shows `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on ordinary notices, agent updates and model switches. The words are a closed set of plain ASCII, so they read the same in every terminal and locale. They stand at the margin's first column with at least one blank column before the content or on their own line. The person's `you` is bold in the accent. A wrapped row hangs under the text.
 
 ```text
 you   Add the VAT to total() and keep the rounding as it is
@@ -669,7 +681,7 @@ file is removed when the launcher exits. See [ADR-0262](../../decisions/0262-bro
 - **A drag selection** (full-screen) copies **the content a person sees**: no margin mark and no `> `, because the rows' text is content only. The highlight covers the text and never the margin; a press in the margin starts at the first column of the text. A separator row copies as an empty line.
 - **Tool groups** collect two or more consecutive routine successes in one turn. Full screen shows a heading such as `4 tool calls · collapsed · /details`. Keep exceptions visible. Consecutive workflow receipts in a turn have a separate [summary](../../decisions/0255-keep-compact-chat-views-separate-from-execution.md). It counts accepted requests separately from completed runs, failures, refusals, denials and unknown outcomes. A pending confirmation, omission, reviewed action, uncovered write or actionable failure stays separate. Inline prints individual calls in order.
 - **Informational notes** use one row in full-screen chat. This includes reasoning panel and effort updates, mode information, the startup notice for an available reviewer, first workspace context receipt, automatic compaction and restored summaries. The CLI measures the full text against the available content width. A note that fits appears in full, without a control. Longer notes start closed with a short heading. Resizing the terminal rechecks the fit. Approval requests, reviewer decisions, failures and warnings stay visible. Restored summaries keep omission counts and advice to check effects. Restrictions on retained context appear separately when the history note is closed.
-- **Reading a longer note** works without colour. Click the heading to expand it and click again to collapse it. While following new replies, the view stays at the bottom if the expanded note fits. If the heading would scroll away, the view pauses while you read. Closing the note at the bottom resumes following unless you scrolled away. For keyboard access, open `/details` when idle, select the note with Up or Down and press `t`. When the expanded preview exceeds the list, the last row points back to the complete note in chat. This works even outside the chat viewport. Press Esc to return. With mouse reporting disabled and less than 80 columns or 24 rows, the complete text stays visible because Details needs a larger terminal. Inline output and the transcript document keep the original notice.
+- **Reading a longer note** works without colour. Click the heading to expand it and click again to collapse it. While following new replies, the view stays at the bottom if the expanded note fits. If the heading would scroll away, the view pauses while you read. Closing the note at the bottom resumes following unless you scrolled away. For keyboard access, open `/details` when idle, select the note with Up or Down and press `t`. When the expanded preview exceeds the list, the last row points back to the complete note in chat. This works even outside the chat viewport. Press Esc to return. With mouse reporting disabled and less than 80 columns or 24 rows, the complete text stays visible because Details needs a larger terminal. Inline output and the transcript document keep the original notice. Grouped [child activity](#delegated-work-in-chat) has its own summary. Inline scrollback points to the event list because a printed count cannot update. The transcript document retains the individual events.
 - **Keyboard inspection** works in both renderers. Open `/details`, select a group with Up or Down and press `t` to expand it. Press `t` on a member to collapse the group. The full-screen transcript follows that choice. `Enter` on a collapsed group opens the first available preview. Expand first to choose a particular call. `Details expired` means the preview is unavailable. `Esc` from a preview opened in the list returns to the list. With mouse reporting, you can also click the heading or a retained call in an expanded group.
 - **Text commands** use the sanitized transcript held by the current view. `/copy`, `/edit` and `/scrollback` omit the screen margin, extra gaps and visual wrapping. Your message begins with `> `. A model line beginning with `> ` can look the same in flat text. The local reader also identifies the speaker separately. A reply can include its summary and recovery hint. Up to four structural tool summaries share a line. Folding a group changes neither this text nor saved history. `/copy-last` excludes tool rows, notices and statistics.
 - **Inline history** starts a new view after a model switch, tool refresh or session recovery. A notice names the boundary when you use any of the four commands. Earlier messages may still be in terminal scrollback. The commands never fetch additional saved messages. Use `relavium chat export` for the saved session.
@@ -2215,7 +2227,8 @@ opens the selected item and `[r]` refreshes the live lists. Press `[s]` to
 review stopping a live worker or a saved run, or to stop an inline run.
 On any tab, press Up on the first selectable row to return to chat
 once you reach the first page. The Workflows tab names the current run
-or the last settled leg. Find older saved runs in Home. A launch still
+or the last settled leg. It counts current inline runs by status
+and keeps earlier runs separate. Find older saved runs in Home. A launch still
 uses the normal reviewed definition, inputs and separate run confirmation.
 An inline run opens its generated definition, node status and bounded
 output. Check recorded spend after the run settles.
@@ -2453,6 +2466,23 @@ Check the actual assignment and usage in Activity.
   for the usual preview lifetime. Refusals, errors and stops stay visible. Full-screen chat
   updates the first launch line in place. Inline chat prints the final count once when the
   turn ends or stops. Restored **Delegation calls** report dispatches with unknown acceptance.
+  **With fewer tools** means the host omitted some requested tools. The
+  worker did start. Inspect its grant in `/activity`.
+- Consecutive child starts and completions share a collapsed **Nested agents**
+  row of up to 64 events. One worker can appear in both the started and
+  completed counts. If a finished worker takes another assignment, its next
+  completion counts as a follow-up. A refusal stays visible between groups.
+  The host identifies the live worker limit when it can confirm the cause.
+  Failures, stops and questions stay visible.
+  In full screen the muted `agent` margin marks these notices. Click the
+  heading to expand or collapse the parent and child names. With the keyboard,
+  open `/details` when idle, select the group and press `t`. Use the arrows
+  to inspect individual events. Press `t` on any event to close the group.
+  New events keep the selected call in place. If you scroll up in chat, the
+  header signals updates even when the same group grows.
+  In native scrollback look for **Agent activity** beside `note`. The inline
+  speaker label `agent` still identifies a reply.
+  Below 80×24 without mouse capture, enlarge the terminal to open `/details`.
 - `delegation_status` inspects workers and can wait up to 30 s for one or several; `delegation_control`
   queues a labelled follow-up, answers a worker's pending question, or stops a worker. A follow-up and an
   answer are data, never approval.
@@ -2485,8 +2515,15 @@ Check the actual assignment and usage in Activity.
   seen** to acknowledge the current alert. This leaves the result, delivery
   and any pending question unchanged.
 - Press `Down` on an empty composer to open [Activity](#hosted-workflow-activity-in-chat).
-  In **Agents**, press Space on a branch to fold or expand it. Press `Enter`
-  to inspect the selected worker. Choose **Assignment**, **Chat flow** or
+  In **Agents**, press Space on a branch to fold or expand it.
+  When you open the list with more than eight current workers, ordinary
+  branches start folded. An open branch stays open as workers arrive.
+  Branches needing attention can open automatically. The counts beside a
+  branch cover its descendants. The call count, right-hand status and
+  selected cost belong to that worker. The selected child shows its parent
+  with a short reference. A finished count includes failed and stopped
+  workers. Press `Enter` to inspect the selected worker.
+  Choose **Assignment**, **Chat flow** or
   **Result** to read the available details. **Children** opens the branch.
   The chat flow includes messages, tool calls and results, relayed questions
   and answers, and host notices. With mouse capture, the wheel scrolls a
