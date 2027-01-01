@@ -616,6 +616,25 @@ together. Usage identifies the planner's choice and actual effort. It
 separates known microcents and tokens from their completeness flags.
 Connection labels stay in the operator view. A short, unchanged poll
 can park the next planning request until progress or intervention.
+
+A complete report page for an ordinary project may include
+`information.coordination` if space remains. `reviewJobs` counts
+review and verification jobs once, excluding discovery and synthesis.
+`continuations` counts jobs using earlier context. `usable` requires
+a usable job with a matching current attempt receipt. Of those,
+`confirmedEarlier` counts reports the planner acknowledged earlier.
+Replayed reports can overlap that count. Do not add the page size to
+it or infer a number of independent reviewers.
+
+After a single usable scout, `firstWaveIfIndependent` can suggest a
+first group if the required outcomes really are independent. It is
+bounded by the gaps, free slots and four concurrent jobs. Zero means
+no immediate parallel capacity unless `verifiedEmpty` confirms an
+empty scope. A suggestion reserves no slot, approves no effort and
+does not establish coverage. Joining still checks acknowledged
+receipts, live access and current sources. Linked follow-ups retain
+their selected reviewer.
+
 The [model-facing result](../../../packages/core/src/tools/types.ts)
 limits each delivery. Leave 20 KiB for the observation and refuse an
 individual report that needs more than the remaining 30 KiB after JSON

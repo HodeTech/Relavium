@@ -2458,6 +2458,20 @@ requested effort to make a task eligible. For a completed project review
 still held in this chat, open **Read detail** in Activity to check why
 the fixed workflow is unavailable.
 
+New fixed files pair each model step (`reader-1`, `reader-2`, …)
+with a local check (`task-1`, `task-2`, …). Each reader requires a
+confirmed answer. The check rejects a blank report before passing it
+on, including at the final step. Checks make no model requests.
+A completed report can still contain errors or omissions. Compare it
+with the original evidence. A last tool name alone cannot confirm
+which files the reviewer inspected.
+
+Existing workflows keep their declared output rules. An inline run can
+finish with a warning about empty or unconfirmed answers. Inspect the
+affected steps in **Activity → Workflows**. If one step fails while
+another is sending a request, check `/cost` before retrying. Known
+charges can exclude work still awaiting a receipt.
+
 Use **Release context** to forget the selected idle reviewer’s
 conversation. Check the run, reviewer and recipient. **Cancel** keeps
 the conversation. Confirming prevents future continuation. Chat
