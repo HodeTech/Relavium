@@ -213,8 +213,10 @@ Use a positive `page` (default 1) and omit `ids` and `wait_ms`.
   keeps the original labels and instructions. Match by identity and
   revision. Ask for clarification when topics overlap. Finding a worker
   does not reserve its context or consume its report.
-  For inherited leads, check progress between launch groups here.
-  A selected route, handoff or disclosure can still restrict the turn.
+  Between launch groups, check progress here on pages of automatically
+  inherited workers. A selected route (including an explicit inherit
+  choice or an inherited effort limit), handoff or disclosure on the
+  same page can still restrict the turn. Report a gap without retrying.
   Ordinary status with IDs can restrict transfers even when the worker
   is running. Finish launches before collecting this request's reports.
 - `view: 'models'` with `inquiry` looks up connected models locally.

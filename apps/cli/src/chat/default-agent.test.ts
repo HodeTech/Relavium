@@ -311,6 +311,9 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   );
   const guided = builtInWiredPrompt(latest.tools);
   expect(guided).toContain('delegate_task');
+  expect(guided).toContain('Between groups never read ordinary status');
+  expect(guided).toContain('even explicit inherit');
+  expect(guided).toContain('After ALL launches collect only IDs from this request');
   expect(guided).toContain('exact requested project-relative path');
   expect(guided).toContain('createDirs to true');
   expect(builtInWiredPrompt(['read_file'])).not.toContain('createDirs');
