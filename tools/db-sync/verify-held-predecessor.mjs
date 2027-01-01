@@ -246,17 +246,22 @@ try {
     });
     if (beforeOutbox) assert.equal(host.terminalOutbox, undefined);
     else await host.terminalOutbox.put(terminal);
-    try {
-      await prior.reconcile();
-    } catch (error) {
-      if (started) {
-        assert.equal(error.code, 'corrupt_run_event');
-        assert.match(String(error), /damaged event row at seq 3 .*run:dispatch_blocked/u);
-      } else {
-        assert.equal(error.code, 'corrupt_run_event');
-        assert.equal(error.cause?.code, 'dispatch_hold_conflict');
-      }
+    // An older reader may leave a known paused row alone. An unknown
+    // marker or entered hold must produce its specific refusal.
+    if (started || version === 3) {
+      await assert.rejects(prior.reconcile(), (error) => {
+        if (started) {
+          assert.equal(error.code, 'corrupt_run_event');
+          assert.match(String(error), /damaged event row at seq 3 .*run:dispatch_blocked/u);
+        } else {
+          assert.equal(error.code, 'corrupt_run_event');
+          assert.equal(error.cause?.code, 'dispatch_hold_conflict');
+        }
+        return true;
+      });
       console.log('Earlier reader rejected an unfamiliar held contract.');
+    } else {
+      assert.deepEqual(await prior.reconcile(), []);
     }
     if (profile === 'unentered-release')
       await assert.rejects(

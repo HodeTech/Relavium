@@ -439,13 +439,18 @@ async function closeBudget() {
     owner.checkPreEgress(request()),
   ]);
   assert.equal(optional.status, 'rejected');
+  assert.equal(optional.reason.code, 'budget_exceeded');
+  assert.equal(optional.reason.reason, 'allowance_exhausted');
   assert(reader.status === 'fulfilled' && reader.value);
   reader.value.settle(unit);
   const second = await held.starts[1].preEgress(request());
   assert(second);
   second.settle(unit);
   assert.equal(held.remaining(), unit);
-  await assert.rejects(held.close.preEgress(request(200)));
+  await assert.rejects(held.close.preEgress(request(200)), {
+    code: 'budget_exceeded',
+    reason: 'allowance_exhausted',
+  });
   assert.equal(owner.exposureMicrocents, 2 * unit);
   held.release();
   return unit;

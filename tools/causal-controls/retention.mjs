@@ -27,7 +27,7 @@ const maxFiles = 2000,
   // Phase 2.7 exceeds 4,096 with owned tooling. Keep the existing byte and receipt caps.
   maxSourceFiles = 5120,
   maxBytes = 64 * 1024 * 1024,
-  // 47 controls × 3 phases × 5,120 source pins × 224 bytes per typical pin.
+  // 47 controls × 3 phases × 5,120 source pins × 224 bytes ≈ 154.2 MiB. Split that shard.
   // Only the combined uncompressed phase archive has a separate expansion budget.
   maxRawManifestBytes = 128 * 1024 * 1024,
   maxReceiptPathBytes = 1024;

@@ -131,6 +131,8 @@ function replay({ admitted, ids, next }, policy, slow) {
       }
       const lease = pool.claim({ routes, now: tick, authorized: true });
       assert(lease);
+      assert(routes.has(lease.route));
+      if (policy === 'path') assert.equal(lease.route, lease.position);
       const id = Number(lease.position.slice(1));
       const since = ready.get(id);
       assert(since !== undefined);
@@ -165,6 +167,25 @@ assert.equal(new Set(samples.map((s) => [...s].sort((a, b) => a - b).join(',')))
 const scattered = new Set(positions.filter((id) => id % 10 === 0));
 const clustered = new Set(positions.slice(0, 10));
 
+// Pinned p95 in fixture order (branches, oldest, last, missed, idle).
+const expected = [
+  [110, 120, 130, 2, 220], // arrival flat forward
+  [6, 120, 130, 2, 220], // rotate flat forward
+  [6, 120, 130, 2, 220], // stagger flat forward
+  [120, 130, 140, 12, 260], // path flat forward
+  [110, 120, 130, 2, 220], // arrival flat reverse
+  [6, 120, 130, 2, 220], // rotate flat reverse
+  [6, 120, 130, 2, 220], // stagger flat reverse
+  [120, 130, 140, 12, 260], // path flat reverse
+  [110, 110, 155, 7, 320], // arrival chain forward
+  [6, 117, 135, 3, 240], // rotate chain forward
+  [6, 117, 135, 3, 240], // stagger chain forward
+  [115, 130, 140, 11, 260], // path chain forward
+  [110, 120, 130, 2, 220], // arrival chain reverse
+  [6, 117, 135, 3, 240], // rotate chain reverse
+  [6, 119, 135, 3, 240], // stagger chain reverse
+  [120, 130, 140, 11, 260], // path chain reverse
+];
 for (const [chain, reverse] of [
   [false, false],
   [false, true],
@@ -191,6 +212,10 @@ for (const [chain, reverse] of [
       const values = runs.map((r) => r[key]).sort((a, b) => a - b);
       stats.push([values[499], values[949], values[999]]);
     }
+    assert.deepEqual(
+      stats.map((row) => row[1]),
+      expected.shift(),
+    );
     console.log(JSON.stringify({ chain, reverse, policy, equal, spread, cluster, stats }));
   }
 }

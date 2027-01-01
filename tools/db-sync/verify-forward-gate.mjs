@@ -65,7 +65,9 @@ try {
     const client = createClient(join(state, 'history.db'));
     try {
       const db = client.sqlite;
-      const { id } = db.prepare("SELECT id FROM runs WHERE status='paused'").get();
+      const paused = db.prepare("SELECT id FROM runs WHERE status='paused'").all();
+      assert.equal(paused.length, 1);
+      const [{ id }] = paused;
       // Construct the two matching version witnesses in an isolated fixture.
       // This is a reader check, not a claim about a future writer.
       const rows = db
