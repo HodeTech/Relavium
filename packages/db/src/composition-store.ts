@@ -42,8 +42,18 @@ export function compositionInvocationDigest(
 }
 
 function verifySnapshot(snapshot: string, expected: string) {
-  if (Buffer.byteLength(snapshot) > maxBytes || digest(snapshot) !== expected) throw refuse();
-  const data: unknown = JSON.parse(snapshot);
+  if (
+    typeof snapshot !== 'string' ||
+    Buffer.byteLength(snapshot) > maxBytes ||
+    digest(snapshot) !== expected
+  )
+    throw refuse();
+  let data: unknown;
+  try {
+    data = JSON.parse(snapshot);
+  } catch {
+    throw refuse();
+  }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw refuse();
 }
 
@@ -373,7 +383,7 @@ export function changeCompositionVisibility(
     )
     .limit(1)
     .get();
-  if (active) throw refuse();
+  if (active) return 0;
   const owners = members.map((m) => m.runId);
   tx.insert(compositionWrites)
     .values(owners.map((runId) => ({ runId })))

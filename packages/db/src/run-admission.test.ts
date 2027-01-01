@@ -120,7 +120,7 @@ describe('durable run admission contract', () => {
   }
 
   function reserve() {
-    const custody = createPrivateRunCustody(client.db);
+    const custody = createPrivateRunCustody(client.db, () => Date.parse(TS));
     const owner = {
       runId: '43210000-0000-4000-8000-000000000001',
       artifactId: '98760000-0000-4000-8000-000000000002',
@@ -207,6 +207,10 @@ describe('durable run admission contract', () => {
       },
       { fence },
     );
+    await expect(
+      custody.retire({ ...pending, state: 'entered' }, 'delivered', () => undefined),
+    ).rejects.toThrow(RunAdmissionContractError);
+    store.leases.release(owner.runId, lease.ownerId, lease.generation);
     const retiring = await custody.retire(
       { ...pending, state: 'entered' },
       'delivered',
@@ -260,6 +264,10 @@ describe('durable run admission contract', () => {
         ).toThrow(/private run delivery/);
       }
     }
+    await expect(custody.retire(entered, 'delivered', () => undefined)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    store.leases.release(id, lease.ownerId, lease.generation);
     const change = previous.sqlite.prepare(
       'UPDATE runs SET workflow_definition_snapshot=? WHERE id=?',
     );

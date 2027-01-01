@@ -28,6 +28,14 @@ function refuse(): never {
   );
 }
 
+function storedJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return refuse();
+  }
+}
+
 function receipt(row: typeof links.$inferSelect): PrivateRunReceipt {
   const { runId, artifactId, ownerSessionId, sourceDigest, invocationDigest } = row;
   return {
@@ -54,7 +62,7 @@ function match(on: Db | TxDb, expected: PrivateRunReceipt) {
   return row;
 }
 
-export function createPrivateRunCustody(db: Db) {
+export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
   return {
     /** Before associating scratch, reserve one exact invocation. A pending
      * receipt remains distinguishable from an unavailable history database. */
@@ -143,20 +151,21 @@ export function createPrivateRunCustody(db: Db) {
         row.authority !==
           encodePrivateAuthorityBinding(binding, definitionJson, binding.workspace.path) ||
         !row.inputs ||
-        row.link.invocationDigest !== privateInvocationDigest(row.authority, JSON.parse(row.inputs))
+        row.link.invocationDigest !== privateInvocationDigest(row.authority, storedJson(row.inputs))
       )
         refuse();
     },
 
     pending(ownerSessionId: string): readonly PrivateRunReceipt[] {
-      return db
+      const rows = db
         .select()
         .from(links)
         .where(eq(links.ownerSessionId, ownerSessionId))
         .orderBy(links.runId)
         .limit(129)
-        .all()
-        .map(receipt);
+        .all();
+      if (rows.length > 128) refuse();
+      return rows.map(receipt);
     },
 
     /** A pending cancellation and first dispatch compete for the same write
@@ -214,13 +223,13 @@ export function createPrivateRunCustody(db: Db) {
             run.version !== CATALOG_ADMISSION_VERSIONS.textData ||
             !run.authority ||
             !run.inputs ||
-            privateInvocationDigest(run.authority, JSON.parse(run.inputs)) !== invocationDigest ||
-            (run.lease !== null && run.lease > Date.now()) ||
+            privateInvocationDigest(run.authority, storedJson(run.inputs)) !== invocationDigest ||
+            (run.lease !== null && run.lease > now()) ||
             unsettledRunSpend(tx, [runId]).has(runId)
           )
             refuse();
           if (enteredRunId && run?.authority) {
-            const binding: unknown = JSON.parse(run.authority);
+            const binding: unknown = storedJson(run.authority);
             if (
               !binding ||
               typeof binding !== 'object' ||
