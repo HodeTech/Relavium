@@ -272,7 +272,13 @@ export interface DetailRow extends Pick<
 > {
   readonly callId?: string | undefined;
   readonly stop?: TurnSummary;
-  readonly disclosure?: { summary: string; note?: boolean; body?: string; accepted?: boolean };
+  readonly disclosure?: {
+    summary: string;
+    note?: boolean;
+    nestedEvent?: true;
+    body?: string;
+    accepted?: boolean;
+  };
   readonly group?: { id: string; size: number; expanded: boolean } | undefined;
 }
 
@@ -340,10 +346,11 @@ export function detailRows(
     }
     if (item.role === 'notice' && item.disclosure) {
       const { id, expanded, summary } = item.disclosure;
+      const group = { id, expanded: !!expanded, size: 1 };
       result.push({
         toolId: 'Note',
         outcome: 'unknown',
-        group: { id, expanded: !!expanded, size: 1 },
+        group,
         disclosure: {
           summary,
           note: true,
@@ -356,7 +363,8 @@ export function detailRows(
           result.push({
             toolId: 'Note',
             outcome: 'unknown',
-            disclosure: { summary: line, note: true, body: line },
+            group,
+            disclosure: { summary: line, note: true, nestedEvent: true },
           });
         }
       }

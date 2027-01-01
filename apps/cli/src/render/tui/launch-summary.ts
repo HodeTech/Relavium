@@ -28,23 +28,27 @@ export function appendNestedProgress(
   const prior =
     tail?.role === 'notice' &&
     tail.nested &&
-    tail.nested.started + tail.nested.completed < MAX_NESTED_EVENTS
+    tail.nested.started + tail.nested.completed + tail.nested.followUps < MAX_NESTED_EVENTS
       ? tail
       : undefined;
   if (prior) transcript.pop();
   const started = (prior?.nested?.started ?? 0) + Number(event.status === 'started');
   const completed = (prior?.nested?.completed ?? 0) + Number(event.status === 'completed');
-  const verb = event.status === 'started' ? 'Started' : 'Completed';
+  const followUps = (prior?.nested?.followUps ?? 0) + Number(event.status === 'followUp');
+  const verb = { started: 'Started', completed: 'Completed', followUp: 'Follow-up completed' }[
+    event.status
+  ];
   const line = verb + ' · ' + parent + ' / ' + (flowLine(event.name) || 'Worker');
   const counts = [
     ...(started ? [String(started) + ' started'] : []),
     ...(completed ? [String(completed) + ' completed'] : []),
+    ...(followUps ? [String(followUps) + (followUps === 1 ? ' follow-up' : ' follow-ups')] : []),
   ].join(' · ');
   transcript.push({
     role: 'notice',
     text: prior ? prior.text + '\n' + line : line,
     agentActivity: true,
-    nested: { started, completed },
+    nested: { started, completed, followUps },
     disclosure: {
       id: 'nested:' + String(transcript.length),
       summary: 'Nested agents · ' + counts,

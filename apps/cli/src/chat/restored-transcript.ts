@@ -349,7 +349,11 @@ export function restoreSessionTranscript(options: {
       entries.push({
         role: 'notice',
         text: restored || 'Earlier worker delivery',
-        hostLead: 'yourTurn',
+        // Only the structured receipt establishes authorship. Keep legacy
+        // lookalikes quiet without granting them an agent or speaker mark.
+        ...(automatic(unit.user)
+          ? { agentActivity: true as const }
+          : { informational: true as const }),
       });
     else
       entries.push({
@@ -359,11 +363,12 @@ export function restoreSessionTranscript(options: {
     const calls = unit.tools?.filter((call) => !recordedLaunch(call)) ?? [];
     const recordedLaunches = (unit.tools?.length ?? 0) - calls.length;
     if (recordedLaunches)
-      entries.push(
-        notice(
+      entries.push({
+        role: 'notice',
+        agentActivity: true,
+        text:
           'Delegation calls · ' + String(recordedLaunches) + ' recorded · launch status unknown',
-        ),
-      );
+      });
     if (calls.length || unit.omittedCalls)
       entries.push({
         role: 'tools',

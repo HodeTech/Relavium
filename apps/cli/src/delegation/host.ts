@@ -496,6 +496,7 @@ interface Worker {
   deliveryInFlight?: true;
   currentDelivery?: DelegatedOutcome | DelegatedQuestion;
   summarized?: boolean;
+  reopened?: true;
   settledOnce: boolean;
   treeReleased: boolean;
   readonly waiters: Set<() => void>;
@@ -691,7 +692,7 @@ export class DelegationHost {
   #parentId?: string;
   // Local provenance only. Keep classification off the receipt sent to the model.
   readonly #noSlot = new WeakSet<DelegationLaunch>();
-  #parentName?: string;
+  #parentPath?: string;
   #usageParent: import('@relavium/db').SessionChildOwner | undefined;
   #recipientSessionId: string | undefined;
   #closing?: Promise<void>;
@@ -763,11 +764,11 @@ export class DelegationHost {
     ) => {
       const launch = await result;
       if (launch.status === 'refused') {
-        if (this.#parentName === undefined) this.#observeLaunch(callId, launch);
+        if (this.#parentPath === undefined) this.#observeLaunch(callId, launch);
         else
           this.#nestedProgress({
             status: 'refused',
-            parent: this.#parentName,
+            parent: this.#parentPath,
             atCapacity: this.#noSlot.has(launch),
           });
       }
@@ -2039,6 +2040,7 @@ export class DelegationHost {
     delete worker.deliveryInFlight;
     delete worker.currentDelivery;
     worker.settledOnce = false;
+    worker.reopened = true;
     this.#armTimeout(worker);
     worker.run = this.#observeRun(worker, this.#runTurn(worker, followUp.text, followUp.summary));
   }
@@ -2721,7 +2723,10 @@ export class DelegationHost {
     });
     nested.#projection = this.#projection;
     nested.#parentId = worker.id;
-    nested.#parentName = worker.displayName;
+    nested.#parentPath =
+      this.#parentPath === undefined
+        ? worker.displayName
+        : this.#parentPath + ' / ' + worker.displayName;
     nested.#usageParent = worker.usageOwner;
     nested.#recipientSessionId = built.sessionId;
     if (built.liveEvidence) nested.bindEvidence(built.liveEvidence);
@@ -3714,17 +3719,17 @@ export class DelegationHost {
       this.#postOutcome(outcome);
     this.#announceSettlement(worker);
   }
-  #reportNested(worker: Worker, status: 'started' | 'completed') {
+  #reportNested(worker: Worker, status: Exclude<NestedProgress['status'], 'refused'>) {
     return (
-      this.#parentName !== undefined &&
-      this.#nestedProgress({ parent: this.#parentName, name: worker.displayName, status })
+      this.#parentPath !== undefined &&
+      this.#nestedProgress({ parent: this.#parentPath, name: worker.displayName, status })
     );
   }
 
   #announceSettlement(worker: Worker) {
     if (
       worker.status === 'completed' &&
-      (worker.summarized || this.#reportNested(worker, 'completed'))
+      (worker.summarized || this.#reportNested(worker, worker.reopened ? 'followUp' : 'completed'))
     )
       return;
     if (worker.status === 'completed')

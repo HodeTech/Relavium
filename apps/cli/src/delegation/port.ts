@@ -213,7 +213,11 @@ export function launchDispatch(
 
 // Only lifecycle receipts from a nested host. Never fold arbitrary progress text.
 export type NestedProgress =
-  | { readonly parent: string; readonly name: string; readonly status: 'started' | 'completed' }
+  | {
+      readonly parent: string;
+      readonly name: string;
+      readonly status: 'started' | 'completed' | 'followUp';
+    }
   | { readonly parent: string; readonly status: 'refused'; readonly atCapacity: boolean };
 
 export type LaunchObservation =

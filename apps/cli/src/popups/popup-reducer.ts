@@ -33,6 +33,7 @@ import {
   filterListRows,
   formFits,
   formOptionIndex,
+  listTabHint,
   naturalBodyRows,
   reportLinesFit,
   reportMaxOffset,
@@ -1381,7 +1382,7 @@ function stepItems(
 ): LegendItem[] {
   const items: LegendItem[] = [];
   if (state.content.kind === 'list') {
-    if (state.content.tabs !== undefined)
+    if (state.content.tabs !== undefined && !listTabHint(state.content.tabs, width()))
       items.push({ keys: POPUP_KEYS.adjust, verb: state.content.tabs.verb ?? 'list' });
     items.push(...listItems(state, page()));
   }

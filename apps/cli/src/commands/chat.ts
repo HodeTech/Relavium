@@ -5389,7 +5389,7 @@ export function createChatLineHandler(
         !delegationHost ||
         !isLiteralAuthoringSource(line, display, source, admit)
       ) {
-        emitOutput('Worker requests require an interactive chat and a literal command.');
+        agentNoticeOutput('Worker requests require an interactive chat and a literal command.');
         return;
       }
       const required = worker.kind === 'spawn' ? 'invoke_agent' : 'delegation_control';
@@ -5431,17 +5431,19 @@ export function createChatLineHandler(
         );
       };
       if (localCommandOpen || !idle()) {
-        emitOutput('Worker requests need an idle chat.');
+        agentNoticeOutput('Worker requests need an idle chat.');
         return;
       }
       if (!allowed()) {
-        emitOutput('Worker request unavailable. Check the current tools, connection and /cost.');
+        agentNoticeOutput(
+          'Worker request unavailable. Check the current tools, connection and /cost.',
+        );
         return;
       }
       titles?.interrupt();
       localCommandOpen = true;
       try {
-        emitOutput(
+        agentNoticeOutput(
           await runWorkerCommand({
             flow,
             host: delegationHost,
@@ -5452,7 +5454,9 @@ export function createChatLineHandler(
           }),
         );
       } catch {
-        emitOutput('Worker request could not be confirmed. Inspect /activity before trying again.');
+        agentNoticeOutput(
+          'Worker request could not be confirmed. Inspect /activity before trying again.',
+        );
       } finally {
         localCommandOpen = false;
         scheduleDelegatedDelivery();

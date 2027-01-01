@@ -2420,7 +2420,15 @@ describe('the delegation host (2.6.N)', () => {
   );
 
   it('delivers only the current result when the same child reopens before delivery', async () => {
-    const { host, children, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    const events: string[] = [];
+    const { host, children, built } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      onNested: (event) => {
+        events.push(event.status);
+        return true;
+      },
+    });
     try {
       const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
       const nested = built[0]?.options.delegation;
@@ -2435,6 +2443,7 @@ describe('the delegation host (2.6.N)', () => {
       await nested.delegationStatus([child.worker.id], 0);
       await nested.delegationControl({ action: 'send', id: child.worker.id, message: 'again' });
       await vi.waitFor(() => expect(posted()).toHaveLength(2));
+      expect(events).toEqual(['started', 'completed', 'followUp']);
       children[0]?.release();
       await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
       expect(children[0]?.sent[1]?.match(/Result from a worker/gu)).toHaveLength(1);
@@ -4105,7 +4114,8 @@ describe('bounded delegation tool reads', () => {
 });
 
 it('preserves the leaf report when forgetting every level of an idle tree', async () => {
-  const { host, built, children, port } = rig({ hang: true, maxDepth: 3 });
+  const observe = vi.fn<NonNullable<DelegationHostOptions['onNested']>>(() => true);
+  const { host, built, children, port } = rig({ hang: true, maxDepth: 3, onNested: observe });
   try {
     const lead = await host.delegateTask({ name: 'Lead', task: 'Lead task' });
     const nested = built[0]?.options.delegation;
@@ -4116,6 +4126,11 @@ it('preserves the leaf report when forgetting every level of an idle tree', asyn
     const leaf = await deeper.delegateTask({ name: 'Leaf', task: 'Leaf task' });
     if (leaf.status !== 'accepted') throw new Error('no leaf');
     children[2]?.release();
+    expect(observe).toHaveBeenCalledWith({
+      status: 'started',
+      parent: 'Lead / Middle',
+      name: 'Leaf',
+    });
     await deeper.delegationStatus([leaf.worker.id], 1000);
     for (const index of [1, 0]) {
       children[index]?.release();

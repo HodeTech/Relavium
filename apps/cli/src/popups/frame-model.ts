@@ -43,6 +43,7 @@ import {
   inertLegendText,
   legend,
   legendSeparator,
+  legendItems,
   renderedLegendRows,
   legendSpans,
   type LegendExit,
@@ -268,6 +269,8 @@ type PopupBodyContent =
             readonly selected: number;
             /** What `←/→` does, as the legend names it (`tabs` on a work sheet; `list` unless said). */
             readonly verb?: string | undefined;
+            /** Prefer a host navigation hint next to the tabs when it fits. */
+            readonly inlineKey?: '←/→';
           }
         | undefined;
       readonly lead?: string | undefined;
@@ -527,6 +530,38 @@ function clippedLine(
 ): SheetLine {
   const clipped = clipPopupLine(text, width);
   return { kind, text: clipped, spans: [...clampSpans(spans, clipped.length)] };
+}
+
+type ListTabs = NonNullable<Extract<PopupContent, { kind: 'list' }>['tabs']>;
+
+// Share the fit decision with the footer. Never remove a tab or the
+// selected marker to make room for a hint.
+export function listTabHint(tabs: ListTabs, width: number) {
+  if (!tabs.inlineKey) return;
+  const hint = legendItems([{ keys: tabs.inlineKey, verb: 'tabs' }], plainFormInForce());
+  const used = tabs.labels.reduce((n, label) => n + 4 + displayWidth(popupText(label)), -1);
+  const at = width - displayWidth(hint.text);
+  if (used + 2 <= at) return { ...hint, at };
+  return undefined;
+}
+
+function listTabRow(tabs: ListTabs, width: number): SheetLine {
+  const row = tabsLine(tabs.labels, tabs.selected, width);
+  const hint = listTabHint(tabs, width);
+  if (!hint) return row;
+  const prefix = row.text + ' '.repeat(Math.max(0, hint.at - displayWidth(row.text)));
+  return {
+    ...row,
+    text: prefix + hint.text,
+    spans: [
+      ...(row.spans ?? []),
+      ...hint.spans.map((span) => ({
+        ...span,
+        from: span.from + prefix.length,
+        to: span.to + prefix.length,
+      })),
+    ],
+  };
 }
 
 /**
@@ -1171,8 +1206,7 @@ export function popupBody(
       break;
     }
     case 'list': {
-      if (content.tabs !== undefined)
-        lines.push(tabsLine(content.tabs.labels, content.tabs.selected, width));
+      if (content.tabs !== undefined) lines.push(listTabRow(content.tabs, width));
       for (const line of listLeadRows(content.lead, width))
         lines.push(bodyLine('message', line, width));
       if (content.heading !== undefined)

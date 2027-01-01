@@ -569,6 +569,18 @@ describe('operator launch summary', () => {
     expect(store.getSnapshot().state.transcript[0]?.text).toContain('1 needs attention');
   });
 
+  it('keeps follow-up counts separate from the first settlement in the same group', () => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    for (const status of ['started', 'completed', 'followUp'] as const)
+      store.observeNested({ parent: 'lead', name: 'child', status });
+    expect(store.getSnapshot().state.transcript).toMatchObject([
+      {
+        disclosure: { summary: 'Nested agents · 1 started · 1 completed · 1 follow-up' },
+        text: 'Started · lead / child\nCompleted · lead / child\nFollow-up completed · lead / child',
+      },
+    ]);
+  });
+
   it('isolates refusals, untrusted text, turn boundaries and bounded nested bursts', () => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
     const start = { parent: 'alpha', name: 'beta', status: 'started' } as const;

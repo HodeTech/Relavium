@@ -85,7 +85,7 @@ describe('safe initial archive display', () => {
     expect(entries.find((entry) => entry.text.includes('Worker result: PR reviewer'))).toEqual({
       role: 'notice',
       text: 'Worker result: PR reviewer · completed',
-      hostLead: 'yourTurn',
+      informational: true,
     });
     expect(entries.some((entry) => entry.role === 'user')).toBe(false);
   });
@@ -149,6 +149,11 @@ describe('safe initial archive display', () => {
       const entries = restore(messages, display);
       expect(entries.filter((e) => e.role === 'user').map((e) => e.text)).toEqual([
         'Worker result: my own sentence',
+      ]);
+      expect(entries.filter((entry) => entry.role === 'notice' && entry.agentActivity)).toEqual([
+        expect.objectContaining({
+          text: withLabel ? 'Worker results: 1 settled worker' : 'Earlier worker delivery',
+        }),
       ]);
       const notices = entries.filter((e) => e.role === 'notice').map((e) => e.text);
       expect(notices).toContain(
@@ -528,7 +533,13 @@ describe('MVP-3 restored structural tool groups', () => {
       entries.filter(
         (entry) => entry.role === 'notice' && entry.text.startsWith('Delegation calls'),
       ),
-    ).toEqual([{ role: 'notice', text: 'Delegation calls · 2 recorded · launch status unknown' }]);
+    ).toEqual([
+      {
+        role: 'notice',
+        agentActivity: true,
+        text: 'Delegation calls · 2 recorded · launch status unknown',
+      },
+    ]);
     expect(entries.find((entry) => entry.role === 'user')?.text).toBe(
       'Delegation calls · 9 recorded',
     );

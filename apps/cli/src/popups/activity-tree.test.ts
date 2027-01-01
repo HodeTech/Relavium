@@ -179,6 +179,9 @@ describe('Activity worker inspection', () => {
         else expect(text).toContain('branch-9');
         expect(text).toContain('2 hidden');
         expect(text).toContain('Space');
+        expect(text.match(/Left\/Right tabs/gu)).toHaveLength(1);
+        expect(text).toMatch(/Agents 29 .*Left\/Right tabs/u);
+        expect(text).toContain('return to chat');
         expect(text).not.toContain('leaf-');
         expect(text).toContain('Host max');
         expect(text).toContain('0.00213328');
@@ -190,6 +193,7 @@ describe('Activity worker inspection', () => {
     const expanded = screen(80, 'alt', true);
     expect(expanded).toContain('L2 b1-leaf-a');
     expect(expanded).toContain('2 calls');
+    expect(expanded).toContain('←/→ tabs');
     expect(expanded).not.toContain('b2-leaf');
     rig.press('', { downArrow: true });
     rig.press('r');
@@ -265,6 +269,49 @@ describe('Activity worker inspection', () => {
     expect(rows.find((r) => r.id === 'delegate:false')?.effect).toContain('no report');
     expect(rows.every((r) => r.effect?.includes('Cost unverified'))).toBe(true);
   });
+  it('keeps the child alert and selected parent legible with duplicate long names', async () => {
+    const { projection, owner, rig, open } = arrange();
+    for (const id of ['one', 'two']) {
+      projection.register(
+        {
+          ...worker(id),
+          name: 'copywriter-review',
+          status: 'completed',
+        },
+        undefined,
+        owner,
+      );
+      for (let i = 0; i < 16; i++)
+        projection.register(
+          {
+            ...worker(id + String(i), 2),
+            startedAt: i + 2,
+            ...(id === 'one' && i === 15 ? { reducedGrant: true } : {}),
+          },
+          id,
+          owner,
+        );
+    }
+    open();
+    await painted(rig);
+    const screen = () => {
+      const frame = rig.host.getSnapshot().frame;
+      if (!frame) throw new Error('Missing Activity');
+      return popupBoxOf(frame, {
+        renderer: 'alt',
+        color: false,
+        size: { cols: 80, rows: 24 },
+      }).rows.join('\n');
+    };
+    expect(select(rig)).toBe('delegate:one');
+    rig.press(' ');
+    expect(screen()).toMatch(/16 hidden .* 1 alert/u);
+    rig.press(' ');
+    for (let i = 0; i < 16; i++) rig.press('', { downArrow: true });
+    expect(select(rig)).toBe('delegate:one15');
+    expect(screen()).toMatch(/Parent .*copywriter-review .*#[a-f0-9]{12}/u);
+  });
+
   it('keeps duplicate-name labels with their worker across order changes and suffix collisions', () => {
     const first = 'alpha-123456';
     const second = 'beta-123456';

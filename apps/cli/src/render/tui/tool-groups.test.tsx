@@ -161,7 +161,7 @@ describe('interactive tool groups in both chat hosts', () => {
       expect(m.text()).toMatch(/^agent +Nested agents/mu);
       expect(m.text()).not.toContain('leaf-');
       await click();
-      await vi.waitFor(() => expect(m.text()).toContain('branch-1 / leaf-1'));
+      await vi.waitFor(() => expect(m.text()).toContain('Started | branch-1 / leaf-1'));
       expect(m.text()).toContain('Click to collapse');
       event(19, 'completed');
       await vi.waitFor(() => expect(m.text()).toContain('19 started | 19 completed'));
@@ -179,7 +179,11 @@ describe('interactive tool groups in both chat hosts', () => {
       const m = await mount({ ...variant, renderer: 'inline', size: { cols: 80, rows: 24 } });
       chat = m;
       for (let i = 1; i <= 38; i++)
-        m.store.observeNested({ parent: 'branch', name: 'leaf-' + String(i), status: 'started' });
+        m.store.observeNested({
+          parent: i === 38 ? '君'.repeat(60) + 'COND' : 'branch',
+          name: i === 38 ? '君'.repeat(60) + 'END' : 'leaf-' + String(i),
+          status: 'started',
+        });
       await vi.waitFor(() => expect(m.text()).toContain('Agent activity | /activity | /details'));
       expect(m.text()).not.toContain('leaf-');
       m.store.openDetails();
@@ -188,15 +192,29 @@ describe('interactive tool groups in both chat hosts', () => {
       await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
       expect(m.text()).toContain('branch / leaf-1');
       m.key('\x1b[F');
-      await vi.waitFor(() => expect(m.text()).toContain('branch / leaf-38'));
+      await vi.waitFor(() => expect(m.text()).toContain('END'));
+      expect(m.text()).toContain('COND');
+      expect(m.text()).toContain('[t] Collapse');
+      m.key('t');
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      expect(m.text()).not.toContain('leaf-1');
     },
   );
 
   it.each(['alt', 'inline'] as const)(
     '%s: paints both the agent label and the entire receipt in the same muted ink as a note',
     async (renderer) => {
-      const m = mountStandaloneChat({ ...variant, renderer, color: true });
+      const m = mountStandaloneChat(
+        { ...variant, renderer, size: { cols: 80, rows: 24 }, color: true },
+        {
+          seed: {
+            initialRestore: true,
+            transcript: [{ role: 'assistant', text: 'Starting both teams.' }],
+          },
+        },
+      );
       chat = m;
+      m.store.notice('Workspace context sent · /cost', undefined, { informational: true });
       for (const workerId of ['1', '2']) {
         const callId = 'session-tool:2:' + workerId;
         const toolId = 'delegate_task';
@@ -219,6 +237,10 @@ describe('interactive tool groups in both chat hosts', () => {
           phrase,
         ).toBe(true);
       };
+      const reply = m.frame().findIndex((line) => line.includes('Starting both teams.'));
+      const first = m.cells()[reply]?.find((cell) => cell.char === 'S');
+      expect(first?.style.dim).toBe(false);
+      inspect('Workspace context sent');
       inspect('Started 2 workers');
       inspect(renderer === 'alt' ? 'Nested agents' : '/details when idle');
       inspect('Child request refused');
@@ -468,7 +490,9 @@ describe('interactive tool groups in both chat hosts', () => {
       summary: 'Read after switch',
     });
     m.store.openDetails();
-    await vi.waitFor(() => expect(m.text()).toContain('read_file'));
+    // The same tool name is already in native scrollback. Wait for the
+    // selected row of the Details list before sending Enter to the popup.
+    await vi.waitFor(() => expect(m.text()).toMatch(/^ +> ok read_file/mu));
     expect(m.store.getSnapshot().review?.callId).toBe(read.callId);
     m.key('\r');
     await vi.waitFor(() => expect(m.text()).toContain('Read after switch'));

@@ -20,7 +20,7 @@ import { openIntegration } from './integration-session.js';
 import { releaseRow, openRelease } from './release-session.js';
 import { comparisonRow, openComparison } from './comparison-session.js';
 import { wrapPopupText } from './popup-text.js';
-import type { PopupSpec } from './popup-reducer.js';
+import { POPUP_KEYS, type PopupSpec } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
 import {
@@ -1236,6 +1236,7 @@ export function openHostedActivityPopup(
         ],
         selected: which,
         verb: 'tabs',
+        inlineKey: POPUP_KEYS.adjust,
       },
       lead: [
         leadFor(which),

@@ -228,7 +228,11 @@ export type TranscriptEntry =
       readonly launches?: LaunchCounts;
       /** A host-authored delegation receipt. This never represents a model reply. */
       readonly agentActivity?: true;
-      readonly nested?: { readonly started: number; readonly completed: number };
+      readonly nested?: {
+        readonly started: number;
+        readonly completed: number;
+        readonly followUps: number;
+      };
       /** Only host-authored informational records. The original stays available to inline and copy. */
       readonly disclosure?: {
         readonly id: string;

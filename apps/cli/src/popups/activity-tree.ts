@@ -402,12 +402,15 @@ export class ActivityTree {
       const unique = duplicates.has(name)
         ? '#' + activityReference('worker', worker.id) + ' ' + name
         : name;
-      return treeLabel(
+      const label = treeLabel(
         unique,
         worker.depth,
         worker.descendants.current > 0,
         this.#expanded.has(worker.id),
       );
+      // Keep the full disambiguating reference before the name. At the
+      // terminal floor reserve the remaining cells for the branch alert.
+      return duplicates.has(name) ? clipLine(label, 26) : label;
     });
     // Align the metrics without letting a long or duplicate label steal another row's space.
     const column = Math.min(22, Math.max(0, ...labels.map((label) => displayWidth(label))));
@@ -422,6 +425,13 @@ export class ActivityTree {
       const cost = formatWorkerCost(worker).full;
       const alert = op?.alert?.(worker.id)?.reason;
       const elapsed = formatElapsed(liveWorkerElapsed(worker));
+      const parent = worker.parentId ? op?.worker(worker.parentId) : undefined;
+      const family = parent
+        ? 'Parent · ' +
+          clipLine(flowLine(parent.name), 24) +
+          ' · #' +
+          activityReference('worker', parent.id)
+        : '';
       const flat = !branch && worker.depth === 1;
       const detail = [
         branchProgress(worker, open),
@@ -447,6 +457,7 @@ export class ActivityTree {
           .join(' · '),
         effectDetails: [
           ...(alert ? ['Alert · ' + flowLine(alert)] : []),
+          ...(family ? [family] : []),
           ...(delivery ? ['Delivery · ' + clipLine(flowLine(delivery), 46)] : []),
           (same ? 'Task (same task summary) · ' : 'Task · ') +
             clipLine(flowLine(worker.task), same ? 35 : 52),

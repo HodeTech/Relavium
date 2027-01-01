@@ -1165,7 +1165,9 @@ function entryRows(
         noticeLines(
           entry.launches
             ? launchText(entry.launches, cols, legendSeparator(plainFormInForce()))
-            : first,
+            : entry.agentActivity
+              ? first.replaceAll(' · ', legendSeparator(plainFormInForce()))
+              : first,
           entry.hostLead,
         ).flatMap((line, index) =>
           hangingRows(

@@ -4200,6 +4200,12 @@ it.each([true, false])(
       await vi.waitFor(() => expect(turns).toHaveLength(4));
       expect(JSON.stringify(turns[3]?.messages)).toContain('Check the last row');
       expect(handler.delegationHost?.list()).toHaveLength(1);
+      const receipts = chat
+        .getSnapshot()
+        .state.transcript.filter((entry) => entry.role === 'notice' && entry.agentActivity)
+        .map((entry) => entry.text);
+      expect(receipts).toContain('Starting ' + id + ' · /activity');
+      expect(receipts).toContain('Sent to ' + id + ' · /activity');
       expect(JSON.stringify(store.loadMessages(built.sessionId))).not.toContain('/spawn reader');
     } finally {
       await close();
