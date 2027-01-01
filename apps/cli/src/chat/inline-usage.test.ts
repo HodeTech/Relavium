@@ -308,6 +308,16 @@ it('requires media to settle through its own live path and retains the original 
   });
 });
 
+it('rejects a text-only partial receipt against a media opening', async () => {
+  const onUsageDisposition = vi.fn();
+  const { store, append } = usageRun({ onUsageDisposition });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first, mediaSubmission: true });
+  await expect(append(partial)).rejects.toThrow('media disposition');
+  expect(onUsageDisposition).not.toHaveBeenCalled();
+  expect(store.summary()).toMatchObject({ tokens: { input: 0, output: 0 }, costComplete: false });
+});
+
 it('accepts a media refusal and prevents a later price from reusing its opening', async () => {
   const onCost = vi.fn();
   const onUsageDisposition = vi.fn();

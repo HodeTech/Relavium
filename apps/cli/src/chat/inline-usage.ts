@@ -58,6 +58,8 @@ export class InlineUsageRunStore extends InMemoryRunStore {
     const media = this.#media.get(nodeId)?.invocation;
     const mediaDisposition =
       event.type === 'cost:usage_disposition' && media && inlineReceiptId(media) === key;
+    if (mediaDisposition && event.type === 'cost:usage_disposition' && event.receiptPending)
+      throw new Error('A media disposition requires a final usage receipt.');
     if (!mediaDisposition && this.#textNodes.get(key) !== nodeId)
       throw new Error('The inline usage receipt has no matching opening.');
     const accepted =
