@@ -13,6 +13,9 @@ const disputeLabels = {
   coverage: 'Incomplete or inconsistent coverage',
   verdict: 'Verdict conflicts with the first two values',
 } as const;
+function activeLimit(ms?: number) {
+  return ms === undefined ? '' : ' · active limit ' + ms + ' ms';
+}
 function disputeLabel(row: Reading) {
   const reason = row.settlement?.dispute;
   if (!reason) return row.state;
@@ -151,7 +154,7 @@ export function releaseProgress(s: ReleaseStatus) {
         ' ms · total ' +
         reader.elapsedMs +
         ' ms' +
-        (reader.allowanceMs === undefined ? '' : ' · active limit ' + reader.allowanceMs + ' ms'),
+        activeLimit(reader.allowanceMs),
     ),
     'Original plan · ' +
       (s.primary - (s.testsAdded ? 2 : 0)) +
@@ -235,6 +238,8 @@ export function releaseAttempt(
     ...(gap(row)
       ? ['Affects ' + row.affected + ' positions. The gap cannot support a complete answer.']
       : []),
-    ...timing.map(({ phase, at }) => '+' + at + ' ms · ' + phase),
+    ...timing.map(
+      ({ phase, at, allowanceMs }) => '+' + at + ' ms · ' + phase + activeLimit(allowanceMs),
+    ),
   ];
 }

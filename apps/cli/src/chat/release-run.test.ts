@@ -1173,7 +1173,8 @@ it.each([5000, 10000])(
   'rejects a late second answer without dropping paid observations (%i ms)',
   async (limit) => {
     const { context, input, policy, requests } = await rig(1);
-    let monotonic = performance.now();
+    // Subtracting these fractional starts from their deadline rounds down.
+    let monotonic = limit === 5000 ? 3192.013 : 6384.007;
     let wall = context.host.now();
     const offer = reviewRelease(
       { ...context, host: { ...context.host, now: () => wall }, readReaderCeilingMs: () => limit },
@@ -1200,6 +1201,9 @@ it.each([5000, 10000])(
       expect(state.microcents).toBeGreaterThan(0);
       expect(run.timing(1)).toContainEqual(
         expect.objectContaining({ phase: 'claimed', allowanceMs: limit }),
+      );
+      expect(releaseAttempt(state, 1, run.timing(1))?.join(' ')).toContain(
+        'claimed · active limit ' + limit + ' ms',
       );
       expect(run.timing(1).map((t) => t.phase)).toContain('reader timeout');
       expect(run.timing(1).map((t) => t.phase)).not.toContain('return captured');

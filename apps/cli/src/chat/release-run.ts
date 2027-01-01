@@ -1026,7 +1026,10 @@ export class ReleaseRun {
     let remaining = limit;
     let started = performance.now();
     let suspended = false;
-    const left = () => remaining - (suspended ? 0 : Math.max(0, performance.now() - started));
+    // Compare against the absolute boundary. Subtracting a fractional start
+    // from that same boundary can make a zero balance look positive.
+    const left = () =>
+      suspended ? remaining : Math.min(remaining, started + remaining - performance.now());
     this.#clocks.set(lease, { limit, left });
     let timer = setTimeout(expire, remaining);
     let permit: object | undefined;
@@ -1048,7 +1051,7 @@ export class ReleaseRun {
     const wait = () => {
       if (!held() || !current()) return;
       clearTimeout(timer);
-      remaining -= Math.max(0, performance.now() - started);
+      remaining = left();
       suspended = true;
       if (remaining <= 0) {
         expire();
@@ -1100,7 +1103,7 @@ export class ReleaseRun {
           }
           // Timers can be delayed by synchronous approval and storage work.
           // Check the same allowance again at the physical dispatch boundary.
-          if (performance.now() - started >= remaining) {
+          if (left() <= 0) {
             expire();
             return false;
           }
