@@ -437,7 +437,16 @@ export class ReleaseRun {
           for (const [reader, controller] of this.#active)
             if (this.#book.withdrawn(reader)) controller.abort();
           const state = this.#book.inspect(this.#now());
-          if (state.sections.length && state.sections.every((s) => s.state === 'stopped')) {
+          for (const section of state.sections)
+            if (section.state === 'stopped') this.#paused.delete(section.section);
+          this.#releaseUnused(this.#now());
+          this.#changed();
+          // A manually stopped section can retain valid paid evidence.
+          if (
+            state.sections.length &&
+            state.sections.every((s) => s.state === 'stopped') &&
+            !this.#book.progress(this.#now()).history.length
+          ) {
             this.stop('withdrawn');
             return false;
           }

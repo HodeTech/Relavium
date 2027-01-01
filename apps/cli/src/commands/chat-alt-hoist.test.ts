@@ -188,6 +188,31 @@ describe('withHoistedAltScreen (2.6.F Step 4b-3, ADR-0068 §c)', () => {
     expect(quit.writes).toContain(EXIT_SEQ);
   });
 
+  it('preserves the original failure when termination has sealed publication', async () => {
+    const h = harness();
+    const privateExits = new PrivateExitReport();
+    privateExits.observe(
+      [{ kind: 'abandoned', runId: 'private', line: 'Shutdown unconfirmed.' }],
+      undefined,
+    );
+    const warnings: string[] = [];
+    await expect(
+      withHoistedAltScreen(
+        {
+          ...opts(h, true),
+          privateExits,
+          terminating: () => true,
+          emergencyWarning: (line) => {
+            warnings.push(line);
+            throw Error('closed');
+          },
+        },
+        () => Promise.reject(Error('failed exit')),
+      ),
+    ).rejects.toThrow('failed exit');
+    expect(warnings).toEqual(['Shutdown unconfirmed.\n']);
+    expect(h.errs).toEqual([]);
+  });
   it('publishes private shutdown warnings on the primary buffer even on a failed exit', async () => {
     const h = harness();
     const privateExits = new PrivateExitReport();

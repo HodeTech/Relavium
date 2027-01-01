@@ -1019,7 +1019,7 @@ export interface HomeControllerDeps {
         readonly chat: ReportsPort;
         readonly turnInFlight: () => boolean;
         readonly submitApprovedSkill?: (line: string) => void | Promise<void>;
-      }) => void)
+      }) => void | Promise<void>)
     | undefined;
   /**
    * Open one of the settings popups ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -1135,6 +1135,7 @@ export interface HomeController {
     connectionIssue?: HomeConnectionIssue,
   ) => void;
   /** Dispatch one `useInput` event (the single raw-mode owner forwards every key here). */
+  readonly openingActivity: () => boolean;
   readonly inspectActivity: () => boolean;
   readonly handleKey: (input: string, key: HomeKeyEvent) => void;
   /** A key the host consumed before the controller (an open card takes every key): it still ends the armed interrupt state, so
@@ -5735,6 +5736,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * The controller's one open adapter (ADR-0148 §2): the popup a routed line names, over the chat in front, through the host's open ports with
    * the chat's own. Reached only for a route {@link routePopupLine} gave for this chat, so the port it names is wired.
    */
+  let openingActivity: HomeChatSession | undefined;
   const openPopupOverChat = (
     active: HomeChatSession,
     route: PopupRoute,
@@ -5757,8 +5759,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         });
       return;
     }
-    if (active.reports !== undefined)
-      deps.openReport?.({
+    if (active.reports !== undefined) {
+      const opening = deps.openReport?.({
         line: route.line,
         chat:
           route.line.kind === 'help'
@@ -5772,6 +5774,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         submitApprovedSkill: (line) =>
           sendChatLine(active, line, undefined, undefined, undefined, restore),
       });
+      if (route.line.kind === 'activity' && opening) {
+        openingActivity = active;
+        const release = () => {
+          if (openingActivity === active) openingActivity = undefined;
+        };
+        // The host owns load errors. Release keyboard custody on either outcome.
+        void opening.then(release, release);
+      }
+    }
   };
 
   // Submit `line`: a leading `!command` runs the shell escape (carried command outputs stay pending — they ride the NEXT
@@ -6949,6 +6960,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     openProviderSetup() {
       if (!exiting) openProviderSetup();
     },
+    openingActivity: () => openingActivity !== undefined && state.session === openingActivity,
     inspectActivity() {
       const active = state.mode === 'chat' ? state.session : undefined;
       if (

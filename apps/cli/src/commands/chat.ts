@@ -7958,6 +7958,8 @@ export async function withHoistedAltScreen(
      *  which SIGINT is unowned. Absent ⇒ no SIGINT net (a caller with no ink, e.g. a unit test). */
     readonly suspendPort?: SuspendPort;
     readonly externallyOwnedSignals?: boolean;
+    readonly terminating?: () => boolean;
+    readonly emergencyWarning?: (text: string) => void;
     readonly privateExits?: PrivateExitReport;
     readonly terminalOwner?: SessionChatTerminal;
   },
@@ -8039,7 +8041,19 @@ export async function withHoistedAltScreen(
     removeExitNet();
     removeSignalNet();
     removeInterruptNet();
-    for (const fact of opts.privateExits?.facts() ?? []) await opts.writeErr(fact.line + '\n');
+    for (const fact of opts.privateExits?.facts() ?? []) {
+      const line = fact.line + '\n';
+      if (!opts.terminating?.()) await opts.writeErr(line);
+      else {
+        // Termination seals publication. The exit code already carries the
+        // failure, so a final advisory must neither block nor mask it.
+        try {
+          opts.emergencyWarning?.(line);
+        } catch {
+          /* The terminal is gone. */
+        }
+      }
+    }
     if (result.summaryText !== undefined) await opts.writeOut(`${result.summaryText}\n`);
     if (result.errorText !== undefined) await opts.writeErr(result.errorText);
   }
@@ -8242,6 +8256,8 @@ export async function runReplLoop(
   try {
     await withHoistedAltScreen(
       {
+        terminating: () => deps.chatLifetime?.surface.invocation.registry.termination !== undefined,
+        emergencyWarning: (line) => deps.io.writeErr(line),
         privateExits,
         active: altActive,
         mouse: mouseEnabled,

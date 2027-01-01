@@ -259,7 +259,7 @@ export function mountHome(
             turnInFlight,
             submitApprovedSkill,
           }: Parameters<NonNullable<HomeControllerDeps['openReport']>>[0]) => {
-            void openReport({
+            return openReport({
               host: popups,
               port: chat,
               line,

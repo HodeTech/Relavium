@@ -808,7 +808,7 @@ it.each([
     id,
     tool,
     mode === 'partial search'
-      ? { path: '.', pattern: 'original', glob: 'one.txt' }
+      ? { path: '.', pattern: 'original' }
       : { path: partialList ? '.' : mode === 'missing' ? 'missing.txt' : 'one.txt' },
   ];
   writeFileSync(

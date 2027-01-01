@@ -1858,6 +1858,38 @@ it.each(
   20000,
 );
 
+it.each([true, false])(
+  'retires a paused source without concealing the independent branch (manual stop %s)',
+  async (manual) => {
+    const { preview, policy, requests, owner } = await rig(2);
+    const allowed = owner.canRead;
+    let revoked = false;
+    vi.spyOn(owner, 'canRead').mockImplementation(
+      (path, version, actor) =>
+        !(revoked && 'assignment' in actor && path.startsWith('s0-')) &&
+        allowed(path, version, actor),
+    );
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing run');
+    cleanups.push(() => run.close());
+    policy.onSend = () => {
+      if (requests.length === 1) run.hold('starts', true);
+    };
+    await vi.waitFor(() => expect(run.inspect()).toMatchObject({ verified: 2, running: 0 }), {
+      timeout: 3000,
+    });
+    expect(run.branch('s0', 'paused')).toBe(true);
+    if (manual) expect(run.branch('s1', 'stopped')).toBe(true);
+    revoked = true;
+    expect(run.evidence(1)).toBeUndefined();
+    run.hold('starts', false);
+    await run.done;
+    expect(run.evidence(1)).toBeUndefined();
+    expect(run.evidence(2)).toBeDefined();
+    expect(run.inspect()).toMatchObject({ reason: undefined, busy: false });
+  },
+  10000,
+);
 it('keeps an independent section after a source loses only its own grant', async () => {
   const { preview, policy, requests } = await rig(2);
   policy.denyInside = 1;

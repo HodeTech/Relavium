@@ -3089,12 +3089,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // The Home's one open adapter for a popup the controller routed (ADR-0148 §2): on the Home's popup host, while the Home takes input. The
       // popup's code is loaded the first time it is asked for, never at start, and a load that fails is the Home's own fault (its work owner),
       // never swallowed.
-      const openOnHome = (open: (host: PopupHost) => Promise<void>): void => {
+      const loadOnHome = (open: (host: PopupHost) => Promise<void>) => {
         const host = popups;
         if (host === undefined || homeInputSealed) return;
-        void open(host).catch((cause: unknown) => {
+        return open(host).catch((cause: unknown) => {
           ownership?.surface.work.failure(cause);
         });
+      };
+      const openOnHome = (open: (host: PopupHost) => Promise<void>): void => {
+        void loadOnHome(open);
       };
       // `[x]` in the `/workflows` popup: the export card over the command's own prepare and commit, on the Home's native flow.
       const exportPort = createExportPort({ global: deps.global, homeDir });
@@ -3212,7 +3215,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           });
         },
         openReport: ({ line, chat, turnInFlight, submitApprovedSkill }) => {
-          openOnHome((host) =>
+          return loadOnHome((host) =>
             openReport({
               host,
               port: chat,

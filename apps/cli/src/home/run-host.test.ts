@@ -1753,7 +1753,9 @@ it.each(invalidChildren)(
         message:
           mode === 'cycle'
             ? 'Workflow composition refused. A workflow references itself directly or through another child. Remove the cycle.'
-            : 'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
+            : mode === 'over-expanded'
+              ? 'Workflow composition refused. Expanded graph exceeds admission ceilings.'
+              : 'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
       });
       expect(review).not.toHaveBeenCalled();
       expect(prompt).not.toHaveBeenCalled();

@@ -3285,6 +3285,7 @@ export class DelegationHost {
   async #drainDescendants(worker: Worker): Promise<void> {
     const nested = worker.nested;
     if (nested === undefined) return;
+    let held = false;
     while (!this.#closed && !isTerminated(worker)) {
       const live = nested
         .list()
@@ -3304,6 +3305,16 @@ export class DelegationHost {
       worker.childFrames = worker.childFrames.filter((frame) =>
         nested.isDeliveryPending(frame.delivery, check),
       );
+      // The lead's provisional text cannot stand in for undelivered child
+      // reports. Join already dispatched siblings without another model turn.
+      if (held || this.#options.usageStopped?.()) {
+        held = true;
+        for (const frame of worker.childFrames)
+          nested.recordDelivery(frame.delivery, { state: 'dropped' });
+        worker.childFrames.length = 0;
+        worker.lastTurn = { status: 'failed', error: USAGE_HOLD };
+        continue;
+      }
       const { frames, text } = workerBatch(
         worker.childFrames,
         (frame) => workerData(frame.delivery, true),
@@ -3339,7 +3350,6 @@ export class DelegationHost {
     if (
       built === undefined ||
       isTerminated(worker) ||
-      this.#options.usageStopped?.() ||
       worker.agent.fallback_chain?.length ||
       this.#enforceTokenCap(worker)
     ) {

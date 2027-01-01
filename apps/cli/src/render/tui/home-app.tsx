@@ -1409,6 +1409,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       props.onSuspend?.();
       return;
     }
+    if (controller.openingActivity() && !isInterruptKey(input, key)) {
+      chatStore?.noteForeignInput(input, key);
+      return;
+    }
     if (controller.discard.getSnapshot()) {
       if (props.nativePrompt?.getSnapshot().active || props.popups?.getSnapshot().open)
         controller.discard.keep();
@@ -1552,7 +1556,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     controller.disarmInterrupt();
     if (controller.discard.paste()) return;
     const current = controller.getSnapshot();
-    if (props.inputEnabled?.() === false) {
+    if (props.inputEnabled?.() === false || controller.openingActivity()) {
       current.session?.store.noteForeignInput();
       return;
     }

@@ -83,9 +83,10 @@ it('checks every predicted affected set against fresh output on all held-out inp
     // Compare raw observed node digests without either prediction helper.
     const observed = Array.from(sample.outputs ?? [])
       .filter(([node, digest]) => baseline.outputs?.get(node) !== digest)
-      .map(([node]) => node)
-      .sort();
-    expect(observed).toEqual(['start', sample.id.slice(7), 'combine', 'check', 'answer'].sort());
+      .map(([node]) => node);
+    expect(new Set(observed)).toEqual(
+      new Set(['start', sample.id.slice(7), 'combine', 'check', 'answer']),
+    );
     const actual = observedChanges(diff, baseline, sample);
     expect(actual?.missed).toEqual([]);
     expect(actual?.removed).toEqual([]);

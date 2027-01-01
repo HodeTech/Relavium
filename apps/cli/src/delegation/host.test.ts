@@ -986,6 +986,38 @@ describe('the delegation host (2.6.N)', () => {
     },
   );
 
+  it('joins paid siblings but never publishes the provisional lead when delivery is held', async () => {
+    let held = false;
+    const { host, children, built } = rig({ hang: true, maxDepth: 2, usageStopped: () => held });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Wait' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      const first = await nested.delegateTask({ name: 'First', task: 'Check A' });
+      const second = await nested.delegateTask({ name: 'Second', task: 'Check B' });
+      if (first.status !== 'accepted' || second.status !== 'accepted')
+        throw Error('Missing leaves');
+      children[0]?.release();
+      held = true;
+      children[1]?.release();
+      await vi.waitFor(() =>
+        expect(host.operator.result(first.worker.id)).toMatchObject({ result: 'found 3 issues' }),
+      );
+      expect(host.list()[0]?.status).toBe('running');
+      expect(children[2]?.cancelled).toBe(false);
+      children[2]?.release();
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('failed'));
+      expect(host.result(lead.worker.id)).not.toHaveProperty('result', 'found 3 issues');
+      expect(children[0]?.sent).toHaveLength(1);
+      for (const id of [first.worker.id, second.worker.id]) {
+        expect(host.operator.history?.(id)).toMatchObject([
+          { result: 'found 3 issues', delivery: 'Delivery dropped' },
+        ]);
+      }
+    } finally {
+      await host.close();
+    }
+  });
   it('retains settled work and declines both new and queued work after a sibling hold', async () => {
     let held = false;
     const { host, children } = rig({ hang: true, usageStopped: () => held });
@@ -6808,8 +6840,11 @@ it.each(
       await press('\u001b[1;5B');
       const started = opening.mock.results[0];
       if (started?.type !== 'return') throw Error('Expected an Activity open request');
+      const input = vi.spyOn(m.store, 'handleReviewInput');
       await press('1');
       expect(m.store.getSnapshot().question).toBeDefined();
+      expect(input).not.toHaveBeenCalled();
+      input.mockRestore();
       finishLoading();
       await started.value;
       expect(m.popupFrame()?.spec.id).toBe('activity');

@@ -549,7 +549,9 @@ export function openComparison(
         cleared = true;
       }
       if (step === live || lostRoot || !status.positions.length)
-        child.setContent(live, progress(status));
+        // Re-publish after the guard opens. The identical scrub above was
+        // intentionally hidden from subscribers while authority changed.
+        child.setContent(live, progress(status), undefined, lostRoot ? 'select' : undefined);
       const result = status.check?.state;
       const wasChecking = checking;
       checking = result === 'waiting' || result === 'settling';

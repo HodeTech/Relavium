@@ -501,7 +501,7 @@ export class PrivateRunSourceStore {
   ): Promise<void> {
     this.#assertWrite();
     const custody = createPrivateRunCustody(db);
-    const current = custody.pending(this.#owner).find((row) => row.runId === selection.runId);
+    const current = custody.lookup(this.#owner, selection.runId);
     if (
       !current ||
       current.ownerSessionId !== selection.ownerSessionId ||
