@@ -212,6 +212,7 @@ export const WorkflowAttemptEvidenceSchema = z
     requestEvidence: LlmRequestEvidenceSchema.optional(),
     /** ADR-0309. Only the producing node and attempt give this receipt meaning. */
     verifiedRead: z.enum(['read_file', 'list_directory']).optional(),
+    readGap: z.enum(['missing', 'request', 'result', 'snapshot']).optional(),
     deploymentIndex: z.number().int().min(0).max(MAX_MODEL_FALLBACKS).optional(),
     cause: z
       .enum([
