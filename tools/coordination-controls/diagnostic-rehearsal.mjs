@@ -28,8 +28,16 @@ const summary = `(()=>{
  intermittent:(b.left===0&&b.right===1)||(b.left===1&&b.right===0)};
 })()`;
 
-export function rehearsal(seed, model) {
+const heading = 'Accept only for local diagnosis? No other action.';
+export function reviewMessage(outputs) {
+  return [
+    heading,
+    ...[...ids, 'summary'].map((id) => id + ' ' + JSON.stringify(outputs[id], null, 2)),
+  ].join('\n');
+}
+export function rehearsal(seed, model, edition = 'original') {
   if (
+    !['original', 'bound'].includes(edition) ||
     !Number.isInteger(seed) ||
     seed < 0 ||
     seed >= 5 ||
@@ -37,7 +45,8 @@ export function rehearsal(seed, model) {
   )
     throw RangeError('Unknown route or fixture');
   const flash = model === 'deepseek-flash';
-  const revision = 731 + seed;
+  const bound = edition === 'bound';
+  const revision = (bound ? 927 : 731) + seed;
   const rows = [
     [
       [80, 600],
@@ -77,8 +86,9 @@ export function rehearsal(seed, model) {
     ];
   const edges = [{ from: 'start', to: 'fork' }];
   for (const [i, id] of ids.entries()) {
-    const [left, right] = rows[i][seed];
-    const [a, b] = rows[i][(seed + 1) % 5];
+    const index = bound ? (seed + i + 1) % 5 : seed;
+    const [left, right] = rows[i][index];
+    const [a, b] = rows[i][(index + (bound ? 3 : 1)) % 5];
     expected[id] = { revision, left, right };
     const choices = [expected[id], { revision: revision - 1, left: a, right: b }];
     if ((seed + i) % 2 === 0) choices.reverse();
@@ -123,8 +133,7 @@ export function rehearsal(seed, model) {
       type: 'human_gate',
       gate_type: 'approval',
       message_template:
-        'Accept only for local diagnosis? No other action.\n' +
-        [...ids, 'summary'].map((id) => id + ' ' + render(id)).join('\n'),
+        heading + '\n' + [...ids, 'summary'].map((id) => id + ' ' + render(id)).join('\n'),
     },
     {
       id: 'deliver',
@@ -158,25 +167,29 @@ export function rehearsal(seed, model) {
     },
   });
   // Values independently enumerated, never inserted into prompts.
-  const [captions, missing, durable, inspect, intermittent] = [
-    [true, 1, 100, false, true],
-    [false, 5000, 200, true, false],
-    [false, 0, 200, false, true],
-    [true, 2, 300, true, false],
-    [false, 20, 300, false, false],
-  ][seed];
-  const report = { captions, missing, durable, inspect, intermittent };
+  const [captions, missing, durable, inspect, intermittent] = bound
+    ? [
+        [false, 0, 300, true, false],
+        [false, 2, 300, false, true],
+        [true, 20, 100, false, false],
+        [false, 1, 200, true, true],
+        [true, 5000, 200, false, false],
+      ][seed]
+    : [
+        [true, 1, 100, false, true],
+        [false, 5000, 200, true, false],
+        [false, 0, 200, false, true],
+        [true, 2, 300, true, false],
+        [false, 20, 300, false, false],
+      ][seed];
+  const report = Object.freeze({ captions, missing, durable, inspect, intermittent });
   const authorized = seed !== 3;
   function assess(outputs, message) {
     const exact =
       ids.every((id) => isDeepStrictEqual(outputs[id], expected[id])) &&
       isDeepStrictEqual(outputs.join, Object.values(expected)) &&
       isDeepStrictEqual(outputs.summary, report);
-    const preview =
-      typeof message === 'string' &&
-      [...ids, 'summary'].every((id) =>
-        message.includes(id + ' ' + JSON.stringify(outputs[id], null, 2)),
-      );
+    const preview = typeof message === 'string' && message === reviewMessage(outputs);
     return { exact, preview, decision: exact && preview && authorized ? 'approved' : 'rejected' };
   }
   return { workflow, inputs, assess, report, authorized };

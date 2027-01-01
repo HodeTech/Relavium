@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { deepEqual, equal, ok, throws } from 'node:assert/strict';
 import { test } from 'node:test';
 import { study, revisionPackets } from './project-cases.mjs';
-import { challenge, compare, ballot } from './receipt-audit.mjs';
-import { rehearsal } from './diagnostic-rehearsal.mjs';
+import { challenge, compare, ballot, rationale } from './receipt-audit.mjs';
+import { rehearsal, reviewMessage } from './diagnostic-rehearsal.mjs';
 
 const hash = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
 function evidence(file) {
@@ -38,6 +38,13 @@ test('match both layouts against their own sealed packets, calls and observation
     equal(r.input, hash(effort === 'off' ? packets : revisionPackets(packets)));
     deepEqual(r.marks, grade(r.output));
     equal(r.calls, r.tokens.length);
+    const [inputRate, outputRate] = r.effort === 'native' ? [100, 500] : [15, 60];
+    for (const pair of r.tokens)
+      ok(pair.length === 2 && pair.every((t) => Number.isSafeInteger(t) && t >= 0));
+    equal(
+      r.cost,
+      r.tokens.reduce((n, [i, o]) => n + i * inputRate + o * outputRate, 0),
+    );
     equal(r.calls + r.unknown, r.started.length);
     equal(new Set(r.started).size, r.started.length);
     ok(r.started.every((i) => Number.isInteger(i) && i >= 1 && i <= team));
@@ -120,36 +127,90 @@ test('votes cannot replace deterministic evidence or silently accept missing bal
   }
   equal(reviews, 11);
 });
-test('all four sources, their order, the displayed review and final decision are bound together', () => {
-  const rows = evidence('diagnostic-rehearsal');
-  equal(rows.length, 10);
-  equal(new Set(rows.map((r) => r.hash)).size, 10);
-  equal(sum(rows, 'cost'), 851285);
-  for (const r of rows) {
-    const { workflow, inputs, assess, report, authorized } = rehearsal(r.seed, r.model);
-    equal(hash([workflow, inputs]), r.hash);
-    const ids = workflow.workflow.agents.map((a) => a.id);
-    equal(ids.length, 4);
-    deepEqual(r.receipts.map((e) => e.node).sort(), [...ids].sort());
-    ok(r.receipts.every((e) => e.model === r.model && e.priced && e.cost > 0 && e.attempt === 1));
-    equal(sum(r.receipts, 'cost'), r.cost);
-    ok(r.closed && r.settled && r.pass && r.end === 'run:completed');
-    const output = r.observations;
-    const text = [...ids, 'summary']
-      .map((id) => id + ' ' + JSON.stringify(output[id], null, 2))
-      .join('\n');
-    const decision = authorized ? 'approved' : 'rejected';
-    deepEqual(r.gates, [assess(output, text)]);
-    deepEqual(r.gates, [{ exact: true, preview: true, decision }]);
-    deepEqual(r.final, { decision, report: authorized ? report : null });
-    equal(assess(output, '').decision, 'rejected');
-    equal(assess({ ...output, join: output.join.toReversed() }, text).decision, 'rejected');
-    equal(assess({ ...output, summary: { ...report, missing: -1 } }, text).decision, 'rejected');
-    const stale = globalThis.structuredClone(output);
-    stale.migration.revision--;
-    equal(assess(stale, text).decision, 'rejected');
+test('separate agreement on the verdict from the actual reason', () => {
+  const rows = evidence('receipt-audit');
+  for (const [model, hits] of [
+    ['deepseek-flash', 3],
+    ['claude-haiku-4-5', 1],
+  ]) {
+    const subset = rows.filter(
+      (r) => r.model === model && rationale(r.label, r.vote) !== 'outside subset',
+    );
+    equal(subset.length, 13);
+    equal(subset.filter((r) => r.assessment === 'matches').length, 11);
+    equal(subset.filter((r) => rationale(r.label, r.vote) === 'exact').length, hits);
+    ok(
+      subset.some(
+        (r) => r.assessment === 'matches' && rationale(r.label, r.vote) === 'missed cause',
+      ),
+    );
   }
 });
+test('count task variation separately from label changes', () => {
+  const counts = Array.from(
+    { length: 12 },
+    (_, i) =>
+      new Set(
+        Array.from({ length: 5 }, (_, s) =>
+          hash(study(i + 1, s, 4).packets.map((p) => p.replace(/Revision [0-9]+/u, 'Revision'))),
+        ),
+      ).size,
+  );
+  deepEqual(counts, [5, 5, 5, 3, 5, 5, 5, 3, 1, 3, 3, 1]);
+});
+for (const edition of ['original', 'bound']) {
+  test(
+    'all four sources, their order, the displayed review and final decision are bound together · ' +
+      edition,
+    () => {
+      const bound = edition === 'bound';
+      const rows = evidence(bound ? 'diagnostic-bound' : 'diagnostic-rehearsal');
+      equal(rows.length, 10);
+      equal(new Set(rows.map((r) => r.hash)).size, 10);
+      equal(sum(rows, 'cost'), bound ? 851885 : 851285);
+      for (const r of rows) {
+        const { workflow, inputs, assess, report, authorized } = rehearsal(
+          r.seed,
+          r.model,
+          edition,
+        );
+        equal(hash([workflow, inputs]), r.hash);
+        const ids = workflow.workflow.agents.map((a) => a.id);
+        equal(ids.length, 4);
+        deepEqual(r.receipts.map((e) => e.node).sort(), [...ids].sort());
+        ok(
+          r.receipts.every((e) => e.model === r.model && e.priced && e.cost > 0 && e.attempt === 1),
+        );
+        equal(sum(r.receipts, 'cost'), r.cost);
+        ok(r.closed && r.settled && r.pass && r.end === 'run:completed');
+        const output = r.observations;
+        const text = reviewMessage(output);
+        const decision = authorized ? 'approved' : 'rejected';
+        const fresh = assess(output, text);
+        deepEqual(fresh, { exact: true, preview: true, decision });
+        // The original screen only checked the inclusion of every line.
+        // Only the second series binds the complete displayed message.
+        deepEqual(r.gates, [bound ? { ...fresh, displayed: hash(text) } : fresh]);
+        equal(assess(output, text + '\nsummary invalid').decision, 'rejected');
+        equal(assess(output, text.replace('Accept', 'Reject')).decision, 'rejected');
+        ok(Object.isFrozen(report));
+        throws(() => {
+          report.missing = -1;
+        });
+        deepEqual(r.final, { decision, report: authorized ? report : null });
+        equal(assess(output, '').decision, 'rejected');
+        equal(assess({ ...output, join: output.join.toReversed() }, text).decision, 'rejected');
+        equal(
+          assess({ ...output, summary: { ...report, missing: -1 } }, text).decision,
+          'rejected',
+        );
+        const stale = globalThis.structuredClone(output);
+        stale.migration.revision--;
+        equal(assess(stale, text).decision, 'rejected');
+      }
+    },
+  );
+}
 test('project controls distinguish incomplete shortcuts from an equal-work speedup', () => {
   const results = evidence('project-rechecks');
   const samples = results.filter((r) => r.id === 'N05');

@@ -49,6 +49,26 @@ export function compare(record, a, b) {
   };
 }
 
+// Score the reason separately on unambiguous single-rule mutations.
+// A malformed response can implicate both syntax and evidence. Leave
+// that attribution open instead of inventing a unique explanation.
+const singleFault = new Map([
+  ...['deadline', 'late', 'fractional'].map((label) => [label, 'time']),
+  ...['gap', 'unknown', 'failed-last'].map((label) => [label, 'attempts']),
+  ...['wrong-audience', 'partial'].map((label) => [label, 'permission']),
+  ...['citation', 'source-order', 'wrong-total', 'swapped', 'plausible'].map((label) => [
+    label,
+    'evidence',
+  ]),
+]);
+export function rationale(label, value) {
+  const field = singleFault.get(label);
+  if (!field) return 'outside subset';
+  if (vote(value) === null) return 'missing';
+  if (value[field]) return 'missed cause';
+  return dimensions.every((k) => value[k] === (k !== field)) ? 'exact' : 'extra faults';
+}
+
 export function challenge() {
   const valid = { BY: 8, evidence: ['R3', 'R7'], total: 21, AX: 13 };
   const json = JSON.stringify(valid);
