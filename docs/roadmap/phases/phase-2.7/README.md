@@ -4,7 +4,8 @@
 
 Start at the [merge checkpoint](implementation-log.md#pr-118-merge-checkpoint)
 and [post-merge order](remaining-action-plan.md#post-merge-order).
-The [new qualification record](uat-2/after-merge.md) separates first
+The [qualification record](uat-2/after-merge.md) includes
+[offline checks](uat-2/after-merge-checks.md) and separates first
 attempts, diagnosis, recovery and independent model grades.
 
 Read the [PR #118 follow-up](pr-118-follow-up.md) for corrections after
@@ -96,10 +97,10 @@ remain. Keep the following evidence separate.
 | Owner | Evidence still required |
 |---|---|
 | L · Operator experience | Run the [operator study](operator-study.md) with at least eight people and real terminals, including inline screen readers. Repeat [cold Activity access](qualification-results.md#o--passive-activity-sampling), [stop and cleanup](qualification-results.md#o--visible-stop-and-active-readers) on those hosts. Preserve failures by renderer. |
-| L and O · Live release | Investigate the last unconfirmed Home reader with the [stored facts](qualification-results.md#o--two-installed-drivers-on-flash). Keep the [charge reservations](qualification-results.md#o--incremental-cost-reconciliation) and earlier unknown usage. Never resubmit an uncertain request. Require a separate fresh passing twenty-reader control before testing larger sizes and recovery in both installed hosts. |
+| L and O · Live release | Preserve the [closed and uncertain attempts](uat-2/after-merge.md#live-release-and-accounting) separately. Repeat a clean twenty on each changed candidate before any hundred. Complete the interruption, repair and evidence checks for each size and host before expanding. |
 | O · Progress and quality | [Balanced trials](qualification-results.md#o--balanced-flash-readers-on-200-checks) reached every local checkpoint but missed differences. Measure visible progress and diagnostic effort in each host. Require unseen variants and independent grading before changing routing. The [worked limits](qualification-results.md#o--deepseek-worked-limits-on-2026-12-31) cover known pairs with local decisions. |
-| O · Workflows and reliability | [Changed examples](qualification-results.md#o--source-identity-on-changed-counts) passed locally. Qualify both authored and converted journeys on new tasks, including failures, timing and human decisions. The separate model graph is outside portable conversion. [Replay](qualification-results.md#o--replay-the-sanitized-scores) checks saved grades offline. |
-| Integrated verification | See the [verified PR checks](implementation-log.md#pr-118-merge-checkpoint). Check the merge run and the three individual engine coverage floors. Keep Sonar results separate from the [earlier issue inventory](pr-118-review.md#original-sonar-report). The [earlier checks](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification) cover a different revision. |
+| O · Workflows and reliability | [Changed examples](qualification-results.md#o--source-identity-on-changed-counts) and [three saved procedures](uat-2/after-merge.md#saved-procedures-in-clean-projects) passed locally. Qualify both authored and converted journeys on new tasks, including failures, timing and human decisions. The separate model graph is outside portable conversion. [Replay](qualification-results.md#o--replay-the-sanitized-scores) checks saved grades offline. |
+| Integrated verification | [PR checks](implementation-log.md#pr-118-merge-checkpoint) passed. Verify the [merge corrections](uat-2/after-merge.md#integrated-verification) on Windows ARM64 and in Sonar. The three individual package coverage floors passed locally. Integrated CI remains open. |
 
 Use the [claim decisions](qualification-results.md#o--which-results-apply),
 [diagnostic procedure](qualification-results.md#o--diagnose-a-reported-gap)

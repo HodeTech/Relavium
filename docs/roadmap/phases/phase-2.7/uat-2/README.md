@@ -6,6 +6,7 @@
 
 See the [post-merge record](after-merge.md) for the separate installed
 series, model assessment and outstanding human evidence.
+Use the [offline checks](after-merge-checks.md) to reconcile scores and costs.
 
 The [first live results](results-2026-12-31.md) cover 90 DeepSeek Flash
 submissions and 269 metered calls. **An ordinary workflow completed with

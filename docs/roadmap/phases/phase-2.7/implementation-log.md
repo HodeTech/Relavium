@@ -3511,3 +3511,28 @@ and `266b1f411`. The latter and the merge have the same Git tree,
   Identical source trees do not establish identical archive bytes.
   The [phase exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
   and public release remain separate decisions.
+
+## Post-merge qualification · 2027-01-01
+
+Follow the [qualification record](uat-2/after-merge.md) for candidate
+identities, installation, provider evidence, controls, withdrawals
+and [offline checks](uat-2/after-merge-checks.md). These changes are on
+`development` after the PR 118 merge.
+
+- `65b3621e7` through `ac96fe1fd` remove unnecessary draft pricing.
+  `6a7ce32fa` through `64f286e2a` cover transport cancellation, joins,
+  accounting and admitted time. The qualified hosts retain invocation
+  tracking. Check the separate untracked-chain limitation.
+- `e36fd2ef4` and `2c333f9de` add ordered answers and reject ambiguous
+  numbers and repeated keys. `689365e0b` limits the advertised read
+  arguments. The tool still checks every actual read.
+- `fff337afa` and `fa5e88260` address the observed Windows repair and
+  candidate handoff checks. Remote platform and gate confirmation
+  remain outstanding.
+- `ba2774eb6` checks current authority around all grants for the
+  frozen originals. The first review identified a test gap.
+  `51769aa55` asserts loss during the last callback directly. The
+  five focused tests passed. Two fresh reviewers and the independent
+  security sitting found no remaining issue in that change. The
+  installed host receives the input through the operator fixture.
+  Keep fixture revision and archive digest together.

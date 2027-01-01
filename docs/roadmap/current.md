@@ -21,8 +21,9 @@ Production signing, publishing and a website switch remain pending.
 [record of eight steps and their reviews](phases/phase-2.7/README.md#review-checkpoint).
 The [campaign corrections](phases/phase-2.7/campaign-follow-up.md)
 cover uncertain charges, incomplete replies, transfer decisions,
-local evidence checks and workflow review. Two UAT receipts remain
-unresolved. Keep the paid campaign paused.
+local evidence checks and workflow review. Keep the original
+reservations. The [owner disposition and separate fresh trials](phases/phase-2.7/uat-2/after-merge.md)
+preserve every failed and unconfirmed attempt.
 The [second UAT](phases/phase-2.7/uat-2/results-2026-12-31.md) recorded
 90 development submissions, including a completed workflow with an empty
 required answer. The [action register](phases/phase-2.7/remaining-action-plan.md#development-disposition--2027-01-01)
@@ -45,12 +46,16 @@ The [independent check](phases/phase-2.7/qualification-results.md#j--relay-throu
 preserved correct results under shared error. Keep original-source
 checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
-at twenty completed in standalone chat and stalled in Home. Start a
-[separate qualification series](phases/phase-2.7/remaining-action-plan.md#post-merge-order).
+at twenty completed in standalone chat and stalled in Home.
+[Post-merge qualification](phases/phase-2.7/remaining-action-plan.md#post-merge-order)
+now includes all 16 controlled installed passes on `ba2774eb6` and
+a fresh Flash twenty on each host. The [qualification ledger](phases/phase-2.7/uat-2/after-merge.md)
+records the larger trials, the three saved procedures and independent
+model checks. Keep the earlier hundred-reader failures visible.
 Keep the original campaign on hold and retain [unresolved charges](phases/phase-2.7/qualification-results.md#o--incremental-cost-reconciliation).
 [Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)
 includes independent grading, operator and accessibility trials,
-both workflow journeys and integrated verification. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
+workflow journeys with real operators and integrated verification. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
 remains open. Preserve ordinary execution, the published 0.2.0 baseline
 and the existing Phase 3 entry conditions.
 

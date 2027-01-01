@@ -47,6 +47,15 @@ only closes the matching profile.
 
 Record attempts in the [qualification ledger](uat-2/after-merge.md).
 
+The [installed timing controls](uat-2/after-merge.md#installed-timing-and-first-attempts)
+and [coverage measurements](uat-2/after-merge.md#integrated-verification)
+now have separate results. Retain the human and remote checks.
+The [blind comparisons](uat-2/after-merge.md#model-comparisons) and
+[engineering results](uat-2/after-merge.md#engineering-controls) are
+development evidence. The primary population remains frozen at its
+original denominator. Read [live outcomes](uat-2/after-merge.md#live-release-and-accounting)
+by candidate and input before authorizing expansion.
+
 ## Development disposition · 2027-01-01
 
 The [two implementation steps](implementation-plan.md#remaining-action-plan--2027-01-01)

@@ -6,9 +6,14 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
-The [latest checkpoint](phase-2.7/README.md#what-remains-before-acceptance)
-keeps the live release pilot on hold. The [installed Home trial](phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
-stopped at twenty readers with unresolved usage. The [200-check
+The [post-merge record](phase-2.7/uat-2/after-merge.md) separates
+installed timing, live readers, interrupted recovery and blind model
+checks. All 16 controlled installed cases passed on `ba2774eb6`,
+including four first attempts at 200 positions. Both hosts passed
+a fresh Flash twenty on that candidate. The earlier hundred-reader
+failures remain in the ledger. Keep the
+[original Home trial](phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
+and all later uncertain usage isolated. The [200-check
 comparison](phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 measures independent batches. It grants no additional capacity.
 The [campaign corrections](phase-2.7/campaign-follow-up.md) trace the
