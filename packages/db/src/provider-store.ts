@@ -217,6 +217,16 @@ export function createProviderStore(
   db: Db,
   deps: ProviderStoreDeps,
 ): ProviderStore & { readonly archive: (name: string) => void } {
+  // Keep the statement local to this store. Execute inside the current
+  // transaction on every lookup, including after rotation and rollback.
+  const prepareProviders = () =>
+    db
+      .select(providerColumns)
+      .from(llmProviders)
+      .where(isNull(llmProviders.deletedAt))
+      .orderBy(asc(llmProviders.name))
+      .prepare();
+  let providersQuery: ReturnType<typeof prepareProviders> | undefined;
   const activeRow = (name: string): LlmProviderRow | undefined =>
     db
       .select(providerColumns)
@@ -252,14 +262,7 @@ export function createProviderStore(
   };
 
   return {
-    list: () =>
-      db
-        .select(providerColumns)
-        .from(llmProviders)
-        .where(isNull(llmProviders.deletedAt))
-        .orderBy(asc(llmProviders.name))
-        .all()
-        .map(fromRow),
+    list: () => (providersQuery ??= prepareProviders()).all().map(fromRow),
 
     get: (name) => {
       const row = activeRow(name);

@@ -36,6 +36,34 @@ describe('createProviderStore', () => {
     client.sqlite.close();
   });
 
+  it('prepares the listing once while seeing changes, rollback and independent results', () => {
+    const prepare = vi.spyOn(client.sqlite, 'prepare');
+    const before = store.list();
+    const count = prepare.mock.calls.length;
+    expect(count).toBeGreaterThan(0);
+    expect(store.list()).toEqual(before);
+    expect(prepare).toHaveBeenCalledTimes(count);
+    const provider = {
+      name: 'openai',
+      displayName: 'OpenAI',
+      baseUrl: 'https://api.openai.com/v1',
+    };
+    expect(() =>
+      client.db.transaction(() => {
+        store.upsert(provider);
+        expect(store.list()).toMatchObject([{ name: 'openai' }]);
+        throw new Error('rollback');
+      }),
+    ).toThrow('rollback');
+    expect(store.list()).toEqual(before);
+    store.upsert(provider);
+    const saved = store.list();
+    expect(saved).toMatchObject([{ name: 'openai' }]);
+    store.setKeychainRef('openai', 'openai:default');
+    expect(store.list()[0]?.apiKeyKeychainRef).toBe('openai:default');
+    expect(saved[0]?.apiKeyKeychainRef).toBeUndefined();
+  });
+
   it('keeps the original binding failure when restoring durability also fails', () => {
     const primary = new Error('binding failed');
     const cleanup = new Error('restore failed');
