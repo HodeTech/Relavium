@@ -35,6 +35,7 @@ test('malformed receipt and wrong primitive types cannot grant acceptance', () =
       { elapsed: 0.5 },
       { expires: '92' },
       { attempts: ['skip', 'ok'] },
+      { attempts: new Array(2).fill('ok', 1) },
       { response: 42 },
       { response: {} },
     ].map((patch) => ({ ...record, ...patch })),

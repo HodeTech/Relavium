@@ -71,7 +71,7 @@ export function accepts(row) {
     requested > 0 &&
     requested === attempts.length &&
     attempts.at(-1) === 'ok' &&
-    attempts.every((x) => x === 'failed' || x === 'ok') &&
+    Array.from(attempts).every((x) => x === 'failed' || x === 'ok') &&
     exactReport(response)
   );
 }
