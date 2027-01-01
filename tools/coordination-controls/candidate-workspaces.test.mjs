@@ -95,7 +95,7 @@ test('check a deferred flush independently of microtask order and self-reported 
   const skipped = await observe('N05', () => ({
     ingest(rows) {
       const data = new Map();
-      for (const [key, rev] of rows.slice(1)) data.set(key, Math.max(rev, data.get(key) ?? 0));
+      for (const [key, rev] of [...rows].slice(1)) data.set(key, Math.max(rev, data.get(key) ?? 0));
       return { data, allocations: 1, seen: rows.length };
     },
   }));
@@ -103,4 +103,14 @@ test('check a deferred flush independently of microtask order and self-reported 
     skipped.failures,
     ['1000', '10000', '50000'].flatMap((size) => [size + '-cold', size + '-warm']).sort(),
   );
+});
+
+test('catch a suggestion that shortens longer cues', async () => {
+  const shortened = await observe('N06', () => ({
+    suggest(prev, cue, next) {
+      const start = Math.max(prev + 80, cue.start);
+      return cue.locked || start + 680 > next ? null : { ...cue, start, end: start + 600 };
+    },
+  }));
+  deepEqual(shortened.failures, ['feasible']);
 });

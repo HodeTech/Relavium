@@ -81,7 +81,7 @@ const probes = {
     for (const size of [1000, 10000, 50000]) {
       const rows = Array.from({ length: size }, (_, i) => [
         String(i % 127).padStart(4, '0'),
-        (i * 17) % 1009,
+        i === 0 ? 1010 : (i * 17) % 1009,
       ]);
       const expected = new Map();
       for (const [key, rev] of rows)
@@ -107,11 +107,21 @@ const probes = {
     const b = { start: 975, end: 1600, locked: false };
     const d = { start: 2350, end: 2910, locked: false };
     const locked = { ...b, locked: true };
-    const source = [{ ...b }, { ...d }, { ...locked }];
-    check('feasible', suggest(920, b, 1690), { start: 1000, end: 1600, locked: false });
+    const long = { ...b, end: 1820 };
+    const short = { ...d };
+    const source = [b, d, locked, long, short].map((cue) => ({ ...cue }));
+    check(
+      'feasible',
+      [suggest(920, b, 1690), suggest(920, long, 1900), suggest(2290, short, 3050)],
+      [
+        { start: 1000, end: 1600, locked: false },
+        { start: 1000, end: 1820, locked: false },
+        { start: 2370, end: 2970, locked: false },
+      ],
+    );
     check('blocked', suggest(2290, d, 3000), null);
     check('locked', suggest(920, locked, 1690), null);
-    check('source', [b, d, locked], source);
+    check('source', [b, d, locked, long, short], source);
     check('zero', suggest(-80, { start: 0, end: 600, locked: false }, 680), {
       start: 0,
       end: 600,
