@@ -147,6 +147,65 @@ class BuildTests(unittest.TestCase):
             build.publish_tree(stage, target)
         self.assertFalse(any(target.iterdir()))
 
+    def test_busy_windows_runtime_moves_before_receipt(self):
+        stage = self.root / "stage"
+        (stage / "runtime").mkdir(parents=True)
+        (stage / "build.json").write_bytes(b"complete")
+        target = self.root / "claimed"
+        moved = []
+        rename = Path.rename
+
+        def busy_once(source, destination):
+            moved.append(source.name)
+            if len(moved) == 1:
+                error = PermissionError()
+                error.winerror = 32
+                raise error
+            return rename(source, destination)
+
+        with patch.object(Path, "rename", busy_once), patch("local_files.time.sleep") as wait:
+            build.publish_tree(stage, target)
+        wait.assert_called_once()
+        self.assertEqual(moved, ["runtime", "runtime", "build.json"])
+        self.assertTrue((target / "runtime").is_dir())
+        self.assertTrue((target / "build.json").is_file())
+
+    def test_permanent_or_unrelated_error_never_publishes_receipt(self):
+        for code, retries in ((5, 6), (32, 6), (33, 6), (17, 0), (None, 0)):
+            with self.subTest(code=code):
+                stage = self.root / f"stage-{code}"
+                (stage / "runtime").mkdir(parents=True)
+                (stage / "build.json").write_bytes(b"complete")
+                target = self.root / f"claimed-{code}"
+                error = PermissionError()
+                if code is not None:
+                    error.winerror = code
+                with patch.object(Path, "rename", side_effect=error) as rename, \
+                        patch("local_files.time.sleep") as wait, \
+                        self.assertRaisesRegex(OSError, "fresh --output"):
+                    build.publish_tree(stage, target)
+                self.assertEqual(wait.call_count, retries)
+                self.assertEqual(rename.call_count, retries + 1)
+                self.assertTrue(target.is_dir())
+                self.assertFalse((target / "build.json").exists())
+
+    def test_replaced_output_during_retry_is_not_used(self):
+        stage = self.root / "stage"
+        (stage / "runtime").mkdir(parents=True)
+        target = self.root / "claimed"
+        error = PermissionError()
+        error.winerror = 32
+
+        def replace_output(_delay):
+            os.rename(target, self.root / "original")
+            target.mkdir()
+
+        with patch.object(Path, "rename", side_effect=error) as rename, \
+                patch("local_files.time.sleep", replace_output), \
+                self.assertRaisesRegex(OSError, "fresh --output"):
+            build.publish_tree(stage, target)
+        rename.assert_called_once()
+
     def test_partial_output_has_no_receipt_and_requires_a_fresh_path(self):
         stage = self.root / "staging"
         stage.mkdir()
