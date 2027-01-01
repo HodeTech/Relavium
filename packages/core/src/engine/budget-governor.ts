@@ -169,7 +169,7 @@ export class BudgetPauseError extends RelaviumError {
       gateType: 'approval',
       message:
         (owners
-          ? `This dispatch needs approval from all listed run budgets (${owners.join(', ')}). `
+          ? `This dispatch needs approval from all listed run budgets (${owners.join(', ')}). The cap and spend below refer to the first listed budget. `
           : '') +
         `This agent step's next LLM call would push the run past its budget cap of ${this.limitMicrocents} ` +
         `micro-cents (already spent ${this.spentMicrocents}). ${approval}` +

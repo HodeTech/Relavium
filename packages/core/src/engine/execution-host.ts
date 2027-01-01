@@ -41,6 +41,7 @@ import {
   nodeIdFromRunScope,
   RunAlreadyTerminalError,
   type RunEvent,
+  CATALOG_ADMISSION_VERSIONS,
   RunSuspensionReducer,
   type RunLeaseInfo,
   type RunLeasePort,
@@ -516,6 +517,15 @@ export class InMemoryRunStore implements RunStore {
           throw new CorruptRunEventError(runId, event.sequenceNumber, event.type, cause);
         }
       }
+      // The composition owner reconciles the whole tree with parent identity.
+      if (
+        events.some(
+          (e) =>
+            e.type === 'run:admission_contract' &&
+            e.version === CATALOG_ADMISSION_VERSIONS.composition,
+        )
+      )
+        continue;
       interrupted.push({
         runId,
         workflowId: started.workflowId,

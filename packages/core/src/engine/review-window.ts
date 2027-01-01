@@ -1,3 +1,4 @@
+import { ReviewAdmissionError } from './review-error.js';
 /** ADR-0281. One process-local instance per host-verified quota owner.
  * The pool owns waiting descriptors. No retry, allocation of connections
  * or alternate provider choice occurs here. Each permit covers one
@@ -22,7 +23,8 @@ export class ReviewWindow {
   #pressure: Pressure = { kind: 'clear' };
   #clock = 0;
   constructor(readonly limit: 1 | 2 | 4) {
-    if (![1, 2, 4].includes(limit)) throw new Error('Invalid review window.');
+    if (![1, 2, 4].includes(limit))
+      throw new ReviewAdmissionError('invalid_review', 'Invalid review window.');
   }
 
   get active() {

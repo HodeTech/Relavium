@@ -6,6 +6,16 @@ import { ReviewFunds } from './review-funds.js';
 const route = { provider: 'anthropic', model: 'claude-sonnet-4-6' } as const;
 const quote = { ...route, attempts: 6, perAttempt: 100, close: 0 };
 
+it('leaves no spendable starts or stale holds after a refused quote', () => {
+  const funds = new ReviewFunds(quote);
+  expect(funds.open(100, 0)).toBeUndefined();
+  expect(funds.remaining).toBe(0);
+  expect(funds.pair(800, 0, false)).toBeUndefined();
+  expect(funds.remaining).toBe(0);
+  expect(funds.pair(2000, 0, false)?.pairs).toHaveLength(6);
+  expect(funds.remaining).toBe(1200);
+  expect(funds.open(3000, 0)).toBeUndefined();
+});
 function request(output = 100) {
   const identity = {
     ...route,

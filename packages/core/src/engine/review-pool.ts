@@ -1,3 +1,4 @@
+import { ReviewAdmissionError } from './review-error.js';
 /** ADR-0281. Synchronous transitions for the isolated scheduling profile.
  * No provider, filesystem, callback or automatic retry. A lease is local
  * to this pool. Its holder must finish teardown before returning it. */
@@ -66,7 +67,8 @@ export class ReviewPool {
     this.#admitted = admitted;
     this.#time = admitted.start;
     this.#leads = admitted.residency?.leads.length ?? 0;
-    if (lanes.length !== admitted.plan.positions.length) throw new Error('Missing review routes.');
+    if (lanes.length !== admitted.plan.positions.length)
+      throw new ReviewAdmissionError('invalid_review', 'Missing review routes.');
     for (const [index, job] of admitted.plan.positions.entries()) {
       const lane = lanes[index];
       if (
@@ -76,7 +78,10 @@ export class ReviewPool {
         !lane.route ||
         lane.mayAsk !== Boolean(admitted.reservations[index]?.questions)
       )
-        throw new Error('Review route does not match its position.');
+        throw new ReviewAdmissionError(
+          'invalid_review',
+          'Review route does not match its position.',
+        );
       const node: Node = {
         job,
         index,
@@ -88,7 +93,8 @@ export class ReviewPool {
       };
       for (const prior of job.after) {
         const source = this.#nodes.get(prior);
-        if (!source) throw new Error('Missing review prerequisite.');
+        if (!source)
+          throw new ReviewAdmissionError('invalid_review', 'Missing review prerequisite.');
         source.dependants.push(node);
       }
       this.#nodes.set(job.id, node);
@@ -149,6 +155,8 @@ export class ReviewPool {
   #issue(node: Node, repair = false) {
     node.state = 'running';
     const parent = this.#parents.at(-1);
+    const questions =
+      this.#admitted.reservations[repair ? this.#nodes.size : node.index]?.questions ?? 0;
     const lease = Object.freeze({
       ...(parent ? { parent: parent.position } : {}),
       position: node.job.id,
@@ -156,12 +164,9 @@ export class ReviewPool {
       repair,
       generation: this.#admitted.plan.generation,
       route: node.lane.route,
-      mayAsk: node.lane.mayAsk,
+      mayAsk: questions > 0,
     });
-    this.#questions.set(
-      lease,
-      this.#admitted.reservations[repair ? this.#nodes.size : node.index]?.questions ?? 0,
-    );
+    this.#questions.set(lease, questions);
     this.#live.set(lease, node);
     if (node.index < this.#leads) this.#parents.push(lease);
     return lease;

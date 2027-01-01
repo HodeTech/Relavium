@@ -2666,7 +2666,7 @@ class RunExecution {
     claimed = false,
   ): Promise<void> | undefined {
     if (
-      this.#catalogAdmissionVersion !== CATALOG_ADMISSION_VERSIONS.textData ||
+      !activeTextProfile(this.#catalogAdmissionVersion) ||
       (gate.isBudgetGate && decision.decision === 'rejected')
     )
       return;
@@ -2674,8 +2674,10 @@ class RunExecution {
     try {
       authorized =
         this.#executionMode === 'local' &&
-        this.#checkDispatchAdmission !== undefined &&
-        this.#checkPrivateContinuation?.(this.runId) === true;
+        (this.#composition
+          ? isBoundComposition(this.#composition, this.runId, this.#workflow)
+          : this.#checkDispatchAdmission !== undefined &&
+            this.#checkPrivateContinuation?.(this.runId) === true);
     } catch {
       // A lost authority proof never authorizes the answer.
     }
@@ -2686,14 +2688,14 @@ class RunExecution {
     // A restored selected gate has no armed timer. Deliver the same expiry
     // as the live owner instead of abandoning the lease on an invalid answer.
     const timeout = this.#plan.timeoutMs;
-    if (timeout !== undefined && this.#elapsedMs() >= timeout) {
+    if (timeout !== undefined && current - this.#startEpochMs >= timeout) {
       if (claimed) this.#resolvedGates.delete(gateId);
       return this.#onRunTimeout(timeout);
     }
     if (
       gate.expiresAt &&
       !this.#timingOutGates.has(gateId) &&
-      Date.parse(this.#host.clock.now()) >= Date.parse(gate.expiresAt)
+      current >= Date.parse(gate.expiresAt)
     ) {
       if (claimed) this.#resolvedGates.delete(gateId);
       return this.#onGateTimeout(gateId, gate.vertexId, gate.timeoutAction ?? 'reject');
@@ -2762,16 +2764,6 @@ class RunExecution {
       );
     const expired = this.#assertPrivateDecision(gateId, gate, decision);
     if (expired) return expired;
-    if (
-      this.#composition &&
-      !(gate.isBudgetGate && decision.decision === 'rejected') &&
-      !isBoundComposition(this.#composition, this.runId, this.#workflow)
-    )
-      throw new EngineStateError(
-        'invalid_decision',
-        'Review the current workflow tree and routes before continuing.',
-        { runId: this.runId, gateId },
-      );
     if (gate.isBudgetGate) {
       await this.#resumeBudgetGate(gateId, gate, decision, alreadyGated);
       return;
@@ -2849,12 +2841,12 @@ class RunExecution {
     ) {
       return;
     }
-    const expiredWhilePinning = this.#assertPrivateDecision(gateId, gate, decision, true);
-    if (expiredWhilePinning) return expiredWhilePinning;
     if (!this.#canCommitTreeDecision(gateId, gate, decision)) {
       this.#schedule();
       return;
     }
+    const expiredWhilePinning = this.#assertPrivateDecision(gateId, gate, decision, true);
+    if (expiredWhilePinning) return expiredWhilePinning;
     this.#pendingGates.delete(gateId);
     const state = this.#states.get(gate.vertexId);
     if (state !== undefined) {
@@ -2932,10 +2924,7 @@ class RunExecution {
       if (
         ((gate.isBudgetGate && decision.decision === 'rejected') ||
           isBoundComposition(binding, this.runId, this.#workflow)) &&
-        this.#lane?.current(binding.current) &&
-        (decision.decidedBy === 'timeout' ||
-          !gate.expiresAt ||
-          Date.parse(this.#host.clock.now()) < Date.parse(gate.expiresAt))
+        this.#lane?.current(binding.current)
       )
         return true;
     } catch {
@@ -3053,12 +3042,12 @@ class RunExecution {
     this.#disarmTimer(gateId);
     try {
       if (this.#ownership === 'parked' && !(await this.#reclaim('resume'))) return;
+      if (!this.#canCommitTreeDecision(gateId, gate, decision)) return;
       const expired = this.#assertPrivateDecision(gateId, gate, decision, true);
       if (expired) {
         await expired;
         return;
       }
-      if (!this.#canCommitTreeDecision(gateId, gate, decision)) return;
       // A clock jump can overtake the timer while the operator reads the quote.
       // Do not persist permission to spend after the original attempt expires.
       if (activeTextProfile(this.#catalogAdmissionVersion) && decision.decision === 'approved') {
@@ -4622,6 +4611,25 @@ class RunExecution {
             return Promise.resolve<NodeOutcome>({
               kind: 'failed',
               error: this.#refuseBeforeSend(vertex, attemptNumber, refusal),
+            });
+        }
+        if (this.#composition && vertex.config.kind === 'subworkflow') {
+          let current = false;
+          try {
+            current =
+              isBoundComposition(this.#composition, this.runId, this.#workflow) &&
+              this.#lane?.current(this.#composition.current) === true;
+          } catch {
+            // A join cannot borrow an unreadable owner's authority.
+          }
+          if (!current)
+            return Promise.resolve<NodeOutcome>({
+              kind: 'failed',
+              error: {
+                code: 'validation',
+                message: 'The workflow tree changed before child dispatch.',
+                retryable: false,
+              },
             });
         }
         const stoppedAfterAdmission = this.#stoppedAttemptOutcome(vertex.id, dispatchId);

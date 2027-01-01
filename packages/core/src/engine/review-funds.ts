@@ -49,6 +49,7 @@ export class ReviewFunds {
       this.#starts.size === this.#answers.size * 2
     );
   }
+  #opened = false;
   #paired = false;
   #close: object | undefined;
   #held = false;
@@ -58,6 +59,7 @@ export class ReviewFunds {
   open(cap: number, exposure: number) {
     const { provider, model, attempts, perAttempt, close } = this.#quote;
     if (
+      this.#opened ||
       !model ||
       !provider ||
       !amount(attempts) ||
@@ -70,12 +72,18 @@ export class ReviewFunds {
       return;
     for (let i = 0; i < attempts; i++) this.#starts.add(Object.freeze({}));
     if (close) this.#close = Object.freeze({});
-    if (!this.fits(cap, exposure)) return;
+    if (!this.fits(cap, exposure)) {
+      this.#starts.clear();
+      this.#close = undefined;
+      return;
+    }
+    this.#opened = true;
     return { starts: [...this.#starts], close: this.#close };
   }
   pair(cap: number, exposure: number, retry: boolean) {
+    if (this.#quote.close || typeof retry !== 'boolean') return;
     const allocation = this.open(cap, exposure);
-    if (!allocation?.starts.length || allocation.close || typeof retry !== 'boolean') return;
+    if (!allocation?.starts.length) return;
     this.#paired = true;
     const pairs = allocation.starts.map((read) => {
       const answer = Object.freeze({});
@@ -86,7 +94,13 @@ export class ReviewFunds {
     });
     const extra = retry ? Object.freeze({}) : undefined;
     if (extra) this.#starts.add(extra);
-    if (!this.fits(cap, exposure)) return;
+    if (!this.fits(cap, exposure)) {
+      this.#starts.clear();
+      this.#answers.clear();
+      this.#waiting.clear();
+      this.#opened = this.#paired = false;
+      return;
+    }
     return { pairs, extra };
   }
   hold(held: boolean) {

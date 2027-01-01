@@ -1,4 +1,4 @@
-import type { RunEvent } from '@relavium/shared';
+import { RunSuspensionReducer, type RunEvent } from '@relavium/shared';
 import { createStandardNodeExecutor } from './node-handlers/dispatcher.js';
 import { CompositionLane } from './composition-lane.js';
 import { BudgetGovernor } from './budget-governor.js';
@@ -369,7 +369,7 @@ it('executes the admitted child with its own ledger and uses only the named retu
       parent.start({ ...basic, ...(marker ? { catalogAdmissionVersion: marker } : {}) }),
     ).toThrow(/admission|reviewed/u);
   }
-  const binding = { plan, runId: rootId, current: () => true };
+  const binding = { plan, runId: rootId, current: () => true, owns: () => true };
   const launch = {
     ...basic,
     admittedRunId: rootId,
@@ -457,6 +457,9 @@ it('executes the admitted child with its own ledger and uses only the named retu
         nodeId: 'parallel',
         error: { code: 'validation', message: 'Cannot continue', retryable: false },
       });
+    const suspended = new RunSuspensionReducer();
+    for (const event of prior) suspended.apply(event);
+    expect(suspended.isResumable(rootId)).toBe(true);
     const state = reconstructCheckpointState(prefix);
     expect(state?.childWaits?.size).toBe(1);
     expect(state?.unsafeReleasedDispatch).toBe(failed ? undefined : true);

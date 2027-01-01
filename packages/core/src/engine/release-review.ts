@@ -105,10 +105,21 @@ function verify(row: ReleaseRow, receipt: ReleaseReceipt) {
     if (receipt.uncertain) return 'uncertain';
     if (!observed.success || seen.repeated || seen.foreign.length || seen.conflicts.length)
       return 'disputed';
-    if (reads !== 5 || !report.success || report.data.verdict === 'incomplete') return 'missing';
+    // A known local refusal before any send can only be retried through
+    // a fresh operator decision. Never infer an omission from bad model text.
+    if (!receipt.requests && !receipt.microcents && !reads && receipt.answer === undefined)
+      return 'missing';
+    if (!report.success || receipt.requests < 2) return 'disputed';
     const claim = compareObservations(expected, report.data.observations);
-    if (claim.missing.length || claim.conflicts.length || claim.foreign.length || claim.repeated)
-      return 'disputed';
+    if (claim.conflicts.length || claim.foreign.length || claim.repeated) return 'disputed';
+    if (
+      reads === 4 &&
+      report.data.verdict === 'incomplete' &&
+      claim.missing.length === 1 &&
+      claim.missing[0] === seen.missing[0]
+    )
+      return 'missing';
+    if (reads !== 5 || claim.missing.length) return 'disputed';
     const verdict = claim.differences.length ? 'different' : 'equal';
     return verdict === report.data.verdict ? verdict : 'disputed';
   };
@@ -122,6 +133,7 @@ export class ReleaseBook {
   readonly #base = new Map<string, Work>();
   readonly #current = new Map<string, Entry>();
   readonly #history: Entry[] = [];
+  readonly #withdrawn = new Set<ReleaseLease>();
   readonly #allocations: ReleaseAssignments;
   readonly #residents: number;
   readonly #expires: number;
@@ -212,6 +224,7 @@ export class ReleaseBook {
   }
   #advance(now: number) {
     if (!count(now) || now < this.#now || now >= this.#expires) {
+      if (count(now) && now >= this.#expires) this.#now = this.#expires;
       this.stop('expired');
       return false;
     }
@@ -431,10 +444,49 @@ export class ReleaseBook {
     this.#change();
     return lease;
   }
-  current(lease: ReleaseLease, now: number) {
+  /** A producing reader lost permission. Invalidate only its conclusion
+   * and premises derived from it. Preserve physical work until settlement. */
+  withdraw(lease: ReleaseLease) {
+    const entry = this.#history[lease.assignment - 1];
+    if (entry?.lease !== lease || this.#withdrawn.has(lease)) return;
+    const retire = (row: Entry) => {
+      if (this.#withdrawn.has(row.lease)) return;
+      this.#withdrawn.add(row.lease);
+      if (this.#current.get(key(row.work)) !== row) return;
+      if (row.activation) this.#allocations.withdraw(row.activation);
+      if (row.state !== 'running') {
+        if (row.work.role === 'comparison')
+          this.#allocations.record(row.work.row.id, row.revision + 1, 'missing');
+        row.state = 'stopped';
+      }
+      if (this.#replacement === row.work) this.#replacement = undefined;
+    };
+    retire(entry);
+    if (this.#current.get(key(entry.work)) === entry) {
+      if (lease.role === 'source') {
+        this.#sections.set(lease.section, 'stopped');
+        for (const child of this.#current.values())
+          if (child.work.after === lease.subject) retire(child);
+      }
+      if (lease.role === 'source' || lease.role === 'comparison') {
+        const displaced = new Set(this.#allocations.inspect().displaced);
+        for (const row of this.#current.values()) {
+          if (row.work.target && displaced.has(row.work.target)) retire(row);
+        }
+      }
+      if (this.#accepted) this.#accepted = false;
+      this.#endOfferIfIdle();
+    }
+    this.#change();
+  }
+  withdrawn(lease: ReleaseLease) {
+    return this.#withdrawn.has(lease);
+  }
+  current(lease: ReleaseLease, now: number, settling = false) {
     const entry = this.#history[lease.assignment - 1];
     return (
-      this.#advance(now) &&
+      (this.#advance(now) || (settling && this.#stop === 'uncertain')) &&
+      !this.#withdrawn.has(lease) &&
       entry?.lease === lease &&
       entry.state === 'running' &&
       this.#sections.get(lease.section) !== 'stopped'
@@ -446,7 +498,7 @@ export class ReleaseBook {
     const entry = this.#history[lease.assignment - 1];
     if (entry?.lease !== lease || entry.state !== 'running') return false;
     const { work, activation } = entry;
-    const live = this.#advance(now) && this.#sections.get(lease.section) !== 'stopped';
+    const live = this.current(lease, now, true);
     this.#running--;
     this.#change();
     const { requests, microcents } = receipt;
@@ -609,24 +661,26 @@ export class ReleaseBook {
     const status = this.inspect(now);
     const visible = status.reason !== 'withdrawn' && status.reason !== 'expired';
     const history = visible
-      ? this.#history.map((entry) => {
-          const { lease, state, settlement, work } = entry;
-          return {
-            attempt: lease.assignment,
-            generation: lease.generation,
-            section: lease.section,
-            role: lease.role,
-            subject: lease.subject,
-            firstMissingRead: settlement?.missing.length
-              ? 1 + lease.originals.findIndex((item) => item.member === settlement.missing[0])
-              : undefined,
-            occurrence: lease.occurrence,
-            state,
-            settlement,
-            current: this.#current.get(key(work)) === entry,
-            affected: work.role === 'source' ? 9 : 1,
-          };
-        })
+      ? this.#history
+          .filter((entry) => !this.#withdrawn.has(entry.lease))
+          .map((entry) => {
+            const { lease, state, settlement, work } = entry;
+            return {
+              attempt: lease.assignment,
+              generation: lease.generation,
+              section: lease.section,
+              role: lease.role,
+              subject: lease.subject,
+              firstMissingRead: settlement?.missing.length
+                ? 1 + lease.originals.findIndex((item) => item.member === settlement.missing[0])
+                : undefined,
+              occurrence: lease.occurrence,
+              state,
+              settlement,
+              current: this.#current.get(key(work)) === entry,
+              affected: work.role === 'source' ? 9 : 1,
+            };
+          })
       : [];
     return {
       ...status,

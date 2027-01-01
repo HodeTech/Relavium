@@ -195,8 +195,6 @@ it.each(['claim', 'answer', 'report', 'stop', 'expiry', 'charge', 'decline', 'wi
   },
 );
 it('reserves revision cost and the last inspection window before presenting a change', () => {
-  const pool = fixture();
-  complete(pool);
   for (const change of [
     { estimates: forecast.estimates.slice(1) },
     { afterMicrocents: 1999 },
@@ -206,6 +204,8 @@ it('reserves revision cost and the last inspection window before presenting a ch
     { revisionMicrocents: -1 },
     { beforeMicrocents: 4000, afterMicrocents: 3000 },
   ]) {
+    const pool = fixture();
+    complete(pool);
     expect(
       pool.propose(root, pool.inspect().revision, partition(20, ids.slice(1)), window, {
         ...forecast,

@@ -1,3 +1,4 @@
+import { ReviewAdmissionError } from './review-error.js';
 import type { LlmRequest } from '@relavium/llm';
 import type { AbortSignalLike, ReasoningEffort } from '@relavium/shared';
 import { captureAgentTurnOutcome, type AgentTurnParams } from './agent-turn.js';
@@ -161,12 +162,18 @@ export async function executeRootCheck(
         info.model !== check.model ||
         info.endpoint !== 'official'
       )
-        throw new Error('The root comparison no longer matches its approval.');
+        throw new ReviewAdmissionError(
+          'review_authority',
+          'The root comparison no longer matches its approval.',
+        );
       requested = true;
       const admission = await preEgress({ ...info, reviewReservation: check.reservation });
       if (!admission || admission.reservedMicrocents !== check.ceiling || !allowed()) {
         admission?.release();
-        throw new Error('The comparison reservation is unavailable.');
+        throw new ReviewAdmissionError(
+          'review_capacity',
+          'The comparison reservation is unavailable.',
+        );
       }
       paid = true;
       return {

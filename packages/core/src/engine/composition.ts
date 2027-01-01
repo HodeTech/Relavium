@@ -97,6 +97,27 @@ function freeze<T>(value: T): T {
   return value;
 }
 const refusals = {
+  local: 'Use local values without secrets or file reads.',
+  tools: 'Use tool-free text agents without external context.',
+  author: 'Only operator-authored project sources can compose.',
+  trigger: 'Use a manual trigger.',
+  context: 'Remove tool and project context declarations.',
+  data: 'Use ordinary data inputs.',
+  text: 'Only tool-free text is supported.',
+  outputFile: 'Remove output file destinations.',
+  interactive: 'Use an interactive project launch.',
+  project: 'Use an operator-authored project file.',
+  bytes: 'The expanded sources exceed 8 MiB.',
+  changed: 'A source changed during admission.',
+  catalog: 'The catalog identity changed.',
+  single: 'Use the ordinary launch for a single graph.',
+  ceiling: 'Expanded graph exceeds admission ceilings.',
+  references: 'Too many agent references.',
+  literal: 'Use a literal project agent file.',
+  duplicate: 'Duplicate agent identity.',
+  unresolved: 'Missing resolved agent.',
+  route: 'A text route was not approved.',
+  depth: 'At most three nested child levels are allowed.',
   filter: 'Use json, length or default in workflow templates.',
   binding: 'Check the workflow templates and required text settings in each source.',
   cycle: 'A workflow references itself directly or through another child. Remove the cycle.',
@@ -118,14 +139,11 @@ function requireMapping(condition: unknown, reason: keyof typeof refusals): asse
   if (!condition) throw new CompositionRefusal(reason);
 }
 
-function check(condition: unknown, reason: string): asserts condition {
-  if (!condition) throw new Error('Workflow composition refused. ' + reason);
-}
 function validateText(refs: readonly InterpolationReference[]) {
   for (const ref of refs) {
-    check(
+    requireMapping(
       ref.kind !== 'secrets' && !ref.filters.some((f) => f.name === 'read_file'),
-      'Use local values without secrets or file reads.',
+      'local',
     );
     requireMapping(
       ref.filters.every((f) => ['json', 'length', 'default'].includes(f.name)),
@@ -134,39 +152,36 @@ function validateText(refs: readonly InterpolationReference[]) {
   }
 }
 function checkAgent(agent: Agent) {
-  check(
+  requireMapping(
     !agent.tools?.length &&
       !agent.mcp_servers?.length &&
       !agent.session_context &&
       (!agent.memory || agent.memory.type === 'none'),
-    'Use tool-free text agents without external context.',
+    'tools',
   );
   validateText(templateReferences(agent.system_prompt));
 }
 function checkProfile({ workflow }: Workflow) {
-  check(
+  requireMapping(
     !Object.keys(workflow.metadata ?? {}).some((k) =>
       /^(?:relavium|managed|generated|provenance)/iu.test(k),
     ),
-    'Only operator-authored project sources can compose.',
+    'author',
   );
-  check(!workflow.trigger || workflow.trigger.type === 'manual', 'Use a manual trigger.');
-  check(
-    !workflow.tools && !workflow.context?.length,
-    'Remove tool and project context declarations.',
-  );
+  requireMapping(!workflow.trigger || workflow.trigger.type === 'manual', 'trigger');
+  requireMapping(!workflow.tools && !workflow.context?.length, 'context');
   for (const input of workflow.inputs ?? [])
-    check(!['secret', 'file_path'].includes(input.type), 'Use ordinary data inputs.');
+    requireMapping(!['secret', 'file_path'].includes(input.type), 'data');
   for (const node of workflow.nodes) {
     if (node.type === 'agent')
-      check(
+      requireMapping(
         !node.tools?.length &&
           !node.count &&
           !node.duration_seconds &&
           !node.output_modalities?.some((m) => m !== 'text'),
-        'Only tool-free text is supported.',
+        'text',
       );
-    if (node.type === 'output') check(!node.save_to, 'Remove output file destinations.');
+    if (node.type === 'output') requireMapping(!node.save_to, 'outputFile');
   }
   for (const agent of workflow.agents ?? []) if ('id' in agent) checkAgent(agent);
 }
@@ -209,9 +224,9 @@ export async function admitComposition(
   reader: CompositionReader,
   intent: 'launch' | 'identify' = 'launch',
 ): Promise<CompositionPlan> {
-  check(
+  requireMapping(
     reader.interactive === true && (reader.producer === 'home' || reader.producer === 'run'),
-    'Use an interactive project launch.',
+    'interactive',
   );
   let bytes: number = COMPOSITION_LIMITS.bytes;
   let nodes = 0,
@@ -220,18 +235,15 @@ export async function admitComposition(
   const locations = new Map<string, string>();
   function pin(item: CompositionSource): CompositionSource {
     const { identity, location, text, origin } = item;
-    check(
+    requireMapping(
       origin === 'operator-project' && identity && location && typeof text === 'string',
-      'Use an operator-authored project file.',
+      'project',
     );
-    check(
-      text.length <= bytes && (bytes -= utf8ByteLength(text)) >= 0,
-      'The expanded sources exceed 8 MiB.',
-    );
-    check(
+    requireMapping(text.length <= bytes && (bytes -= utf8ByteLength(text)) >= 0, 'bytes');
+    requireMapping(
       (!identities.has(identity) || identities.get(identity) === text) &&
         (!locations.has(location) || locations.get(location) === identity),
-      'A source changed during admission.',
+      'changed',
     );
     locations.set(location, identity);
     identities.set(identity, text);
@@ -245,38 +257,39 @@ export async function admitComposition(
     requireMapping(!parents.includes(source.identity), 'cycle');
     const definition = freeze(parseWorkflow(source.text));
     const { workflow } = definition;
-    check(!catalog || workflow.id === catalog, 'The catalog identity changed.');
+    requireMapping(!catalog || workflow.id === catalog, 'catalog');
     if (!parents.length)
-      check(
+      requireMapping(
         workflow.nodes.some((n) => n.type === 'subworkflow'),
-        'Use the ordinary launch for a single graph.',
+        'single',
       );
     checkProfile(definition);
     for (const site of collectReferences(definition)) validateText(site.references);
     nodes += workflow.nodes.length;
     edges += workflow.edges.length;
-    check(
+    requireMapping(
       nodes <= ADMISSION_CEILINGS.nodes && edges <= ADMISSION_CEILINGS.edges,
-      'Expanded graph exceeds admission ceilings.',
+      'ceiling',
     );
-    check(
-      (workflow.agents ?? []).filter((a) => '$ref' in a).length <= 64,
-      'Too many agent references.',
-    );
+    requireMapping((workflow.agents ?? []).filter((a) => '$ref' in a).length <= 64, 'references');
     const agents: CompositionPlan['agents'][number][] = [];
     const ids = new Set((workflow.agents ?? []).flatMap((a) => ('id' in a ? [a.id] : [])));
     for (const ref of workflow.agents ?? []) {
       if (!('$ref' in ref)) continue;
-      check(
+      requireMapping(
         ref.$ref.endsWith('.agent.yaml') &&
           !/[{}:$?#%*|<>\\]/u.test(ref.$ref) &&
-          !ref.$ref.startsWith('/'),
-        'Use a literal project agent file.',
+          ref.$ref
+            .split('/')
+            .every(
+              (part) => part.length > 0 && part.trim() === part && !/["\p{Cc}\p{Cf}]/u.test(part),
+            ),
+        'literal',
       );
       const file = pin(await reader.read(source, { agent: ref.$ref }, bytes));
       const agent = freeze(parseAgent(file.text));
       checkAgent(agent);
-      check(!ids.has(agent.id), 'Duplicate agent identity.');
+      requireMapping(!ids.has(agent.id), 'duplicate');
       ids.add(agent.id);
       agents.push({ source: file, definition: agent });
     }
@@ -297,24 +310,21 @@ export async function admitComposition(
       const { config } = vertex;
       if (config.kind !== 'agent') continue;
       const agent = config.resolvedAgent;
-      check(agent, 'Missing resolved agent.');
+      requireMapping(agent, 'unresolved');
       for (const option of [
         { provider: agent.provider, model: config.node.model ?? agent.model },
         ...(agent.fallback_chain ?? []),
       ]) {
         const route = Object.freeze({ provider: option.provider, model: option.model });
         const approval = reader.route(source, vertex.id, route);
-        check(approval, 'A text route was not approved.');
+        requireMapping(approval, 'route');
         routes.push({ nodeId: vertex.id, route, approval });
       }
     }
     for (const node of workflow.nodes) {
       if (node.type !== 'subworkflow') continue;
-      check(
-        parents.length < COMPOSITION_LIMITS.depth,
-        'At most three nested child levels are allowed.',
-      );
-      check(nodes < ADMISSION_CEILINGS.nodes, 'Expanded graph exceeds admission ceilings.');
+      requireMapping(parents.length < COMPOSITION_LIMITS.depth, 'depth');
+      requireMapping(nodes < ADMISSION_CEILINGS.nodes, 'ceiling');
       const target = node.workflow_id;
       const file = pin(await reader.read(source, target, bytes));
       const child = await visit(

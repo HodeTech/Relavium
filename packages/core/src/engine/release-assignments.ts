@@ -54,6 +54,10 @@ export class ReleaseAssignments {
     this.#history.set(activation, checked ? 'checked' : 'failed');
     return true;
   }
+  withdraw(activation: Activation) {
+    // Remain in history so another claim cannot inherit the old grant.
+    if (this.#history.has(activation)) this.#history.set(activation, 'failed');
+  }
   inspect() {
     const selection = this.#selection.inspect();
     const displaced: Target[] = [],

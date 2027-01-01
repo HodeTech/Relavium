@@ -1,3 +1,4 @@
+import { ReviewAdmissionError } from './review-error.js';
 import { REVIEW_LIMITS as cap } from '@relavium/shared';
 import { z } from 'zod';
 import { serialisedByteLength } from './size-bounds.js';
@@ -80,7 +81,10 @@ function pinConflict(criterion: ConflictCriterion, references: readonly Referenc
     other.unit !== original.unit ||
     other.value === original.value
   )
-    throw new Error('Expected two different current observations for one comparison.');
+    throw new ReviewAdmissionError(
+      'invalid_review',
+      'Expected two different current observations for one comparison.',
+    );
   const matches = (value: Reading | undefined, basis: Reading) =>
     !!value &&
     value.member === basis.member &&
@@ -276,7 +280,7 @@ export class ReviewCoverage {
       ) ||
       required.reduce((n, item) => n + item.references.length, 0) > cap.observations
     )
-      throw new Error('Invalid coverage scope.');
+      throw new ReviewAdmissionError('invalid_review', 'Invalid coverage scope.');
     const parsed = requirements.parse(required);
     for (const [index, item] of parsed.entries()) {
       const criterion = required[index]?.criterion;
@@ -285,7 +289,7 @@ export class ReviewCoverage {
         this.#positions.has(position) ||
         new Set(references.map((ref) => ref.member)).size !== references.length
       )
-        throw new Error('Duplicate review requirement.');
+        throw new ReviewAdmissionError('invalid_review', 'Duplicate review requirement.');
       const basis: CoverageRequirement = {
         position,
         occurrence,

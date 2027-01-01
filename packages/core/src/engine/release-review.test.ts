@@ -40,6 +40,47 @@ function receipt(lease: ReleaseLease, fail = false) {
     microcents: 7,
   };
 }
+it.each([0, 3, 4, 5])('requires a truthful single omission for repair with %i reads', (count) => {
+  for (const verdict of ['incomplete', 'equal', 'malformed']) {
+    const book = new ReleaseBook(inventory(1), { ...limits, attempts: 10 });
+    const lease = book.claim(1);
+    if (!lease) throw Error('Expected source');
+    const reads = lease.originals.slice(0, count);
+    book.settle(lease, { ...receipt(lease), reads, answer: { observations: reads, verdict } }, 2);
+    const gap = count === 4 && verdict === 'incomplete';
+    expect(book.disposition(lease)).toBe(
+      gap ? 'missing' : count === 5 && verdict === 'equal' ? 'equal' : 'disputed',
+    );
+    expect(!!book.repair(2)).toBe(gap);
+  }
+});
+it('retains an already dispatched answer after a sibling loses usage', () => {
+  const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
+  const left = book.claim(1),
+    right = book.claim(1);
+  if (!left || !right) throw Error('Expected concurrent sources');
+  book.settle(left, { ...receipt(left), uncertain: true }, 2);
+  expect(book.current(right, 2)).toBe(false);
+  expect(book.claim(2)).toBeUndefined();
+  book.settle(right, receipt(right), 3);
+  expect(book.evidence(right.assignment, 3)?.verdict).toBe('equal');
+  expect(book.inspect(3)).toMatchObject({ reason: 'uncertain', verified: 1 });
+});
+it('removes only the lost comparison and checks that relied on its section', () => {
+  const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
+  const leases = drain(book);
+  const primary = leases.find((x) => x.subject === 's0-c1' && x.role === 'comparison');
+  const check = leases.find((x) => x.subject === 's0-c1' && x.role === 'recheck');
+  if (!primary || !check) throw Error('Missing pair');
+  book.withdraw(primary);
+  expect(book.evidence(check.assignment, 2)).toBeUndefined();
+  expect(book.inspect(2)).toMatchObject({
+    verified: 18,
+    complete: false,
+    checked: ['s1-c2'],
+    waiting: ['s0'],
+  });
+});
 function drain(book: ReleaseBook, fail?: string, reverse = false, now = 1) {
   const all: ReleaseLease[] = [];
   for (;;) {

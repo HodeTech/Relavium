@@ -1,3 +1,4 @@
+import { ReviewAdmissionError } from './review-error.js';
 /** ADR-0281. A bounded, live-only comparison of integer observations.
  * The host authenticates the lease, revision, audience and original
  * observations. A reporter supplies only its own claims. */
@@ -160,9 +161,16 @@ export class ReviewDelivery {
 
   constructor(private readonly pool: ReviewPool) {
     const plan = pool.plan;
-    if (pool.nested) throw new Error('Resident leads require immediate-parent delivery.');
+    if (pool.nested)
+      throw new ReviewAdmissionError(
+        'invalid_review',
+        'Resident leads require immediate-parent delivery.',
+      );
     if (plan.positions.some((job) => job.when))
-      throw new Error('This comparison requires an unconditional inventory.');
+      throw new ReviewAdmissionError(
+        'invalid_review',
+        'This comparison requires an unconditional inventory.',
+      );
     this.#plan = plan;
     for (const job of plan.positions) this.#jobs.set(job.id, job);
   }
