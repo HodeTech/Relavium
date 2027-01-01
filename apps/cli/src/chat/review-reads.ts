@@ -1,7 +1,7 @@
 /** C. One supplied collection per operation. An authority can offer a
  * non-transferable sharing identity for equivalent reads only. This pool
  * has no filesystem, live-tool or partial-result fallback. */
-import { REVIEW_LIMITS } from '@relavium/shared';
+import { type AbortSignalLike, REVIEW_LIMITS } from '@relavium/shared';
 import type { captureSuppliedReview, SuppliedMember } from './review-source.js';
 
 type Source = NonNullable<ReturnType<typeof captureSuppliedReview>>;
@@ -80,7 +80,7 @@ export class ReviewReads {
     }
   }
 
-  observe(id: string, owner: ReviewConsumer, signal?: AbortSignal) {
+  observe(id: string, owner: ReviewConsumer, signal?: AbortSignalLike) {
     const reader = owner.reader;
     const group = owner.equivalence;
     const consumer = {
