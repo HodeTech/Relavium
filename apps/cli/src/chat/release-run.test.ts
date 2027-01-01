@@ -1004,6 +1004,46 @@ it.each([false, true])(
     }
   },
 );
+it('waits for a partial wave rather than spending elapsed time on a new reader', async () => {
+  const { context, input, requests, policy, tree } = await rig(20);
+  let wall = context.host.now();
+  let measured = performance.now();
+  const offer = reviewRelease(
+    { ...context, host: { ...context.host, now: () => wall }, readReaderMs: () => 5400 },
+    input,
+  );
+  if (!offer) throw Error('Missing offer');
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => measured);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  policy.waitForRequest = async () => {
+    await pending;
+    return false;
+  };
+  expect(tree.admit()).toBe(true);
+  const run = offer.confirm(offer.view);
+  if (!run) throw Error('No readers');
+  cleanups.push(() => run.close());
+  try {
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    wall += 4000;
+    measured += 4000;
+    tree.release();
+    run.hold('starts', true);
+    run.hold('starts', false);
+    await new Promise<void>((r) => setImmediate(r));
+    await new Promise<void>((r) => setImmediate(r));
+    expect(run.inspect().attempts).toBe(3);
+    expect(run.inspect().pendingReaders.map((r) => r.stopping)).toEqual([false, false, false]);
+  } finally {
+    wall += 300000;
+    release();
+    await run.done;
+    clock.mockRestore();
+  }
+});
 it('checks elapsed time at dispatch even before a delayed expiry timer fires', async () => {
   const { preview, policy, requests } = await rig(2);
   const real = performance.now.bind(performance);

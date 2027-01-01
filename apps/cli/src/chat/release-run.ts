@@ -911,7 +911,14 @@ export class ReleaseRun {
           this.stop(lane.state === 'review' ? 'uncertain' : 'expired');
           break;
         }
-        if (state.ready && lane.state === 'ready' && tree.admit()) {
+        // A new claim starts with its full allowance. It must fit even
+        // if a sibling has just released a previously occupied slot.
+        if (
+          state.ready &&
+          lane.state === 'ready' &&
+          this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts) &&
+          tree.admit()
+        ) {
           const lease = this.#book.claim(this.#now());
           if (lease) {
             const controller = new AbortController();
