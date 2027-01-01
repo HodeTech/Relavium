@@ -302,7 +302,7 @@ interface Rig {
   readonly states: LaunchState[];
   readonly startCalls: { readonly request: HostedStartRequest }[];
   readonly builds: ReturnType<typeof vi.fn>;
-  readonly startMcpClient: ReturnType<typeof vi.fn>;
+  readonly startMcpClient: ReturnType<typeof vi.fn<typeof realStartMcpClient>>;
   readonly home: string;
   readonly homeIo: ReturnType<typeof captureIo>;
   readonly snapshots: string[];
@@ -345,7 +345,7 @@ function rig(
     snapshots.push(JSON.stringify(channel.ui.getSnapshot()));
   });
   const builds = vi.fn();
-  const startMcpClient = vi.fn(() => realStartMcpClient([]));
+  const startMcpClient = vi.fn<typeof realStartMcpClient>(() => realStartMcpClient([]));
   const host = new RunHost({
     invocation: f.invocation,
     io: homeIo.io,
@@ -1049,12 +1049,16 @@ describe('a stop that reaches a run that is starting ends the flow (LAUNCH-2)', 
         cwd: spawn.cwd,
         grantedAt: '2026-11-24T00:00:00.000Z',
       });
-      let connectSignal: AbortSignal | undefined;
+      let connectSignal: Parameters<typeof realStartMcpClient>[1];
       r.startMcpClient.mockImplementation(
-        (_configs: unknown, signal?: AbortSignal) =>
+        (_configs, signal) =>
           new Promise<never>((_resolve, reject) => {
             connectSignal = signal;
-            signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+            const cancelConnect = () => {
+              signal?.removeEventListener('abort', cancelConnect);
+              reject(new Error('aborted'));
+            };
+            signal?.addEventListener('abort', cancelConnect);
           }),
       );
       const k = keys(r);

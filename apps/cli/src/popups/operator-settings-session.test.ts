@@ -21,7 +21,6 @@ import {
 } from '@relavium/db';
 import { AUTO_RISKS_VERSION, GlobalConfigSchema } from '@relavium/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 
 import { driverSources } from '../delegation/driver-limits.js';
 import { createSurfaceDisplay } from '../render/surface-display.js';

@@ -5,6 +5,18 @@ import { GlobalConfigSchema, McpServerRegistrationSchema, ProjectConfigSchema } 
 import { MCP_CONNECT_TIMEOUT_CEILING_MS } from './constants.js';
 
 describe('config schemas', () => {
+  it('checks the exact catalog and MCP URL spelling', () => {
+    const endpoint = 'https://docs.example/mcp';
+    const server = { name: 'docs', transport: 'http', url: endpoint };
+    expect(McpServerRegistrationSchema.parse(server).url).toBe(endpoint);
+    expect(McpServerRegistrationSchema.safeParse({ ...server, url: ' ' + endpoint }).success).toBe(
+      false,
+    );
+    for (const mirror_url of [' ' + endpoint, endpoint + ' ']) {
+      expect(GlobalConfigSchema.safeParse({ catalog: { mirror_url } }).success).toBe(false);
+    }
+  });
+
   it('points at the invalid domain without disclosing its value', () => {
     const result = GlobalConfigSchema.safeParse({
       chat_http: { allowed_domains: ['a.example', 'bad.internal'] },

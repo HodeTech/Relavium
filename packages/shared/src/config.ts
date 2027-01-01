@@ -6,6 +6,7 @@ import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
 import { McpNetworkAuthSchema, permitsMcpNetworkBearer } from './mcp-registration.js';
 import {
   URL_HAS_CREDENTIALS,
+  authoredUrl,
   chatLimit,
   commandLineEntry,
   nonEmptyString,
@@ -151,7 +152,7 @@ export const McpServerRegistrationSchema = z
     autostart: z.boolean().optional(),
     disabled: z.boolean().optional(),
     auth: McpNetworkAuthSchema.optional(),
-    url: z.string().url().optional(),
+    url: authoredUrl.optional(),
     env: z.record(z.string(), z.string()).optional(),
     // Opt into a private/loopback network endpoint (ADR-0053 §3) — see `McpServerRefSchema`. Network transports only.
     allow_local_endpoint: z.boolean().optional(),
@@ -317,9 +318,7 @@ export const GlobalConfigSchema = z
          */
         auto_refresh: z.boolean().optional(),
         /** HTTPS catalog base. Changing the host keeps the trusted signing roots and channel. */
-        mirror_url: z
-          .string()
-          .url()
+        mirror_url: authoredUrl
           .max(512)
           .refine(
             (value) =>

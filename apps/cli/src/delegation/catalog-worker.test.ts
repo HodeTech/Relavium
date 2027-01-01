@@ -292,7 +292,9 @@ it.each(['rotation', 'capacity'])(
           },
         ]);
         const wire = z
-          .object({ messages: z.array(z.object({ role: z.string(), content: z.unknown() })) })
+          .object({
+            messages: z.array(z.object({ role: z.string(), content: z.unknown().optional() })),
+          })
           .parse(requests[3]);
         expect(wire.messages.map((row) => row.role)).toEqual([
           'system',
@@ -458,7 +460,7 @@ it.each([false, true])(
                 z.object({
                   role: z.string(),
                   tool_call_id: z.string().optional(),
-                  content: z.unknown(),
+                  content: z.unknown().optional(),
                 }),
               ),
             })

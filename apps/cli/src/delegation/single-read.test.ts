@@ -5,6 +5,9 @@ import { SingleRead } from './single-read.js';
 describe('single-read assignment', () => {
   const name = 'read_file';
   it.each([
+    ['read_file', { content: 'ok' }, true],
+    ['read_file', { content: 'ok', media: {} }, false],
+    ['read_file', { content: 'ok', media: null }, false],
     ['read_file', { content: '', range: { omittedBytes: 5 } }, true],
     ['read_file', { content: '', range: { requestedEnd: 7 } }, false],
     ['list_directory', { entries: [], omittedEntries: null }, false],

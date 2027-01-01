@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { utf8ByteLength } from './bytes.js';
+import { hasUrlSyntax } from './common.js';
 import { canonicalJson, NonCanonicalValueError } from './canonical.js';
 
 /**
@@ -857,7 +858,7 @@ function applyFormat(schema: z.ZodString, format: string): z.ZodString {
       return schema.uuid();
     case 'uri':
     case 'url':
-      return schema.url();
+      return schema.refine(hasUrlSyntax, 'expected a URL');
     case 'date-time':
       // RFC 3339 `date-time`, not Zod's `.datetime()`: that one rejected the legal lowercase `t`/`z`
       // separators and a leap second (`…T23:59:60Z`), and accepted an out-of-range `+24:00` offset.
@@ -955,7 +956,8 @@ function numberSchema(
   // to the durable log and the wire. That is not a rounding residual; it is the gate approving one value
   // and the system storing another. `Infinity` and `NaN` are not JSON numbers, so nothing legitimate is
   // lost, and the MCP boundary needs it for the same reason its arguments are gated at all.
-  let schema = (integer ? z.number().int() : z.number()).finite();
+  // JSON Schema accepts integer-valued numbers beyond the safe-integer range.
+  let schema = integer ? z.number().refine(Number.isInteger, 'expected an integer') : z.number();
   const min = readBound(node, 'minimum', budget);
   const max = readBound(node, 'maximum', budget);
   if (min !== undefined) schema = schema.min(min);

@@ -4,7 +4,7 @@
 #
 # Each shard keeps `--maxWorkers=1` so the admitted-size and native-concurrency cases retain their
 # unchanged elapsed-time budgets. No test, threshold or case is removed; the four shards together
-# are the complete suite. Authoring's five files form only three non-empty Vitest slices.
+# are the complete suite. Authoring is small enough for one leg.
 # Run that whole package once on the first leg and keep empty selections fatal elsewhere.
 # The Node 22 cache is isolated from Node 24 exactly as in `floor-check`.
 name: Node 22 full compatibility

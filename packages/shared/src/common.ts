@@ -68,13 +68,22 @@ export const preservingUnknownRecord = z.custom<Record<string, unknown>>(
   { message: 'expected an object' },
 );
 
+// Zod 4's URL schema trims its output. Validate syntax separately so subsequent
+// constraints, persisted values and destinations see the authored spelling.
+const syntax = z.url();
+export const hasUrlSyntax = (text: string): boolean => syntax.safeParse(text).success;
+export const authoredUrl = z.string().refine(hasUrlSyntax, 'expected a URL');
+
 /** A positive integer (>= 1). */
-export const positiveInt = z.number().positive().refine(Number.isInteger);
+export const positiveInt = z.number().positive().refine(Number.isInteger, 'expected an integer');
 
 /** A non-negative integer (>= 0). */
 // Legacy usage and run events can carry observational counts beyond the
 // safe-integer range. Budget grants and session evidence apply their own caps.
-export const nonNegativeInt = z.number().nonnegative().refine(Number.isInteger);
+export const nonNegativeInt = z
+  .number()
+  .nonnegative()
+  .refine(Number.isInteger, 'expected an integer');
 
 /**
  * Matches a URL that embeds credentials in its authority (`scheme://user:pass@host`).

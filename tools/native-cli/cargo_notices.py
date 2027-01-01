@@ -16,6 +16,7 @@ from host_tools import host_environment, rust_tools
 
 # Exact expressions reviewed in the locked normal dependency graph.
 LICENSES = {
+    "CC0-1.0 OR MIT-0 OR Apache-2.0",
     "0BSD OR MIT OR Apache-2.0", "Unlicense OR MIT", "MIT OR Apache-2.0", "Apache-2.0 OR MIT",
     "MIT", "MIT/Apache-2.0", "Apache-2.0 OR ISC OR MIT", "Unicode-3.0", "MIT OR Zlib OR Apache-2.0",
     "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT", "ISC", "Unlicense/MIT", "BSD-3-Clause",

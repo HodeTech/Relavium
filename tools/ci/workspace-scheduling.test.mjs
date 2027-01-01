@@ -368,11 +368,8 @@ test('every sharded workspace has enough files for four nonempty Vitest slices',
       assert.ok(workflow.includes("--filter='!" + name + "'"));
       continue;
     }
-    // Vitest takes ceil(N/4) consecutive files per slice.
-    assert.ok(
-      count > 3 * Math.ceil(count / 4),
-      name + ' needs an unsharded run in node-floor-full.yml',
-    );
+    // Vitest 4 distributes remainder files one per shard.
+    assert.ok(count >= 4, name + ' needs an unsharded run in node-floor-full.yml');
   }
 });
 
@@ -1207,8 +1204,11 @@ test('the real package coverage gate rejects passing tests below each enforced f
   // beneath node_modules from coverage even when the fixture is its own root.
   const scratch = fileURLToPath(new URL('.turbo/', root));
   mkdirSync(scratch, { recursive: true });
-  const directory = mkdtempSync(join(scratch, 'relavium-coverage-floor-'));
+  const probe = mkdtempSync(join(scratch, 'relavium-coverage-floor-'));
+  // A developer's checkout may itself live beneath a directory called worktrees.
+  const directory = join(probe, 'worktrees', 'active');
   try {
+    mkdirSync(directory, { recursive: true });
     const run = (...flags) =>
       spawnSync(
         process.execPath,
@@ -1271,7 +1271,7 @@ test('the real package coverage gate rejects passing tests below each enforced f
         );
       }
   } finally {
-    rmSync(directory, { force: true, recursive: true });
+    rmSync(probe, { force: true, recursive: true });
   }
 });
 

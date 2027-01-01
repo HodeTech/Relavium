@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import {
   URL_HAS_CREDENTIALS,
+  authoredUrl,
   chatLimit,
   findDuplicates,
   jsonSchemaMetadataSchema,
@@ -240,7 +241,7 @@ export const McpServerRefSchema = z
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
     env: z.record(z.string(), z.string()).optional(),
-    url: z.string().url().optional(),
+    url: authoredUrl.optional(),
     // Opt into a private/loopback network endpoint (ADR-0053 §3), scoped to the declared host:port — relaxes the
     // SSRF range-block AND permits plaintext for THAT local endpoint only. Network transports only.
     allow_local_endpoint: z.boolean().optional(),

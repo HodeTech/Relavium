@@ -69,7 +69,7 @@ function makeSession(
   } = {},
 ): {
   session: HomeChatSession;
-  teardown: ReturnType<typeof vi.fn>;
+  teardown: ReturnType<typeof vi.fn<() => Promise<void>>>;
   lines: string[];
   store: ReturnType<typeof createChatStore>;
 } {

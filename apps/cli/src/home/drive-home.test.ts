@@ -1845,9 +1845,11 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         if (mode === 'unexpected') {
           // This native entry is before the real writer's filesystem catch; no errno or arbitrary
           // error message is granted configuration-refusal provenance.
-          vi.mocked(randomUUID).mockImplementationOnce(() => {
-            throw new Error('PRIVATE_HOME_CONFIG_INVARIANT');
-          });
+          vi.mocked(randomUUID)
+            .mockClear()
+            .mockImplementationOnce(() => {
+              throw new Error('PRIVATE_HOME_CONFIG_INVARIANT');
+            });
         }
         // `Enter` on opus, `Enter` on its form: the popup closes and hands the default to the Home's writer.
         for (const ch of 'claude-opus-5-5') popups.input(ch, {});

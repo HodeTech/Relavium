@@ -31,7 +31,10 @@ function port(
   outcome: ReviewerOutcome,
   mode: 'on' | 'shadow' = 'on',
   handle?: ShadowHandle,
-): { readonly port: ReviewerPort; readonly consult: ReturnType<typeof vi.fn> } & {
+): {
+  readonly port: ReviewerPort;
+  readonly consult: ReturnType<typeof vi.fn<() => Promise<ReviewerOutcome>>>;
+} & {
   readonly shadow: ReturnType<typeof vi.fn>;
   readonly personRejected: ReturnType<typeof vi.fn>;
 } {

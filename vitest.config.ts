@@ -1,6 +1,16 @@
 import { fileURLToPath } from 'node:url';
 import { defaultExclude, defineConfig } from 'vitest/config';
 
+// Vitest 4 applies coverage exclusions to absolute paths with substring matching.
+// A parent named worktrees or apps must not exempt the active checkout itself.
+function fromActiveRoot(glob: string): string {
+  const root = process
+    .cwd()
+    .replaceAll('\\', '/')
+    .replace(/[?*\[\]{}()!+@]/gu, '\\$&');
+  return root + '/' + glob;
+}
+
 /**
  * Directories that hold a SECOND checkout of this repo inside the working tree, and must never be collected
  * by a root run (`CR-90`).
@@ -113,9 +123,9 @@ export default defineConfig({
       exclude: [
         '**/*.test.ts',
         '**/*.test.tsx',
-        '**/apps/**',
-        '.turbo/relavium-coverage-floor-*/**',
-        ...REPO_LOCAL_CHECKOUTS,
+        fromActiveRoot('apps/**'),
+        fromActiveRoot('.turbo/relavium-coverage-floor-*/**'),
+        ...REPO_LOCAL_CHECKOUTS.map(fromActiveRoot),
       ],
       // The Phase-1 engine floor targets core, llm and mcp through per-package globs.
       // shared/db remain measured without a floor; the CI-only subset is documented below.

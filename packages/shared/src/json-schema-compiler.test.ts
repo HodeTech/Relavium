@@ -15,6 +15,24 @@ const BOUNDS: SchemaBounds = {
 const strict = (schema: unknown) => compileJsonSchemaToZod(schema, BOUNDS, 'strict');
 const lenient = (schema: unknown) => compileJsonSchemaToZod(schema, BOUNDS, 'lenient');
 
+it.each(['uri', 'url'])('checks %s constraints on the authored spelling', (format) => {
+  const value = 'https://example.com ';
+  const schema = { type: 'string', format };
+  const exact = strict({ ...schema, const: value });
+  if (!exact.ok) throw new Error(exact.reason);
+  expect(exact.schema.safeParse(value)).toEqual({ success: true, data: value });
+  expect(accepts({ ...schema, maxLength: value.length - 1 }, value)).toBe(false);
+  expect(accepts({ ...schema, pattern: ' $' }, value)).toBe(true);
+});
+
+it.each([strict, lenient])('retains the JSON integer domain in compiler mode %#', (compile) => {
+  const result = compile({ type: 'integer' });
+  if (!result.ok) throw new Error(result.reason);
+  expect(result.schema.parse(2 ** 53)).toBe(2 ** 53);
+  for (const value of [0.5, Infinity, NaN])
+    expect(result.schema.safeParse(value).success).toBe(false);
+});
+
 /** Compile in strict mode and run a value through it; throws if the schema itself was refused. */
 const accepts = (schema: unknown, value: unknown): boolean => {
   const compiled = strict(schema);

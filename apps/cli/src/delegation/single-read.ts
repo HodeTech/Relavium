@@ -6,10 +6,10 @@ import { z } from 'zod';
 const scan = z.object({ incomplete: z.literal(false) });
 const file = z.object({
   content: z.string(),
-  media: z.undefined(),
+  media: z.undefined().optional(),
   // A deliberate range may exclude bytes outside the request. A clipped
   // range reports the end the caller asked for separately.
-  range: z.object({ requestedEnd: z.undefined() }).optional(),
+  range: z.object({ requestedEnd: z.undefined().optional() }).optional(),
 });
 const listing = z.object({
   entries: z.array(z.unknown()),
