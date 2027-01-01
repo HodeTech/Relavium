@@ -1590,6 +1590,11 @@ export class FallbackChain {
           // iterator. Retrying construction after a throw can orphan the
           // first invocation when a deadline wins the race.
           this.#closeIterator(iterator);
+          // Without an invocation identity there is no safe late correction.
+          // An adapter footer can still be contradicted by the outstanding
+          // read. Only the verified stream can make that count final.
+          if (!record.invocation && !usage && nativeReceipt?.kind === 'complete')
+            usage = ownUsageEvidence({ kind: 'missing', reason: 'interrupted' });
           if (
             record.providerInvoked &&
             record.invocation !== undefined &&

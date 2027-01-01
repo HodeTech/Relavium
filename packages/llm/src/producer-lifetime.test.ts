@@ -1224,6 +1224,73 @@ it.each(['abort', 'return'] as const)(
   },
 );
 
+it.each([true, false])(
+  'never prices a provisional footer when an untracked read races cancellation (content=%s)',
+  async (content) => {
+    const caller = new AbortController();
+    const tracked = tracking();
+    const records: AttemptRecord[] = [];
+    let pulls = 0;
+    const model = 'deepseek-flash';
+    const provider = createOpenAiAdapter({
+      providerId: 'deepseek',
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                pull(controller) {
+                  const first = ++pulls === 1;
+                  const count = first ? 3 : 10;
+                  controller.enqueue(
+                    eventLine({
+                      choices: first
+                        ? [
+                            {
+                              index: 0,
+                              delta: content ? { content: 'seen' } : {},
+                              finish_reason: 'stop',
+                            },
+                          ]
+                        : [],
+                      usage: {
+                        prompt_tokens: 10,
+                        completion_tokens: count,
+                        total_tokens: 10 + count,
+                        prompt_cache_hit_tokens: 0,
+                        prompt_cache_miss_tokens: 10,
+                      },
+                    }),
+                  );
+                  if (!first) caller.abort();
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+    });
+    const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => 'offline-placeholder',
+      sleep: () => Promise.resolve(),
+      retainWork: tracked.retain,
+      onAttempt: (r) => records.push(r),
+      newAbortController: () => new AbortController(),
+      setTimer: timer().set,
+    });
+    const events = await collect(c.stream({ ...request, model, signal: caller.signal }));
+    await until(() => tracked.pending.size === 0);
+    expect(pulls).toBe(2);
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      usage: { kind: 'missing', reason: 'interrupted' },
+    });
+    expect(records[0]?.cost).toBeUndefined();
+  },
+);
+
 it.each(['now', 'microtask', 'combined', 'conflict', 'conflictWithContent', 'duplicate'] as const)(
   'retains a usage frame already delivered at cancellation (%s)',
   async (timing) => {
