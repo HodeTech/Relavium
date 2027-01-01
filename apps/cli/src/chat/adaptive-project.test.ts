@@ -1291,6 +1291,7 @@ it.each([
       expect((await observe()).information).toMatchObject({
         coordination: {
           firstWaveIfIndependent: wave,
+          nextReviewBudget: { workerRequests: 27, oneReadRepairIncluded: true },
           reviewJobs: 0,
           usable: 0,
           confirmedEarlier: 0,
@@ -1303,6 +1304,69 @@ it.each([
     }
   },
 );
+
+it('withholds the revision example when planner reservations consume the revision', async () => {
+  const { project, begin, send, execute, close } = scheduling();
+  try {
+    await begin();
+    const requests = project.view.observation.requests;
+    const reserve = () => project.attempts.reserve({}, root.provider, root.model, undefined);
+    for (let i = requests; i < 29; i++) expect(reserve()).toBe(true);
+    expect(reserve()).toBe(false);
+    const seen = await send({ action: 'observe', operation: 'held', after: 0, waitMs: 0 });
+    expect(seen.observation?.requests).toBe(requests);
+    expect(seen.information).toMatchObject({
+      coordination: { nextReviewBudget: { limitedBy: 'requests' } },
+    });
+    expect(seen.information).not.toHaveProperty('coordination.firstWaveIfIndependent');
+    expect(seen.information).not.toHaveProperty('example');
+    expect(execute).toHaveBeenCalledOnce();
+  } finally {
+    await close();
+  }
+});
+
+it.each(['both', 'pinned', 'default'])(
+  'compares only an explicit pair of review efforts as conditional advice · %s',
+  async (mode) => {
+    const { project, settled, send, execute, close } = scheduling(undefined, 2, comparisonRoute);
+    try {
+      const reviewers: AdaptivePlan['reviewers'] = [{ ...inherit, effort: 'high' }];
+      if (mode !== 'pinned') reviewers.push({ ...inherit, effort: 'low' });
+      if (mode === 'default') reviewers.push(inherit);
+      const opened = await project.run({ ...start, plan: { ...plan, reviewers } }, undefined);
+      expect(opened.status, opened.reason).toBe('ok');
+      await settled('scout');
+      const seen = await send({ action: 'observe', operation: 'check', after: 0, waitMs: 0 });
+      if (mode === 'both')
+        expect(seen.information).toMatchObject({
+          coordination: { reviewEffortIfDelegated: { literalRead: 'low', conflicts: 'high' } },
+        });
+      else expect(seen.information).not.toHaveProperty('coordination.reviewEffortIfDelegated');
+      expect(execute).toHaveBeenCalledOnce();
+      expect(project.view.assignments[0]?.choice).toEqual(inherit);
+    } finally {
+      await close();
+    }
+  },
+);
+
+it('never advertises or starts an unsupported effort pair', async () => {
+  const { project, execute } = setup();
+  try {
+    const reviewers: AdaptivePlan['reviewers'] = [
+      { ...inherit, effort: 'low' },
+      { ...inherit, effort: 'high' },
+    ];
+    const opened = await project.run({ ...start, plan: { ...plan, reviewers } }, undefined);
+    expect(opened.status).toBe('refused');
+    expect(opened.reason).toContain('effort');
+    expect(opened.information).toBeUndefined();
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    await project.close();
+  }
+});
 
 it('distinguishes a temporarily full tree from verified empty discovery', async () => {
   const { tree, begin, send, close } = scheduling(undefined, 1);
@@ -1365,6 +1429,7 @@ it.each(['unchanged', 'changed', 'unconfirmed'])(
       expect(observed.information).toMatchObject({
         coordination: { reviewJobs: 0, firstWaveIfIndependent: 0, verifiedEmpty: true },
       });
+      expect(observed.information).not.toHaveProperty('coordination.nextReviewBudget');
       const joinEmpty = example.example.adaptive;
       expect(joinEmpty).toMatchObject({ action: 'join', run, base: revision, omissions: [] });
       expect(project.view.observation.status).toBe('active');
