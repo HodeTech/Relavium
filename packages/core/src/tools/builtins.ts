@@ -1681,7 +1681,7 @@ const delegateTaskTool = defineBuiltin({
           description: 'One built-in tool id.',
         },
         description:
-          'Omit for all eligible tools. An empty list requests none. A list narrows the parent grant subject to read-only, relay and depth limits. Include every read tool needed by descendants in the lead tools too. A lead with only delegate_task and delegation_status cannot give any reader a tool. Check the launch grant and use only tools offered this turn.',
+          'Omit for all eligible tools. An empty list requests none. A list narrows the parent grant subject to read-only, relay and depth limits. Include every read tool needed by descendants in the lead tools too. A lead with only delegate_task and delegation_status cannot grant a read tool to its children. Check the launch grant and use only tools offered this turn.',
       },
     },
     required: ['name', 'task'],

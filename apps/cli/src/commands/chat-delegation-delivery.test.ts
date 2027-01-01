@@ -1703,6 +1703,44 @@ function nestedReaderLaunch(id: string): [string, string, unknown] {
   ];
 }
 
+const workerReceipt = z.object({
+  result: z.object({
+    status: z.literal('accepted'),
+    worker: z.object({ id: z.string() }),
+  }),
+});
+
+function groupSettled(request: LlmRequest, probe: number, ids: string[]) {
+  const page = z.object({
+    result: z.object({
+      contexts: z.array(
+        z.object({
+          id: z.string(),
+          status: z.string(),
+        }),
+      ),
+    }),
+  });
+  const rows = ['p3-', 'p4-'].flatMap(
+    (name) => page.parse(toolOutput(request, name + probe)).result.contexts,
+  );
+  return ids.every((id) => rows.some((row) => row.id === id && row.status === 'completed'));
+}
+
+function checkNestedReports(collections: Map<string, LlmRequest>) {
+  expect(collections.size).toBe(10);
+  for (const [id, request] of collections) {
+    const answer = z
+      .object({
+        result: z.array(z.object({ status: z.literal('ok'), result: z.string() })).length(2),
+      })
+      .parse(toolOutput(request, 'collect'));
+    const reports = answer.result.map((row) => row.result);
+    expect(reports).toContain('Both sources for ' + id + '-left');
+    expect(reports).toContain('Both sources for ' + id + '-right');
+  }
+}
+
 function nestedLeadScript(id: string) {
   return [
     workerToolRound(nestedReaderLaunch(id + '-left'), nestedReaderLaunch(id + '-right')),
@@ -1722,7 +1760,7 @@ it.each([
     writeFileSync(join(cwd, 'a.txt'), 'first');
     writeFileSync(join(cwd, 'b.txt'), 'second');
     const roots: LlmRequest[] = [];
-    const leads: LlmRequest[] = [];
+    const leadCollections = new Map<string, LlmRequest>();
     const leafRequests: LlmRequest[] = [];
     const direct = Array.from({ length: 20 }, (_, i): [string, string, unknown] => [
       'old-' + i,
@@ -1738,42 +1776,54 @@ it.each([
         tools: ['delegate_task', 'delegation_status', 'read_file'],
       },
     ]);
-    const groups = staggered ? [next.slice(0, 5), next.slice(5)] : [next];
     const rootScripts = [
       workerToolRound(...direct.slice(0, 10)),
       workerToolRound(...direct.slice(10)),
       workerToolRound(['old-status', 'delegation_status', { wait_ms: 5000 }]),
       textTurn('Private old answer.'),
-      ...groups.map((group) => workerToolRound(...group)),
+      workerToolRound(...(staggered ? next.slice(0, 5) : next)),
     ];
     const collected: string[] = [];
+    let probe = 0;
+    let checking = false;
+    function progress() {
+      checking = true;
+      probe++;
+      if (probe > 12) throw new Error('No settled lead group');
+      // Twenty old roots precede these five leads on pages of eight.
+      rootScripts.push(
+        workerToolRound(
+          ['p3-' + probe, 'delegation_status', { view: 'contexts', page: 3 }],
+          ['p4-' + probe, 'delegation_status', { view: 'contexts', page: 4 }],
+        ),
+      );
+    }
     const root = scriptedResolver(
       rootScripts,
       'openai',
       (r) => {
-        const group = groups[roots.length - 5];
         roots.push(r);
-        if (!group) return;
-        for (const [id] of group) {
-          const item = z
-            .object({
-              result: z.object({
-                status: z.literal('accepted'),
-                worker: z.object({ id: z.string() }),
-              }),
-            })
-            .safeParse(toolOutput(r, id));
+        if (roots.length < 6 || toolOutput(r, 'final-status')) return;
+        if (checking) {
+          checking = false;
+          if (groupSettled(r, probe, collected))
+            rootScripts.push(workerToolRound(...next.slice(5)));
+          else progress();
+          return;
+        }
+        for (const [id] of next.slice(collected.length)) {
+          const item = workerReceipt.safeParse(toolOutput(r, id));
           if (item.success) collected.push(item.data.result.worker.id);
         }
-        if (roots.length === 5 + groups.length)
-          rootScripts.push(
-            workerToolRound([
-              'final-status',
-              'delegation_status',
-              { ids: collected, wait_ms: 10000 },
-            ]),
-            textTurn('Summaries received.'),
-          );
+        if (staggered && collected.length === 5) return progress();
+        rootScripts.push(
+          workerToolRound([
+            'final-status',
+            'delegation_status',
+            { ids: collected, wait_ms: 10000 },
+          ]),
+          textTurn('Summaries received.'),
+        );
       },
       { parallelToolCalls: true },
     );
@@ -1808,29 +1858,25 @@ it.each([
           providers: scriptedResolver(
             scripts,
             'openai',
-            (r) => (lead ? leads : leafRequests).push(r),
+            (r) => {
+              if (!lead) leafRequests.push(r);
+              else if (toolOutput(r, 'collect')) leadCollections.set(id, r);
+            },
             { parallelToolCalls: true },
           ),
         });
       },
     });
-    // In this trace five leads and their children finish while the planner
-    // is preparing the next tool round. Nothing is read into that prompt.
+    // Model a short planning delay. The planner only sees tool responses.
     if (staggered) {
       const provider = root.resolveProvider('openai');
       if (!provider) throw new Error('Missing planner');
       const stream = provider.stream.bind(provider);
       vi.spyOn(provider, 'stream').mockImplementation((...args) => {
         const chunks = stream(...args);
-        if (roots.length !== 6) return chunks;
+        if (!checking) return chunks;
         return (async function* () {
-          await vi.waitFor(
-            () =>
-              expect(
-                handler.delegationHost?.list().filter((w) => w.status === 'completed'),
-              ).toHaveLength(25),
-            { timeout: 6000 },
-          );
+          await new Promise<void>((resolve) => setTimeout(resolve, 500));
           yield* chunks;
         })();
       });
@@ -1840,6 +1886,9 @@ it.each([
       built.session.start();
       await handler.processLine('Start 20 workers, one read each.');
       expect(JSON.stringify(roots[3]?.messages)).toContain('Previous marker');
+      expect(handler.delegationHost?.list().filter((w) => w.status === 'completed')).toHaveLength(
+        20,
+      );
       await handler.processLine(
         'Şimdi 10 üst ajan başlat, her biri ikişer alt ajan oluştursun. Alt ajanlar iki okuma yapıp üstlerine iletsin.',
       );
@@ -1847,7 +1896,10 @@ it.each([
       expect(request).toContain('Earlier single-read');
       expect(request).not.toContain('Private old answer');
       expect(JSON.stringify(roots.slice(4))).not.toContain('Previous marker');
-      expect(JSON.stringify([...leads, ...leafRequests])).not.toContain('Previous marker');
+      checkNestedReports(leadCollections);
+      expect(JSON.stringify([...leadCollections.values(), ...leafRequests])).not.toContain(
+        'Previous marker',
+      );
       expect(new Set(collected).size).toBe(10);
       const tree = handler.delegationHost?.operator.snapshot().workers ?? [];
       const leaves = tree.filter((w) => w.depth === 2);
@@ -1857,6 +1909,12 @@ it.each([
         leaves.every((w) => w.calls === 2 && w.successes === 2 && w.status === 'completed'),
       ).toBe(true);
       expect(leafRequests).toHaveLength(60);
+      const finals = leafRequests.filter((request) => toolOutput(request, 'right'));
+      expect(finals).toHaveLength(20);
+      for (const request of finals) {
+        expect(JSON.stringify(toolOutput(request, 'left'))).toContain('first');
+        expect(JSON.stringify(toolOutput(request, 'right'))).toContain('second');
+      }
       expect(
         leafRequests.every((r) => r.tools?.length === 1 && r.tools[0]?.name === 'read_file'),
       ).toBe(true);
