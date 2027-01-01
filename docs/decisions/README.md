@@ -361,6 +361,7 @@ four days after ADR-0220 was recorded.
 | 0306 | [Keep template reads from activating skipped routes](0306-keep-template-reads-from-activating-skipped-routes.md) | Accepted | 2027-01-01 |
 | 0307 | [Budget extra reader time at claim](0307-budget-extra-reader-time-at-claim.md) | Accepted | 2027-01-01 |
 | 0308 | [Review missing release readings together](0308-review-missing-release-readings-together.md) | Accepted | 2027-01-01 |
+| 0309 | [Require an observed read before workflow handoff](0309-require-an-observed-read-before-workflow-handoff.md) | Accepted | 2027-01-02 |
 
 ## Creating a new ADR
 
