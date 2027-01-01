@@ -1,3 +1,4 @@
+import { proposal } from './dispatch-baselines.mjs';
 import { choices, exercise } from './dispatch-study.mjs';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
@@ -230,5 +231,66 @@ test('the workflow itself filters costs above 95 before planning', () => {
       options.some((o) => o?.stops === 'corum,deniz,edirne'),
       admitted,
     );
+  }
+});
+
+test('the proposal arms receive identical source records with no expected answers', () => {
+  for (const stage of ['baseline', 'missing', 'restored']) {
+    const { inputs } = exercise(stage);
+    for (const model of ['deepseek-flash', 'claude-haiku-4-5']) {
+      const solo = proposal(stage, model, 1);
+      const team = proposal(stage, model, 7);
+      const network = JSON.parse(solo.inputs.network);
+      equal(network.length, 6);
+      deepStrictEqual(
+        network,
+        Object.values(team.inputs).map((r) => JSON.parse(r)),
+      );
+      for (const row of network) {
+        deepStrictEqual(Object.keys(row).sort(), [
+          'hub',
+          'lane',
+          'orders',
+          'priority',
+          'rate',
+          'stock',
+        ]);
+        for (const [role, key] of [
+          ['orders', 'orders'],
+          ['stock', 'supply'],
+          ['lane', 'lane'],
+        ])
+          deepStrictEqual(row[role], JSON.parse(inputs[key + row.hub]));
+      }
+      deepStrictEqual(solo.gold.proposal, team.gold.proposal);
+      for (const variant of [solo, team]) {
+        const { workflow } = parseWorkflow(JSON.stringify(variant.workflow));
+        equal(workflow.agents.length, variant === solo ? 1 : 7);
+        ok(workflow.agents.every((a) => a.model === model && a.tools.length === 0));
+        ok(workflow.nodes.every((n) => n.type !== 'human_gate'));
+      }
+    }
+  }
+});
+
+test('serial diagnostic inputs rotate references and preserve the actual quantities', () => {
+  for (const stage of ['baseline', 'missing', 'restored']) {
+    const original = exercise(stage);
+    for (const edition of [1, 2]) {
+      const { inputs, workflow } = proposal(stage, 'deepseek-flash', 7, edition);
+      equal(workflow.workflow.max_parallel, 1);
+      for (const row of original.records) {
+        const fresh = JSON.parse(inputs[row.hub]);
+        const { orders, stock, lane } = fresh;
+        for (const role of ['orders', 'stock', 'lane'])
+          equal(fresh[role].reference, row[role].reference + '-R' + edition);
+        equal(orders.booked - orders.cancelled, row.orders.booked - row.orders.cancelled);
+        equal(
+          stock.available - stock.reserved - stock.quarantine,
+          row.stock.available - row.stock.reserved - row.stock.quarantine,
+        );
+        deepStrictEqual({ ...lane, reference: row.lane.reference }, row.lane);
+      }
+    }
   }
 });

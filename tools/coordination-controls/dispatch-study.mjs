@@ -407,5 +407,13 @@ export function exercise(stage) {
       budget: { max_cost_microcents: 65000000, on_exceed: 'fail', strict_cost_cap: true },
     },
   };
-  return { workflow, inputs, gold, optimum, plans };
+  const records = rows.map(({ hub, priority, rate, orders, stock, lane }) => ({
+    hub,
+    priority,
+    rate,
+    orders,
+    stock,
+    lane,
+  }));
+  return { workflow, inputs, gold, optimum, plans, records };
 }
