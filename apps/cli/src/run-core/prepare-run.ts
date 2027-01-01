@@ -37,6 +37,7 @@ import {
   matchingCompositionRoots,
   createEffectJournalPort,
   createEffectJournalStore,
+  createProviderStore,
   createEffectResumePort,
   createRunLeasePort,
   createPrivateRunCustody,
@@ -701,7 +702,11 @@ export async function prepareRun(
     if (!history)
       throw new CliError('invalid_invocation', 'A workflow tree requires durable history.');
     const prices = readUserPricingOverlay(history.db);
-    const inventory = deps.providers ?? createProviderResolver(deps.io.env);
+    const inventory =
+      deps.providers ??
+      createProviderResolver(deps.io.env, undefined, {
+        providerStore: createProviderStore(history.db, { uuid: randomUUID, now: Date.now }),
+      });
     const reviewed = await readCompositionTree({
       identifyRetained: true,
       cwd: deps.global.cwd,

@@ -33,12 +33,18 @@ export function homeComposition(
   return {
     async choose(choices, signal) {
       if (signal.aborted || !ui.getSnapshot().active) return;
-      const selected = await flow.select({
-        message: 'Choose an unfinished tree or start a separate run',
-        options: choices,
-        initialValue: 'cancel',
-      });
-      return !signal.aborted && typeof selected === 'string' ? selected : undefined;
+      const stop = () => flow.cancel();
+      signal.addEventListener('abort', stop, { once: true });
+      try {
+        const selected = await flow.select({
+          message: 'Choose an unfinished tree or start a separate run',
+          options: choices,
+          initialValue: 'cancel',
+        });
+        return !signal.aborted && typeof selected === 'string' ? selected : undefined;
+      } finally {
+        signal.removeEventListener('abort', stop);
+      }
     },
     async review(card, signal) {
       if (signal.aborted || !ui.getSnapshot().active) return false;

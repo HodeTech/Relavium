@@ -18,10 +18,10 @@ export function releaseInput(
   const plan = parsed.data;
   const tests = offeredTests === undefined ? undefined : releaseTests(plan, offeredTests);
   if (offeredTests !== undefined && !tests) return;
-  // One approval covers the whole inventory. Remember a denial even
-  // inside ReviewReads, where the next owner lookup may already succeed.
-  // A failed physical read alone still permits the reviewed replacement.
+  // A lost origin invalidates the capture. A lost consumer retires that
+  // exact reader, including a denial observed only inside ReviewReads.
   const authorized = reviewGrant();
+  const consumers = new WeakMap<object, ReturnType<typeof reviewGrant>>();
   const captured = captureSuppliedReview(
     {
       get project() {
@@ -34,8 +34,10 @@ export function releaseInput(
         return source.excluded;
       },
       current: () => authorized(() => source.current()),
-      canRead: (path, version, recipient) =>
-        authorized(() => source.canRead(path, version, recipient)),
+      canRead: (path, version, recipient) => {
+        const check = recipient === reader ? authorized : consumers.get(recipient);
+        return !!check && check(() => source.canRead(path, version, recipient));
+      },
     },
     reader,
     pages,
@@ -70,13 +72,23 @@ export function releaseInput(
     get plan() {
       return structuredClone(plan);
     },
-    current: () => captured.inventory.current() && [...producers].every(permitted),
+    current: () => captured.inventory.current(),
+    withdrawn() {
+      const lost: ReleaseLease[] = [];
+      for (const lease of producers) {
+        if (permitted(lease)) continue;
+        producers.delete(lease);
+        lost.push(lease);
+      }
+      return lost;
+    },
     counts: () => reads.counts,
     release: () => {
       producers.clear();
       reads.close();
     },
     scope(lease: ReleaseLease, live: () => boolean) {
+      if (!consumers.has(lease)) consumers.set(lease, reviewGrant());
       producers.add(lease);
       const allowed = new Map(lease.originals.map((item) => [item.member + '.json', item]));
       const seen = new Set<string>();
@@ -132,6 +144,7 @@ export function releaseInput(
         current,
         paths: [...allowed.keys()],
         observations: () => successful.map((row) => row.item),
+        omission: () => !invalid && successful.length === 4 && current(),
         complete: () => !invalid && seen.size === 5 && successful.length === 5 && current(),
       };
     },

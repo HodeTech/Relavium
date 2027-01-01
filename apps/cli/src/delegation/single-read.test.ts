@@ -24,6 +24,16 @@ describe('single-read assignment', () => {
     read.result(true, false, output);
     expect(read.complete).toBe(expected);
   });
+  it.each([
+    ['read_file', true],
+    ['list_directory', '*.ts'],
+    ['search_files', '*.md'],
+  ] as const)('refuses a filtered %s before dispatch and spends no retry', (tool, glob) => {
+    const read = new SingleRead(tool);
+    expect(read.check([{ name: tool, args: { glob } }])).toContain('filtered');
+    expect(read.check([{ name: tool }])).toBeDefined();
+    expect(() => read.dispatch(tool)).toThrow();
+  });
   it('consumes the authorized call once even before a delayed result', () => {
     const read = new SingleRead(name);
     expect(read.check([{ name }])).toBeUndefined();

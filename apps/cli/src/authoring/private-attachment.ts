@@ -43,12 +43,12 @@ export function reviewAgentAnswer(work: PrivateWork, row: KeptPrivateResult, liv
   });
 }
 
-function unmasked(value: unknown) {
+function unmasked(value: unknown, inputs: unknown) {
   let allowed = true;
   scrubLeaves(
     value,
     (item) => {
-      if (redactSourceExcerpt(item) !== item) allowed = false;
+      if (redactSourceExcerpt(item) !== item || !excludesInputValues(item, inputs)) allowed = false;
       return item;
     },
     () => {
@@ -81,7 +81,12 @@ function workflowText(work: PrivateWork, row: PrivateRunReceipt, encoded: string
     const delivery = privateDelivery(reader, runId, encoded);
     if (delivery.warning || !delivery.verified) return;
     const outputs: unknown = JSON.parse(encoded);
-    if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs) || !unmasked(outputs))
+    if (
+      !outputs ||
+      typeof outputs !== 'object' ||
+      Array.isArray(outputs) ||
+      !unmasked(outputs, inputs)
+    )
       return;
     const values: unknown[] = Object.values(outputs);
     if (!values.length) return;

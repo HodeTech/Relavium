@@ -87,13 +87,21 @@ export function admitRecovery(
   deadline: number,
   consent: (scope: string, bytes: number) => boolean,
 ) {
+  const policy = policyRevision(access);
   const who = audience(access);
   const quote = quoteRecovery(plan);
   if (!quote) denied();
   const { rows, specs, scope, bytes, procedure } = quote;
   const available = () => {
     assertVisible(who, access);
-    if (!consent(scope, bytes) || access.now() >= deadline) denied();
+    const now = access.now();
+    if (
+      !Number.isSafeInteger(now) ||
+      now >= deadline ||
+      !consent(scope, bytes) ||
+      policyRevision(access) !== policy
+    )
+      denied();
   };
   available();
   if (!rows.every((r) => access.permits(structuredClone(r)))) denied();
@@ -356,9 +364,34 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       },
     };
   }
+  // Keep a private copy of one cursor only. Any local or external write,
+  // changed policy, clock rollback or expiry forces a new transaction.
+  let cached:
+    | {
+        after: string | undefined;
+        policy: number;
+        since: number;
+        watched: () => boolean;
+        result: ReturnType<typeof store.page>;
+      }
+    | undefined;
   function page(after?: string) {
     const policy = policyRevision(access);
     visible();
+    const prior = cached;
+    if (prior && prior.after === after && prior.policy === policy && prior.watched()) {
+      visible();
+      const time = access.now();
+      if (
+        Number.isSafeInteger(time) &&
+        time >= prior.since &&
+        prior.result.entries.every((e) => time < e.expiresAt) &&
+        policyRevision(access) === policy &&
+        prior.watched()
+      )
+        return structuredClone(prior.result);
+    }
+    cached = undefined;
     let watched = store.watch();
     const result = store.page(who, after);
     visible();
@@ -375,6 +408,7 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       policyRevision(access) !== policy
     )
       denied();
+    cached = { after, policy, since: time, watched, result: structuredClone(result) };
     return result;
   }
   return Object.freeze({
@@ -389,6 +423,7 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
     ) => {
       visible();
       assertVisible(key, access);
+      const policy = policyRevision(access);
       const targets = selected && Object.freeze([...selected]);
       const view = targets && inspect(key);
       if (targets && view) {
@@ -401,10 +436,10 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       }
       if (!confirm()) return false;
       visible();
-      if (view && !view.unchanged()) denied();
+      if ((view && !view.unchanged()) || policyRevision(access) !== policy) denied();
       return store.remove(key, revision, targets, () => {
         visible();
-        return !view || policyRevision(access) === view.policy;
+        return policyRevision(access) === policy && (!view || view.policy === policy);
       });
     },
   });

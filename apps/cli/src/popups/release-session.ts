@@ -127,17 +127,30 @@ function terms(view: ReleaseView) {
         ]
       : []),
   ];
+  lines.push('Originals in review order · check every section before confirming.');
   for (const [index, section] of view.plan.sections.entries()) {
-    lines.push('Section ' + sectionName(index, section.id));
-    for (const row of [section.source, ...section.comparisons])
-      lines.push(
-        (row === section.source ? 'Source ' : 'Compare ') +
-          row.id +
-          ' · ' +
-          row.originals
-            .map((o) => o.member + '@' + o.version + ' ' + o.value + ' ' + o.unit)
-            .join(' · '),
+    const rows = [section.source, ...section.comparisons];
+    const sample = section.source.originals[0];
+    const common =
+      sample &&
+      rows.every((row) =>
+        row.originals.every((o) => o.version === sample.version && o.unit === sample.unit),
       );
+    lines.push(
+      'Section ' +
+        sectionName(index, section.id) +
+        (common ? ' · all @' + sample.version + ' · unit ' + sample.unit : ''),
+    );
+    for (const row of rows) {
+      const originals = row.originals.map((o) =>
+        common
+          ? o.member + '=' + o.value
+          : o.member + '@' + o.version + ' ' + o.value + ' ' + o.unit,
+      );
+      lines.push(
+        (row === section.source ? 'Source ' : 'Compare ') + row.id + ' · ' + originals.join(' · '),
+      );
+    }
   }
   return lines;
 }
@@ -200,8 +213,9 @@ function observationDetail(s: Status) {
 
 function releaseLabel(s: Status, view: ReturnType<typeof releaseProgress>) {
   if (s.unknownExposure) return (s.reason ?? 'stopped') + ' · ' + view.next;
+  if (s.budgetStopped) return 'Budget stop · check /cost';
   if (s.storageFailed) return 'Review storage failed';
-  if (s.complete) return 'Verified release';
+  if (s.complete) return 'All required readings verified';
   if (s.partialAccepted) return 'Partial answer accepted';
   return s.reason ?? view.next;
 }
@@ -405,6 +419,7 @@ function applyChoice(
   if ('before' in choice) return run.prioritize(choice);
   if (!allowed) {
     if ('tests' in choice) run.cancelTests(choice);
+    if ('pending' in choice) run.cancelRepair(choice);
     return false;
   }
   if ('tests' in choice) return run.addTests(choice);
@@ -445,7 +460,7 @@ export function openRelease(
     offer = owner.review(save);
     if (!offer)
       return parent.notify(
-        owner.usageNotice ??
+        owner.refusalNotice ??
           (save
             ? 'Cannot save this review. Optional tests are live only. Choose Release review or check the fixed inputs and budget.'
             : 'Check the release inputs, read permissions and remaining budget.'),
@@ -475,7 +490,7 @@ export function openRelease(
   const spec: PopupSpec = {
     id: 'release-review',
     origin,
-    title: 'Release review',
+    title: 'Release review · pilot',
     initialStep: run ? live : summary,
     steps: [
       {
@@ -485,6 +500,7 @@ export function openRelease(
       },
       {
         name: 'Progress',
+        back: 'close',
         content: report([]),
         exitVerb: 'close',
         enter: 'select',
@@ -740,7 +756,7 @@ export function openRelease(
         offer = undefined;
         child.setContent(summary, report([]));
         if (!run)
-          return child.close(owner.usageNotice ?? 'The review changed. No readers started.');
+          return child.close(owner.refusalNotice ?? 'The review changed. No readers started.');
         child.setContent(live, dashboard(run.inspect()));
         child.goToStep(live);
         return;
@@ -760,6 +776,8 @@ export function openRelease(
       child.setContent(live, dashboard(run.inspect()));
       child.goToStep(live);
       if (!applied) child.notify('The terms changed. No action taken.');
+      else if ('stop' in choice)
+        child.notify('Stop requested. Sent calls can still incur charges. Check /cost.');
     },
     stepChanged: (child, from, to) => {
       if (from === launch && to !== live) return child.close('No readers started.');
@@ -778,7 +796,10 @@ export function openRelease(
       if (to === live && run) child.setContent(live, dashboard(run.inspect(), false, inspectedRow));
       if (from === detail) inspectedRow = undefined;
     },
-    chordDenied: (child) => child.close('Cancelled. No action taken.'),
+    chordDenied: (child) => {
+      if (child.stepIndex() === live) child.notify('Cancelled. No action taken.');
+      else child.close('Cancelled. No action taken.');
+    },
     closed: () => {
       if (action && 'tests' in action) run?.cancelTests(action);
       if (action && 'before' in action) run?.cancelPriority(action);
@@ -797,7 +818,7 @@ export function openRelease(
   const update = (draw: boolean) => {
     if (child.signal.aborted) return;
     if (offer && !owner.currentView(offer))
-      return child.close(owner.usageNotice ?? 'Release review expired.');
+      return child.close(owner.refusalNotice ?? 'Release review expired.');
     if (!run) return;
     const status = run.inspect();
     if (run !== owner.current || !status.remainingMs)

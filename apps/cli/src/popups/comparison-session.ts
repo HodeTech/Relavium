@@ -434,6 +434,15 @@ function setReaderHold(child: PopupContext, active: ComparisonRun, status: Statu
   if (!active.hold(mode, pause)) child.notify('The comparison has ended.');
 }
 
+const entryHelp = [
+  'Paste a table or type one row. Hidden until checked locally.',
+  'Type @help for local totals and queues.',
+  'section member version unit expected observed',
+  'Example · api latency v1 ms 40 43',
+  'Use lowercase names and whole numbers. One row per line, up to 200. Use [] for no rows.',
+  'Review the local comparison before sharing any rows.',
+];
+
 export function openComparison(
   parent: PopupContext,
   origin: PopupSpec['origin'],
@@ -471,14 +480,7 @@ export function openComparison(
     steps: [
       {
         name: 'Supply rows',
-        content: report([
-          'Paste a table or type one row. Hidden until checked locally.',
-          'Type @help for local totals and queues.',
-          'section member version unit expected observed',
-          'Example · api latency v1 ms 40 43',
-          'Use lowercase names and whole numbers. One row per line, up to 200. Use [] for no rows.',
-          'Review the local comparison before sharing any rows.',
-        ]),
+        content: report(entryHelp),
         textEntry: true,
         holds: 'secret',
         privateTable: true,
@@ -634,7 +636,7 @@ export function openComparison(
     if (!answer.ok) {
       child.setContent(
         entry,
-        report([answer.reason, 'Paste the complete table again. Nothing sent.']),
+        report([answer.reason, 'Paste the complete table again. Nothing sent.', ...entryHelp]),
       );
       return;
     }

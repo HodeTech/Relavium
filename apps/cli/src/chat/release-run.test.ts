@@ -1670,6 +1670,54 @@ it.each(['launch', 'repair'] as const)(
   15000,
 );
 
+it('does not charge a factory refusal as an uncertain provider dispatch', async () => {
+  const { context, input, requests } = await rig(1);
+  const offer = reviewRelease(
+    {
+      ...context,
+      host: {
+        ...context.host,
+        buildSession: () => Promise.reject(Error('local refusal')),
+      },
+    },
+    input,
+  );
+  const run = offer?.confirm(offer.view);
+  if (!run) throw Error('Missing run');
+  cleanups.push(() => run.close());
+  await run.done;
+  expect(requests).toHaveLength(0);
+  expect(run.inspect()).toMatchObject({ unknownExposure: false, requests: 0, canRepair: true });
+});
+it('refuses saved consent if the parent changes after preview', async () => {
+  const { context, input, client, root, requests } = await rig(1);
+  if (!context.host.parentUsage) throw Error('Missing parent');
+  const parent = { ...context.host.parentUsage };
+  const access = {
+    sessionId: root.sessionId,
+    project: 'a'.repeat(64),
+    recipient: 'b'.repeat(64),
+    current: () => true,
+    policyRevision: () => 0,
+    permits: () => true,
+    now: context.host.now,
+  };
+  const owner = new ReleaseHost(
+    {
+      ...context,
+      host: { ...context.host, parentUsage: parent },
+      storage: { db: client.db, access },
+    },
+    () => input,
+  );
+  cleanups.push(() => owner.close());
+  const view = owner.review(true);
+  if (!view) throw Error('Missing preview');
+  parent.sessionId = randomUUID();
+  expect(owner.currentView(view)).toBe(false);
+  expect(owner.confirm(view, view.storage)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+});
 it('binds the saved review reader to the opening chat for its full lifetime', async () => {
   const { context, root, client, input } = await rig(1);
   const other = randomUUID();
@@ -1810,6 +1858,20 @@ it.each(
   20000,
 );
 
+it('keeps an independent section after a source loses only its own grant', async () => {
+  const { preview, policy, requests } = await rig(2);
+  policy.denyInside = 1;
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing run');
+  cleanups.push(() => run.close());
+  await run.done;
+  const status = run.inspect();
+  expect(status).toMatchObject({ verified: 10, complete: false, unknownExposure: false });
+  expect(status.history.every((row) => row.section === 's1')).toBe(true);
+  expect(requests).toHaveLength(21);
+  expect(run.evidence(1)).toBeUndefined();
+  expect(run.evidence(2)?.lease.section).toBe('s1');
+});
 it.each([1, 2, 3])(
   'ends the release after one reader denial inside fifth read check %i',
   async (check) => {
@@ -1823,7 +1885,7 @@ it.each([1, 2, 3])(
     expect(policy.denyOnFifth).toBe(0);
     expect(input.counts().logical).toBe(4);
     expect(requests).toHaveLength(1);
-    expect(input.current()).toBe(false);
+    expect(input.current()).toBe(true); // The originating inventory remains available.
     expect(run.inspect()).toMatchObject({ reason: 'withdrawn', verified: 0, canRepair: false });
   },
 );
@@ -2188,16 +2250,16 @@ it('reopens 186 committed readers by original position after a priority move', a
     const view = recoveryHistory(client.db, access).inspect(entry.key);
     expect(view).toMatchObject({ attempts: 186, cost, uncertain: 0 });
     expect(view.report).toMatchObject({ supported: 186, observations: 930, complete: false });
-    expect(view.report.results.slice(186)).toEqual(
+    expect(view.report.results.filter((row) => row.state === 'unstarted')).toEqual(
       Array.from({ length: 14 }, (_, i) => ({
-        position: 187 + i,
+        position: 186 + i,
         state: 'unstarted',
       })),
     );
     expect(view.report.unchecked).toHaveLength(14);
     expect(view.evidence(172)).toMatchObject({ assignment: 1, target: 172 });
-    expect(view.evidence(181)).toMatchObject({ target: 176 });
-    expect(view.affected(176)).toEqual([176, 181]);
+    expect(view.evidence(200)).toMatchObject({ target: 176 });
+    expect(view.affected(176)).toEqual([176, 200]);
     expect(requests).toHaveLength(372);
   }
   const reader = recoveryHistory(client.db, access);
@@ -2205,8 +2267,8 @@ it('reopens 186 committed readers by original position after a priority move', a
   expect(reader.remove(entry.key, before.revision, before.affected(176), () => true)).toBe(true);
   const after = reader.inspect(entry.key);
   expect(after.report.supported).toBe(184);
-  expect(after.evidence(181)).toBeUndefined();
-  expect(after.evidence(182)).toMatchObject({ target: 2 });
+  expect(after.evidence(200)).toBeUndefined();
+  expect(after.evidence(181)).toMatchObject({ target: 2 });
   expect(after.cost).toBe(cost);
   expect(store.loadSessionCostBreakdown(root.sessionId).totalCostMicrocents).toBe(cost);
   expect(requests).toHaveLength(372);

@@ -975,16 +975,18 @@ async function buildResumeEngine(
     // (checkpoint/resume parity), not the gate caller's directory, and not `tool_unavailable`.
     ...(input.privateText
       ? privateAdmissionChecks(input.privateText, providers, db)
-      : {
-          toolEnv: {
-            operatorHomeDir: host.homeDir,
-            workspaceDir: saveToRoot,
-            commandIsolation: host.config.chat.commandIsolation,
-            extraInstructionPaths: host.config.instructions.extraFiles,
-            fsScopeTier: host.config.fsScope ?? 'sandboxed',
-            ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-          },
-        }),
+      : parked.snapshot.catalogAdmissionVersion !== null
+        ? {}
+        : {
+            toolEnv: {
+              operatorHomeDir: host.homeDir,
+              workspaceDir: saveToRoot,
+              commandIsolation: host.config.chat.commandIsolation,
+              extraInstructionPaths: host.config.instructions.extraFiles,
+              fsScopeTier: host.config.fsScope ?? 'sandboxed',
+              ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+            },
+          }),
     host: createCliHost(store, {
       operatorHomeDir: host.homeDir,
       checkpointer,

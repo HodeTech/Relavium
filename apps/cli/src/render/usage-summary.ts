@@ -263,7 +263,7 @@ export function readChatBudget(
 }
 
 export const USAGE_HOLD =
-  'Spending stopped after unconfirmed usage. Check /cost and provider usage before reopening.';
+  'Spending stopped for this chat. Check /cost and provider usage. Reopen only after settlement. Unresolved usage still blocks requests.';
 
 export function budgetStatusLine(result: ReturnType<typeof readChatBudget>): string {
   switch (result.kind) {

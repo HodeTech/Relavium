@@ -2003,10 +2003,11 @@ async function selectAuthoringAction(
   choice: AuthoringChoice | undefined,
   controls: ProcedureOptions,
 ): Promise<AuthoringChoice | 'open-author' | undefined> {
+  if (controls.unavailable && !choice) flow.note(unavailableProcedures);
   const value =
     choice ??
     (await flow.at(0).select({
-      message: controls.unavailable ? unavailableProcedures : 'Choose an authoring action',
+      message: 'Choose an authoring action',
       options: authoringChoices(port, authorOnly, controls),
     }));
   if (!accepted(value)) return undefined;

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   AgentSession,
   BUILTIN_TOOLS,
@@ -617,13 +617,16 @@ it('keeps a private derivative away from summary requests and public compaction'
   });
   const events: SessionStreamEvent[] = [];
   let ordinal = 0;
+  const port = reviewContextPort(view, host.reader, { ...agent, current: host.current });
+  if (!port.liveEvidence) throw new Error('Missing review evidence');
+  const allowed = vi.spyOn(port.liveEvidence, 'allows');
   const session = new AgentSession({
     sessionId: 'private',
     agentRef: agent.id,
     agent,
     context: SessionContextSchema.parse({ workingDir: '/fixture', fsScopeTier: 'sandboxed' }),
     deps: {
-      ...reviewContextPort(view, host.reader, { ...agent, current: host.current }),
+      ...port,
       tools: [],
       registry: {
         has: () => false,
@@ -644,7 +647,11 @@ it('keeps a private derivative away from summary requests and public compaction'
     await session.sendMessage('Explain.');
     expect(requests).toHaveLength(2);
     expect(JSON.stringify(requests[0]?.messages)).toContain('PRIVATE_BOUNDARY');
+    allowed.mockClear();
     const result = await session.compact();
+    const denied = allowed.mock.calls.findIndex(([, purpose]) => purpose === 'summary');
+    expect(denied).toBeGreaterThanOrEqual(0);
+    expect(allowed.mock.results[denied]?.value).toBe(false);
     expect(requests).toHaveLength(2);
     expect(result.kind).toBe('nothing_to_compact');
     expect(

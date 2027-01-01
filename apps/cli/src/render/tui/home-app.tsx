@@ -441,6 +441,7 @@ function ChatRegion(
         waitClock={waitClock}
       />
       <InstructionConsentHost
+        hidden={hidden}
         store={props.store}
         size={props.reviewSize}
         hasCustody={props.reviewCustody}

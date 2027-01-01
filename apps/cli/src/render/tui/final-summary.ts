@@ -160,7 +160,7 @@ export function renderFinalSummary(state: RunViewState, notice?: RecordingNotice
       }
       lines.push(finalNodeRow(id, node, summary, plain));
       if (node.status === 'completed' && node.nodeType === 'agent') {
-        for (const line of node.deliveryLines ?? []) lines.push('    ' + line);
+        for (const line of node.deliveryLines ?? ['delivery unknown']) lines.push('    ' + line);
       }
     }
 

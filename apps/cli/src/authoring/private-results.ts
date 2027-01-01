@@ -5,6 +5,7 @@ import { redactSourceExcerpt } from '../render/sanitize.js';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { checkedDefinitionSnapshots } from './checked-definition-snapshots.js';
 import {
+  type PrivateArtifactUsage,
   PRIVATE_ARTIFACT_MAX_BYTES,
   assertPrivateArtifactQuota,
   measureTemporaryArtifacts,
@@ -113,7 +114,7 @@ export function resultCustody(folder: InstructionStateDirectory, allowRecovery =
   const current = snapshots.settle(folder, allowRecovery);
   const results = current?.state.results ?? [];
   const currentSize = Number(current?.stat.size ?? 0n);
-  const publish = (values: readonly KeptPrivateResult[], draftBytes?: number) => {
+  const publish = (values: readonly KeptPrivateResult[], drafts?: PrivateArtifactUsage) => {
     if (values.length > MAX_RESULTS)
       throw new CliError(
         'invalid_invocation',
@@ -123,16 +124,17 @@ export function resultCustody(folder: InstructionStateDirectory, allowRecovery =
       JSON.stringify({ version: 1, before: current?.digest ?? null, results: values }),
     );
     if (bytes.length > PRIVATE_ARTIFACT_MAX_BYTES / 2) unavailable();
-    if (draftBytes !== undefined) {
+    if (drafts !== undefined) {
       const temporary = measureTemporaryArtifacts(folder);
       assertPrivateArtifactQuota({
-        records: temporary.records,
-        bytes: temporary.bytes + draftBytes + 2 * Math.max(bytes.length, currentSize),
+        records: temporary.records + drafts.records + values.length,
+        bytes: temporary.bytes + drafts.bytes + 2 * Math.max(bytes.length, currentSize),
       });
     }
     snapshots.stage(folder, bytes);
   };
   return {
+    records: results.length,
     reservedBytes: 2 * currentSize,
     list(owner: string) {
       return results
@@ -145,7 +147,7 @@ export function resultCustody(folder: InstructionStateDirectory, allowRecovery =
           };
         });
     },
-    keep(owner: string, row: KeptPrivateResult, draftBytes: number) {
+    keep(owner: string, row: KeptPrivateResult, drafts: PrivateArtifactUsage) {
       const fresh = RECORD.parse(row);
       const { display } = fresh;
       if (
@@ -159,7 +161,7 @@ export function resultCustody(folder: InstructionStateDirectory, allowRecovery =
         if (existing.digest !== fresh.digest) unavailable();
         return;
       }
-      publish([...results, fresh], draftBytes);
+      publish([...results, fresh], drafts);
     },
     discard(owner: string, id: string, expectedDigest: string) {
       const remaining = results.filter(

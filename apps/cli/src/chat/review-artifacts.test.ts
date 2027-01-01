@@ -339,6 +339,7 @@ it('reopens a verified boundary and admits only one linked assignment under conc
           await Promise.resolve();
           return 'allow';
         }),
+        abandon: () => Promise.resolve(), // Durable identity only.
         allocate: () => {
           const n = String(++count);
           return createSessionUsageStore(active.db).registerChild({
@@ -389,10 +390,12 @@ it.each([
   'unknown',
   'wrong-task',
   'late-cost',
+  'after-allocation',
 ] as const)('honors the old caps and never replays a linked assignment (%s)', async (problem) => {
   const key = interruptedRead();
   let ready = true;
   let sends = 0;
+  let abandoned = 0;
   let allocated = 0;
   const approve = () =>
     continueReviewedRead(history.db, key, {
@@ -423,7 +426,12 @@ it.each([
       }),
       allocate: () => {
         allocated++;
+        if (problem === 'after-allocation') ready = false;
         return bind(2);
+      },
+      abandon: () => {
+        abandoned++;
+        return Promise.resolve();
       },
       send: (_input, owner) => {
         sends++;
@@ -441,7 +449,8 @@ it.each([
     expect(sends).toBe(1);
   } else {
     expect(sends).toBe(0);
-    expect(allocated).toBe(0);
+    expect(allocated).toBe(problem === 'after-allocation' ? 1 : 0);
+    expect(abandoned).toBe(allocated);
     expect(reply).toMatch(/cancelled|No new request/);
   }
 });
@@ -525,6 +534,15 @@ it('adopts the root after reopening and sends just the second input on a fresh d
         const owner = next.bindWorkerUsage('work-next', () => 1);
         if (!owner) throw new Error('Missing owner');
         return owner;
+      },
+      abandon: async () => {
+        const worker = built;
+        if (!worker) return;
+        worker.session.cancel();
+        await worker.whenHostSafeToClose();
+        await worker.closeOutputStore?.();
+        await worker.closeMcp?.();
+        built = undefined;
       },
       send: async (input, owner) => {
         if (!built || built.sessionId !== owner.childRunId) throw new Error('Changed worker');

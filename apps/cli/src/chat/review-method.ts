@@ -118,6 +118,13 @@ export function reviewedMethod(host: ReviewGuidance, body: ActiveBody) {
 }
 
 export function recommendReviewMethod(host: ReviewGuidance, checks: readonly string[]) {
+  try {
+    return matchReviewMethod(host, checks);
+  } catch {
+    return { state: 'unavailable' } as const;
+  }
+}
+function matchReviewMethod(host: ReviewGuidance, checks: readonly string[]) {
   if (
     !host.enabled() ||
     !host.memory() ||

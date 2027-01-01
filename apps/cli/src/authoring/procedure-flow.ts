@@ -344,10 +344,18 @@ async function compareSaved(
         : 'Choose a different saved comparison.',
   });
   if (signal.aborted || typeof id !== 'string' || !validProcedureId(id) || id === prior.id) return;
-  const file = openProcedure(options, id, true);
-  if (!file.cases) return;
+  let file: ReturnType<typeof openProcedure>;
+  let review: ReturnType<typeof reviewProcedure>;
+  try {
+    file = openProcedure(options, id, true);
+    if (!file.cases) return flow.note('Choose a workflow with saved examples.');
+    review = reviewProcedure(file.source, file.cases);
+  } catch {
+    flow.note('Cannot read the second workflow and its examples. Check the ID and saved files.');
+    return;
+  }
   const { source, cases } = file;
-  const review = reviewProcedure(source, cases);
+  if (!cases) return;
   if (review.suite.objective !== 'compare') {
     flow.note('Choose a workflow that compares supplied counts.');
     return;

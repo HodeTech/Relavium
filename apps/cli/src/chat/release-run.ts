@@ -33,6 +33,7 @@ import { runReleaseReader, releaseProcedure, type ReaderPhase } from './release-
 type Reserve = NonNullable<GovernorWiring['reserveRelease']>;
 type Funds = NonNullable<ReturnType<Reserve>>;
 export interface ReleaseContext {
+  readonly refused?: (reason: 'storage' | 'budget' | 'route') => void;
   readonly storage?: ReleaseStorage;
   readonly host: DelegationSessionFactoryOptions;
   readonly delegation: Pick<DelegationHost, 'releasePolicy'>;
@@ -78,6 +79,10 @@ interface Port {
 /** Keeps the general comparison unchanged. This separate table has a
  * two-request procedure per reader, bound to the approved input order. */
 export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
+  const refuse = (reason: 'storage' | 'budget' | 'route') => {
+    context.refused?.(reason);
+    return undefined;
+  };
   const { host, delegation } = context;
   const original = delegation.releasePolicy();
   const parent = host.parentUsage;
@@ -102,11 +107,12 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     return;
   const { capture, ...terms } = original;
   const { provider, model, effort, tree } = terms;
-  if (!context.enabled(provider, model, positions) || !isBuiltInLlmProviderId(provider)) return;
+  if (!context.enabled(provider, model, positions) || !isBuiltInLlmProviderId(provider))
+    return refuse('route');
   const route = verifiedOfficialTextRoute(host.providers, provider, model);
   const connection = host.providers.captureConnection?.(provider);
   const binding = capture();
-  if (!binding?.() || !connection?.() || !route) return;
+  if (!binding?.() || !connection?.() || !route) return refuse('route');
   const workspace = observePathIdentity(host.cwd, 'directory');
   const price = structuredClone(priceModel(model, parent.resolvePrice));
   const output = Math.min(1024, host.chat.maxTokens ?? 1024, price.maxOutputTokens);
@@ -132,7 +138,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     return;
   const perRequest = estimate.microcents;
   const perReader = 2 * perRequest;
-  if (terms.workerCost > 0 && terms.workerCost < perReader) return;
+  if (terms.workerCost > 0 && terms.workerCost < perReader) return refuse('budget');
   const fits = (assignments: number) =>
     forecastReviewCost({
       cap: terms.rootCap,
@@ -151,7 +157,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     const chain = Math.min(3, assignments);
     return (chain + Math.ceil((assignments - chain) / residents)) * turnMs + closeMs;
   };
-  if (!fits(positions) || !Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return;
+  if (!fits(positions)) return refuse('budget');
+  if (!Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return;
   // The tool host and retained provider check the same approval,
   // including checks between dispatch and the next visible refresh.
   const authorized = reviewGrant();
@@ -163,6 +170,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         !!policy &&
         policy.tree === tree &&
         host.parentUsage === parent &&
+        parent.sessionId === terms.sessionId &&
         parent.governor === governor &&
         connection() &&
         binding() &&
@@ -207,7 +215,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
 
   const recovery =
     context.storage && prepareReleaseStorage(context.storage, plan, parent.sessionId);
-  if (context.storage && !recovery) return;
+  if (context.storage && !recovery) return refuse('storage');
   const view = Object.freeze({
     storage: recovery?.terms,
     id: randomUUID(),
@@ -282,7 +290,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         return;
       }
       const funds = quote(positions, expires, initial);
-      if (!funds) return;
+      if (!funds) return refuse('budget');
       if (parent.usageStop?.stopped()) {
         funds.release();
         return;
@@ -292,7 +300,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         if (recovery && consent) storage = recovery.activate(consent);
       } catch {
         funds.release();
-        return;
+        return refuse('storage');
       }
       const port: Port = {
         storage,
@@ -354,6 +362,7 @@ export class ReleaseRun {
   #storageFailed = false;
   #fenced = false;
   #stopped = false;
+  #budgetStopped = false;
   #priority: { view: ReleasePriority; reviewed: Balance } | undefined;
   #repair: { view: ReleaseRepair; reviewed: Balance } | undefined;
   constructor(port: Port, book: ReleaseBook, funds: Funds) {
@@ -418,8 +427,23 @@ export class ReleaseRun {
         return false;
       }
       if (this.#port.current() && this.#port.source.current()) {
+        const lost = this.#port.source.withdrawn();
+        if (lost.length) {
+          if (!this.#port.source.current()) {
+            this.stop('withdrawn');
+            return false;
+          }
+          for (const reader of lost) this.#book.withdraw(reader);
+          for (const [reader, controller] of this.#active)
+            if (this.#book.withdrawn(reader)) controller.abort();
+          const state = this.#book.inspect(this.#now());
+          if (state.sections.length && state.sections.every((s) => s.state === 'stopped')) {
+            this.stop('withdrawn');
+            return false;
+          }
+        }
         if (this.#port.storage) this.#port.storage.ready(lease);
-        return true;
+        return !lease || !this.#book.withdrawn(lease);
       }
     } catch {
       // Withhold the entire batch on an unreadable originating grant.
@@ -478,6 +502,7 @@ export class ReleaseRun {
     return {
       pendingReaders,
       ...status,
+      budgetStopped: this.#budgetStopped,
       recipient: status.canRepair ? this.#port.recipient : undefined,
       repairBefore,
       repairExpired,
@@ -800,16 +825,14 @@ export class ReleaseRun {
     const { tree, window } = this.#port;
     try {
       while (!this.#stopped) {
+        if (!this.#visible()) break;
         const state = this.#book.inspect(this.#now());
-        if (!this.#visible()) {
-          this.stop('withdrawn');
-          break;
-        }
         // A sibling's missing receipt is a fence on new spending, not
         // a cancellation or a missing receipt for this review.
         if (this.#usageStopped()) break;
         if (state.reason || this.#stopped || !this.#funds.current()) {
-          this.stop(state.reason ?? 'withdrawn');
+          if (!state.reason && !this.#stopped) this.#budgetStopped = true;
+          this.stop(state.reason ?? 'stopped');
           break;
         }
         if (
@@ -909,7 +932,9 @@ export class ReleaseRun {
     const { host, deadline, agent, source, price, perRequest, window } = this.#port;
     const pair = this.#funds.assignments[this.#index++];
     const start = performance.now();
+    let invoked = 0;
     const phase = (value: ReaderPhase) => {
+      if (value === 'invoked') invoked++;
       if (!this.#active.has(lease)) return;
       this.#record(lease, value);
       if (value !== 'last token' && this.#phases.get(lease)?.phase !== value)
@@ -929,14 +954,14 @@ export class ReleaseRun {
     let calls = 0;
     let registered = false;
     const authorized = () =>
-      !this.#stopped &&
+      (!this.#stopped || invoked === 2) &&
       !controller.signal.aborted &&
       this.#port.current() &&
-      this.#book.current(lease, this.#now()) &&
+      this.#book.current(lease, this.#now(), invoked === 2) &&
       (!permit || window.current(permit));
     // A spending hold must not invalidate authorized observations that
     // have already been sent. Check both at every new admission.
-    const current = () => !this.#usageStopped() && authorized();
+    const current = () => !this.#stopped && !this.#usageStopped() && authorized();
     const held = () => this.#spending || this.#paused.has(lease.section);
     // Suspend only while this reader is actually waiting for an
     // operator hold before dispatch. In-flight work, route pressure
@@ -1064,7 +1089,8 @@ export class ReleaseRun {
         },
       });
     } catch {
-      this.stop('uncertain');
+      if (invoked || this.#acknowledged.has(lease)) this.stop('uncertain');
+      else receipt = { ...receipt, uncertain: false };
     } finally {
       clearTimeout(timer);
       clearTimeout(deadlineTimer);
@@ -1093,7 +1119,7 @@ export class ReleaseRun {
       }
       this.#book.settle(lease, receipt, now);
       this.#releaseUnused(now);
-      if (!this.#fenced && registered && this.#port.storage) {
+      if (!this.#fenced && registered && !this.#book.withdrawn(lease) && this.#port.storage) {
         const verdict = this.#book.disposition(lease);
         let committed = false;
         if (verdict) {

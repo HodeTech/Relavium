@@ -151,6 +151,8 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     r.host.paste('one a v1 count 1 1\rtwo b v1 count 1 1');
     enter(r);
     expect(r.words()).toContain('LF or CRLF');
+    expect(r.words()).toContain('@help');
+    expect(r.words()).toContain('section member version unit expected observed');
     r.host.paste('@totals 1 40 43 +3\r\nstore drawer v1 items 40 43 +3');
     expect(JSON.stringify(r.host.getSnapshot())).not.toContain('drawer');
     enter(r);

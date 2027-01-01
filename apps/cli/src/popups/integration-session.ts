@@ -59,8 +59,9 @@ export function openIntegration(
         },
         chord: (child) => {
           try {
-            if (canReview() && view.accept())
-              return child.close('Proposal reviewed. No operations started.');
+            if (!canReview())
+              return child.close('Wait for the current turn to finish, then review again.');
+            if (view.accept()) return child.close('Proposal reviewed. No operations started.');
           } catch {
             /* Failed inspection cannot establish consent. */
           }

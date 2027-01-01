@@ -1407,6 +1407,7 @@ describe('host-issued private text source admission', () => {
         const expected = kind === 'approve' ? 'completed' : 'failed';
         expect(events.at(-1)?.type).toBe('run:' + expected);
         expect(requests).toHaveLength(kind === 'approve' ? 1 : 0);
+        expect(next.services.buildEngine.mock.calls[0]?.[0]?.toolEnv).toBeUndefined();
         if (kind === 'reject offline') expect(route).not.toHaveBeenCalled();
         expect(next.services.resolveKeys).not.toHaveBeenCalled();
         expect(next.ports.secretInputs).not.toHaveBeenCalled();

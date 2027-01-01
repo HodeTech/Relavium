@@ -8,6 +8,7 @@ import { effectScope } from '@relavium/shared';
 import type { EffectJournalStore } from '@relavium/db';
 import {
   IntegrationReview,
+  ToolDeniedByUserError,
   type IntegrationObservation,
   type IntegrationPlan,
   type ToolDispatchContext,
@@ -139,7 +140,9 @@ export function observeIntegration(
         live.candidate !== candidate ||
         state(claim) !== 'prepared'
       )
-        throw new Error('Review the current operation.');
+        throw new ToolDeniedByUserError(tool, 'user_rejected', 'Review the current operation.', {
+          denialClass: 'mode',
+        });
       started = claim;
     };
     const outcome = () => {

@@ -1185,8 +1185,12 @@ describe('operator Settings', () => {
     expect(test.rows().highlighted).toBe('preferences.stop_on_unknown_usage');
     expect(test.stored()?.preferences?.stop_on_unknown_usage).toBeUndefined();
     test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('older CLI');
+    test.answer();
     expect(test.stored()?.preferences?.stop_on_unknown_usage).toBe(true);
     test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('older CLI');
+    test.answer();
     expect(test.stored()?.preferences?.stop_on_unknown_usage).toBe(false);
   });
 

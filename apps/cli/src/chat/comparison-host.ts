@@ -167,6 +167,7 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
         valid() &&
         isDeepStrictEqual({ ...policy, capture }, original) &&
         host.parentUsage === parent &&
+        parent.sessionId === terms.sessionId &&
         parent.governor === budget &&
         samePathIdentity(observePathIdentity(host.cwd, 'directory'), workspace) &&
         isDeepStrictEqual(

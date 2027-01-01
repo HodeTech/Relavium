@@ -36,6 +36,9 @@ interface ReadHost {
   readonly signal: AbortSignal;
   /** Allocate a fresh direct worker without beginning any provider work. */
   readonly allocate: () => SessionChildOwner | Promise<SessionChildOwner>;
+  /** Tear down an allocated worker if the handoff fails before dispatch.
+   * Its durable usage identity and any committed link must remain intact. */
+  readonly abandon: (owner: SessionChildOwner) => Promise<void>;
   /** Use normal root admission and the reviewed connection. No fallback or retry. */
   readonly send: (
     input: Readonly<NextRead>,
@@ -55,6 +58,7 @@ const measured = (value: number) => Number.isSafeInteger(value) && value > 0;
  * the outstanding second independent input only. No prior report is sent. */
 export async function continueReviewedRead(db: Db, key: SessionArtifactKey, host: ReadHost) {
   const { access, flow, signal } = host;
+  let allocated: SessionChildOwner | undefined;
   let started = false;
   try {
     const read = openReviewArtifacts(db, key, access);
@@ -149,6 +153,7 @@ export async function continueReviewedRead(db: Db, key: SessionArtifactKey, host
     if (!current()) return refused;
     link.check();
     const owner = await host.allocate();
+    allocated = owner;
     if (!current()) return refused;
     link.link(owner);
     // Durability is acknowledged before the first possible send. A crash
@@ -161,5 +166,7 @@ export async function continueReviewedRead(db: Db, key: SessionArtifactKey, host
     return started
       ? 'Linked assignment outcome unknown. Check Activity and cost before any new work.'
       : refused;
+  } finally {
+    if (allocated && !started) await host.abandon(allocated);
   }
 }

@@ -145,7 +145,7 @@ function compactMetrics(
       [calls, elapsed, report].filter(Boolean).join(' · '),
       calls + ' · ' + elapsed,
       calls,
-      calls.split(' · ')[0] ?? calls,
+      calls.split(' · ')[1] ?? calls,
     ];
   const parts = (priorityText || summary).split(' · ');
   return [
@@ -531,7 +531,7 @@ export class ActivityTree {
         label: conditions || alert ? label : padTo(label, column),
         detail,
         previewTitle: 'Agent · ' + flowLine(worker.name),
-        effect: [report, 'Host ' + (worker.effort ?? 'unset'), cost, elapsed]
+        effect: [report, 'Host ' + (worker.effort ?? 'unset'), cost, calls, elapsed]
           .filter(Boolean)
           .join(' · '),
         effectDetails: [

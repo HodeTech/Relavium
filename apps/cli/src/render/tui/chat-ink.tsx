@@ -2707,6 +2707,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     notifications?.getSnapshot ?? noNotificationSnapshot,
   );
   /** A popup is open and no native prompt is over it: this root's reader routes its keys (the native prompt has its own reader). */
+  const openingActivity = useRef(false);
   const popupReads = (): boolean =>
     props.inputEnabled?.() !== false &&
     popups?.getSnapshot().open === true &&
@@ -3354,9 +3355,17 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           submit(line, undefined, undefined, undefined, false, restore),
       });
     }
-    void opening?.catch((cause: unknown) => {
-      props.onError(cause);
-    });
+    // The report chunk can load after the next input batch. Do not let a
+    // key meant for Activity choose an answer on the underlying card.
+    const inspecting = route.kind === 'report' && route.line.kind === 'activity';
+    if (inspecting && opening) openingActivity.current = true;
+    void opening
+      ?.finally(() => {
+        if (inspecting) openingActivity.current = false;
+      })
+      .catch((cause: unknown) => {
+        props.onError(cause);
+      });
   };
 
   const readUnsent = (): UnsentWork | undefined => {
@@ -3720,6 +3729,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   usePaste((text) => {
     doubleSpace.reset();
     disarmInterrupt();
+    if (openingActivity.current) return;
     if (discard.paste()) return;
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (popupReads()) {
@@ -4129,6 +4139,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (!plainTypedSpace(char, key) || overlay) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);
+      return;
+    }
+    if (openingActivity.current && !interrupt && char !== '\x1a' && !(key.ctrl && char === 'z')) {
+      props.store.noteForeignInput(char, key);
       return;
     }
     if (popups?.consumeActivityRepeat?.(key, char)) return;
@@ -4598,12 +4612,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (pickEnter.holds(performance.now())) return;
         pickEnter.chosen(performance.now());
         if (workerCommand(action.line)) {
-          if (
-            literalEvidenceIneligible.current ||
-            attachmentsRef.current.length ||
-            props.store.getSnapshot().resultChips
-          )
-            props.store.note('Use a fresh worker command with no attachments.');
+          if (attachmentsRef.current.length)
+            props.store.note('Remove attachments before sending a worker command.');
+          else if (props.store.getSnapshot().resultChips)
+            props.store.note('Remove attached results before sending a worker command.');
+          else if (literalEvidenceIneligible.current)
+            props.store.note('Type a fresh worker command without pasted evidence.');
           else if (
             !activationReady.current ||
             turnInFlight(liveTurnFacts()) ||
@@ -5040,6 +5054,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             waitClock={waitClock}
           />
           <InstructionConsentHost
+            hidden={hiddenCards}
             store={props.store}
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}

@@ -38,9 +38,13 @@ function denied(): never {
 function reader(db: Db, key: SessionArtifactKey, access: ReviewStorageAccess): ArtifactReader {
   const ledger = createSessionArtifactStore(db, access.now);
   const { sessionId, operation, scope } = key;
+  const recipient = access.recipient;
   const target = Object.freeze({ sessionId, operation, scope });
   const current = () =>
-    access.sessionId === sessionId && access.scope === scope && access.current();
+    access.sessionId === sessionId &&
+    access.scope === scope &&
+    access.current() &&
+    access.recipient === recipient;
   return {
     parentSessionId: sessionId,
     operation,

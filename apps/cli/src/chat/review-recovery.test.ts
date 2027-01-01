@@ -93,6 +93,21 @@ function fixture(count: number) {
   };
   return { open, db, sqlite, policy, plan, access, next, writer, key: writer.key };
 }
+it('retires a writer and refuses whole-review removal across a policy change', () => {
+  const { db, access, writer, policy, key, next } = fixture(1);
+  next(1)();
+  const history = recoveryHistory(db, access);
+  const revision = history.inspect(key).revision;
+  expect(() =>
+    history.remove(key, revision, undefined, () => {
+      policy.shared = false;
+      policy.shared = true;
+      return true;
+    }),
+  ).toThrow();
+  expect(() => writer.ready()).toThrow();
+  expect(history.list()).toHaveLength(1);
+});
 it.each(['stable', 'withdraw', 'race'])(
   'recovers an authorized local repair and rechecks shared authority · %s',
   (mode) => {
@@ -234,6 +249,19 @@ it('refuses selective removal on policy drift, invalidates another reader and pe
       .usage('s', key.operation)
       .map((row) => row.position),
   ).toEqual([42, 97]);
+});
+
+it('never lets a cached page retain an expired or removed review or expose caller edits', () => {
+  const { open, db, access, key, policy } = fixture(1);
+  const reader = recoveryHistory(db, access);
+  const other = recoveryHistory(open().db, access);
+  const before = other.inspect(key);
+  reader.page().entries.length = 0;
+  expect(reader.list()).toHaveLength(1);
+  other.remove(key, before.revision, undefined, () => true);
+  expect(reader.list()).toEqual([]);
+  policy.time = before.expiresAt;
+  expect(reader.list()).toEqual([]);
 });
 
 it.each(['delete', 'expire'])('refuses stale history metadata on concurrent %s', (mode) => {

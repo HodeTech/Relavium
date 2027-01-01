@@ -272,7 +272,7 @@ export function trialInventory(sections: number, repair: boolean) {
         });
         return row.target;
       });
-      expect(targets.toSorted((a, b) => a - b)).toEqual(differences);
+      expect(targets).toEqual(differences);
     },
   };
 }

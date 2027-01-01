@@ -31,6 +31,7 @@ import { useWaitClock, type WaitClockForm } from './wait-clock.js';
 
 export function InstructionConsentHost(
   props: Readonly<{
+    hidden?: boolean;
     store: ChatStoreController;
     size: { cols: number; rows: number };
     hasCustody: () => boolean;
@@ -45,7 +46,7 @@ export function InstructionConsentHost(
     props.store.answerLock.subscribe,
     props.store.answerLock.read,
   );
-  const card = snapshot.instructionConsent;
+  const card = props.hidden ? undefined : snapshot.instructionConsent;
   const frame = snapshot.instructionFrame;
   const clock = useWaitClock(
     card?.screen === 'sheet' ? snapshot.state.approvalSinceMs : undefined,
@@ -75,9 +76,11 @@ export function InstructionConsentHost(
   const pending = card?.request;
   const [acknowledgement] = useState(() =>
     createMeasuredFrameAcknowledgement<object | undefined>({
-      current: () => latest.current.store.getSnapshot().instructionFrame,
+      current: () =>
+        latest.current.hidden ? undefined : latest.current.store.getSnapshot().instructionFrame,
       getSize: () => latest.current.size,
       hasCustody: () =>
+        !latest.current.hidden &&
         latest.current.hasCustody() &&
         stdout.writable &&
         !stdout.destroyed &&

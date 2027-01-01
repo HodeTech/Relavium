@@ -5805,12 +5805,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // before its first repeat, leaving a paused group on an empty prompt.
     pickEnter.chosen(interruptNow());
     if (workerCommand(line)) {
-      if (
-        literalEvidenceIneligible ||
-        state.attachments.length ||
-        active.store.getSnapshot().resultChips
-      )
-        active.store.note('Use a fresh worker command with no attachments.');
+      if (state.attachments.length)
+        active.store.note('Remove attachments before sending a worker command.');
+      else if (active.store.getSnapshot().resultChips)
+        active.store.note('Remove attached results before sending a worker command.');
+      else if (literalEvidenceIneligible)
+        active.store.note('Type a fresh worker command without pasted evidence.');
       else if (turnInFlight(homeTurnFacts(state)) || !active.store.workerCommand(line))
         active.store.note('Wait for this chat to be idle, then review the worker request.');
       else {

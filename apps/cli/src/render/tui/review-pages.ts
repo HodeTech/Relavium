@@ -41,8 +41,9 @@ async function walkReview<T>(
 ): Promise<T | typeof NATIVE_PROMPT_CANCEL> {
   const { signal, message, details = [] } = question;
   if (signal.aborted) return NATIVE_PROMPT_CANCEL;
-  const rows = details.flatMap((line) => hardWrap(inertLegendText(line), columns));
-  if (rows.length <= pageRows) return finish({ message, details });
+  const safe = details.map((line) => inertLegendText(line));
+  const rows = safe.flatMap((line) => hardWrap(line, columns));
+  if (rows.length <= pageRows) return finish({ message, details: safe });
   const pages = Math.ceil(rows.length / pageRows);
   const stop = () => cancel();
   signal.addEventListener('abort', stop, { once: true });

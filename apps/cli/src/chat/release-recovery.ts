@@ -20,6 +20,8 @@ export function prepareReleaseStorage(
   sessionId: string,
 ) {
   const { db, access } = profile;
+  const policy = access.policyRevision();
+  if (!Number.isSafeInteger(policy) || policy < 0) return;
   const fixed: ReviewRequirement[] = [];
   const index = new Map<string, number>();
   for (const section of plan.sections) {
@@ -37,8 +39,21 @@ export function prepareReleaseStorage(
       index.set(row.id, position);
     }
   }
+  // Retained keys follow the reviewed inventory, independent of which
+  // reader runs first. A section without a difference lends its slot in
+  // inventory order. Only the book can actually authorize these targets.
+  const targets = new Map<string, number>();
+  const spare: number[] = [];
+  const extra: string[] = [];
   const requirements = fixed.slice();
   for (const section of plan.sections) {
+    const slot = requirements.length + 1;
+    const [primary, ...others] = section.comparisons.filter(
+      (row) => row.originals[0]?.value !== row.originals[1]?.value,
+    );
+    if (primary) targets.set(primary.id, slot);
+    else spare.push(slot);
+    for (const other of others) extra.push(other.id);
     let subject = 'independent-' + requirements.length;
     while (index.has(subject)) subject += 'x';
     requirements.push({
@@ -50,6 +65,10 @@ export function prepareReleaseStorage(
       after: [],
     });
   }
+  spare.forEach((position, i) => {
+    const subject = extra[i];
+    if (subject !== undefined) targets.set(subject, position);
+  });
   const quote = quoteRecovery(requirements);
   if (!quote || access.sessionId !== sessionId || !access.current()) return;
   const terms = Object.freeze({
@@ -66,7 +85,8 @@ export function prepareReleaseStorage(
     terms.project === access.project &&
     terms.sessionId === access.sessionId &&
     terms.recipient === access.recipient &&
-    access.current();
+    access.current() &&
+    access.policyRevision() === policy;
   return {
     terms,
     current,
@@ -80,7 +100,6 @@ export function prepareReleaseStorage(
         (scope, bytes) => current() && scope === terms.scope && bytes === terms.bytes,
       );
       const versions = new Map<number, number>();
-      const targets = new Map<string, number>();
       const live = new Map<
         ReleaseLease,
         { child: SessionChildOwner; header: Omit<ReviewCapture, 'observations' | 'verdict'> }
@@ -99,8 +118,6 @@ export function prepareReleaseStorage(
         begin(lease: ReleaseLease, child: SessionChildOwner) {
           const target = index.get(lease.subject);
           if (!target) throw new Error('Missing original position.');
-          if (lease.role === 'recheck' && !targets.has(lease.subject))
-            targets.set(lease.subject, fixed.length + targets.size + 1);
           const position = lease.role === 'recheck' ? targets.get(lease.subject) : target;
           const r = position && requirements[position - 1];
           if (!position || !r || r.role !== lease.role)

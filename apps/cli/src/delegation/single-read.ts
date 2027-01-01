@@ -60,10 +60,21 @@ export class SingleRead {
     this.tool = tool;
   }
 
-  check(calls: readonly { readonly name: string }[]): string | undefined {
+  check(calls: readonly { readonly name: string; readonly args?: unknown }[]): string | undefined {
     if (this.#stage !== 'ready' || calls.length !== 1 || calls[0]?.name !== this.tool) {
       this.#stage = 'failed';
       return 'This assignment permits exactly one read. Stop without retrying.';
+    }
+    // Glob reads concatenate an unknown number of files and can omit
+    // matches without exposing an incomplete traversal in FileRead.
+    const args = z.object({ glob: z.unknown() }).safeParse(calls[0].args);
+    const glob = args.success ? args.data.glob : undefined;
+    if (
+      (this.tool === 'read_file' && glob === true) ||
+      ((this.tool === 'list_directory' || this.tool === 'search_files') && glob !== undefined)
+    ) {
+      this.#stage = 'failed';
+      return 'A filtered or multi-file read cannot verify this assignment. Stop without retrying.';
     }
     this.#stage = 'proposed';
     return undefined;

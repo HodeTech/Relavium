@@ -170,6 +170,12 @@ describe('what saving the reviewer’s mode says', () => {
     expect(settingEffect('reviewer.mode', 'on', 'on')).toBeUndefined();
   });
 
+  it.each([true, false])('warns about a stored usage preference even when %s', (value) => {
+    expect(settingEffect('preferences.stop_on_unknown_usage', undefined, value)).toContain(
+      'older CLI',
+    );
+    expect(settingEffect('preferences.stop_on_unknown_usage', value, undefined)).toBeUndefined();
+  });
   it('is nothing for the two numbers', () => {
     expect(settingEffect('reviewer.timeout_ms', 8000, 12000)).toBeUndefined();
     expect(settingEffect('reviewer.max_calls_per_session', 50, 5)).toBeUndefined();

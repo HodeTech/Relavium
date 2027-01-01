@@ -49,7 +49,8 @@ export function openReviewHistory(
   owner: ReleaseHost,
 ) {
   const storage = owner.storage;
-  if (!storage) return;
+  if (!storage)
+    return parent.notify('Review history is unavailable. Check access to this chat and project.');
   const history = recoveryHistory(storage.db, storage.access);
   let after: string | undefined;
   let list: Group[];
@@ -250,7 +251,7 @@ export function openReviewHistory(
         child.close(unavailable);
       }
     },
-    chordDenied: (child) => child.close('Nothing removed.'),
+    chordDenied: (child) => child.notify('Nothing removed.'),
     closed: () => {
       for (const timer of timers) clearInterval(timer);
       timers.clear();

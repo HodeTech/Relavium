@@ -1161,6 +1161,15 @@ it.each(['approved', 'rejected'] as const)(
       await vi.waitFor(() => expect(log.at(-1)?.type).toBe('run:paused'));
       const parent = log.find((e) => e.type === 'human_gate:paused');
       if (!parent) throw Error('Missing root gate');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(Date.now() - 60_000);
+        await expect(
+          ready.engine.resume(root.runId, parent.gateId, { decision, decidedBy: 'operator' }),
+        ).rejects.toMatchObject({ code: 'invalid_decision' });
+      } finally {
+        vi.useRealTimers();
+      }
       live = false;
       await expect(
         ready.engine.resume(root.runId, parent.gateId, { decision, decidedBy: 'operator' }),

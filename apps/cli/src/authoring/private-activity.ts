@@ -177,7 +177,6 @@ async function answerGate(
     if (budget && work.canResume && gate.accepts.includes('rejected')) return ['rejected'];
     return [];
   };
-  const accepts: readonly string[] = availableDecisions();
   const identity = [
     label(gate.nodeId),
     label(gate.gateId),
@@ -196,6 +195,7 @@ async function answerGate(
     context,
   ].join('\n');
   while (!signal.aborted) {
+    const accepts: readonly string[] = availableDecisions();
     const selection = await flow.at(2).select({
       message: title,
       details: [

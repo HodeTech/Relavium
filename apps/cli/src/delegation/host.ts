@@ -360,6 +360,7 @@ function catalogSourceCurrent(worker: Worker) {
 }
 
 interface QueuedOperatorMessage {
+  readonly until: number;
   readonly admitted: number;
   readonly expires: number;
   readonly current: () => boolean;
@@ -678,6 +679,7 @@ export class DelegationHost {
   readonly #options: DelegationHostOptions;
   readonly #workers = new Map<string, Worker>();
   readonly #onAbort = (): void => void this.close();
+  #costNoticeShown = false;
   readonly #depth: number;
   readonly #maxDepth: number;
   readonly #tree: DelegationTree;
@@ -1279,6 +1281,7 @@ export class DelegationHost {
       return 'Remove sensitive text before sending a worker request.';
     const started = options.now();
     const mode = options.mode();
+    const until = performance.now() + reviewLifetime;
     let consumed = false;
     const permitted = () => {
       try {
@@ -1294,7 +1297,9 @@ export class DelegationHost {
     };
     const active = () => {
       const now = options.now();
-      return now >= started && now - started < reviewLifetime && permitted();
+      return (
+        now >= started && now - started < reviewLifetime && permitted() && performance.now() < until
+      );
     };
     const once = (current: () => boolean, run: () => Promise<string>) => async () => {
       if (consumed) return changedReview;
@@ -1303,9 +1308,15 @@ export class DelegationHost {
       return run();
     };
     if (kind === 'spawn') {
-      const resolve = () => resolveCatalogAgent(target, options);
+      const resolve = () => {
+        try {
+          return resolveCatalogAgent(target, options);
+        } catch {
+          return undefined;
+        }
+      };
       const original = resolve();
-      if (!original) return 'Catalog agent not found. Check /workflows.';
+      if (!original) return 'Catalog agent not found or unavailable. Check /workflows.';
       const definition = structuredClone(original);
       const clamped = clampCatalogAgent(
         definition,
@@ -1370,6 +1381,7 @@ export class DelegationHost {
           const admitted = options.now();
           const hold = {
             current: () => permitted() && current(),
+            until: performance.now() + reviewLifetime,
             expires: admitted + reviewLifetime,
             admitted,
           };
@@ -1952,13 +1964,18 @@ export class DelegationHost {
     delete worker.steeringTimer;
   }
   #retireSteering(worker: Worker) {
-    const next = worker.pending[0]?.operator;
+    const index = worker.pending.findIndex((item) => item.operator !== undefined);
+    const next = worker.pending[index]?.operator;
     if (!next) return;
     const now = this.#options.now();
-    const expired = !Number.isFinite(now) || now < next.admitted || now >= next.expires;
+    const expired =
+      !Number.isFinite(now) ||
+      now < next.admitted ||
+      now >= next.expires ||
+      performance.now() >= next.until;
     if (!expired && next.current()) return;
     this.#clearSteeringTimer(worker);
-    worker.pending.shift();
+    worker.pending.splice(index, 1);
     this.#projection.assignments.retireOperator(worker.id, expired ? 'expired' : 'withdrawn');
     this.#options.onProgress(
       'Follow-up for ' + worker.id + (expired ? ' expired.' : ' cancelled after a change.'),
@@ -1969,11 +1986,17 @@ export class DelegationHost {
     this.#clearSteeringTimer(worker);
     worker.steeringTimer = setTimeout(
       () => {
-        if (worker.pending[0]?.operator !== operator) return;
+        if (!worker.pending.some((item) => item.operator === operator)) return;
         this.#retireSteering(worker);
-        if (worker.pending[0]?.operator === operator) this.#armSteering(worker, operator);
+        if (worker.pending.some((item) => item.operator === operator))
+          this.#armSteering(worker, operator);
       },
-      Math.max(1, operator.expires - this.#options.now()),
+      Math.max(
+        1,
+        Math.ceil(
+          Math.min(operator.expires - this.#options.now(), operator.until - performance.now()),
+        ),
+      ),
     );
     worker.steeringTimer.unref?.();
   }
@@ -2484,6 +2507,17 @@ export class DelegationHost {
     this.#retainRoute(worker, input, disclosures);
     const blocked = this.#registerWorker(worker, reasoning);
     if (blocked) return blocked;
+    if (
+      !this.#depth &&
+      !this.#costNoticeShown &&
+      (this.#options.parentCostWarn || !this.#options.parentMaxCostMicrocents) &&
+      !this.#options.childMaxCostMicrocents
+    ) {
+      this.#costNoticeShown = true;
+      this.#options.onProgress(
+        'No binding chat or worker cost limit. Parallel calls can add charges. Check /cost and /settings delegation.',
+      );
+    }
     if (worker.taskOnly)
       this.#options.choices?.identifyAssignment(worker.access, id, worker.revision);
     if (this.#options.choices && disclosures.size)
@@ -2809,8 +2843,8 @@ export class DelegationHost {
       return;
     }
     this.#retireSteering(worker);
-    this.#clearSteeringTimer(worker);
     const next = worker.pending.shift();
+    if (next?.operator || !next) this.#clearSteeringTimer(worker);
     if (!next) return this.#settle(worker);
     if (next !== undefined && this.#archive(worker, next.additional)) {
       await this.#runTurn(worker, next.text, next.summary);

@@ -3512,8 +3512,14 @@ export function createChatLineHandler(
   );
 
   let pauseAnnounced = false;
+  let holdAnnounced = false;
   function scheduleDelegatedDelivery(delayMs = 80): void {
-    if (!pauseAnnounced && !stop && !cancelled && inbox.size > 0 && replyIncomplete) {
+    const held = !stop && !cancelled && built.delegatedUsage?.usageStop?.stopped();
+    if (held && !holdAnnounced) {
+      holdAnnounced = true;
+      reportProgress(USAGE_HOLD);
+    }
+    if (!held && !pauseAnnounced && !stop && !cancelled && inbox.size > 0 && replyIncomplete) {
       pauseAnnounced = true;
       reportProgress(
         'Worker results paused. Check /activity and /cost. A complete reply to a new message can resume paid delivery.',
@@ -3527,7 +3533,7 @@ export function createChatLineHandler(
       delegatedDeliveryRunning ||
       deliveryPaused ||
       replyIncomplete ||
-      built.delegatedUsage?.usageStop?.stopped() ||
+      held ||
       delegatedDeliveryFailures >= 3 ||
       delegatedDeliveryTimer !== undefined ||
       inbox.size === 0
@@ -7439,7 +7445,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     built.workOwner?.assertAdmitting();
     if (!modeSettingsActive) throw new CliError('invalid_invocation', 'The chat is closing.');
   };
-  const privateExits = new PrivateExitReport();
+  const privateExits = deps.privateExits ?? new PrivateExitReport();
   const modeDeps: ChatReplDeps = {
     ...deps,
     privateExits,
@@ -7822,13 +7828,14 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     liveSessionNotice = undefined; // the session is ending — never route a notice to a torn-down store
     await closeDelegations(); // every child is stopped and its recorded result retained (the parent is ending)
     if (privateExits.abandoned) deps.retainStore?.();
-    for (const fact of privateExits.facts()) {
-      try {
-        deps.io.writeErr(fact.line + '\n');
-      } catch (cause) {
-        built.workOwner?.failure(cause);
+    if (!deps.privateExits)
+      for (const fact of privateExits.facts()) {
+        try {
+          deps.io.writeErr(fact.line + '\n');
+        } catch (cause) {
+          built.workOwner?.failure(cause);
+        }
       }
-    }
     cancelOnce(); // emit the terminal even on /exit, /clear, or EOF (idempotent); flips the row to 'ended'
     closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
     // Attempt EVERY teardown step (a reject in one must not skip the next) and never let a cleanup fault mask the
@@ -7951,6 +7958,7 @@ export async function withHoistedAltScreen(
      *  which SIGINT is unowned. Absent ⇒ no SIGINT net (a caller with no ink, e.g. a unit test). */
     readonly suspendPort?: SuspendPort;
     readonly externallyOwnedSignals?: boolean;
+    readonly privateExits?: PrivateExitReport;
     readonly terminalOwner?: SessionChatTerminal;
   },
   runLoop: (alt: AltScreenController) => Promise<HoistedLoopResult>,
@@ -8031,6 +8039,7 @@ export async function withHoistedAltScreen(
     removeExitNet();
     removeSignalNet();
     removeInterruptNet();
+    for (const fact of opts.privateExits?.facts() ?? []) await opts.writeErr(fact.line + '\n');
     if (result.summaryText !== undefined) await opts.writeOut(`${result.summaryText}\n`);
     if (result.errorText !== undefined) await opts.writeErr(result.errorText);
   }
@@ -8220,8 +8229,10 @@ export async function runReplLoop(
       mouseEnabled,
       configCopyOnSelect: wiring.copyOnSelect,
     });
+  const privateExits = new PrivateExitReport();
   const replDeps: ChatReplDeps = {
     ...deps,
+    privateExits,
     hatchPorts,
     copyOnSelect,
     doctorScope: deps.doctorScope ?? {},
@@ -8231,6 +8242,7 @@ export async function runReplLoop(
   try {
     await withHoistedAltScreen(
       {
+        privateExits,
         active: altActive,
         mouse: mouseEnabled,
         write: writeControl,

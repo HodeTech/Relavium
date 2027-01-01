@@ -1,3 +1,4 @@
+import { USAGE_HOLD } from '../render/usage-summary.js';
 import { HOSTED_RUN_EXIT_SETTLE_MS } from '../render/tui/tui-constants.js';
 import { reviewRelease, type ReleaseContext, type ReleaseRun } from './release-run.js';
 import type { ReleaseInput } from './release-input.js';
@@ -112,12 +113,15 @@ export class ReleaseHost {
     this.#pending = undefined;
     pending?.source.release();
   }
+  #refusal: string | undefined;
+  get refusalNotice() {
+    return this.usageNotice ?? this.#refusal;
+  }
   get usageNotice() {
-    return this.context.host.parentUsage?.usageStop?.stopped()
-      ? 'New requests stopped. Check /cost and provider usage before continuing.'
-      : undefined;
+    return this.context.host.parentUsage?.usageStop?.stopped() ? USAGE_HOLD : undefined;
   }
   review(save = false) {
+    this.#refusal = undefined;
     this.discard();
     const session = this.context.host.parentUsage?.sessionId;
     if (
@@ -131,10 +135,25 @@ export class ReleaseHost {
     try {
       source = this.capture(session, this.context.host.cwd);
       if (!source) return;
-      const { storage, ...context } = this.context;
-      if (save && (!storage || !this.storage)) return;
+      const { storage: configured, ...context } = this.context;
+      const storage = save && this.storage;
+      if (save && (!configured || !storage)) return;
       const offer = reviewRelease(
-        { ...context, ...(save && storage ? { storage } : {}), publish: () => this.#publish() },
+        {
+          ...context,
+          ...(save && storage ? { storage } : {}),
+          publish: () => this.#publish(),
+          refused: (reason) => {
+            this.#refusal = {
+              storage:
+                'Cannot save this review. Check storage access and the 8 MiB limit. No readers started.',
+              budget:
+                'Insufficient review budget. Check /cost and worker limits. No readers started.',
+              route:
+                'This provider connection or review size is unavailable. Check the model and connection. No readers started.',
+            }[reason];
+          },
+        },
         source,
       );
       if (!offer?.current() || this.#closed || this.#active) return;

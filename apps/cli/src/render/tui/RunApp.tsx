@@ -85,11 +85,12 @@ export function RunApp(props: Readonly<{ store: RunStore; columns?: number }>): 
 
   return (
     <Box flexDirection="column">
-      {state.childrenSummary?.map((line) => (
-        <Text key={line} wrap="truncate-end">
-          {sanitizeInline(line)}
-        </Text>
-      ))}
+      {state.childrenSummary &&
+        withRowKeys(state.childrenSummary, sanitizeInline).map(({ row: line, key }) => (
+          <Text key={key} wrap="truncate-end">
+            {sanitizeInline(line)}
+          </Text>
+        ))}
       {/* Per-node status list */}
       <Box flexDirection="column">
         {state.nodeOrder.map((id) => {

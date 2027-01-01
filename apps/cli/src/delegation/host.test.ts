@@ -6728,6 +6728,16 @@ it.each(
     };
     const visible = (text: string) =>
       vi.waitFor(() => expect(m.text()).toContain(text), { timeout: 3000 });
+    const reports = await import('../popups/report-port.js');
+    const open = reports.openReport;
+    let finishLoading = () => {};
+    const loading = new Promise<void>((resolve) => {
+      finishLoading = resolve;
+    });
+    const opening = vi.spyOn(reports, 'openReport').mockImplementationOnce(async (request) => {
+      await loading;
+      await open(request);
+    });
     const shown = vi.spyOn(m.store, 'acknowledgeQuestionFrame');
     const draft = 'Yarım kalan taslak';
     const request: AskUserRequest = {
@@ -6796,7 +6806,13 @@ it.each(
       });
       await expect(approval()).rejects.toMatchObject({ name: 'AbortError' });
       await press('\u001b[1;5B');
-      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      const started = opening.mock.results[0];
+      if (started?.type !== 'return') throw Error('Expected an Activity open request');
+      await press('1');
+      expect(m.store.getSnapshot().question).toBeDefined();
+      finishLoading();
+      await started.value;
+      expect(m.popupFrame()?.spec.id).toBe('activity');
       await visible('L1 first');
       const { highlightedRow } = await import('../popups/popup-reducer.js');
       const selected = m.popupFrame();
@@ -6851,6 +6867,8 @@ it.each(
       expect(host.stop(second.worker.id)).toBe(true);
       await expect(two).resolves.toEqual({ kind: 'skipped' });
     } finally {
+      finishLoading();
+      opening.mockRestore();
       shown.mockRestore();
       approve.abort();
       m.store.sealToolPreviews();

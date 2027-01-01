@@ -45,7 +45,7 @@ export const SETTINGS_SECTIONS = [
     id: 'delegation',
     label: 'Agents & budgets',
     effect:
-      'Choose how many delegated workers may run at once, how deep they may delegate, and an optional cost or token budget for the chat and for each worker.',
+      'Set worker limits, budgets and the response to unknown usage. Manage workflow examples, rehearsal and comparison.',
   },
   {
     id: 'context',
@@ -777,6 +777,7 @@ export function settingEffect(
 ): string | undefined {
   if (before === after) return undefined;
   switch (id) {
+    case 'preferences.stop_on_unknown_usage':
     case 'preferences.workflow_examples':
     case 'preferences.workflow_rehearsal':
     case 'preferences.workflow_comparison':

@@ -85,9 +85,10 @@ const { settle, stage } = checkedDefinitionSnapshots({
 /** Called only while holding the shared artifacts-v1 coordinator. */
 export function measureKeptPrivateDrafts(folder: InstructionStateDirectory): PrivateArtifactUsage {
   const current = settle(folder);
+  const kept = resultCustody(folder);
   return {
-    records: current?.state.drafts.length ?? 0,
-    bytes: 2 * Number(current?.stat.size ?? 0n) + resultCustody(folder).reservedBytes,
+    records: (current?.state.drafts.length ?? 0) + kept.records,
+    bytes: 2 * Number(current?.stat.size ?? 0n) + kept.reservedBytes,
   };
 }
 
@@ -114,12 +115,13 @@ function publish(
   // artifact must not prevent it. New allocations still require the shared quota scan.
   if (allocating) {
     const temporary = measureTemporaryArtifacts(folder);
+    const kept = resultCustody(folder);
     assertPrivateArtifactQuota({
-      records: drafts.length + temporary.records,
+      records: drafts.length + temporary.records + kept.records,
       bytes:
         2 * Math.max(Number(current?.stat.size ?? 0n), bytes.length) +
         temporary.bytes +
-        resultCustody(folder).reservedBytes,
+        kept.reservedBytes,
     });
   }
   stage(folder, bytes);
@@ -166,7 +168,10 @@ export class PrivateDraftStore {
     if (row.display.owner !== this.#owner) unavailable();
     this.#access(true, (folder, current) => {
       if (!folder) unavailable();
-      resultCustody(folder).keep(this.#owner, row, Number(current?.stat.size ?? 0n) * 2);
+      resultCustody(folder).keep(this.#owner, row, {
+        records: current?.state.drafts.length ?? 0,
+        bytes: Number(current?.stat.size ?? 0n) * 2,
+      });
     });
   }
 

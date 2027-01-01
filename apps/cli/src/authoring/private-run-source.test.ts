@@ -532,11 +532,35 @@ describe('private temporary workflow source custody', () => {
       /capacity/,
     );
     expect(() => kept.keep(receipt())).toThrow(/capacity/);
+    const display = {
+      kind: 'untrusted-private-result',
+      owner: 'owner-a',
+      operationId: randomUUID(),
+      definitionDigest: 'a'.repeat(64),
+      provider: 'local',
+      model: 'text',
+      effort: 'low',
+      status: 'completed',
+      clipped: false,
+      costMicrocents: 0,
+      usageComplete: true,
+      text: 'done',
+    } as const;
+    const result = { display, digest: workflowSourceDigest(JSON.stringify(display)) };
+    expect(() => kept.keepResult(result)).toThrow(/capacity/);
     owner.discardUnlaunched({
       kind: 'discard-unlaunched',
       artifactId: temporary.artifactId,
       digest: temporary.digest,
     });
+    kept.keepResult(result);
+    kept.keepResult(result);
+    expect(kept.results()).toHaveLength(1);
+    expect(() => kept.keep(receipt())).toThrow(/capacity/);
+    expect(() => owner.confirm({ kind: 'run-temporarily', review: owner.review(current) })).toThrow(
+      /capacity/,
+    );
+    kept.discardResult(display.operationId, result.digest);
     kept.keep(receipt());
     expect(kept.list()).toHaveLength(128);
   });

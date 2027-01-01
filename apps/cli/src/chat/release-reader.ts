@@ -205,7 +205,14 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
   const requests = child.liveEvidence?.attempts.length ?? 0;
   if (requests && !usageComplete) markUnknown();
   let answer: unknown;
-  if (!failed && completed && !uncertain && !signal.aborted && requests === 2 && scope.complete()) {
+  if (
+    !failed &&
+    completed &&
+    !uncertain &&
+    !signal.aborted &&
+    requests === 2 &&
+    (scope.complete() || scope.omission())
+  ) {
     try {
       answer = JSON.parse(body);
       reader.phase?.('return captured');

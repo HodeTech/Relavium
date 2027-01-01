@@ -118,6 +118,7 @@
  * Not covered, and said: a first repeat that arrives only after 2 s (no operating system offers it) cannot be told from a press by time.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import { sanitizeInline } from '../render/sanitize.js';
 import {
   createChordGuard,
@@ -1146,6 +1147,19 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         const live = recordOf(runId);
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
           return false;
+        // Skip identical progress notifications. Never elide a change to the
+        // confirmation, its controls, its input buffer or its dwell guard.
+        const id = live.frame.spec.id;
+        if (
+          ((id === 'release-review' && stepIndex === 1) ||
+            (id === 'activity-comparison' && stepIndex === 5)) &&
+          controls === undefined &&
+          enter === undefined &&
+          entry === undefined &&
+          content.kind === 'list' &&
+          isDeepStrictEqual(content, live.frame.steps[stepIndex]?.content)
+        )
+          return true;
         live.frame = withContent(live.frame, stepIndex, content, controls, enter);
         if (
           entry !== undefined &&
