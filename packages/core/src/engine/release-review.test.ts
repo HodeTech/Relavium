@@ -69,6 +69,28 @@ it.each(['reads', 'report', 'observations', 'coverage', 'verdict'])(
   },
 );
 
+it.each([0, 1, 2, 3, 4])(
+  'identifies an exact gap at %i separately from a wrong verdict',
+  (slot) => {
+    for (const reason of ['coverage', 'verdict', 'missing']) {
+      const book = new ReleaseBook(inventory(1), { ...limits, attempts: 10 });
+      const lease = book.claim(1);
+      if (!lease) throw Error('No source');
+      const reads = lease.originals.filter((_, i) => i !== slot);
+      const observations =
+        reason === 'coverage'
+          ? lease.originals.filter((_, i) => i !== (slot + 1) % 5)
+          : [...reads].reverse();
+      const verdict = reason === 'verdict' ? 'equal' : 'incomplete';
+      book.settle(lease, { ...receipt(lease), reads, answer: { observations, verdict } }, 2);
+      const row = book.progress(3).history[0];
+      expect(row?.settlement?.dispute).toBe(reason === 'missing' ? undefined : reason);
+      expect(row?.state).toBe(reason === 'missing' ? 'missing' : 'disputed');
+      expect(!!book.repair(3)).toBe(reason === 'missing');
+    }
+  },
+);
+
 it.each([0, 3, 4, 5])('requires a truthful single omission for repair with %i reads', (count) => {
   for (const verdict of ['incomplete', 'equal', 'malformed']) {
     const book = new ReleaseBook(inventory(1), { ...limits, attempts: 10 });

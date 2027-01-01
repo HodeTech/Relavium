@@ -120,13 +120,8 @@ function verify(row: ReleaseRow, receipt: ReleaseReceipt) {
     const claim = compareObservations(expected, report.data.observations);
     if (claim.conflicts.length || claim.foreign.length || claim.repeated)
       return reject('observations');
-    if (
-      reads === 4 &&
-      report.data.verdict === 'incomplete' &&
-      claim.missing.length === 1 &&
-      claim.missing[0] === seen.missing[0]
-    )
-      return 'missing';
+    if (reads === 4 && claim.missing.length === 1 && claim.missing[0] === seen.missing[0])
+      return report.data.verdict === 'incomplete' ? 'missing' : reject('verdict');
     if (reads !== 5 || claim.missing.length) return reject('coverage');
     const verdict = claim.differences.length ? 'different' : 'equal';
     return verdict === report.data.verdict ? verdict : reject('verdict');
