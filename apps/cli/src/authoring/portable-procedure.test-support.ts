@@ -17,7 +17,7 @@ import {
   WorkflowEngine,
 } from '@relavium/core';
 import { readingCases } from './reading-pairs.test-support.js';
-import type { RunEvent } from '@relavium/shared';
+import { compareCodeUnits, type RunEvent } from '@relavium/shared';
 import { draftFromParsed, draftDestination, saveDraft } from './draft.js';
 import { openProcedure, planCaseSave } from './procedure-store.js';
 
@@ -79,7 +79,9 @@ export async function publishPortableComparison(
     const plan = compare(variant ? changed : baseline);
     expect(plan.inputs.every((input) => input.source === 'supplied')).toBe(true);
     const steps = events.flatMap((e) => (e.type === 'node:started' ? [e.nodeId] : []));
-    expect(steps.toSorted()).toEqual(plan.graph.steps.map((step) => step.id).toSorted());
+    expect(steps.toSorted(compareCodeUnits)).toEqual(
+      plan.graph.steps.map((step) => step.id).toSorted(compareCodeUnits),
+    );
     expect(events.at(-1)).toMatchObject({
       type: 'run:completed',
       outputs: {
@@ -129,7 +131,7 @@ export async function reopenPortableComparison(
   copyFileSync(sibling, second);
   const pair = openProcedure(fresh, slug, true);
   expect(pair.current()).toBe(true);
-  if (!pair.cases) throw Error('Missing comparison');
+  if (!pair.cases) throw new Error('Missing comparison');
   for (let trial = 0; trial < 5; trial++) {
     for (const [index, { values, direction }] of readingCases.entries()) {
       const destination = join(root, 'repeat-' + trial + '-' + index);
@@ -152,7 +154,7 @@ export async function reopenPortableComparison(
       expect(await handle.depart()).toMatchObject({ kind: 'closed' });
       expect(events.some((event) => event.type.startsWith('agent:'))).toBe(false);
       const end = events.at(-1);
-      if (end?.type !== 'run:completed') throw Error('Fresh workflow failed');
+      if (end?.type !== 'run:completed') throw new Error('Fresh workflow failed');
       expect(end.totalCostMicrocents).toBe(0);
       expect(end.outputs['answer']).toEqual({
         unit: 'count',
