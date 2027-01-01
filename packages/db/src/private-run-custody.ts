@@ -62,6 +62,7 @@ function match(on: Db | TxDb, expected: PrivateRunReceipt) {
   return row;
 }
 
+const maximumReceipts = 128;
 export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
   return {
     /** Before associating scratch, reserve one exact invocation. A pending
@@ -105,6 +106,18 @@ export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
             )
             .get();
           if (!chat) refuse();
+          // A retiring receipt still occupies its slot even if scratch has
+          // already been removed. Serialize this check with registration.
+          if (
+            tx
+              .select({ runId: links.runId })
+              .from(links)
+              .where(eq(links.ownerSessionId, owner.ownerSessionId))
+              .limit(1)
+              .offset(maximumReceipts - 1)
+              .get()
+          )
+            refuse();
           const registered = tx
             .insert(links)
             .values({
@@ -156,15 +169,24 @@ export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
         refuse();
     },
 
+    lookup(ownerSessionId: string, runId: string) {
+      const row = db
+        .select()
+        .from(links)
+        .where(and(eq(links.ownerSessionId, ownerSessionId), eq(links.runId, runId)))
+        .get();
+      return row && receipt(row);
+    },
+
     pending(ownerSessionId: string): readonly PrivateRunReceipt[] {
       const rows = db
         .select()
         .from(links)
         .where(eq(links.ownerSessionId, ownerSessionId))
         .orderBy(links.runId)
-        .limit(129)
+        .limit(maximumReceipts + 1)
         .all();
-      if (rows.length > 128) refuse();
+      if (rows.length > maximumReceipts) refuse();
       return rows.map(receipt);
     },
 
@@ -214,6 +236,8 @@ export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
             .leftJoin(runLeases, eq(runLeases.runId, runs.id))
             .where(eq(runs.id, runId))
             .get();
+          const time = run?.lease == null ? 0 : now();
+          if (!Number.isSafeInteger(time) || time < 0) refuse();
           if (enteredRunId === null) {
             if (run) refuse();
           } else if (
@@ -224,7 +248,7 @@ export function createPrivateRunCustody(db: Db, now: () => number = Date.now) {
             !run.authority ||
             !run.inputs ||
             privateInvocationDigest(run.authority, storedJson(run.inputs)) !== invocationDigest ||
-            (run.lease !== null && run.lease > now()) ||
+            (run.lease !== null && run.lease > time) ||
             unsettledRunSpend(tx, [runId]).has(runId)
           )
             refuse();

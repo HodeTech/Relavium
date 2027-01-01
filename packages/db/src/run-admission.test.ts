@@ -137,6 +137,29 @@ describe('durable run admission contract', () => {
     return { owner, custody, pending, admission, event: { ...started, runId: owner.runId } };
   }
 
+  it('reserves the last custody slot through interrupted retirement and frees it only at finish', async () => {
+    const { pending, custody, owner } = reserve();
+    const add = (n: number) =>
+      custody.reserve(
+        {
+          ...owner,
+          runId: owner.runId.slice(0, -4) + String(n).padStart(4, '0'),
+          artifactId: owner.artifactId.slice(0, -4) + String(n).padStart(4, '0'),
+        },
+        binding(2),
+        WORKFLOW.definitionJson,
+        started.inputs,
+      );
+    for (let n = 3; n < 130; n++) add(n);
+    const retiring = await custody.retire(pending, 'cancel-start', () => undefined);
+    expect(custody.lookup('elsewhere', owner.runId)).toBeUndefined();
+    expect(custody.lookup('chat', owner.runId)).toEqual(retiring);
+    expect(() => add(130)).toThrow(RunAdmissionContractError);
+    expect(custody.pending('chat')).toHaveLength(128);
+    custody.finish(retiring);
+    expect(add(130)).toBeDefined();
+  });
+
   it('serializes start against pre-entry cancellation and rejects a late start after retirement', async () => {
     const { owner, custody, pending, admission, event } = reserve();
     store.armCatalogAdmission(admission);
@@ -267,6 +290,15 @@ describe('durable run admission contract', () => {
     await expect(custody.retire(entered, 'delivered', () => undefined)).rejects.toThrow(
       RunAdmissionContractError,
     );
+    for (const value of [NaN, Infinity, -1]) {
+      await expect(
+        createPrivateRunCustody(client.db, () => value).retire(
+          entered,
+          'delivered',
+          () => undefined,
+        ),
+      ).rejects.toThrow(RunAdmissionContractError);
+    }
     store.leases.release(id, lease.ownerId, lease.generation);
     const change = previous.sqlite.prepare(
       'UPDATE runs SET workflow_definition_snapshot=? WHERE id=?',
