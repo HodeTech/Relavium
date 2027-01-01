@@ -552,3 +552,24 @@ describe('media-volume knobs are bounded (`CR-55` review)', () => {
     expect(NodeSchema.safeParse(agent({ duration_seconds: 12.5 })).success).toBe(true); // fractional by contract
   });
 });
+
+it('admits only literal whole-read contracts on required answers', () => {
+  const base = { type: 'agent', id: 'read', agent_ref: 'reader', require_answer: true };
+  const file = { tool: 'read_file', path: 'order.csv', snapshot_input: 'expected' };
+  const listing = { tool: 'list_directory', path: '.' };
+  for (const require_read of [file, listing])
+    expect(NodeSchema.parse({ ...base, require_read })).toEqual({ ...base, require_read });
+  for (const require_read of [
+    { ...file, tool: 'find_files' },
+    { ...file, path: '.' },
+    { ...listing, glob: '*' },
+    { ...listing, path: '../etc' },
+    { ...listing, path: '/absolute' },
+    { ...listing, path: '{{inputs.path}}' },
+    { ...file, snapshot_input: '' },
+  ])
+    expect(NodeSchema.safeParse({ ...base, require_read }).success).toBe(false);
+  expect(NodeSchema.safeParse({ ...base, require_answer: false, require_read: file }).success).toBe(
+    false,
+  );
+});
