@@ -358,6 +358,7 @@ four days after ADR-0220 was recorded.
 | 0303 | [Finish direct launches before automatic delivery](0303-finish-direct-launches-before-automatic-delivery.md) | Accepted, amends [0300](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) | 2027-01-01 |
 | 0304 | [Separate completed direct reads from new assignments](0304-separate-completed-direct-reads-from-new-assignments.md) | Accepted | 2027-01-01 |
 | 0305 | [Read a pinned set through one local view](0305-read-a-pinned-set-through-one-local-view.md) | Accepted | 2027-01-01 |
+| 0306 | [Keep template reads from activating skipped routes](0306-keep-template-reads-from-activating-skipped-routes.md) | Accepted | 2027-01-01 |
 
 ## Creating a new ADR
 
