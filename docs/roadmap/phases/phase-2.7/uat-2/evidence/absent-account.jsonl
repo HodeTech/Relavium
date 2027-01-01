@@ -1,0 +1,9 @@
+{"mode":"sync","count":480,"ms":3,"timerMs":3}
+{"mode":"async","count":480,"ms":8,"timerMs":0}
+{"mode":"four","count":480,"ms":9,"timerMs":1}
+{"mode":"async","count":480,"ms":7,"timerMs":1}
+{"mode":"four","count":480,"ms":9,"timerMs":0}
+{"mode":"sync","count":480,"ms":3,"timerMs":3}
+{"mode":"four","count":480,"ms":10,"timerMs":0}
+{"mode":"sync","count":480,"ms":3,"timerMs":3}
+{"mode":"async","count":480,"ms":7,"timerMs":0}
