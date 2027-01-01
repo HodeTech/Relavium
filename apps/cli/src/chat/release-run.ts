@@ -29,12 +29,14 @@ import { forecastReviewCost } from '../delegation/review-cost.js';
 import { sharedWindow } from './comparison-host.js';
 import type { ReleaseInput } from './release-input.js';
 import { runReleaseReader, releaseProcedure, type ReaderPhase } from './release-reader.js';
+import { releaseTiming } from './release-timing.js';
 
 type Reserve = NonNullable<GovernorWiring['reserveRelease']>;
 type Funds = NonNullable<ReturnType<Reserve>>;
 export interface ReleaseContext {
   /** Only the qualifying host can opt into a measured two-call reader allowance. */
   readonly readReaderMs?: () => number | undefined;
+  readonly readReaderCeilingMs?: () => number | undefined;
   readonly refused?: (reason: 'storage' | 'budget' | 'route' | 'time') => void;
   readonly storage?: ReleaseStorage;
   readonly host: DelegationSessionFactoryOptions;
@@ -63,6 +65,7 @@ export interface ReleasePriority {
 }
 interface Port {
   readonly readerMs: number;
+  readonly readerCeilingMs: number;
   readonly balance: () => Balance;
   readonly storage: ActiveReleaseStorage | undefined;
   readonly host: DelegationSessionFactoryOptions;
@@ -161,6 +164,17 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const readerMs = allowance();
   if (!Number.isSafeInteger(readerMs) || readerMs < defaultReaderMs || readerMs > 10000)
     return refuse('time');
+  const ceiling = () => {
+    const supplied = context.readReaderCeilingMs?.();
+    return supplied === undefined ? readerMs : supplied;
+  };
+  const readerCeilingMs = ceiling();
+  if (
+    !Number.isSafeInteger(readerCeilingMs) ||
+    readerCeilingMs < readerMs ||
+    readerCeilingMs > 10000
+  )
+    return refuse('time');
   // The source, comparison and
   // selected recheck can form a serial chain of up to three waves.
   const duration = (assignments: number) => {
@@ -178,6 +192,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       return (
         context.enabled(provider, model, positions) &&
         allowance() === readerMs &&
+        ceiling() === readerCeilingMs &&
         !!policy &&
         policy.tree === tree &&
         host.parentUsage === parent &&
@@ -240,6 +255,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     reviewBy,
     liveMs,
     readerMs,
+    readerCeilingMs,
     positions,
     tests,
     initial: plan.sections.length * 9,
@@ -317,6 +333,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       }
       const port: Port = {
         readerMs,
+        readerCeilingMs,
         storage,
         host: snapshot,
         tree,
@@ -367,7 +384,7 @@ export class ReleaseRun {
   #queued = 0;
   readonly #timings = new Map<number, { phase: ReaderPhase; at: number }[]>();
   readonly #active = new Map<ReleaseLease, AbortController>();
-  readonly #elapsed = new Map<ReleaseLease, () => number>();
+  readonly #clocks = new Map<ReleaseLease, { limit: number; left: () => number }>();
   readonly #acknowledged = new Map<ReleaseLease, { requests: number; microcents: number }>();
   readonly #wake = new Set<() => void>();
   #funds: Funds;
@@ -524,6 +541,7 @@ export class ReleaseRun {
       phase: item.phase,
       stopping: this.#active.get(lease)?.signal.aborted === true,
       elapsedMs: Math.max(0, Math.floor(measured - item.start)),
+      allowanceMs: this.#clocks.get(lease)?.limit,
       phaseMs: Math.max(0, Math.floor(measured - item.since)),
     }));
     let { requests, microcents } = status;
@@ -853,22 +871,23 @@ export class ReleaseRun {
     this.#changed();
     return true;
   }
-  // The original bound includes the active wave at its full allowance.
-  // It is also safe to wait for every resident, then schedule *all*
-  // unstarted readers with the same serial-chain and close reserves.
-  // Use the tighter of the two bounds. Never credit an idle slot, a
-  // clock jump, time on hold or progress by just the fastest reader.
-  #resumeBefore(state: { running: number; ceiling: number; attempts: number }, extra = 0) {
+  #timing(state: { running: number; ceiling: number; attempts: number }, extra = 0) {
     const waiting = state.ceiling - state.attempts + extra;
-    const original = this.#port.resumeBefore(state.running + waiting);
-    // The tree slot is released one microtask after settlement. Only
-    // the reader clocks change together with the running count.
-    if (!state.running || this.#elapsed.size !== state.running) return original;
-    const after = this.#port.resumeBefore(waiting);
-    if (after <= original) return original;
-    let slowest = this.#port.readerMs;
-    for (const elapsed of this.#elapsed.values()) slowest = Math.min(slowest, elapsed());
-    return Math.max(original, after - this.#port.readerMs + Math.floor(slowest));
+    const { readerMs, readerCeilingMs, resumeBefore } = this.#port;
+    // Only reader clocks track settlement synchronously. The physical
+    // tree slot can remain occupied until the following microtask.
+    let longest = state.running === this.#clocks.size ? 0 : readerCeilingMs;
+    for (const clock of this.#clocks.values()) longest = Math.max(longest, clock.left());
+    return releaseTiming(
+      readerMs,
+      readerCeilingMs,
+      resumeBefore(state.running + waiting),
+      resumeBefore(waiting),
+      longest,
+    );
+  }
+  #resumeBefore(state: { running: number; ceiling: number; attempts: number }, extra = 0) {
+    return this.#timing(state, extra).resumeBefore;
   }
 
   async #drain() {
@@ -913,14 +932,16 @@ export class ReleaseRun {
         if (
           state.ready &&
           lane.state === 'ready' &&
-          this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts) &&
+          this.#now() < this.#timing(state).claimBefore &&
           tree.admit()
         ) {
-          const lease = this.#book.claim(this.#now());
-          if (lease) {
+          const now = this.#now();
+          const limit = this.#timing(state).allowance(now);
+          const lease = limit === undefined ? undefined : this.#book.claim(now);
+          if (lease && limit !== undefined) {
             const controller = new AbortController();
             this.#active.set(lease, controller);
-            const work = this.#execute(lease, controller).finally(() => {
+            const work = this.#execute(lease, controller, limit).finally(() => {
               this.#phases.delete(lease);
               this.#active.delete(lease);
               pending.delete(work);
@@ -978,7 +999,7 @@ export class ReleaseRun {
       if (phase === 'last token') last.at = at;
     } else if (trace.length < 48) trace.push({ phase, at });
   }
-  async #execute(lease: ReleaseLease, controller: AbortController) {
+  async #execute(lease: ReleaseLease, controller: AbortController, limit: number) {
     const { host, deadline, agent, source, price, perRequest, window } = this.#port;
     const pair = this.#funds.assignments[this.#index++];
     const start = performance.now();
@@ -1001,16 +1022,13 @@ export class ReleaseRun {
       controller.abort();
     };
     const deadlineTimer = setTimeout(expire, Math.max(0, deadline - this.#now()));
-    let remaining = this.#port.readerMs;
+    let remaining = limit;
     let started = performance.now();
     let suspended = false;
-    this.#elapsed.set(
-      lease,
-      () =>
-        this.#port.readerMs -
-        remaining +
-        (suspended ? 0 : Math.max(0, performance.now() - started)),
-    );
+    this.#clocks.set(lease, {
+      limit,
+      left: () => remaining - (suspended ? 0 : Math.max(0, performance.now() - started)),
+    });
     let timer = setTimeout(expire, remaining);
     let permit: object | undefined;
     let calls = 0;
@@ -1161,7 +1179,7 @@ export class ReleaseRun {
       if (invoked || this.#acknowledged.has(lease)) this.stop('uncertain');
       else receipt = { ...receipt, uncertain: false };
     } finally {
-      this.#elapsed.delete(lease);
+      this.#clocks.delete(lease);
       clearTimeout(timer);
       clearTimeout(deadlineTimer);
       controller.signal.removeEventListener('abort', cancel);

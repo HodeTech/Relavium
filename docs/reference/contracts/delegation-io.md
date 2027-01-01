@@ -1020,6 +1020,25 @@ A spending hold before dispatch pauses the reader clock while the
 absolute deadline keeps running. A late claim cannot borrow elapsed
 time from another reader.
 
+A qualified host may offer a higher reader ceiling under
+[ADR-0307](../../decisions/0307-budget-extra-reader-time-at-claim.md).
+Display both times before approval. The default is fixed. Require safe
+integer milliseconds with the base at least 5,000 and the ceiling at
+most 10,000. Bind both throughout the operation. Keep 300 seconds for
+the group including a 10-second close reserve.
+
+At admission, start with the base schedule cutoff for all active and
+waiting obligations. Subtract the longest outstanding excess above the
+base, rounding remaining time up to whole milliseconds. Concurrent
+excess time drains together. Start strictly before this adjusted cutoff.
+At claim give the new reader at most half the margin to the original
+base schedule cutoff, rounded down, in addition to the base. Never
+exceed the approved ceiling. The new excess and earlier excess overlap.
+Freeze that limit across both requests. The alternative of waiting for
+every active reader before scheduling the rest applies only to
+continuation. A held reader retains its unused time. No limit extends
+the absolute deadline or permits a retry.
+
 Reserve two requests per assignment for a batch of five reads and the
 checked answer. Price every physical call under the original
 governor including a separately admitted known-safe retry, planning,

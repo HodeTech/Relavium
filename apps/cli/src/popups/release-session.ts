@@ -85,8 +85,12 @@ function terms(view: ReleaseView) {
       ' output tokens per call. Two calls per reader. Up to ' +
       String(view.residents) +
       ' readers at once. ' +
-      String(view.readerMs / 1000) +
-      ' s per reader for both calls.',
+      (view.readerCeilingMs === view.readerMs
+        ? String(view.readerMs / 1000) + ' s per reader for both calls.'
+        : String(view.readerMs / 1000) +
+          '–' +
+          String(view.readerCeilingMs / 1000) +
+          ' s per reader for both calls. Each starts with up to half the spare time added to its base. The group deadline stays fixed.'),
     'At most ' +
       String(view.requests) +
       ' calls · ' +

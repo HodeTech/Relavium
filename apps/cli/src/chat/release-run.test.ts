@@ -1114,6 +1114,61 @@ it('checks elapsed time at dispatch even before a delayed expiry timer fires', a
     clock.mockRestore();
   }
 });
+it('pins both ends of the flexible reader range at approval', async () => {
+  const { context, input, requests } = await rig(1);
+  const readReaderMs = () => 6000;
+  for (const value of [0, 5999, 6000.5, 10001, NaN, Infinity]) {
+    expect(
+      reviewRelease({ ...context, readReaderMs, readReaderCeilingMs: () => value }, input),
+    ).toBeUndefined();
+  }
+  let upper = 10000;
+  const offered = reviewRelease(
+    { ...context, readReaderMs, readReaderCeilingMs: () => upper },
+    input,
+  );
+  if (!offered) throw Error('Missing timed offer');
+  expect(offered.view).toMatchObject({ readerMs: 6000, readerCeilingMs: 10000 });
+  upper = 9000;
+  expect(offered.current()).toBe(false);
+  expect(offered.confirm(offered.view)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+});
+it.each([false, true])(
+  'allocates a reviewed margin only at claim (flexible=%s)',
+  async (flexible) => {
+    const { context, input, requests, policy } = await rig(1);
+    let monotonic = performance.now();
+    let wall = context.host.now();
+    const offer = reviewRelease(
+      {
+        ...context,
+        host: { ...context.host, now: () => wall },
+        readReaderCeilingMs: () => (flexible ? 10000 : undefined),
+      },
+      input,
+    );
+    if (!offer) throw Error('Missing timed offer');
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => monotonic);
+    policy.onSend = () => {
+      if (requests.length === 1) {
+        monotonic += 6200;
+        wall += 6200;
+      }
+    };
+    try {
+      const run = offer.confirm(offer.view);
+      if (!run) throw Error('Missing run');
+      cleanups.push(() => run.close());
+      await run.done;
+      expect(requests.some((r) => r.messages.some((m) => m.role === 'tool'))).toBe(flexible);
+      expect(run.inspect().complete).toBe(flexible);
+      if (flexible) expect(requests).toHaveLength(20);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
 it('reports a lost time window at confirmation without attributing it to money', async () => {
   const { context, input, requests } = await rig(20);
   const refused = vi.fn();

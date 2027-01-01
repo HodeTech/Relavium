@@ -5791,6 +5791,7 @@ export function createChatLineHandler(
       ? new ReleaseHost(
           {
             readReaderMs: () => pilot.readerMs,
+            readReaderCeilingMs: () => pilot.readerCeilingMs,
             host: foreground.host,
             ...(pilot.recovery
               ? {

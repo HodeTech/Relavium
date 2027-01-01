@@ -150,7 +150,8 @@ export function releaseProgress(s: ReleaseStatus) {
         reader.phaseMs +
         ' ms · total ' +
         reader.elapsedMs +
-        ' ms',
+        ' ms' +
+        (reader.allowanceMs === undefined ? '' : ' · active limit ' + reader.allowanceMs + ' ms'),
     ),
     'Original plan · ' +
       (s.primary - (s.testsAdded ? 2 : 0)) +

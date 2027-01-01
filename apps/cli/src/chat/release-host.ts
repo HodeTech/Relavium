@@ -7,6 +7,7 @@ import type { ReleaseInput } from './release-input.js';
  * or supply a host method. Each capture belongs to this local operator. */
 export interface ReleasePilot {
   readonly readerMs?: number;
+  readonly readerCeilingMs?: number;
   readonly recovery?: (
     sessionId: string,
     project: string,
