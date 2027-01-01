@@ -164,12 +164,45 @@ export function exercise(stage) {
       actor(
         truck,
         'haiku',
-        'Return reference, limit and fee as given plus status. Use the first matching rule. 1. If confirmed=false, status must be unknown regardless of minutes. 2. If closed=true, minutes>60 or (minutes=60 and inclusive=false), status must be closed. 3. Otherwise status must be open.' +
+        'Extract reference, limit, fee, minutes, inclusive, confirmed and closed. Keep the three booleans independent. Report the original fields, without deciding eligibility.' +
           ask(truck),
-        { reference: text, limit: int, fee: int, status: text },
-        { reference: lane.reference, limit: lane.limit, fee: lane.fee, status: lead.status },
+        {
+          reference: text,
+          limit: int,
+          fee: int,
+          minutes: int,
+          inclusive: bool,
+          confirmed: bool,
+          closed: bool,
+        },
+        lane,
       ),
     );
+    // Compute the lane policy from the actual extracted report. A
+    // closed route cannot become eligible through a favorable ETA.
+    const policy = 'policy' + hub;
+    const fact = out(truck);
+    nodes.push({
+      id: policy,
+      type: 'transform',
+      transform:
+        '({limit:' +
+        fact +
+        '.limit, fee:' +
+        fact +
+        '.fee, status:!' +
+        fact +
+        ".confirmed ? 'unknown' : (" +
+        fact +
+        '.closed || ' +
+        fact +
+        '.minutes > 60 || (' +
+        fact +
+        '.minutes === 60 && !' +
+        fact +
+        ".inclusive)) ? 'closed' : 'open'})",
+    });
+    edge(truck, policy);
     leads.push(
       actor(
         'lead' + hub,
@@ -181,7 +214,7 @@ export function exercise(stage) {
           ', status from the lane. For open only, load = minimum of demand, supply and limit, fee = lane fee, net = load * ' +
           rate +
           ' minus fee. For closed or unknown return load, fee and net all zero. Reports ' +
-          [order, inventory, truck].map(ref).join(' '),
+          [order, inventory, policy].map(ref).join(' '),
         { hub: text, priority: bool, status: text, load: int, fee: int, net: int },
         lead,
       ),

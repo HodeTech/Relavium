@@ -109,7 +109,7 @@ test('a stale lane reference cannot confirm the restored snapshot', async () => 
 
 const { gold, plans } = exercise('baseline');
 for (const [name, fault, length] of [
-  ['overlooked lane closure', { lanefatsa: { ...gold.lanefatsa, status: 'open' } }, 24],
+  ['overlooked lane closure', { lanefatsa: { ...gold.lanefatsa, inclusive: true } }, 24],
   ['wrong source', { ordersada: { ...gold.ordersada, reference: 'O-BURSA-1' } }, 24],
   [
     'excess pallets',
