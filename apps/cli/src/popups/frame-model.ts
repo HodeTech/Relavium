@@ -49,6 +49,7 @@ import {
   legendSpans,
   type LegendExit,
   type LegendItem,
+  type LegendRender,
 } from '../render/tui/legend.js';
 import {
   clampSpans,
@@ -281,6 +282,8 @@ type PopupBodyContent =
             readonly verb?: string | undefined;
             /** Prefer a host navigation hint next to the tabs when it fits. */
             readonly inlineKey?: '←/→';
+            /** Offer a selected row's navigation shortcut alongside the tab hint when both fit. */
+            readonly inlineControl?: string;
           }
         | undefined;
       readonly lead?: string | undefined;
@@ -485,6 +488,7 @@ function effectBlock(
   rows: readonly PopupListRow[],
   highlighted: PopupListRow | undefined,
   width: number,
+  hint?: LegendRender,
 ): SheetLine[] {
   const room = effectRoom(rows, width);
   if (room === 0) return [];
@@ -492,7 +496,10 @@ function effectBlock(
   const shown = effectRows(highlighted, width).map((text) => bodyLine(tone, text, width));
   while (shown.length < room) shown.push(bodyLine('text', '', width));
   const divider = highlighted?.previewTitle;
-  return [divider ? titleRule(popupText(divider), width) : bodyLine('text', '', width), ...shown];
+  if (!divider) return [bodyLine('text', '', width), ...shown];
+  const at = width - (hint ? displayWidth(hint.text) : 0);
+  const rule = titleRule(popupText(divider), hint ? at - 1 : width);
+  return [hint ? appendHint(rule, hint, at) : rule, ...shown];
 }
 
 /** The index of `field`'s option `id`, else of its `initial` option, else the first: where a field opens and where it stays when it is rebuilt. */
@@ -551,20 +558,33 @@ type ListTabs = NonNullable<Extract<PopupContent, { kind: 'list' }>['tabs']>;
 
 // Share the fit decision with the footer. Never remove a tab or the
 // selected marker to make room for a hint.
-export function listTabHint(tabs: ListTabs, width: number) {
+export function listTabHint(tabs: ListTabs, width: number, row?: PopupListRow) {
   if (!tabs.inlineKey) return;
-  const hint = legendItems([{ keys: tabs.inlineKey, verb: 'tabs' }], plainFormInForce());
+  const plain = plainFormInForce();
+  const tab = { keys: tabs.inlineKey, verb: 'tabs' };
   const used = tabs.labels.reduce((n, label) => n + 4 + displayWidth(popupText(label)), -1);
+  const extra = row?.controls?.find((control) => control.key === tabs.inlineControl);
+  if (extra) {
+    const combined = legendItems([{ keys: extra.key, verb: extra.verb }, tab], plain);
+    const at = width - displayWidth(combined.text);
+    if (used + 2 <= at) return { ...combined, at, control: extra.key, preview: undefined };
+  }
+  const hint = legendItems([tab], plain);
   const at = width - displayWidth(hint.text);
-  if (used + 2 <= at) return { ...hint, at };
-  return undefined;
+  if (used + 2 > at) return;
+  // Three tabs can fill the entire header. Reuse the preview divider in
+  // that case without consuming a worker slot or displacing the tab keys.
+  const preview =
+    extra && row?.previewTitle && row.effect !== undefined
+      ? legendItems([{ keys: extra.key, verb: extra.verb }], plain)
+      : undefined;
+  if (preview && displayWidth(preview.text) + 12 <= width)
+    return { ...hint, at, control: extra?.key, preview };
+  return { ...hint, at, control: undefined, preview: undefined };
 }
 
-function listTabRow(tabs: ListTabs, width: number): SheetLine {
-  const row = tabsLine(tabs.labels, tabs.selected, width);
-  const hint = listTabHint(tabs, width);
-  if (!hint) return row;
-  const prefix = row.text + ' '.repeat(Math.max(0, hint.at - displayWidth(row.text)));
+function appendHint(row: SheetLine, hint: LegendRender, at: number): SheetLine {
+  const prefix = row.text + ' '.repeat(Math.max(0, at - displayWidth(row.text)));
   return {
     ...row,
     text: prefix + hint.text,
@@ -934,7 +954,10 @@ function columnLine(
   const detailRoom = room - displayWidth(name) - 2;
   const options = [row.detail ?? '', ...(row.columns?.compact ?? [])];
   const detail = options.map(popupText).find((item) => displayWidth(item) <= detailRoom);
-  const left = clipPopupLine(name + '  ' + (detail ?? popupText(row.detail ?? '')), room).trimEnd();
+  // An omitted metric is available in the selected preview. Never imply
+  // a smaller count by slicing its digits or its unit.
+  const fallback = row.columns?.compact?.length ? '' : popupText(row.detail ?? '');
+  const left = clipPopupLine(name + '  ' + (detail ?? fallback), room).trimEnd();
   const text = left + ' '.repeat(room - displayWidth(left) + TAG_GAP) + state;
   if (selected) return bodyLine('selected', text, width);
   const spans: SheetSpan[] = [];
@@ -1280,10 +1303,14 @@ export function popupBody(
       break;
     }
     case 'list': {
-      if (content.tabs !== undefined) lines.push(listTabRow(content.tabs, width));
-      lines.push(...listLeadRows(content, width));
-      // The rows the filter leaves (the highlighted row is an index into them), and under them the highlighted row's effect.
       const shown = filterListRows(content.rows, state.filter);
+      const tabs = content.tabs;
+      const hint = tabs && listTabHint(tabs, width, shown[state.selected]);
+      if (tabs) {
+        const line = tabsLine(tabs.labels, tabs.selected, width);
+        lines.push(hint ? appendHint(line, hint, hint.at) : line);
+      }
+      lines.push(...listLeadRows(content, width));
       lines.push(
         ...listLines(
           shown,
@@ -1292,7 +1319,7 @@ export function popupBody(
           width,
           content.page === true,
         ),
-        ...effectBlock(content.rows, shown[state.selected], width),
+        ...effectBlock(content.rows, shown[state.selected], width, hint?.preview),
       );
       break;
     }

@@ -216,6 +216,22 @@ describe('Activity worker inspection', () => {
     );
     open();
     await painted(rig);
+    const checkShortcut = (count: number) => {
+      const frame = rig.host.getSnapshot().frame;
+      if (!frame) throw new Error('Missing Activity');
+      for (const color of [false, true]) {
+        const text = popupBoxOf(frame, {
+          renderer: 'inline',
+          color,
+          size: { cols: 80, rows: 24 },
+        }).rows.join('\n');
+        expect(text.split('[n] next issue').length - 1).toBe(count);
+      }
+    };
+    checkShortcut(1);
+    rig.press('', { end: true });
+    checkShortcut(0);
+    rig.press('', { home: true });
     expect(select(rig)).toBe('delegate:parent');
     rig.press('n');
     expect(select(rig)).toBe('delegate:leaf');
@@ -233,6 +249,82 @@ describe('Activity worker inspection', () => {
     expect(projection.operator.alert?.('review')).toBeDefined();
     expect(projection.operator.worker('leaf')?.question).toBe('Ready?');
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('keeps the next issue shortcut beside the preview when Offline takes the remaining tab space', async () => {
+    const { projection, owner, port, rig } = arrange();
+    projection.register(worker('root'), undefined, owner);
+    projection.register({ ...worker('leaf', 2), question: 'Review?' }, 'root', owner);
+    rig.open(
+      { activity: { ...port, offline: () => [{ id: 1, title: 'One', details: [] }] } },
+      { kind: 'activity' },
+    );
+    await painted(rig);
+    const frame = rig.host.getSnapshot().frame;
+    if (!frame) throw new Error('Missing Activity');
+    const text = popupBoxOf(frame, {
+      renderer: 'inline',
+      color: false,
+      size: { cols: 80, rows: 24 },
+    }).rows.join('\n');
+    expect(text).toMatch(/Offline 1 +Left\/Right tabs/u);
+    expect(text).toMatch(/Agent · Review .*\[n\] next issue/u);
+    rig.press('n');
+    expect(select(rig)).toBe('delegate:leaf');
+  });
+
+  it('keeps a seen failure on screen but out of the issue cycle, even in a folded branch', () => {
+    const { projection, owner, port } = arrange();
+    projection.register(worker('other'), undefined, owner);
+    projection.register(worker('root'), undefined, owner);
+    projection.register({ ...worker('leaf', 2), status: 'failed' }, 'root', owner);
+    const tree = new ActivityTree(port);
+    expect(tree.nextIssue('other')).toBe('delegate:leaf');
+    tree.toggle('root');
+    expect(tree.nextIssue('other')).toBe('delegate:root');
+    const alert = projection.operator.alert?.('leaf');
+    if (!alert) throw new Error('Missing failure');
+    expect(projection.operator.acknowledge?.(alert)).toBe(true);
+    tree.refresh();
+    expect(tree.nextIssue('other')).toBeUndefined();
+    expect(tree.rows().find((row) => row.id === 'delegate:root')?.detail).toContain('1 failed');
+    tree.toggle('root');
+    expect(tree.nextIssue('other')).toBeUndefined();
+  });
+
+  it('keeps the parent reference if only a namesake is on the page', () => {
+    const { projection, owner, port } = arrange();
+    projection.register(worker('parent'), undefined, owner);
+    for (let i = 0; i < 101; i++) {
+      const name = i === 0 ? 'Review' : 'Item ' + String(i);
+      projection.register({ ...worker(String(i), 2), name }, 'parent', owner);
+    }
+    const tree = new ActivityTree(port);
+    tree.children('parent');
+    expect(tree.rows()[0]?.effectDetails?.join(' ')).toMatch(/Parent · Review · #[a-f0-9]{12}/u);
+  });
+
+  it('drops whole metrics for a long, folded label and preserves all the child counts in the preview', async () => {
+    const { projection, owner, open, rig } = arrange();
+    const name = 'long-coordinator-name';
+    projection.register({ ...worker('parent'), name }, undefined, owner);
+    for (let i = 0; i < 9; i++)
+      projection.register(
+        { ...worker(String(i), 2), status: i ? 'running' : 'idle' },
+        'parent',
+        owner,
+      );
+    open();
+    await painted(rig);
+    const frame = rig.host.getSnapshot().frame;
+    if (!frame) throw new Error('Missing Activity');
+    for (const color of [false, true]) {
+      const { rows } = popupBoxOf(frame, { renderer: 'alt', color, size: { cols: 80, rows: 24 } });
+      const line = rows.find((row) => row.includes('L1 ' + name));
+      expect(line).toContain('9 hidden · 8 running');
+      expect(line).not.toMatch(/…|\.\.\./u);
+      expect(rows.join('\n')).toContain('9 hidden · 8 running · 1 idle');
+    }
   });
 
   it('starts the 29-agent drill at branch level, keeps the focus and exposes progress at 80 columns', async () => {

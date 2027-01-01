@@ -607,6 +607,15 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     const running = first.rows.find((row) => row.id === 'inline:run-1');
     expect(running?.tag).toBeUndefined();
     expect(running?.detail).toBe('1/1 nodes');
+    expect(running?.effect).toContain('Cost pending');
+    run = { ...run, costMicrocents: 30_000_000, costComplete: true };
+    r.press('r');
+    const progress = r.content(0);
+    if (progress.kind !== 'list') throw new Error('Missing progress');
+    const partial = progress.rows.find((row) => row.id === 'inline:run-1');
+    expect(partial?.effect).toContain('Cost pending');
+    expect(partial?.effect).not.toContain('$');
+    expect(partial?.estimate).toBeUndefined();
     run = {
       ...run,
       status: 'completed',

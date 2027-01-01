@@ -1381,9 +1381,14 @@ function stepItems(
   locked: boolean,
 ): LegendItem[] {
   const items: LegendItem[] = [];
+  let byTabs: string | undefined;
   if (state.content.kind === 'list') {
-    if (state.content.tabs !== undefined && !listTabHint(state.content.tabs, width()))
-      items.push({ keys: POPUP_KEYS.adjust, verb: state.content.tabs.verb ?? 'list' });
+    const { tabs } = state.content;
+    if (tabs) {
+      const hint = listTabHint(tabs, width(), visibleRows(state)[state.selected]);
+      if (!hint) items.push({ keys: POPUP_KEYS.adjust, verb: tabs.verb ?? 'list' });
+      byTabs = hint?.control;
+    }
     items.push(...listItems(state, page()));
   }
   if (spec.integerEntry === true) {
@@ -1406,7 +1411,8 @@ function stepItems(
       verb: spec.enter,
       ...enterWaits(locked, spec, state),
     });
-  for (const control of spec.controls ?? [])
+  for (const control of spec.controls ?? []) {
+    if (control.key === byTabs) continue;
     items.push({
       keys:
         control.deleteKey === true
@@ -1416,6 +1422,7 @@ function stepItems(
             : control.key,
       verb: control.verb,
     });
+  }
   return items;
 }
 

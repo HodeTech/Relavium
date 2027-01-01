@@ -25,6 +25,7 @@ import { startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
 import {
   activityTokens,
+  inlineNodeProgress,
   inlineWorkflowReportLines,
   inlineWorkflowStatusWord as inlineStatusWord,
 } from './activity-text.js';
@@ -799,17 +800,23 @@ function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRo
   return {
     id: `inline:${run.id}`,
     previewTitle: (historical ? 'Recorded workflow · ' : 'Workflow · ') + flowLine(run.workflowId),
-    effect: [inlineStatusWord(run), formatElapsed(run.elapsedMs), full].join(' · '),
+    effect: [
+      inlineStatusWord(run),
+      formatElapsed(run.elapsedMs),
+      run.status === 'running' ? 'Cost pending' : full,
+    ].join(' · '),
     effectDetails: [
       ...(historical ? [earlierReference('inline_workflow', run.id, run.startedAt)] : []),
-      ...(run.summary.length
-        ? [
-            String(done) +
-              ' completed · ' +
-              String(run.summary.filter((node) => node.status === 'failed').length) +
-              ' failed',
-          ]
-        : []),
+      ...(run.historyNote !== undefined
+        ? ['History · ' + clipLine(flowLine(run.historyNote), 118)]
+        : run.summary.length
+          ? [
+              String(done) +
+                ' completed · ' +
+                String(run.summary.filter((node) => node.status === 'failed').length) +
+                ' failed',
+            ]
+          : []),
     ],
     label: flowLine(run.workflowId),
     estimate: run.costMicrocents > 0 && run.status !== 'running' ? (subtotal ?? full) : undefined,
@@ -817,7 +824,7 @@ function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRo
     detail:
       run.summary.length === 0 && run.status === 'running'
         ? 'waiting for its first node'
-        : `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`,
+        : inlineNodeProgress(run),
     tail: {
       status: inlineRole(run),
       words: inlineStatusWord(run),
@@ -1252,6 +1259,7 @@ export function openHostedActivityPopup(
         selected: which,
         verb: 'tabs',
         inlineKey: POPUP_KEYS.adjust,
+        inlineControl: 'n',
       },
       lead: [
         leadFor(which),

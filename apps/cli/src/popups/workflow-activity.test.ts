@@ -7,7 +7,7 @@ import type { RunHostSnapshot } from '../home/run-host.js';
 import { workflowCount } from '../render/tui/agents-panel.js';
 import { reportRig, settleWork } from './report.test-support.js';
 
-function fixture() {
+function fixture(truncated = false) {
   const store = createInlineWorkflowActivity({ now: () => 99 });
   const merged = activityWithHistory(undefined, store, {
     workers: [],
@@ -19,14 +19,16 @@ function fixture() {
       {
         id: 'old',
         workflowId: 'older-run',
-        status: 'completed',
+        status: truncated ? 'failed' : 'completed',
         startedAt: 1,
         endedAt: 2,
         elapsedMs: 1,
-        summary: [],
+        summary: truncated ? [{ nodeId: 'init', status: 'failed' }] : [],
         costMicrocents: 0,
         tokens: { input: 0, output: 0 },
-        historyNote: 'Output omitted.',
+        historyNote: truncated
+          ? 'History limit reached. Details omitted. Showing 1 of 2 nodes.'
+          : 'Output omitted.',
       },
     ],
   });
@@ -71,6 +73,22 @@ describe('workflow Activity', () => {
     rig.press('', { leftArrow: true });
     expect(rig.content()).toMatchObject({ tabs: { selected: 1 } });
   });
+  it('qualifies retained workflow evidence in the list, preview and detail', async () => {
+    const { rig, port, paint } = fixture(true);
+    rig.open({ activity: port }, { kind: 'activity' });
+    await paint();
+    const list = rig.content();
+    if (list.kind !== 'list') throw new Error('Missing Activity');
+    const row = list.rows.find((item) => item.id === 'inline:old');
+    expect(row?.detail).toBe('1 node retained');
+    expect(row?.effectDetails?.join(' ')).toContain('Showing 1 of 2 nodes');
+    expect(row?.effectDetails?.join(' ')).not.toContain('0 completed');
+    rig.press('', { return: true });
+    await paint();
+    expect(rig.words()).toContain('1 node retained');
+    expect(rig.words()).not.toContain('0/1 nodes');
+  });
+
   it('keeps earlier runs separate and follows starts, node changes and settlement with a paged reader', async () => {
     const { rig, port, store, start, paint, stop } = fixture();
     rig.open({ activity: port }, { kind: 'activity' });

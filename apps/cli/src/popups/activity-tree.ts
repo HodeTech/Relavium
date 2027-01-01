@@ -131,6 +131,30 @@ function reportStatus(worker: ActivityWorker) {
   return '';
 }
 
+// Only host-generated metrics are split. Names, task text and results
+// never take part in this fit decision.
+function compactMetrics(
+  summary: string,
+  priorityText: string,
+  calls: string,
+  elapsed: string,
+  report: string,
+) {
+  if (!summary)
+    return [
+      [calls, elapsed, report].filter(Boolean).join(' · '),
+      calls + ' · ' + elapsed,
+      calls,
+      calls.split(' · ')[0] ?? calls,
+    ];
+  const parts = (priorityText || summary).split(' · ');
+  return [
+    summary,
+    ...parts.map((_, index) => parts.slice(0, parts.length - index).join(' · ')),
+    ...(priorityText ? ['alert'] : []),
+  ];
+}
+
 function workerLabel(worker: ActivityWorker): string {
   return clipLine(flowLine(worker.name), 21);
 }
@@ -404,13 +428,13 @@ export class ActivityTree {
   // already represented by a child. A folded branch stands in for its subtree.
   #issues(): Set<string> {
     const issues = new Set<string>();
+    const op = this.#operator;
     for (const worker of this.#visible) {
-      if (
-        workerStatus(worker) === 'waiting' ||
-        worker.status === 'failed' ||
-        this.#operator?.alert?.(worker.id) ||
-        (!this.#expanded.has(worker.id) && attention(worker))
-      )
+      const own = op?.alert ? op.alert(worker.id) : worker.status === 'failed';
+      const nested =
+        worker.descendants.waiting ||
+        (op?.alert ? worker.descendantAlerts : worker.descendants.failed);
+      if (own || workerStatus(worker) === 'waiting' || (nested && !this.#expanded.has(worker.id)))
         issues.add(worker.id);
     }
     return issues;
@@ -432,6 +456,7 @@ export class ActivityTree {
     // Compare only summaries already visible on this bounded page. Similar
     // wording alone cannot establish that two workers did the same job.
     const issues = this.#issues();
+    const visibleIds = new Set(this.#visible.map((worker) => worker.id));
     const briefs = new Set<string>();
     const shared = new Set<string>();
     const names = new Set<string>();
@@ -477,7 +502,7 @@ export class ActivityTree {
       const family = parent
         ? 'Parent · ' +
           clipLine(flowLine(parent.name), 24) +
-          (duplicates.has(workerLabel(parent)) || !names.has(workerLabel(parent))
+          (duplicates.has(workerLabel(parent)) || !visibleIds.has(parent.id)
             ? ' · #' + activityReference('worker', parent.id)
             : '')
         : '';
@@ -511,7 +536,9 @@ export class ActivityTree {
           .join(' · '),
         effectDetails: [
           ...(alert ? ['Alert · ' + flowLine(alert)] : []),
-          ...(conditions ? ['Children · ' + conditions] : []),
+          ...(conditions || (branch && worker.descendants.idle)
+            ? ['Children · ' + (conditions || progress)]
+            : []),
           (same ? 'Task (same task summary) · ' : 'Task · ') +
             clipLine(flowLine(worker.task), same ? 35 : 52),
           ...(family ? [family] : []),
@@ -520,16 +547,13 @@ export class ActivityTree {
         columns: {
           strongLabel: branch,
           attention: Boolean(conditions || alert),
-          compact: summary
-            ? [
-                summary,
-                [conditions || progress, alert && flowLine(alert)].filter(Boolean).join(' · '),
-              ]
-            : [
-                [calls, elapsed, report].filter(Boolean).join(' · '),
-                calls + ' · ' + elapsed,
-                calls,
-              ],
+          compact: compactMetrics(
+            summary,
+            conditions || (alert && flowLine(alert)) || '',
+            calls,
+            elapsed,
+            report,
+          ),
         },
         tail: { status: workerRole(worker), words: state },
         enterVerb: 'inspect',

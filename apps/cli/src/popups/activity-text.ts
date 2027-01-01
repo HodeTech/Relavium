@@ -407,17 +407,27 @@ function nodeLines(node: InlineWorkflowNodeReceipt, width: number): string[] {
   return rows;
 }
 
+export function inlineNodeProgress(run: InlineWorkflowSnapshot): string {
+  // Size-limited history may retain only the initiating failure. A history
+  // note is prose, so never infer the original denominator from it.
+  if (run.historyNote !== undefined)
+    return (
+      String(run.summary.length) + (run.summary.length === 1 ? ' node retained' : ' nodes retained')
+    );
+  const done = run.summary.filter((node) => node.status === 'completed').length;
+  return `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`;
+}
+
 /** Show the initiating task ahead of other nodes, even if siblings settled first. */
 export function inlineWorkflowReportLines(
   run: InlineWorkflowSnapshot,
   width = WIDTH,
 ): readonly string[] {
-  const done = run.summary.filter((node) => node.status === 'completed').length;
   const tokens =
     run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete);
   const summary = [
     inlineWorkflowStatusWord(run),
-    `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`,
+    inlineNodeProgress(run),
     formatElapsed(run.elapsedMs),
     tokens,
     run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
