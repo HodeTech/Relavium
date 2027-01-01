@@ -772,16 +772,32 @@ it('refuses a serial replacement and recheck with only sixteen seconds left', as
   await run.done;
   expect(requests).toHaveLength(38);
 });
+it('retires a reviewed host offer when its current reader allowance changes', async () => {
+  const { context, owner, plan, pages, requests } = await rig(2);
+  let allowance = 10000;
+  const host = new ReleaseHost({ ...context, readReaderMs: () => allowance }, () =>
+    releaseInput(plan, owner, {}, pages),
+  );
+  cleanups.push(() => host.close());
+  const review = host.review();
+  if (!review) throw Error('No review');
+  expect(host.currentView(review)).toBe(true);
+  allowance = 8000;
+  expect(host.currentView(review)).toBe(false);
+  expect(host.confirm(review)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+});
 it('uses one frozen reader allowance for scheduling, confirmation and selective repair', async () => {
   const { context, input, requests, preview, policy } = await rig(2, true);
   expect(preview.view.readerMs).toBe(5000);
   for (const readerMs of [0, 4999, 5000.5, NaN, Infinity, 10001]) {
-    expect(reviewRelease({ ...context, readerMs }, input)).toBeUndefined();
+    expect(reviewRelease({ ...context, readReaderMs: () => readerMs }, input)).toBeUndefined();
   }
-  const host = { ...context, readerMs: 10000 };
+  let readerMs = 10000;
+  const host = { ...context, readReaderMs: () => readerMs };
   const stale = reviewRelease(host, input);
   if (!stale) throw Error('Missing reviewed allowance');
-  host.readerMs = 8000;
+  readerMs = 8000;
   expect(stale.confirm(stale.view)).toBeUndefined();
   expect(requests).toHaveLength(0);
   const offer = reviewRelease(host, input);
@@ -798,9 +814,35 @@ it('uses one frozen reader allowance for scheduling, confirmation and selective 
   expect(run.approve(repair, repair.required)).toBe(false);
   expect(requests).toHaveLength(38);
 });
+it('checks elapsed time at dispatch even before a delayed expiry timer fires', async () => {
+  const { preview, policy, requests } = await rig(2);
+  const real = performance.now.bind(performance);
+  let shift = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => real() + shift);
+  policy.onSend = () => {
+    shift += 6000;
+  };
+  try {
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('No readers');
+    cleanups.push(() => run.close());
+    await run.done;
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests)
+      expect(request.messages.some((item) => item.role === 'tool')).toBe(false);
+    expect(run.inspect().complete).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
 it('refuses a pilot reader allowance that cannot fit the entire group', async () => {
   const { context, input, requests } = await rig(20);
-  expect(reviewRelease({ ...context, readerMs: 8000 }, input)).toBeUndefined();
+  const refused = vi.fn();
+  expect(
+    reviewRelease({ ...context, readReaderMs: () => 5471, refused }, input)?.view.readerMs,
+  ).toBe(5471);
+  expect(reviewRelease({ ...context, readReaderMs: () => 5472, refused }, input)).toBeUndefined();
+  expect(refused).toHaveBeenCalledExactlyOnceWith('time');
   expect(requests).toHaveLength(0);
 });
 

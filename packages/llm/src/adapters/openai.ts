@@ -1,3 +1,4 @@
+import { ownedResponseBody } from './provider-event-stream.js';
 import { requestEvidenceFields } from './request-evidence.js';
 import { discoveryFetch } from './inventory-page.js';
 import {
@@ -1632,7 +1633,6 @@ function mediaTransport(
   };
 }
 
-/** Build an OpenAI-compatible `LlmProvider`. Exposed as `openaiAdapter` / `deepseekAdapter`. */
 // The SDK owns the reader after it sees a response. Fetch cancellation
 // alone may leave that reader blocked after headers. Keep ownership of
 // the source until the body closes or its cancellation actually settles.
@@ -1646,18 +1646,7 @@ function cancellableChatFetch(fetcher: ProviderFetch, work: ProviderInvocationWo
         await body.cancel();
         work.assertActive();
       }
-      if (
-        !response.ok ||
-        response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !==
-          'text/event-stream'
-      )
-        return response;
-      const stream = new TransformStream<Uint8Array, Uint8Array>();
-      const pipe = work.retainWork(() => body.pipeTo(stream.writable, { signal: work.signal }));
-      // pipeTo propagates source errors to the SDK. The invocation separately
-      // retains the raw promise even after the consumer has already returned.
-      void pipe.catch(() => undefined);
-      return new Response(stream.readable, {
+      return new Response(ownedResponseBody(body, work), {
         status: response.status,
         statusText: response.statusText,
         headers: response.headers,
@@ -1665,6 +1654,7 @@ function cancellableChatFetch(fetcher: ProviderFetch, work: ProviderInvocationWo
     });
 }
 
+/** Build an OpenAI-compatible `LlmProvider`. Exposed as `openaiAdapter` / `deepseekAdapter`. */
 /**
  * **The off-chain paths deliberately run with NO SDK retry either — and that is a knowing residual, not an
  * oversight.** `listModels` and the media-job poll are not governed by `FallbackChain`, so nothing retries a

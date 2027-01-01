@@ -34,8 +34,8 @@ type Reserve = NonNullable<GovernorWiring['reserveRelease']>;
 type Funds = NonNullable<ReturnType<Reserve>>;
 export interface ReleaseContext {
   /** Only the qualifying host can opt into a measured two-call reader allowance. */
-  readonly readerMs?: number | undefined;
-  readonly refused?: (reason: 'storage' | 'budget' | 'route') => void;
+  readonly readReaderMs?: () => number | undefined;
+  readonly refused?: (reason: 'storage' | 'budget' | 'route' | 'time') => void;
   readonly storage?: ReleaseStorage;
   readonly host: DelegationSessionFactoryOptions;
   readonly delegation: Pick<DelegationHost, 'releasePolicy'>;
@@ -82,7 +82,7 @@ interface Port {
 /** Keeps the general comparison unchanged. This separate table has a
  * two-request procedure per reader, bound to the approved input order. */
 export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
-  const refuse = (reason: 'storage' | 'budget' | 'route') => {
+  const refuse = (reason: 'storage' | 'budget' | 'route' | 'time') => {
     context.refused?.(reason);
     return undefined;
   };
@@ -154,9 +154,13 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const now = host.now(),
     reviewBy = now + 30 * 60_000;
   const liveMs = 300000;
-  const readerMs = context.readerMs === undefined ? defaultReaderMs : context.readerMs;
+  const allowance = () => {
+    const supplied = context.readReaderMs?.();
+    return supplied === undefined ? defaultReaderMs : supplied;
+  };
+  const readerMs = allowance();
   if (!Number.isSafeInteger(readerMs) || readerMs < defaultReaderMs || readerMs > 10000)
-    return refuse('route');
+    return refuse('time');
   // The source, comparison and
   // selected recheck can form a serial chain of up to three waves.
   const duration = (assignments: number) => {
@@ -164,7 +168,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     return (chain + Math.ceil((assignments - chain) / residents)) * readerMs + closeMs;
   };
   if (!fits(positions)) return refuse('budget');
-  if (!Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return;
+  if (!Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return refuse('time');
   // The tool host and retained provider check the same approval,
   // including checks between dispatch and the next visible refresh.
   const authorized = reviewGrant();
@@ -173,7 +177,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       const policy = delegation.releasePolicy();
       return (
         context.enabled(provider, model, positions) &&
-        (context.readerMs === undefined ? defaultReaderMs : context.readerMs) === readerMs &&
+        allowance() === readerMs &&
         !!policy &&
         policy.tree === tree &&
         host.parentUsage === parent &&
@@ -1041,6 +1045,12 @@ export class ReleaseRun {
             !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))
           ) {
             this.stop();
+            return false;
+          }
+          // Timers can be delayed by synchronous approval and storage work.
+          // Check the same allowance again at the physical dispatch boundary.
+          if (performance.now() - started >= remaining) {
+            expire();
             return false;
           }
           return true;

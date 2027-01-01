@@ -122,6 +122,58 @@ export function cancellableReader(body: ReadableStream<Uint8Array>, signal: Abor
   };
 }
 
+// SDK consumers can stop pulling while another chunk is queued. Own the
+// source directly, including error bodies and streams without a MIME type.
+// Keep one acknowledgement from open through the actual cancel promise.
+export function ownedResponseBody(body: ReadableStream<Uint8Array>, work: ProviderInvocationWork) {
+  const { signal } = work;
+  const { reader, close } = cancellableReader(body, signal);
+  let acknowledge!: () => void;
+  void work.retainWork(
+    () =>
+      new Promise<void>((resolve) => {
+        acknowledge = resolve;
+      }),
+  );
+  let closing: Promise<void> | undefined;
+  const finish = (failed = false) => {
+    closing ??= Promise.resolve()
+      .then(() => close(failed))
+      .finally(() => {
+        signal.removeEventListener('abort', interrupt);
+        acknowledge();
+      });
+    return closing;
+  };
+  function interrupt() {
+    // The caller already owns cancellation. A rejected teardown still
+    // settles the physical work, and cannot manufacture a usage receipt.
+    void finish().catch(() => undefined);
+  }
+  signal.addEventListener('abort', interrupt, { once: true });
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const chunk = await reader.read();
+          if (signal.aborted) {
+            controller.error(signal.reason);
+            await finish();
+          } else if (chunk.done) {
+            controller.close();
+            await finish();
+          } else controller.enqueue(chunk.value);
+        } catch (error) {
+          controller.error(error);
+          await finish(true);
+        }
+      },
+      cancel: () => finish(),
+    },
+    { highWaterMark: 0 },
+  );
+}
+
 // Keep one owned operation per transport read. If a delivered buffer
 // includes a terminal receipt, finish decoding it even as the signal
 // closes the reader. No further read can start after cancellation.

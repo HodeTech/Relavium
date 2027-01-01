@@ -1019,7 +1019,7 @@ function eventLine(value: unknown) {
   return new TextEncoder().encode('data: ' + JSON.stringify(value) + '\n\n');
 }
 
-it.each(['headers', 'content', 'late headers'] as const)(
+it.each(['headers', 'content', 'late headers', 'missing MIME', 'wrong MIME', '429'] as const)(
   'cancels the OpenAI-compatible response body at %s and waits for the physical acknowledgement',
   async (stage) => {
     const caller = new AbortController();
@@ -1057,7 +1057,18 @@ it.each(['headers', 'content', 'late headers'] as const)(
             },
             { highWaterMark: 0 },
           ),
-          { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+          {
+            status: stage === '429' ? 429 : 200,
+            headers:
+              stage === 'missing MIME'
+                ? {}
+                : {
+                    'content-type':
+                      stage === 'wrong MIME' || stage === '429'
+                        ? 'text/plain'
+                        : 'text/event-stream; charset=utf-8',
+                  },
+          },
         );
       },
     });
@@ -1082,7 +1093,7 @@ it.each(['headers', 'content', 'late headers'] as const)(
     try {
       await entered.promise;
       if (stage === 'content') await content.promise;
-      else if (stage === 'headers') await reading.promise;
+      else if (stage !== 'late headers') await reading.promise;
       caller.abort();
       publish.resolve();
       await until(() => cancellations === 1);
@@ -1157,3 +1168,58 @@ it('keeps one complete DeepSeek receipt when the stream closes normally', async 
   expect(attempts).toHaveLength(1);
   await until(() => tracked.pending.size === 0);
 });
+
+it.each(['abort', 'return'] as const)(
+  'holds the source cancellation while a slow SDK consumer pauses after one delta (%s)',
+  async (mode) => {
+    const tracked = tracking();
+    const caller = new AbortController();
+    const close = latch<void>();
+    let cancels = 0;
+    const model = 'deepseek-flash';
+    const provider = createOpenAiAdapter({
+      providerId: 'deepseek',
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const content of ['first', 'later'])
+                  controller.enqueue(
+                    eventLine({ choices: [{ index: 0, delta: { content }, finish_reason: null }] }),
+                  );
+              },
+              cancel() {
+                cancels++;
+                return close.promise;
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+    });
+    const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => 'offline-placeholder',
+      sleep: () => Promise.resolve(),
+      retainWork: tracked.retain,
+      newAbortController: () => new AbortController(),
+      setTimer: timer().set,
+    });
+    const input = c.stream({ ...request, model, signal: caller.signal })[Symbol.asyncIterator]();
+    try {
+      expect((await input.next()).value).toMatchObject({ type: 'text_delta', text: 'first' });
+      if (mode === 'abort') caller.abort();
+      const done = input.return?.();
+      await until(() => cancels === 1);
+      expect(tracked.pending.size).toBeGreaterThan(0);
+      close.resolve();
+      await done;
+      await until(() => tracked.pending.size === 0);
+      expect(cancels).toBe(1);
+    } finally {
+      caller.abort();
+      close.resolve();
+      await input.return?.();
+    }
+  },
+);
