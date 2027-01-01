@@ -19,6 +19,30 @@ import { releaseAnswer } from './release-reader.js';
 import { releaseInput } from './release-input.js';
 import { reviewRelease, type ReleaseContext, type ReleaseRun } from './release-run.js';
 
+it('refuses duplicate claims and rounded integers in either release format', () => {
+  const paths = ['a', 'b', 'c', 'd', 'e'].map((member) => member + '.json');
+  const body = '{"unit":"ms","version":"v1","values":[83,83,0,5,11],"verdict":"equal"}';
+  const originals = paths.map((path, i) => ({
+    member: path.slice(0, -5),
+    version: i === 2 ? 'v2' : 'v1',
+    value: 83,
+    unit: 'ms',
+  }));
+  const expanded = { observations: originals, verdict: 'equal' };
+  const full = JSON.stringify(expanded);
+  expect(releaseAnswer(JSON.stringify(expanded, null, 2), paths)).toEqual(expanded);
+  expect(releaseAnswer(' \t' + body + '\r\n', paths)).toMatchObject({ verdict: 'equal' });
+  for (const text of [
+    body.replace('{', '{"values":[83,12,0,5,11],'),
+    body.replace('{', '{"v\\u0061lues":[83,12,0,5,11],'),
+    body.replace('{', '{"verdict":"different",'),
+    body.replace('83', '83.000000000000001'),
+    full.replace('"value":83', '"value":9,"value":83'),
+    full.replace('83', '82.99999999999999999'),
+  ])
+    expect(releaseAnswer(text, paths)).toBeUndefined();
+});
+
 it('decodes only explicit slots without borrowing an observed fact or moving a gap', () => {
   const paths = ['c.json', 'b.json', 'a.json', 'd.json', 'q.json'];
   const answer = {
@@ -49,7 +73,7 @@ it('decodes only explicit slots without borrowing an observed fact or moving a g
     { ...answer, extra: 1 },
     { ...answer, values: [1, 1, 1, 1, '1'] },
   ])
-    expect(releaseAnswer(JSON.stringify(malformed), paths)).toEqual(malformed);
+    expect(releaseAnswer(JSON.stringify(malformed), paths)).toBeUndefined();
 });
 
 it.each(['complete', 'gap', 'verdict'])(

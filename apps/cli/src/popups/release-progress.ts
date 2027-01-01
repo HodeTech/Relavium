@@ -10,7 +10,7 @@ const disputeLabels = {
   reads: 'Invalid or repeated read',
   report: 'Missing or invalid reader report',
   observations: 'Reported values or identities conflict with the originals',
-  coverage: 'Read and report coverage differ',
+  coverage: 'Incomplete or inconsistent coverage',
   verdict: 'Verdict conflicts with the first two values',
 } as const;
 const gap = (row: Reading) =>
@@ -59,7 +59,11 @@ function findingRows(
         first.attempt,
       detail:
         (failedReads.length
-          ? 'Missing read ' + first.firstMissingRead + ' · ' + failedReads[0]
+          ? (first.state === 'disputed' ? 'Disputed · ' : '') +
+            'Missing read ' +
+            first.firstMissingRead +
+            ' · ' +
+            failedReads[0]
           : first.settlement?.dispute
             ? disputeLabels[first.settlement.dispute]
             : first.state) +
