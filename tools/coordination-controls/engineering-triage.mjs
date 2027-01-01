@@ -267,5 +267,6 @@ export function triage(stage, team, effort = 'off') {
       budget: { max_cost_microcents: 65000000, on_exceed: 'fail', strict_cost_cap: true },
     },
   };
-  return { workflow, inputs, gold, facts };
+  // Mutable experiment variants must never change later tasks or schemas.
+  return { workflow: globalThis.structuredClone(workflow), inputs, gold, facts };
 }

@@ -25,8 +25,10 @@ function verifyRequest(request, provider, member, team, effort, inputs, replies)
   const text = request.messages[0].content[0].text;
   if (team === 'four') {
     const offset = panels.indexOf(member) * 3;
-    for (const [i, input] of Object.values(inputs).entries()) {
-      equal(text.includes(input), i >= offset && i < offset + 3);
+    for (const [i, [key, input]] of Object.entries(inputs).entries()) {
+      const assigned = i >= offset && i < offset + 3;
+      equal(text.includes(input), assigned);
+      if (assigned) ok(text.includes(key + ' ' + input));
     }
     return;
   }
@@ -159,6 +161,13 @@ for (const stage of ['original', 'redacted', 'corrected']) {
     test(team + ' triage ' + stage, () => simulate(stage, team, 'approved'));
   }
 }
+test('mutating one experiment cannot change the next group', () => {
+  const { workflow } = triage('original', 'four');
+  const fork = workflow.workflow.nodes.find((n) => n.id === 'fork');
+  fork.parallel_of.pop();
+  const fresh = triage('original', 'four');
+  deepStrictEqual(fresh.workflow.workflow.nodes.find((n) => n.id === 'fork').parallel_of, panels);
+});
 test('a wrong reader blocks acceptance even if both summaries match', () =>
   simulate('original', 'mixed', 'approved', { n08: { action: 'resume', count: 100 } }));
 test('the summary follows the actual wrong assignment and the report stays withheld', () => {
@@ -176,6 +185,9 @@ test('compare identical records and account for changed or missing proof', () =>
   ]) {
     const { inputs, gold } = triage(stage, 'mixed');
     const one = triage(stage, 'solo');
+    const four = triage(stage, 'four');
+    deepStrictEqual(four.inputs, inputs);
+    deepStrictEqual(Object.assign({}, ...Object.values(four.gold)), one.gold.solo);
     deepStrictEqual(one.inputs, inputs);
     for (const [id, row] of Object.entries(one.gold.solo)) deepStrictEqual(row, gold[id]);
     deepStrictEqual(gold.owner, { blockers, gaps });
