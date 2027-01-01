@@ -93,7 +93,7 @@ jobs:
           pnpm --filter relavium exec vitest run \
             src/engine/tool-host/confinement/node-setup.evidence.test.ts \
             src/engine/tool-host/confinement/provider-node-setup.test.ts \
-            --maxWorkers=1 --minWorkers=1
+            --maxWorkers=1
       - name: Verify managed checkout, Auto Node and teardown on macOS
         id: macos-managed-teardown
         if: ${{ !cancelled() && matrix.runner == 'macos-26' && steps.build-cli.outcome == 'success' }}

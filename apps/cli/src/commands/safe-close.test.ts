@@ -52,7 +52,7 @@ describe('command teardown preserves primary outcomes (#22)', () => {
   let client: DbClient;
   let cwd: string;
   let opened: OpenedSessionStore;
-  let close: ReturnType<typeof vi.fn>;
+  let close: ReturnType<typeof vi.fn<() => void>>;
 
   beforeEach(() => {
     cwd = mkdtempSync(join(tmpdir(), 'relavium-safe-close-'));

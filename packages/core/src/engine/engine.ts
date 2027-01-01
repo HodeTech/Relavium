@@ -351,7 +351,7 @@ function validProfile(
   )
     return false;
   const parent = binding.parentRunId;
-  return parent === undefined || RunSchema.innerType().shape.id.safeParse(parent).success;
+  return parent === undefined || RunSchema.shape.id.safeParse(parent).success;
 }
 
 function assertStartableAdmission(version: CatalogAdmissionVersion | undefined): void {
@@ -7667,7 +7667,7 @@ export class WorkflowEngine {
     if (
       admittedRunId !== undefined &&
       (!activeTextProfile(catalogAdmissionVersion) ||
-        !RunSchema.innerType().shape.id.safeParse(admittedRunId).success)
+        !RunSchema.shape.id.safeParse(admittedRunId).success)
     ) {
       throw new EngineStateError(
         'admission_record_unreadable',

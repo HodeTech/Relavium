@@ -18,8 +18,8 @@ import { createNodeFsCapability } from './fs.js';
 const injected = vi.hoisted(
   (): {
     failure: { path: string; code: string } | undefined;
-    failureSeen: ReturnType<typeof vi.fn>;
-    mkdir: ReturnType<typeof vi.fn>;
+    failureSeen: ReturnType<typeof vi.fn<(code: string) => void>>;
+    mkdir: ReturnType<typeof vi.fn<(path: unknown) => void>>;
   } => ({ failure: undefined, failureSeen: vi.fn(), mkdir: vi.fn() }),
 );
 vi.mock('node:fs/promises', async (original) => {

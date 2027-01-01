@@ -1203,8 +1203,9 @@ test('platform, web and Undo cohorts are scheduled against existing sources', ()
 });
 
 test('the real package coverage gate rejects passing tests below each enforced floor and empty selections', () => {
-  // Vitest resolves its installed coverage provider from the fixture directory.
-  const scratch = fileURLToPath(new URL('node_modules/.cache/', root));
+  // Resolve the installed provider through the repo root. Vitest 4 excludes sources
+  // beneath node_modules from coverage even when the fixture is its own root.
+  const scratch = fileURLToPath(new URL('.turbo/', root));
   mkdirSync(scratch, { recursive: true });
   const directory = mkdtempSync(join(scratch, 'relavium-coverage-floor-'));
   try {
@@ -1217,7 +1218,6 @@ test('the real package coverage gate rejects passing tests below each enforced f
           '--config',
           'probe.config.mjs',
           '--maxWorkers=1',
-          '--minWorkers=1',
           ...flags,
         ],
         {
@@ -1255,7 +1255,7 @@ test('the real package coverage gate rejects passing tests below each enforced f
     const below = run('--coverage');
     const output = below.stdout + below.stderr;
     assert.match(output, /2 passed/u);
-    assert.equal(below.status, 1);
+    assert.equal(below.status, 1, output);
     for (const name of ['llm', 'mcp'])
       for (const metric of ['lines', 'branches']) {
         assert.ok(

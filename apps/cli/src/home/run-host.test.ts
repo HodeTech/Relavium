@@ -226,7 +226,7 @@ interface Rig {
   readonly registered: InvocationOwner[];
   readonly homeIo: ReturnType<typeof captureIo>;
   /** How many engines were built. */
-  readonly builds: ReturnType<typeof vi.fn>;
+  readonly builds: ReturnType<typeof vi.fn<() => void>>;
   /** The options every engine was built with. */
   readonly engineOptions: (BuildEngineOptions | undefined)[];
   readonly sweepMedia: ReturnType<typeof vi.fn>;
@@ -371,7 +371,7 @@ function scriptedHandle(runId: string, script: Script) {
 /** An engine builder whose engine hands back the scripted handle instead of running the workflow. */
 function scriptedBuild(
   handle: RunHandle,
-  builds: ReturnType<typeof vi.fn>,
+  builds: ReturnType<typeof vi.fn<() => void>>,
 ): (options?: BuildEngineOptions) => Promise<WorkflowEngine> {
   return () => {
     builds();

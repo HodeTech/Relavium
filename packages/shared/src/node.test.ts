@@ -167,7 +167,7 @@ describe('NodeSchema', () => {
     // Each type's acceptance is proven by "accepts a minimal valid node of each type"
     // below (so a rename fails there); the count catches an extra/missing variant without
     // reading Zod internals.
-    expect(NodeSchema.innerType().options).toHaveLength(WORKFLOW_NODE_TYPES.length);
+    expect(NodeSchema.options).toHaveLength(WORKFLOW_NODE_TYPES.length);
   });
 
   it('accepts a minimal valid node of each authored type', () => {

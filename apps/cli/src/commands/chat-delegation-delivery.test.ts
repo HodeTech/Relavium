@@ -2480,7 +2480,13 @@ it.each(
       const chips = chat.getSnapshot().resultChips;
       if (!chips) throw Error('Missing report');
       const text = 'Explain the result.';
-      await chips.submit({ text, display: text, source: { text }, sent: vi.fn(), pause: vi.fn() });
+      await chips.submit({
+        text,
+        display: text,
+        source: { text },
+        sent: vi.fn(),
+        pause: vi.fn<() => void>(),
+      });
       await handler.processLine(
         'Run an adaptive project review. Inspect the repository, split the reviews by topic and combine the findings.',
       );
@@ -3098,7 +3104,13 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         const text = refused
           ? 'Inspect the queue for choice-' + 'f'.repeat(32) + '.'
           : 'Inspect the queue on its current merits.';
-        await chips.submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
+        await chips.submit({
+          text,
+          display: text,
+          source: { text },
+          pause: vi.fn<() => void>(),
+          sent,
+        });
         expect(sent).toHaveBeenCalledOnce();
         expect(requests.length).toBeGreaterThanOrEqual(2);
         expect(requests[1]?.tools?.map((tool) => tool.name)).toEqual([
@@ -3477,7 +3489,13 @@ it.each(
       expect(tree.choices?.inspect()).toHaveLength(2);
       const text = 'Review the fix with the prior analysis.';
       const sent = vi.fn();
-      await reviewOnce().submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
+      await reviewOnce().submit({
+        text,
+        display: text,
+        source: { text },
+        pause: vi.fn<() => void>(),
+        sent,
+      });
       expect(sent).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(workers).toHaveLength(2));
       expect(workers[1]).toMatchObject({ model, reasoningEffort: effort });
@@ -4046,7 +4064,13 @@ it.each(
         if (earlier) writeFileSync(join(cwd, 'area0.txt'), 'Changed after review');
         const text = 'Check this report.';
         const sent = vi.fn();
-        await chips.submit({ text, display: text, source: { text }, sent, pause: vi.fn() });
+        await chips.submit({
+          text,
+          display: text,
+          source: { text },
+          sent,
+          pause: vi.fn<() => void>(),
+        });
         expect(sent).toHaveBeenCalledTimes(earlier ? 0 : 1);
         expect(requests).toHaveLength(before + (earlier ? 0 : 1));
         if (!earlier) {
@@ -4076,7 +4100,7 @@ it.each(
             display: 'Review the report again',
             source: undefined,
             sent,
-            pause: vi.fn(),
+            pause: vi.fn<() => void>(),
           });
           expect(sent).toHaveBeenCalledTimes(2);
           const repeat = JSON.stringify(requests.at(-1)?.messages);
@@ -4100,7 +4124,13 @@ it.each(
           const prior = requests.length;
           await chat
             .getSnapshot()
-            .resultChips?.submit({ text, display: text, source: { text }, sent, pause: vi.fn() });
+            .resultChips?.submit({
+              text,
+              display: text,
+              source: { text },
+              sent,
+              pause: vi.fn<() => void>(),
+            });
           expect(check).toHaveBeenCalledOnce();
           expect(requests).toHaveLength(prior);
           check.mockRestore();

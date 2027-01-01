@@ -8,7 +8,11 @@ import { MEDIA_BILLED_MODALITIES } from './constants.js';
 const normalizeZero = (value: number): number => (value === 0 ? 0 : value);
 const quantity = z.number().finite().nonnegative().transform(normalizeZero);
 // These are existing observations, not granted money. Preserve BudgetPausedEvent's range.
-const observedMicrocents = z.number().finite().int().nonnegative().transform(normalizeZero);
+const observedMicrocents = z
+  .number()
+  .nonnegative()
+  .refine(Number.isInteger)
+  .transform(normalizeZero);
 const safeInteger = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const BudgetMicrocentsSchema = safeInteger.transform(normalizeZero);
 const count = BudgetMicrocentsSchema;

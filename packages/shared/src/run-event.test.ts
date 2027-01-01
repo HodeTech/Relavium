@@ -828,7 +828,7 @@ describe('RunEvent union — every variant', () => {
     // renamed/missing variant fails there); the union member count catches an *extra*
     // variant — without reaching into Zod's internal schema representation.
     // RunEventSchema wraps the union in the correlation-key refinement; reach the raw union.
-    expect(RunEventSchema.innerType().options).toHaveLength(CONTRACT_NAMES.length);
+    expect(RunEventSchema.options).toHaveLength(CONTRACT_NAMES.length);
     expect(new Set(RUN_EVENT_TYPES)).toEqual(new Set(CONTRACT_NAMES));
     expect(Object.keys(valid)).toEqual(CONTRACT_NAMES); // the matrix covers all 26
     // STRUCTURAL, not a comment: the §5 forward-compat fixtures stand in for "a type a newer binary wrote" using
@@ -1972,7 +1972,7 @@ describe('parseStoredRunEvent — the forward-compatible read (ADR-0074 §5)', (
   });
 
   it('THROWS on a row with no usable `type` — Zod cannot tell it apart, so we do', () => {
-    // Zod raises the SAME `invalid_union_discriminator` for a missing discriminator as for an unrecognized one.
+    // Zod raises the same discriminator issue for a missing discriminator as for an unrecognized one.
     // They are opposites: no writer of ours has ever omitted `type`, so this is a damaged row.
     expect(() => parseStoredRunEvent({ ...known, type: undefined })).toThrow();
     expect(() => parseStoredRunEvent({ ...known, type: '' })).toThrow();

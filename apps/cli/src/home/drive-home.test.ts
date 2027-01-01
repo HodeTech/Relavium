@@ -305,7 +305,7 @@ const NATIVE_RETURN = {
 };
 describe('driveHome (2.5.B / ADR-0054)', () => {
   let client: DbClient;
-  let closeSpy: ReturnType<typeof vi.fn>;
+  let closeSpy: ReturnType<typeof vi.fn<() => void>>;
   let cwd: string;
   let testHomeDir: string;
 
@@ -353,7 +353,7 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     overrides: Partial<HomeDeps> = {},
   ): {
     deps: HomeDeps;
-    unmount: ReturnType<typeof vi.fn>;
+    unmount: ReturnType<typeof vi.fn<() => void>>;
     writeControl: ReturnType<typeof vi.fn>;
     signalHandlers: ((signo: number) => void)[];
     exitHandlers: (() => void)[];

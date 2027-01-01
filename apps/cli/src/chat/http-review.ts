@@ -26,7 +26,7 @@ const reviewable = z
   .object({
     url: z.string().min(1).max(4096),
     method: z.enum(['GET', 'POST', 'PUT', 'DELETE']).optional(),
-    headers: z.record(z.string().max(1024)).optional(),
+    headers: z.record(z.string(), z.string().max(1024)).optional(),
     body: z.string().max(4096).optional(),
   })
   .strict();

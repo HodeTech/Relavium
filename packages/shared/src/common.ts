@@ -69,10 +69,12 @@ export const preservingUnknownRecord = z.custom<Record<string, unknown>>(
 );
 
 /** A positive integer (>= 1). */
-export const positiveInt = z.number().int().positive();
+export const positiveInt = z.number().positive().refine(Number.isInteger);
 
 /** A non-negative integer (>= 0). */
-export const nonNegativeInt = z.number().int().nonnegative();
+// Legacy usage and run events can carry observational counts beyond the
+// safe-integer range. Budget grants and session evidence apply their own caps.
+export const nonNegativeInt = z.number().nonnegative().refine(Number.isInteger);
 
 /**
  * Matches a URL that embeds credentials in its authority (`scheme://user:pass@host`).

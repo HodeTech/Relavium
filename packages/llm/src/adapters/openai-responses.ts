@@ -114,9 +114,9 @@ const nativeResult = z
     model: z.string().refine((model) => UpstreamModelIdSchema.safeParse(model).success),
     status: z.enum(['completed', 'incomplete', 'failed']),
     output: z.array(outputItem).max(512),
-    usage: z.unknown(),
+    usage: z.unknown().optional(),
     incomplete_details: z.object({ reason: z.string().max(128) }).nullish(),
-    error: z.unknown(),
+    error: z.unknown().optional(),
   })
   .refine(
     (result) =>
@@ -139,12 +139,12 @@ const streamFrame = z.object({
   item_id: itemId.optional(),
   output_index: z.number().int().min(0).max(511).optional(),
   name: nativeToolName.optional(),
-  item: z.unknown(),
-  part: z.unknown(),
+  item: z.unknown().optional(),
+  part: z.unknown().optional(),
   arguments: z.string().max(MAX_TOOL_ARGS).optional(),
-  response: z.unknown(),
+  response: z.unknown().optional(),
 });
-const usageFrame = z.object({ usage: z.unknown() });
+const usageFrame = z.object({ usage: z.unknown().optional() });
 const responseIdentity = z.object({ id: nativeId, model: z.string().optional() });
 const outputKind = z.object({
   type: z.string().min(1).max(64),

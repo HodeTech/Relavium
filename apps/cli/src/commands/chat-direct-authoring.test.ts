@@ -849,7 +849,7 @@ it.each([false, true, 'unconfirmed'] as const)(
             display: 'Check it',
             source: { text: 'Check it' },
             sent: vi.fn(),
-            pause: vi.fn(),
+            pause: vi.fn<() => void>(),
           });
         if (project) {
           await send();
@@ -935,7 +935,7 @@ it.each(['live', 'kept', 'discard', 'mode', 'plan', 'expired'])(
         if (!chips) throw new Error('missing chips');
         const sent = vi.fn();
         const text = 'Check my summary';
-        const input = { text, display: text, source: { text }, sent, pause: vi.fn() };
+        const input = { text, display: text, source: { text }, sent, pause: vi.fn<() => void>() };
         await chips.submit({ ...input, text: 'expanded user request' });
         expect(sent).not.toHaveBeenCalled();
         if (scenario === 'discard') {
@@ -1185,7 +1185,7 @@ it.each(['allow', 'decline', 'stale', 'short'])(
           display: text,
           source: { text },
           sent: vi.fn(),
-          pause: vi.fn(),
+          pause: vi.fn<() => void>(),
         });
         expect(calls[1]?.messages.at(-1)?.content).toContainEqual(
           expect.objectContaining({

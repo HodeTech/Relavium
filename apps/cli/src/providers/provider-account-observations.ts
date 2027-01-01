@@ -19,9 +19,9 @@ const tokens = z.int().nonnegative();
 const timestamp = z.iso.datetime({ offset: true });
 
 const payload = z.object({
-  remaining_cr: z.unknown(),
-  daily_remaining_tokens: z.unknown(),
-  daily_reset_at: z.unknown(),
+  remaining_cr: z.unknown().optional(),
+  daily_remaining_tokens: z.unknown().optional(),
+  daily_reset_at: z.unknown().optional(),
 });
 
 export interface ProviderAccountObservation {

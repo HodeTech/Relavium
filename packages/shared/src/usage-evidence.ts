@@ -3,8 +3,7 @@ import { z } from 'zod';
 
 import { RelaviumError } from './relavium-error.js';
 import { MEDIA_BILLED_MODALITIES } from './constants.js';
-
-const nonNegativeInt = z.number().int().nonnegative();
+import { nonNegativeInt } from './common.js';
 
 /** Inline media's disjoint billing axis; separate-endpoint fractional durations are not this type. */
 export const MediaUnitsEntrySchema = z.object({

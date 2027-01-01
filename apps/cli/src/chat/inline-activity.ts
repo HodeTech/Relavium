@@ -91,7 +91,7 @@ export const InlineWorkflowSnapshotSchema = z
       })
       .strict()
       .optional(),
-    outputs: z.record(z.unknown()).optional(),
+    outputs: z.record(z.string(), z.unknown()).optional(),
     reason: z.string().optional(),
     historyNote: z.string().optional(),
   })

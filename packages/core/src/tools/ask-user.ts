@@ -120,7 +120,7 @@ export function plainTextRefusal(value: string, maxBytes: number): string | unde
   return undefined;
 }
 
-function plainText(maxBytes: number): z.ZodType<string, z.ZodTypeDef, unknown> {
+function plainText(maxBytes: number): z.ZodType<string> {
   return z.string().superRefine((value, ctx) => {
     const refusal = plainTextRefusal(value, maxBytes);
     if (refusal !== undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: refusal });

@@ -1,4 +1,4 @@
-/** Owned reporter for the installed Vitest Reporter.onTestRunEnd API (3.2.6). */
+/** Owned reporter for the installed Vitest Reporter.onTestRunEnd API (4.1.12). */
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';

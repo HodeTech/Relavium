@@ -112,7 +112,7 @@ import {
 interface BuiltinSpec<A> {
   readonly id: ToolId;
   readonly description: string;
-  readonly args: z.ZodType<A, z.ZodTypeDef, unknown>;
+  readonly args: z.ZodType<A>;
   readonly llmVisibleParams: JsonSchema;
   readonly configOnlyParams?: readonly string[];
   readonly policy: ToolPolicyClass;
@@ -186,7 +186,7 @@ const SEARCH_PATTERN_LINE_BREAK_MESSAGE =
   'must be a single line: search_files matches one line at a time, so a pattern containing a line break can never match';
 
 /** UTF-16 length is a cheap lower bound; only plausible strings reach the byte measurement. */
-function utf8String(maxBytes: number, minLength = 0): z.ZodEffects<z.ZodString, string, string> {
+function utf8String(maxBytes: number, minLength = 0): z.ZodString {
   return z
     .string()
     .min(minLength)
@@ -907,7 +907,7 @@ const runCommandTool = defineBuiltin({
       args: commandArgs.optional(),
       cwd: z.string().optional(),
       timeoutMs: z.number().int().positive().optional(),
-      env: z.record(z.string()).optional(),
+      env: z.record(z.string(), z.string()).optional(),
     })
     .strict(),
   llmVisibleParams: {
@@ -1915,7 +1915,7 @@ const runWorkflowTool = defineBuiltin({
           .string()
           .min(1)
           .max(64 * 1024),
-        inputs: z.record(z.unknown()).optional(),
+        inputs: z.record(z.string(), z.unknown()).optional(),
       })
       .strict(),
     z.object({ workflow: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u) }).strict(),
@@ -2125,7 +2125,7 @@ const recallShape = z
   .object({ id: z.string().max(40).optional(), query: z.string().max(800).optional() })
   .strict();
 
-function privateArgs<A>(schema: z.ZodType<A, z.ZodTypeDef, unknown>) {
+function privateArgs<A>(schema: z.ZodType<A>) {
   return z.unknown().transform((raw) => {
     const parsed = schema.safeParse(raw);
     return parsed.success ? parsed.data : null;

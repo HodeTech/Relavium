@@ -26,7 +26,7 @@ function applyDerivedSwitch(): string {
   return source.slice(start, end);
 }
 
-const eventTypes = RunEventSchema.innerType().options.map((option) => option.shape.type.value);
+const eventTypes = RunEventSchema.options.map((option) => option.shape.type.value);
 
 describe('applyDerived exhaustiveness (ADR-0140 §4)', () => {
   it('reads a plausible set of event types from the shared union', () => {

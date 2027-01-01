@@ -371,8 +371,7 @@ describe('operator Settings', () => {
     const paths = [
       ...Object.keys(shape).filter((key) => !tableNames.has(key)),
       ...tables.flatMap((table) => {
-        const schema = shape[table].unwrap();
-        const object = schema instanceof z.ZodEffects ? schema.innerType() : schema;
+        const object = shape[table].unwrap();
         return Object.keys(object.shape).map((key) => `${table}.${key}`);
       }),
     ];

@@ -15,7 +15,7 @@ empty inventories, timeouts, signals, output overflow, plain marker-bearing runt
 errors and unjoined children cannot establish removal. Additional consumer witnesses
 are declarative, including both ancestor ports and deletion GC.
 Each phase also requires a completed, zero-error receipt from the owned
-[runtime reporter](runtime-reporter.mjs). It uses installed Vitest 3.2.6's
+[runtime reporter](runtime-reporter.mjs). It uses installed Vitest 4.1.12's
 `onTestRunEnd(testModules, unhandledErrors, reason)` callback; the JSON reporter
 alone omits runner-level errors. The receipt's exact fields are `version: 1`,
 `event: "onTestRunEnd"`, `complete: true`, `phase`, `mutationId`, `runtimeSha256`,

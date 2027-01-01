@@ -14,23 +14,39 @@ import type { ZodIssue } from 'zod';
  */
 export function schemaIssueReason(issue: ZodIssue): string {
   switch (issue.code) {
-    case 'invalid_literal':
-      return `expected literal ${typeof issue.expected === 'string' ? JSON.stringify(issue.expected) : String(issue.expected)}`;
-    case 'invalid_type':
-      return issue.received === 'undefined'
-        ? `missing — expected ${issue.expected}`
-        : `expected ${issue.expected}, received ${issue.received}`;
+    case 'invalid_value': {
+      const [only] = issue.values;
+      if (issue.values.length === 1)
+        return `expected literal ${typeof only === 'string' ? JSON.stringify(only) : String(only)}`;
+      return `invalid value — expected one of: ${issue.values.map(String).join(', ')}`;
+    }
+    case 'invalid_type': {
+      if (
+        issue.expected === 'number' &&
+        'received' in issue &&
+        (issue.received === 'Infinity' ||
+          issue.received === '-Infinity' ||
+          issue.received === 'NaN')
+      )
+        return 'expected a finite number';
+      // Zod 4 omits the received type for ordinary mismatches. Use only known
+      // type names and keep the generic reason if its wording ever changes.
+      const label =
+        /, received (undefined|null|number|string|object|array|boolean|bigint|symbol|function)$/u.exec(
+          issue.message,
+        )?.[1];
+      if (label === 'undefined') return `missing — expected ${issue.expected}`;
+      return `expected ${issue.expected}` + (label ? `, received ${label}` : '');
+    }
     case 'unrecognized_keys':
       return `unknown key${issue.keys.length === 1 ? '' : 's'}: ${issue.keys
         .map((key) => `\`${key}\``)
         .join(', ')}`;
-    case 'invalid_enum_value':
-      return `invalid value — expected one of: ${issue.options.map(String).join(', ')}`;
-    case 'invalid_union_discriminator':
-      return `expected one of: ${issue.options.map(String).join(', ')}`;
-    case 'not_finite':
-      return 'expected a finite number';
-    case 'invalid_string':
+    case 'invalid_union':
+      if (issue.discriminator && 'options' in issue && Array.isArray(issue.options))
+        return 'expected one of: ' + issue.options.map(String).join(', ');
+      return 'invalid value';
+    case 'invalid_format':
     case 'too_small':
     case 'too_big':
       // Zod's built-in messages for these codes are purely structural (constraint metadata, not the

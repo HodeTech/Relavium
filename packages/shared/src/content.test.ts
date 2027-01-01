@@ -259,7 +259,7 @@ describe('DurableContentPart (ADR-0031)', () => {
     for (const part of parts) {
       expect(DurableContentPartSchema.safeParse(part).success).toBe(true);
     }
-    expect(DurableContentPartSchema.innerType().options).toHaveLength(5);
+    expect(DurableContentPartSchema.options).toHaveLength(5);
   });
 
   it('STRIPS a tool_call signature structurally — the durable arm has no field for it (ADR-0090)', () => {

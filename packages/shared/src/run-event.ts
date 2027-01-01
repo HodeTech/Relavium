@@ -385,7 +385,7 @@ export const AgentToolCallEventSchema = z.object({
   nodeId: nonEmptyString,
   model: nonEmptyString, // the invoking model — attributable across a failover
   toolId: nonEmptyString,
-  toolInput: z.unknown(), // sanitized — no secrets
+  toolInput: z.unknown().optional(), // sanitized — no secrets
   attemptNumber: positiveInt.optional(), // 1-based within-chain (FallbackChain) attempt — matches cost:updated
 });
 
@@ -659,7 +659,7 @@ export const NodeCompletedEventSchema = z.object({
   ...runBase,
   evidence: WorkflowAttemptEvidenceSchema.optional(),
   nodeId: nonEmptyString,
-  output: z.unknown(),
+  output: z.unknown().optional(),
   tokensUsed: TokensUsedSchema,
   durationMs: nonNegativeInt,
   // The content-free tool trace of the attempt that produced this terminal (ADR-0140 §4): at most
@@ -1107,8 +1107,9 @@ const CostUsagePendingEventObjectSchema = UsagePendingPayloadSchema.extend({
   ...dualBase,
   nodeId: nonEmptyString,
 }).strict();
-const CostUsageDispositionEventObjectSchema = UsageDispositionPayloadSchema.innerType()
-  .extend({
+const CostUsageDispositionEventObjectSchema = z
+  .object({
+    ...UsageDispositionPayloadSchema.shape,
     type: z.literal('cost:usage_disposition'),
     titlePurpose: ChatTitlePurposeSchema.optional(),
     ...dualBase,
@@ -1163,7 +1164,7 @@ export const CostUsagePendingEventSchema =
 export type CostUsagePendingEvent = z.infer<typeof CostUsagePendingEventSchema>;
 export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEventSchema>;
 
-/** The run-event variants, discriminated on `type` (exposed via `RunEventSchema.innerType()`). */
+/** The run-event variants, discriminated on `type` (exposed via `RunEventSchema.options`). */
 const RunEventUnionSchema = z.discriminatedUnion('type', [
   RunStartedEventSchema,
   RunAdmissionContractEventSchema,
@@ -1398,10 +1399,8 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
 }
 
 /**
- * The full run-event schema every surface consumes: the discriminated union plus the cross-field invariants a
- * `discriminatedUnion` member cannot carry (a member-level `.refine()` would make it a ZodEffects and break the
- * union). Each concern lives in its own named helper above; this composes them so the schema stays a thin,
- * readable pipeline.
+ * Compose cross-field invariants once for all members of the discriminated union.
+ * Each concern lives in its own named helper above.
  */
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
@@ -1426,7 +1425,9 @@ export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCostAttemptSettled(event, ctx);
   if (event.type === 'cost:usage_disposition') refineUsageDispositionReceipt(event, ctx);
 });
-export type RunEvent = z.infer<typeof RunEventSchema>;
+// Read the member outputs directly so downstream mapped types do not
+// expand the entire refined discriminated union at every use.
+export type RunEvent = z.output<(typeof RunEventSchema.options)[number]>;
 
 // --- Session events (sse-event-schema.md §"Session event namespace") --------------------------
 
@@ -1637,8 +1638,7 @@ export const SessionEventSchema = z.discriminatedUnion('type', [
 export type SessionEvent = z.infer<typeof SessionEventSchema>;
 
 /**
- * ADR-0119's cross-field rule for `session:turn_completed`, which a `discriminatedUnion` member cannot carry as a
- * refinement (it would make the member a ZodEffects and break the union — the `RunEventSchema` precedent): a retained
+ * ADR-0119's cross-field rule for `session:turn_completed` is enforced at the union level. On a retained
  * turn's `interruption` must agree with the event it rides on. `aborted` is the user-initiated abort (`stopReason:
  * 'aborted'`, no error); every other reason is an error turn whose `error.code` is the one the reason names (`failed`
  * carries its own code; `denied` is `tool_denied`; `turn_limit` is `turn_limit`). An event without `interruption` is
@@ -1685,7 +1685,10 @@ export type SessionTrimmedEvent = z.infer<typeof SessionTrimmedEventSchema>;
  * `session:*` lifecycle event matches the `SessionEventSchema` arm. This is the single validation gate the
  * bus parses against; the per-correlation-key `sequenceNumber` is assigned there.
  */
-export const RunOrSessionEventSchema = z.union([RunEventSchema, SessionEventSchema]);
+export const RunOrSessionEventSchema: z.ZodType<RunOrSessionEvent> = z.union([
+  RunEventSchema,
+  SessionEventSchema,
+]);
 export type RunOrSessionEvent = RunEvent | SessionEvent;
 
 // Per-variant inferred types, for consumers that handle a specific event. NOTE: this block is the
@@ -1771,29 +1774,22 @@ export function parseStoredRunEvent(candidate: unknown): RunEvent | undefined {
 }
 
 /**
- * Whether `error` says exactly one thing: "`type` is a value I do not recognize".
- *
- * **Only the last condition is currently falsifiable, and it is the one that matters.** Zod raises the same
- * `invalid_union_discriminator` for `type: undefined` as it does for `type: 'some:future_event'` — but those are
- * opposites. No writer of ours has ever omitted `type`, so a row missing it is damaged and must throw; only a
- * non-empty string can be a newer writer's event name. That check is what separates the two.
- *
- * The first three are defensive. A `z.discriminatedUnion` aborts on the discriminator, so today an unrecognized
- * `type` *always* yields exactly one issue, coded `invalid_union_discriminator`, anchored at `['type']` — there is
- * no input that reaches this function and fails one of them. They are kept because each pins an assumption that a
- * future edit could break silently: a nested discriminated union inside a variant's body would report the same code
- * at a *deeper* path, and a Zod upgrade could start reporting body issues alongside the discriminator. Losing an
- * assumption there means silently dropping a damaged row, so they are cheap insurance — not live guards.
- *
- * **This helper does NOT generalize to `RunOrSessionEventSchema`.** That is a `z.union` of two discriminated
- * unions, and a `z.union` reports an unknown `type` as a single `invalid_union` issue at the ROOT — not
- * `invalid_union_discriminator` at `['type']`. Pointing this function at it would reject every forward-written row
- * while looking correct. A dual-envelope read needs its own arm-level distinction.
+ * Only skip an unrecognized, non-empty event name. Missing or malformed names are damaged rows.
+ * Zod 4 reports an unmatched discriminant as a single `invalid_union` at `['type']` with no branch
+ * errors. Require that precise shape so failures in the payload, including nested unions, still
+ * throw. The combined `RunOrSessionEventSchema` reports root-level branch errors and cannot use
+ * this helper.
  */
 function isUnknownDiscriminator(error: z.ZodError, candidate: unknown): boolean {
   const [issue, ...rest] = error.issues;
   if (issue === undefined || rest.length > 0) return false;
-  if (issue.code !== z.ZodIssueCode.invalid_union_discriminator) return false;
+  if (
+    issue.code !== 'invalid_union' ||
+    !('discriminator' in issue) ||
+    issue.discriminator !== 'type' ||
+    issue.errors.length !== 0
+  )
+    return false;
   if (issue.path.length !== 1 || issue.path[0] !== 'type') return false;
   // Cast-free narrowing (the shape `content.ts` and `media-deinline.ts` use), so no `as` sits at this boundary.
   if (typeof candidate !== 'object' || candidate === null || !('type' in candidate)) return false;

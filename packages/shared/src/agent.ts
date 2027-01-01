@@ -44,7 +44,7 @@ import { SessionContextLiteralsSchema } from './session-context-data.js';
 export const MAX_MODEL_FALLBACKS = 64;
 export const BuiltInProviderSchema = z.enum(LLM_PROVIDERS);
 
-/** Keep the Zod 3 adapter on the same pattern and reserved namespaces
+/** Keep the adapter on the same pattern and reserved namespaces
  * as ProviderIdentitySchema. Its Zod 4 form is shipped in the pinned
  * catalog validator. provider-definition.test.ts exercises both. */
 export const ProviderSchema = z

@@ -74,7 +74,7 @@ const auth = z.strictObject({
   mode: z.enum(['bearer', 'x-api-key', 'api-key', 'x-goog-api-key', 'none']),
 });
 // The URL format checker normalizes its output. Check the authored spelling separately.
-const urlSyntax = z.url();
+const urlSyntax = z.url({ normalize: true });
 const baseUrl = z
   .string()
   .max(2048)
