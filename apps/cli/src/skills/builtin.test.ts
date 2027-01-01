@@ -72,8 +72,10 @@ describe('product-owned built-in skills', () => {
     const body = await turn.useSkill('workflow-authoring', undefined);
     expect(body).toContain('# Workflow authoring');
     expect(body).toContain('Common rejection causes');
+    expect(body).toContain('require_answer: true');
     const helper = await turn.readSkillFile('workflow-authoring', 'reference.md', undefined);
     expect(helper).toContain('# Workflow reference');
+    expect(helper).toContain('require_answer');
     const missing = await turn.readSkillFile('workflow-authoring', '../SKILL.md', undefined);
     expect(missing).not.toContain('Workflow reference');
     const inherited = await turn.readSkillFile('workflow-authoring', '__proto__', undefined);
@@ -104,6 +106,9 @@ describe('product-owned built-in skills', () => {
     for (const yaml of [...examples, reference]) {
       const parsed = detectAndParse(yaml, 'builtin', 'example.relavium.yaml');
       expect(validateGeneratedArtifact(parsed)).toEqual([]);
+      if (parsed.kind !== 'workflow') throw new Error('Expected a workflow example');
+      for (const node of parsed.definition.workflow.nodes)
+        if (node.type === 'agent') expect(node.require_answer).toBe(true);
     }
   });
 

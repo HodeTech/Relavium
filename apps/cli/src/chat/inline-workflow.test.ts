@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 import {
   detectAndParse,
+  fixedProjectWorkflow,
+  type AdaptiveOccurrence,
   validateGeneratedArtifact,
   GeneratedPolicyError,
 } from '@relavium/authoring';
@@ -55,7 +57,140 @@ workflow:
     - { from: review, to: result }
 `;
 
+function answer(
+  text: string,
+  finish: 'stop' | 'length' | 'content_filter' | 'unconfirmed',
+): StreamChunk[] {
+  return [
+    { type: 'text_delta', text },
+    {
+      type: 'stop',
+      stopReason: finish === 'unconfirmed' ? 'stop' : finish,
+      ...(finish === 'unconfirmed' ? { unconfirmedStop: true } : {}),
+      usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+    },
+  ];
+}
+
 describe('an inline generated workflow', () => {
+  it.each(['stop', 'length', 'content_filter', 'unconfirmed', 'blank', 'blank-final'] as const)(
+    'consumes a saved scout report only after a confirmed normal stop (%s)',
+    async (finish) => {
+      const { cwd, home } = root();
+      const occurrence = (role: 'scout' | 'review'): AdaptiveOccurrence => ({
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        assignment: {
+          id: role,
+          role,
+          instruction: 'Inspect the project',
+          reason: 'Check coverage',
+          tools: ['list_directory'],
+          inputs: [{ id: 'root', path: '.', kind: 'directory' }],
+          dependsOn: role === 'review' ? ['scout'] : [],
+          covers: role === 'review' ? ['quality'] : [],
+          optional: false,
+          choice: { key: 'inherit' },
+        },
+      });
+      const providerCalled = vi.fn();
+      const cost = vi.fn();
+      const result = await runInlineWorkflow({
+        yaml: fixedProjectWorkflow('example', [occurrence('scout'), occurrence('review')]),
+        inputs: { goal: 'Assess quality', assignment_1: 'Discover', assignment_2: 'Review' },
+        parentTools: ['list_directory'],
+        providers: scriptedResolver(
+          [
+            finish === 'blank'
+              ? textTurn(JSON.stringify({ report: '  \n  ' }))
+              : answer('{"report":"source"}', finish === 'blank-final' ? 'stop' : finish),
+            textTurn(finish === 'blank-final' ? '{"report":"  "}' : '{"report":"checked"}'),
+          ],
+          'anthropic',
+          providerCalled,
+        ),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+        onCost: cost,
+      });
+      const complete = finish === 'stop';
+      expect(result.status).toBe(complete ? 'completed' : 'failed');
+      const calls = complete || finish === 'blank-final' ? 2 : 1;
+      expect(providerCalled).toHaveBeenCalledTimes(calls);
+      expect(cost).toHaveBeenCalledTimes(calls);
+      if (result.status === 'completed')
+        expect(result.outputs).toEqual({ result: { report: 'checked' } });
+      if (result.status === 'failed') {
+        expect(result.summary?.find((row) => row.status === 'failed')).toMatchObject({
+          nodeId: finish === 'blank' ? 'task-1' : finish === 'blank-final' ? 'task-2' : 'reader-1',
+          status: 'failed',
+          code: finish === 'content_filter' ? 'content_filter' : 'validation',
+          retryable: false,
+        });
+        if (finish !== 'blank-final')
+          expect(result.summary).toContainEqual(
+            expect.objectContaining({ nodeId: 'reader-2', status: 'skipped' }),
+          );
+      }
+    },
+  );
+
+  it.each([
+    ['stop', '   '],
+    ['length', 'partial'],
+    ['content_filter', 'partial'],
+    ['unconfirmed', 'partial'],
+  ] as const)(
+    'flags uncertain agent output without rewriting legacy YAML (%s)',
+    async (finish, text) => {
+      const { cwd, home } = root();
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW,
+        providers: scriptedResolver([answer(text, finish)]),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+      });
+      expect(result.status).toBe('completed');
+      if (result.status !== 'completed') return;
+      expect(result.note).toContain('Check agent responses');
+      expect(result.note).not.toContain('partial');
+      expect(result.costComplete).toBe(true);
+      expect(JSON.stringify(result.outputs)).toContain(text);
+    },
+  );
+
+  it.each([
+    ['0', 'integer', false],
+    ['false', 'boolean', false],
+    ['[]', 'array', false],
+    ['{}', 'object', false],
+    ['"  "', 'string', true],
+    ['null', '"null"', true],
+  ] as const)(
+    'checks top-level structured delivery of %s against the receipt',
+    async (text, type, warn) => {
+      const { cwd, home } = root();
+      const result = await runInlineWorkflow({
+        yaml: WORKFLOW.replace(
+          'agent_ref: reviewer',
+          `agent_ref: reviewer, output_schema: { type: ${type} }`,
+        ),
+        providers: scriptedResolver([textTurn(text)]),
+        workspaceDir: cwd,
+        fsScopeTier: 'sandboxed',
+        homeDir: home,
+        parentSpentMicrocents: () => 0,
+      });
+      expect(result.status).toBe('completed');
+      if (result.status !== 'completed') return;
+      expect(result.note.includes('Check agent responses')).toBe(warn);
+    },
+  );
+
   it('runs inside the turn and returns its output and node summary', async () => {
     const { cwd, home } = root();
     const nodes: string[] = [];
@@ -78,6 +213,7 @@ describe('an inline generated workflow', () => {
     if (result.status !== 'completed') return;
     expect(result.costComplete).toBe(true);
     expect(result.note).not.toContain('unverified');
+    expect(result.note).not.toContain('Check agent responses');
     expect(started).toEqual(['inline-review']);
     expect(nodes).toEqual(expect.arrayContaining(['start', 'review', 'result']));
     expect(result.workflowId).toBe('inline-review');
@@ -386,6 +522,85 @@ workflow:
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps an unpriced sibling visible when validation stops a parallel review', async () => {
+    const { cwd, home } = root();
+    const yaml = WORKFLOW.replace(
+      '      tools: []',
+      '      tools: []\n      output_schema: { type: object, required: [report], properties: { report: { type: string } } }',
+    )
+      .replace(
+        '    - { id: result,',
+        '    - { id: parallel, type: agent, agent_ref: reviewer }\n    - { id: result,',
+      )
+      .replace(
+        '    - { from: review, to: result }',
+        '    - { from: review, to: result }\n    - { from: start, to: parallel }\n    - { from: parallel, to: result }',
+      );
+    let secondStarted = () => {};
+    const both = new Promise<void>((resolve) => {
+      secondStarted = resolve;
+    });
+    let calls = 0;
+    const provider: LlmProvider = {
+      id: 'anthropic',
+      supports: CHAT_TEXT_CAPABILITY_FLAGS,
+      generate: () => {
+        throw new Error('Expected streaming');
+      },
+      async *stream(request): AsyncGenerator<StreamChunk> {
+        if (++calls === 1) {
+          await both;
+          yield* textTurn('{"report":false}');
+          return;
+        }
+        const signal = request.signal;
+        if (!signal) throw new Error('Missing sibling cancellation signal');
+        const cancelled = new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener('abort', resolve);
+        });
+        secondStarted();
+        yield { type: 'text_delta', text: 'private fragment' };
+        await cancelled;
+        yield {
+          type: 'error',
+          error: makeLlmError({
+            provider: 'anthropic',
+            kind: 'cancelled',
+            message: 'private error',
+          }),
+        };
+      },
+    };
+    const pending = vi.fn();
+    const cost = vi.fn();
+    const commitment = vi.fn();
+    const result = await runInlineWorkflow({
+      yaml,
+      providers: { resolveProvider: () => provider, keyFor: () => 'test-key' },
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentCapMicrocents: 100000000,
+      parentSpentMicrocents: () => 0,
+      onUsagePending: pending,
+      onCost: cost,
+      onCommitment: commitment,
+    });
+    expect(result.status).toBe('failed');
+    if (result.status !== 'failed') return;
+    expect(calls).toBe(2);
+    expect(pending).toHaveBeenCalledTimes(2);
+    expect(cost).toHaveBeenCalledOnce();
+    expect(commitment).toHaveBeenCalledOnce();
+    expect(result.costComplete).toBe(false);
+    expect(result.usageComplete).toBe(false);
+    expect(result.summary?.[0]).toMatchObject({ code: 'validation', failure: 'initiating' });
+    expect(result.summary).toContainEqual(expect.objectContaining({ status: 'cancelled' }));
+    expect(result.reason).not.toContain('private');
+    expect(result.reason).toContain('Review /cost before retrying');
   });
 
   it('preserves a partial receipt without claiming a known total', async () => {
@@ -776,6 +991,7 @@ describe('the built-in workflow-authoring skill on the inline host', () => {
         parentSpentMicrocents: () => 0,
       });
       if (result.status !== 'completed') throw new Error('Expected the example to complete');
+      expect(result.note).not.toContain('Check agent responses');
       expect(JSON.stringify(result.outputs)).toContain('answer');
       ids.push(result.workflowId);
     }

@@ -301,6 +301,7 @@ function attemptDetails(evidence: WorkflowAttemptEvidence): string[] {
     facts.push(limits[cause]);
   }
   if (stopReason) facts.push('Stop reason · ' + stopWords[stopReason]);
+  else if (stage === 'generation' && send === 'received') facts.push('Finish unconfirmed');
   if (delivery) facts.push(deliveryWords[delivery]);
   if (requestEvidence) {
     const { effort, outputTokens } = requestEvidence;

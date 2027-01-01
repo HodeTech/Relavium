@@ -414,3 +414,36 @@ it.each([
   });
   expect(lines.join(' ').replace(/\s+/gu, ' ')).toContain(target);
 });
+
+it('separates a received answer from a confirmed finish', () => {
+  const text = (confirmed: boolean) =>
+    inlineWorkflowReportLines(
+      {
+        id: 'r',
+        workflowId: 'check',
+        status: 'completed',
+        startedAt: 1,
+        elapsedMs: 3,
+        costMicrocents: 0,
+        tokens: { input: 1, output: 1 },
+        summary: [
+          {
+            nodeId: 'reader',
+            status: 'completed',
+            evidence: {
+              stage: 'generation',
+              send: 'received',
+              delivery: 'visible',
+              ...(confirmed ? { stopReason: 'stop' as const } : {}),
+            },
+          },
+        ],
+      },
+      32,
+    )
+      .join(' ')
+      .replace(/\s+/gu, ' ');
+  expect(text(false)).toContain('Finish unconfirmed');
+  expect(text(true)).toContain('normal stop');
+  expect(text(true)).not.toContain('Finish unconfirmed');
+});

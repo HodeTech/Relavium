@@ -201,6 +201,21 @@ function inlineDefinition(workflow: WorkflowDefinition): InlineWorkflowDefinitio
   };
 }
 
+// Ordinary graphs can intentionally consume blank output. Keep their
+// semantics and flag missing delivery evidence to the chat that will
+// interpret the result. Never copy an intermediate answer into a notice.
+function checkResponse({ evidence, output }: Extract<RunEvent, { type: 'node:completed' }>) {
+  return (
+    evidence?.stage !== 'generation' ||
+    evidence.send !== 'received' ||
+    evidence.stopReason !== 'stop' ||
+    evidence.cause !== undefined ||
+    !['visible', 'structured', 'empty-collection'].includes(evidence.delivery ?? '') ||
+    output == null ||
+    (typeof output === 'string' && !output.trim())
+  );
+}
+
 export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<RunWorkflowResult> {
   const isAborted = (): boolean => input.signal?.aborted === true;
   if (isAborted())
@@ -319,6 +334,10 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   }
   let completed: Extract<RunEvent, { type: 'run:completed' }> | undefined;
   let failed: Extract<RunEvent, { type: 'run:failed' }> | undefined;
+  const agentIds = new Set(
+    spec.nodes.filter((node) => node.type === 'agent').map((node) => node.id),
+  );
+  let checkDelivery = false;
   let timedOut = false;
   let paused = false;
   let budgetPaused = false;
@@ -346,6 +365,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           input.onStart?.(workflow.workflow.id, inlineDefinition(workflow), handle.runId);
           break;
         case 'node:completed':
+          checkDelivery ||= agentIds.has(event.nodeId) && checkResponse(event);
           input.onNode?.(event.nodeId, 'completed');
           break;
         case 'node:failed':
@@ -449,6 +469,15 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     : ' Total cost is unverified. The amount includes known charges only.';
   const usageNote = accounting.usageComplete ? '' : ' Token counts are incomplete.';
   const cleanupNote = departureFault ? ' Cleanup could not be confirmed.' : '';
+  // A validation failure can cancel another node after dispatch. Its
+  // unknown charge survives even when the initiating task fully settled.
+  const failureSuffix =
+    (accounting.costComplete ? '' : ' Total cost is unverified.') +
+    (accounting.costComplete || budgetStopped ? '' : ' Review /cost before retrying.') +
+    cleanupNote;
+  const deliveryNote = checkDelivery
+    ? ' Check agent responses before relying on the outputs. At least one answer was empty, incomplete or unconfirmed.'
+    : '';
   if (costFailure !== undefined)
     return {
       status: 'failed',
@@ -474,12 +503,12 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       summary,
       ...accounting,
       durationMs: completed.durationMs,
-      note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are in this result; the run used read-only project tools and is inspectable in /activity → Workflows.${costNote}${usageNote}${cleanupNote}`,
+      note: `Inline workflow ${workflow.workflow.id} completed.${deliveryNote} Inspect its read-only run in /activity → Workflows.${costNote}${usageNote}${cleanupNote}`,
     };
   if ((aborted || isAborted()) && !failed && !paused && !budgetStopped && !timedOut)
     return {
       status: 'failed',
-      reason: `The turn was stopped; the inline workflow was cancelled.${cleanupNote}`,
+      reason: `The turn was stopped; the inline workflow was cancelled.${failureSuffix}`,
       failureClass: 'cancelled',
       cancelled: true,
       summary,
@@ -489,9 +518,11 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     return {
       status: 'failed',
       failureClass: budgetStopped ? 'budget' : 'policy',
-      reason: budgetStopped
-        ? 'The inline workflow would exceed the conversation budget. Review /cost before retrying.'
-        : 'The inline workflow paused on a gate or media job, which an inline run cannot answer.',
+      reason:
+        (budgetStopped
+          ? 'The inline workflow would exceed the conversation budget. Review /cost before retrying.'
+          : 'The inline workflow paused on a gate or media job, which an inline run cannot answer.') +
+        failureSuffix,
       summary,
       ...accounting,
     };
@@ -499,7 +530,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     return {
       status: 'failed',
       failureClass: budgetStopped ? 'budget' : 'local',
-      reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.${cleanupNote}`,
+      reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.${failureSuffix}`,
       ...(failed ? { partialOutputs: failed.partialOutputs } : {}),
       summary,
       ...accounting,
@@ -508,7 +539,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     return {
       status: 'failed',
       failureClass: budgetStopped ? 'budget' : 'local',
-      reason: inlineFailure(failed, summary) + cleanupNote,
+      reason: inlineFailure(failed, summary) + failureSuffix,
       partialOutputs: failed.partialOutputs,
       summary,
       ...accounting,
@@ -516,7 +547,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   return {
     status: 'failed',
     failureClass: 'local',
-    reason: 'The inline workflow ended without a terminal event.',
+    reason:
+      'The inline workflow ended without a terminal event. Total cost is unverified. Review /cost before retrying.' +
+      cleanupNote,
     summary,
     ...accounting,
     costComplete: false,
