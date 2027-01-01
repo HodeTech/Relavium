@@ -467,6 +467,14 @@ export class ReleaseBook {
     }
     this.#replacements.delete(row.work);
   }
+  // Withdrawal can displace the first choice in a section or a spare
+  // in another section. Keep dispatched evidence and its original cost.
+  // A failed attempt must never give a new reader a stale selection.
+  #retireDisplaced() {
+    for (const row of this.#current.values())
+      if (row.state === 'missing' && row.work.target && !this.#allocations.current(row.work.target))
+        this.#retireReader(row);
+  }
   #retireDependents(lease: ReleaseLease) {
     if (lease.role === 'source') {
       this.#sections.set(lease.section, 'stopped');
@@ -494,6 +502,7 @@ export class ReleaseBook {
     this.#retireReader(entry);
     if (this.#current.get(key(entry.work)) === entry) {
       this.#retireDependents(lease);
+      this.#retireDisplaced();
       if (this.#accepted) {
         this.#accepted = false;
         this.stop('stopped');
@@ -564,7 +573,11 @@ export class ReleaseBook {
       microcents: reliable ? microcents : undefined,
     });
     if (status === 'uncertain') this.stop('uncertain');
-    if (activation) this.#allocations.settle(activation, supported(status));
+    if (activation) {
+      this.#allocations.settle(activation, supported(status));
+      if (status === 'missing' && !this.#allocations.current(activation.target))
+        this.#retireReader(entry);
+    }
     if (work.role === 'comparison') {
       const observation = status === 'uncertain' || status === 'stopped' ? 'missing' : status;
       if (!this.#allocations.record(work.row.id, entry.revision, observation))
