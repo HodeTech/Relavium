@@ -506,6 +506,31 @@ function ownRequiredDefinition<T extends StartInput | ResumeFromCheckpointInput>
   return { ...input, workflow: WorkflowSchema.parse(copy) };
 }
 
+// ADR-0306. Check parked gates against the same activation rule as new
+// work, before any decision, timer or budget dispatch can take effect.
+function hasLiveRoute(
+  vertex: PlanVertex,
+  plan: RunPlan,
+  states: ReadonlyMap<
+    string,
+    {
+      readonly status: string;
+      readonly selectedTargets?: readonly string[] | ReadonlySet<string>;
+    }
+  >,
+): boolean {
+  if (vertex.dependencies.length === 0) return true;
+  for (const dep of vertex.routingDependencies ?? vertex.dependencies) {
+    const state = states.get(dep);
+    if (state?.status !== 'completed') continue;
+    if (plan.vertices.get(dep)?.type !== 'condition') return true;
+    const targets = state.selectedTargets;
+    if (targets && ('has' in targets ? targets.has(vertex.id) : targets.includes(vertex.id)))
+      return true;
+  }
+  return false;
+}
+
 function assertPinnedAnswers(definition: WorkflowDefinition, plan: RunPlan) {
   const inline = new Set(
     definition.workflow.agents?.flatMap((agent) => ('id' in agent ? [agent.id] : [])),
@@ -2360,7 +2385,7 @@ class RunExecution {
         vertex?.config.kind !== 'agent' ||
         this.#states.get(node.nodeId)?.status !== 'pending' ||
         !this.#allDepsSettled(vertex) ||
-        !this.#hasLiveEdge(vertex)
+        !hasLiveRoute(vertex, this.#plan, this.#states)
       )
         throw new EngineStateError(
           'admission_record_unreadable',
@@ -2404,7 +2429,7 @@ class RunExecution {
       if (
         this.#states.get(vertex.id)?.status === 'pending' &&
         this.#allDepsSettled(vertex) &&
-        this.#hasLiveEdge(vertex) &&
+        hasLiveRoute(vertex, this.#plan, this.#states) &&
         this.#dispatchRefusal(vertex) !== undefined
       )
         refuse();
@@ -3524,7 +3549,8 @@ class RunExecution {
   #claimable(id: string): PlanVertex | undefined {
     const vertex = this.#plan.vertices.get(id);
     if (!vertex || this.#states.get(id)?.status !== 'pending') return;
-    if (this.#allDepsSettled(vertex) && this.#hasLiveEdge(vertex)) return vertex;
+    if (this.#allDepsSettled(vertex) && hasLiveRoute(vertex, this.#plan, this.#states))
+      return vertex;
     return undefined;
   }
 
@@ -6676,28 +6702,6 @@ class RunExecution {
     return true;
   }
 
-  /** A vertex has a live in-edge when ≥1 dependency reached it on a *taken* path (a root is always live). */
-  #hasLiveEdge(vertex: PlanVertex): boolean {
-    if (vertex.dependencies.length === 0) {
-      return true; // a root vertex (e.g. an `input`) is always live
-    }
-    for (const dep of vertex.routingDependencies ?? vertex.dependencies) {
-      const state = this.#states.get(dep);
-      if (state?.status !== 'completed') {
-        continue; // an unknown, skipped, or failed dependency carries no live edge
-      }
-      const depVertex = this.#plan.vertices.get(dep);
-      if (depVertex?.type === 'condition') {
-        if (state.selectedTargets?.has(vertex.id) === true) {
-          return true; // the condition selected the branch leading to this vertex
-        }
-        continue; // the condition routed away from this vertex
-      }
-      return true; // a normally-completed non-condition dependency is a live edge
-    }
-    return false;
-  }
-
   /** Skip-propagate to a fixpoint; return the vertices newly skipped this call (the caller emits them). */
   #propagateSkips(): Array<{ readonly id: string; readonly reason: NodeSkippedReason }> {
     const skipped: Array<{ id: string; reason: NodeSkippedReason }> = [];
@@ -6709,7 +6713,11 @@ class RunExecution {
           continue;
         }
         const vertex = this.#plan.vertices.get(id);
-        if (vertex === undefined || !this.#allDepsSettled(vertex) || this.#hasLiveEdge(vertex)) {
+        if (
+          vertex === undefined ||
+          !this.#allDepsSettled(vertex) ||
+          hasLiveRoute(vertex, this.#plan, this.#states)
+        ) {
           continue;
         }
         state.status = 'skipped'; // all deps settled and every in-edge is dead → unreachable
@@ -8149,6 +8157,17 @@ export class WorkflowEngine {
     );
     await this.#releaseFenceOnThrow(input.runId, fence, () => {
       if (!input.composition) assertPinnedAnswers(input.workflow, plan);
+      for (const gate of checkpoint.pendingGates) {
+        const vertex = plan.vertices.get(gate.nodeId);
+        // Legacy runs could park on a template read of an unrelated
+        // completed producer. Never apply such a gate on reconstruction.
+        if (vertex?.routingDependencies && !hasLiveRoute(vertex, plan, checkpoint.nodeStates))
+          throw new EngineStateError(
+            'admission_record_unreadable',
+            'The pending gate has no active route in the stored run.',
+            { runId: input.runId, gateId: gate.gateId },
+          );
+      }
       // Shell JSON is a display projection. Durable node events carry
       // their own receipt and cannot be replaced by a resolved gate.
       for (const [id, state] of checkpoint.nodeStates) {

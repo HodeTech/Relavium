@@ -3285,6 +3285,72 @@ describe('WorkflowEngine — `merge_strategy: first` waits for every branch', ()
 // --- condition skip-propagation + fan-in over a skipped branch --------------------------------
 
 describe('WorkflowEngine — condition skip-propagation', () => {
+  it.each(['selected', 'legacy', 'alternate'])(
+    'verifies the parked approval route before applying a checkpoint decision (%s)',
+    async (scenario) => {
+      const definition = workflow(`  id: parked-route
+  nodes:
+    - { id: start, type: input }
+    - { id: choose, type: condition, expression: 'false', branches: [{when: true, target_node: approve}], default: stop }
+    - { id: approve, type: human_gate, gate_type: approval, message_template: '{{run.outputs["start"] | json}}' }
+    - { id: work, type: transform, transform: '1' }
+    - { id: stop, type: output }
+  edges:
+    - { from: start, to: choose }
+    - { from: approve, to: work }
+    - { from: work, to: stop }
+${scenario === 'alternate' ? '    - { from: start, to: approve }' : ''}`);
+      const snapshot = JSON.stringify(definition);
+      const store = new InMemoryRunStore(snapshot);
+      const handle = engineWith(
+        {
+          choose: () => ({ kind: 'branch', output: true, selected: ['approve'] }),
+          approve: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+        },
+        createInMemoryHost({ store }),
+      ).start({ workflow: definition });
+      const { runId } = handle;
+      let gateId: string | undefined;
+      for await (const event of handle.events) {
+        if (event.type === 'run:paused') {
+          gateId = event.gateIds?.[0];
+          await handle.depart();
+          break;
+        }
+      }
+      if (!gateId) throw new Error('No gate');
+      // Older engines could park the gate despite choosing stop.
+      const restored = new InMemoryRunStore(snapshot);
+      for (const e of store.eventsFor(runId)) {
+        await restored.persistEvent(
+          scenario !== 'selected' && e.type === 'node:completed' && e.nodeId === 'choose'
+            ? { ...e, selected: ['stop'], output: false }
+            : e,
+        );
+      }
+      const before = restored.eventsFor(runId).length;
+      const resume = () =>
+        engineWith({}, createInMemoryHost({ store: restored })).resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          gateId,
+          decision: { decision: 'approved', decidedBy: 'fixture' },
+        });
+      if (scenario === 'legacy') {
+        // Repeat to verify the rejected claim released the lease.
+        for (let i = 0; i < 2; i++) {
+          await expect(resume()).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+          expect(restored.eventsFor(runId)).toHaveLength(before);
+        }
+      } else {
+        await drain(await resume());
+        expect(
+          restored.eventsFor(runId).filter((e) => e.type === 'node:started' && e.nodeId === 'work'),
+        ).toHaveLength(1);
+      }
+    },
+  );
+
   it('restores a pending decision without reviving an approval through its template', async () => {
     const definition = workflow(`  id: route-resume
   nodes:
