@@ -294,6 +294,15 @@ the processing stage and what was observed at the model boundary.
 
 - `not-invoked` records a refusal before invocation. `invoked` alone cannot
   prove receipt. `received` records a response. `unknown` makes no claim.
+- For a [required inspection](workflow-yaml-spec.md#agent-node),
+  `verifiedRead` identifies a complete host-observed `read_file` or
+  `list_directory`. A failed attempt may instead carry `readGap`.
+  Values distinguish an absent observation (`missing`), a wrong
+  request (`request`), a failed or incomplete return (`result`) and
+  disagreement with the expected source (`snapshot`). Neither field
+  carries arguments, file contents or credentials. These observations
+  alone cannot prove answer accuracy. A completed required inspection
+  needs the matching tool and no gap, including after a pause.
 - `stopReason` and [`requestEvidence`](../shared-core/llm-provider-seam.md#what-must-be-normalized)
   describe a terminal response when available. An earlier tool round
   cannot supply the terminal for a later failure.

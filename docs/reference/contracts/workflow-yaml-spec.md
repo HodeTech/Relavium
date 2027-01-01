@@ -285,7 +285,7 @@ Each node has an `id` (kebab-case, unique within the workflow) and a `type`. The
 | `type` | Purpose | Key fields |
 | --- | --- | --- |
 | `input` | Workflow entry point; emits the resolved inputs. | — |
-| `agent` | Invoke an agent (LLM call with tools). | `agent_ref`, `prompt_template`, `tools`, `model`, `temperature`, `max_tokens`, `require_answer`, `output_schema`, `output_modalities`, `timeout_ms` (absolute across attempts and re-dispatches — a `retry` budget does not multiply it; exceeding it fails the node `run_timeout`, non-retryable), `retry` |
+| `agent` | Invoke an agent (LLM call with tools). | `agent_ref`, `prompt_template`, `tools`, `model`, `temperature`, `max_tokens`, `require_answer`, `require_read`, `output_schema`, `output_modalities`, `timeout_ms` (absolute across attempts and re-dispatches — a `retry` budget does not multiply it; exceeding it fails the node `run_timeout`, non-retryable), `retry` |
 | `human_gate` | Pause for human approval / input / review. | `gate_type`, `assignee`, `message_template`, `timeout_ms`, `timeout_action` |
 | `condition` | Branch on a JS expression over run outputs. | `expression`, `branches[]` (`when`, `target_node`), `default`, `retry` |
 | `transform` | Reshape state without an LLM (JS expression). | `transform`, `retry` |
@@ -407,6 +407,46 @@ match on the assigned IDs, versions and decisions, including exclusions.
 Only then start synthesis. Check the reported count and ordered list
 against the independent source again before a consumer. Keep a review
 gate if the chosen authoring profile cannot enforce the check.
+
+**Required inspection.** [ADR-0309](../../decisions/0309-require-an-observed-read-before-workflow-handoff.md)
+adds an optional check on the producing attempt. For example, declare
+`expected` as a required public string input and grant the inline
+agent `inspector` only `list_directory`.
+
+```yaml
+- id: inspect
+  type: agent
+  agent_ref: inspector
+  require_answer: true
+  require_read: { tool: list_directory, path: ".", snapshot_input: expected }
+  prompt_template: 'Call list_directory once at "." without filters. Report the entries.'
+```
+
+- Require a text answer and exactly one effective tool, the built-in
+  `list_directory` or `read_file`. Give its literal relative path in
+  the prompt too. The declaration grants nothing and does not insert
+  instructions or the expected value into the prompt. The root
+  `.` is available only for directories.
+- Send exactly one closed call with that path. Omit other arguments
+  except an optional explicit `recursive: false` on a listing or
+  `glob: false` on a file. A filtered, ranged, failed, incomplete,
+  truncated, repeated or unobserved operation cannot pass. Each
+  attempt needs its own result.
+- Omit `snapshot_input` to attest only the view at read time. When
+  present it names a required public string. For a text file compare
+  the entire decoded UTF-8 string, preserving whitespace. Require
+  a matching UTF-8 byte count even without a snapshot. For a directory
+  compare the compact JSON encoding of unique `[name,type]` pairs
+  sorted by name in UTF-16 code-unit order, for example
+  `[["docs","directory"],["report.txt","file"]]`. Types are `file`,
+  `directory` and `symlink`. The receipt covers the listing visible
+  under host policy. It says nothing about file contents or hidden
+  entries. A supplied snapshot is only as trustworthy as its source.
+- [Attempt evidence](sse-event-schema.md#workflow-attempt-evidence)
+  must still match on resume. An older strict reader rejects this
+  field. Keep the original file for recovery. Existing workflows
+  without a required read keep their previous semantics. Use a local
+  check for the answer even after the read succeeds.
 
 Fresh execution checks static references in resolved agent prompt
 templates and human gates before dispatch. Use `{{inputs.name}}` and
