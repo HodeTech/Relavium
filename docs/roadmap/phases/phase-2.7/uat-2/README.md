@@ -4,6 +4,9 @@
 
 ## Execution status
 
+See the [post-merge record](after-merge.md) for the separate installed
+series, model assessment and outstanding human evidence.
+
 The [first live results](results-2026-12-31.md) cover 90 DeepSeek Flash
 submissions and 269 metered calls. **An ordinary workflow completed with
 an empty required answer.** See [findings and retests](results-2026-12-31.md#findings-and-retests)

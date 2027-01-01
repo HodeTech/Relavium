@@ -16,6 +16,36 @@ and Phase 3 prerequisites stay in force. Owners below
 are proposed engineering responsibilities. Each package needs a named
 implementer, independent reviewer and evidence owner when scheduled.
 
+## Post-merge order
+
+[Implementation merged](implementation-log.md#pr-118-merge-checkpoint)
+on 2027-01-01. Preserve the dated dispositions below. A passing control
+only closes the matching profile.
+
+1. **R0, R2–R5, R9.** Freeze the merge, verify the separate archive,
+   compare each first attempt with the previous reports and check the
+   merge jobs. Check per-package coverage, event ordering and gap handling.
+   Keep original failures visible through any performance change.
+2. **R1 and R6.** Isolate the old reservations. Check admission,
+   stop and physical completion. Run six with refusal and approval in
+   each host, then a fresh twenty with five observations per position.
+   Require the same evidence for both hosts before 100, then clean,
+   repair, interruption and recovery at 100 before 200. Separate the
+   clock, host notification, visible progress, accounting and final use.
+3. **R7.** Exercise the installed workflow commands, both producer
+   journeys and the model graph. Inspect actual input identity, forks,
+   decisions, reopen and consumer results. Run the twelve engineering
+   projects against their individual controls.
+4. **R8 and R9.** Keep the old campaign, transfer, development work,
+   unseen study and engineering repetitions distinct. The maintainer
+   authorized DeepSeek Flash and Claude Haiku for independent model
+   evaluation. Preserve assessor identity separately from blinded
+   packets. The eight-person first-use study remains open. Apply the
+   [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+   to measured claims only.
+
+Record attempts in the [qualification ledger](uat-2/after-merge.md).
+
 ## Development disposition · 2027-01-01
 
 The [two implementation steps](implementation-plan.md#remaining-action-plan--2027-01-01)

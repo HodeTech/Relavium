@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-31
+> Last updated: 2027-01-01
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -16,7 +16,7 @@ trials on the current revision. The [phase plan](phases/cli-native-distribution.
 still governs acceptance. Public installation remains on npm 0.2.0.
 Production signing, publishing and a website switch remain pending.
 
-**Agent and workflow coordination · Under review on `development` · 2027-01-01.**
+**Agent and workflow coordination · [Merged in PR #118](phases/phase-2.7/implementation-log.md#pr-118-merge-checkpoint) · 2027-01-01.**
 [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
 [record of eight steps and their reviews](phases/phase-2.7/README.md#review-checkpoint).
 The [campaign corrections](phases/phase-2.7/campaign-follow-up.md)
@@ -26,7 +26,7 @@ unresolved. Keep the paid campaign paused.
 The [second UAT](phases/phase-2.7/uat-2/results-2026-12-31.md) recorded
 90 development submissions, including a completed workflow with an empty
 required answer. The [action register](phases/phase-2.7/remaining-action-plan.md#development-disposition--2027-01-01)
-tracks two further implementation steps. Direct chat can explain a refused
+records both follow-up steps. Direct chat can explain a refused
 response and request one successful read per child.
 [Automatic returns](phases/phase-2.7/delegation-turn-limit.md#ten-starts-and-ten-refusals)
 cannot authorize the rest of an unfinished group. Both
@@ -45,8 +45,9 @@ The [independent check](phases/phase-2.7/qualification-results.md#j--relay-throu
 preserved correct results under shared error. Keep original-source
 checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
-at twenty completed in standalone chat and stalled in Home. Hold
-live expansion and retain [unresolved charges](phases/phase-2.7/qualification-results.md#o--incremental-cost-reconciliation).
+at twenty completed in standalone chat and stalled in Home. Start a
+[separate qualification series](phases/phase-2.7/remaining-action-plan.md#post-merge-order).
+Keep the original campaign on hold and retain [unresolved charges](phases/phase-2.7/qualification-results.md#o--incremental-cost-reconciliation).
 [Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)
 includes independent grading, operator and accessibility trials,
 both workflow journeys and integrated verification. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)

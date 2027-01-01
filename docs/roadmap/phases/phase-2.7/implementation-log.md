@@ -3487,3 +3487,27 @@ draft. Delay the opening and send the next key before the frame
 mounts. Then withdraw one source during a reordered saved review,
 reduce the remaining budget and inspect the unaffected evidence.
 Change the policy during the next write and verify rollback.
+
+## PR 118 merge checkpoint
+
+[PR #118](https://github.com/HodeTech/Relavium/pull/118) merged on
+2027-01-01 at 11:18:19 UTC. Commit `fe71ba151` joins `425c2e2af`
+and `266b1f411`. The latter and the merge have the same Git tree,
+`39282b9dc306c699933a041a6976d95a0d32533b`. The eight steps, the
+[two follow-ups](remaining-action-plan.md#development-disposition--2027-01-01),
+[review corrections](pr-118-follow-up.md) and
+[dependency changes](pr-118-dependencies.md) are on `main`.
+
+- The [PR head](https://github.com/HodeTech/Relavium/actions/runs/53123568837)
+  had 50 passing and four skipped checks. Sonar passed its five conditions.
+  Local checks on Apple Silicon with Node 22.23.1 and pnpm 9.12.3
+  passed lint, typecheck, build and 56,320 workspace tests. 127 tests
+  skipped. The tools suite passed 1,320 tests.
+- [Package coverage](https://github.com/HodeTech/Relavium/actions/runs/53123568837/job/164505418753)
+  was 92.40% lines and 87.59% branches in aggregate. The three separate
+  phase thresholds still require individual results.
+- See the [installed record](qualification-results.md#pr-118-final-package)
+  and the separate [merge run](https://github.com/HodeTech/Relavium/actions/runs/53130999491).
+  Identical source trees do not establish identical archive bytes.
+  The [phase exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+  and public release remain separate decisions.

@@ -158,3 +158,11 @@ retained versions outside the supplied ranges.
   now uses the Unix creator on every platform to match
   [the package writer](../../../../tools/native-cli/bundle.py).
   The production reader and permission checks are unchanged.
+
+## After merge
+
+GitHub marked all 38 reviewed alerts fixed on `main` after
+[PR #118](implementation-log.md#pr-118-merge-checkpoint). A subsequent
+snapshot has six open alerts, #111 through #115 and #117. These are a
+separate inventory. The original 38 fixes do not establish a clean
+repository at a later date.
