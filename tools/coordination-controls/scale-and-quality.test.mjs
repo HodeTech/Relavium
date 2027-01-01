@@ -268,7 +268,13 @@ test('keep every chat outcome, billing gap and observed child count in the origi
   const keys = grid();
   for (const r of jobs) {
     ok(keys.delete([r.block, r.source, r.tag].join()));
+    ok([0, 1].includes(r.unknown));
     equal(r.calls + r.unknown, r.requests);
+    for (const amount of [r.children, r.childCalls, r.calls, r.cost, r.peak, r.length])
+      ok(Number.isSafeInteger(amount) && amount >= 0);
+    ok(r.children <= r.childCalls && r.children <= (r.tools.delegate_task ?? 0));
+    if (r.children === 0) equal(r.childCalls, 0);
+    ok(r.childCalls < r.calls);
     ok(r.peak >= 1 && r.peak <= 4);
     ok(r.cost > 0 && r.cost <= (r.block === 'linked' ? 5000000 : 180000000));
     equal(r.held, r.unknown ? 180000000 : 0);
@@ -300,7 +306,31 @@ test('keep every chat outcome, billing gap and observed child count in the origi
       .sort(),
     ['X02-cli-off-0', 'X03-cli-off-free'],
   );
+  equal(total(jobs, 'unknown'), 2);
   equal(total(jobs, 'held'), 360000000);
+  const deviations = jobs
+    .filter((r) => r.children !== Number(r.tag.split('-').at(-1).replace('free', '0')))
+    .map((r) => [r.block, r.source, r.tag, r.children]);
+  deepEqual(deviations, [
+    ['linked', optimized, 'C1-cli-off-4', 5],
+    ['linked', optimized, 'C1-home-off-4', 5],
+    ['transfer', optimized, 'X03-cli-off-2', 0],
+    ['transfer', optimized, 'X01-home-off-20', 0],
+    ['transfer', optimized, 'X02-cli-off-20', 0],
+    ['transfer', optimized, 'X03-cli-off-20', 0],
+    ['transfer', optimized, 'X03-home-off-20', 0],
+    ['transfer', optimized, 'X04-cli-off-20', 21],
+    ['transfer', optimized, 'X04-home-off-20', 0],
+    ['transfer', optimized, 'X05-cli-off-20', 17],
+    ['transfer', optimized, 'X05-home-off-20', 0],
+    ['transfer', optimized, 'X06-cli-off-20', 19],
+    ['transfer', optimized, 'X07-cli-off-20', 0],
+    ['transfer', optimized, 'X07-home-off-20', 0],
+    ['transfer', optimized, 'X08-cli-off-20', 21],
+    ['room', optimized, 'X01-cli-off-20', 0],
+    ['room', guided, 'X01-cli-off-20', 0],
+    ['line', guided, 'S2-cli-off-20', 10],
+  ]);
   const transfer = jobs.filter((r) => r.block === 'transfer');
   equal(transfer.length, 128);
   deepEqual(
@@ -315,9 +345,20 @@ test('keep every chat outcome, billing gap and observed child count in the origi
     equal(r.input, rooms.find((v) => v.source === optimized && v.tag === r.tag).input);
 });
 
-test('reconcile the independent study totals without repaying or clearing holds', () => {
+test('reconcile independent study totals separately from holds', () => {
   const jobs = rows('scale-chat');
   const lines = jobs.filter((r) => r.block === 'line');
+  for (const [block, cost, calls, answers] of [
+    ['linked', 26810994, 410, 47],
+    ['transfer', 109029269, 1743, 120],
+    ['room', 8278595, 194, 22],
+    ['line', 18515956, 448, 24],
+  ]) {
+    const group = jobs.filter((r) => r.block === block);
+    equal(total(group, 'cost'), cost);
+    equal(total(group, 'calls'), calls);
+    equal(group.filter((r) => r.length > 0).length, answers);
+  }
   for (const effort of efforts) {
     const chosen = (r) => r.tag.includes('-' + effort + '-');
     equal(lines.filter((r) => chosen(r) && r.exact).length, effort === 'high' ? 12 : 6);
