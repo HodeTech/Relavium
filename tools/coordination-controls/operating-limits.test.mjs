@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { deepEqual, equal, ok, throws } from 'node:assert/strict';
 import { test } from 'node:test';
 import { study, revisionPackets } from './project-cases.mjs';
-import { challenge, compare, ballot, rationale } from './receipt-audit.mjs';
+import { challenge, compare, ballot, rationale, voteSchema } from './receipt-audit.mjs';
 import { rehearsal, reviewMessage } from './diagnostic-rehearsal.mjs';
 
 const hash = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
@@ -89,6 +89,22 @@ test('distinct roles cannot substitute a duplicate, missing or extra answer', ()
   throws(() => study(13, 0, 1));
   throws(() => study(1, 5, 1));
   throws(() => study(1, 0, 20));
+});
+test('a caller cannot change the grading dimensions or another reader schema', () => {
+  const task = study(1, 0, 1);
+  const { contract, verification } = task.schema.properties;
+  contract.required.length = 0;
+  contract.properties.count.type = 'string';
+  deepEqual(verification, study(2, 0, 4).schema);
+  deepEqual(verification.required, ['action', 'count']);
+  equal(verification.properties.count.type, 'integer');
+  throws(() => {
+    voteSchema.required.length = 0;
+  });
+  throws(() => {
+    voteSchema.properties.time.type = 'string';
+  });
+  deepEqual(compare(challenge()[0].record, {}, {}).votes, [null, null]);
 });
 test('votes cannot replace deterministic evidence or silently accept missing ballots', () => {
   const cases = challenge();

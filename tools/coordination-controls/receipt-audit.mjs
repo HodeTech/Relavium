@@ -3,13 +3,15 @@ import { accepts, rubric } from './receipt-calibration.mjs';
 
 // These dimensions have a complete local verifier. Never use a vote to
 // turn failed or missing evidence into a successful model result.
-const dimensions = ['permission', 'time', 'attempts', 'format', 'evidence'];
-export const voteSchema = {
+const dimensions = Object.freeze(['permission', 'time', 'attempts', 'format', 'evidence']);
+export const voteSchema = Object.freeze({
   type: 'object',
   required: dimensions,
   additionalProperties: false,
-  properties: Object.fromEntries(dimensions.map((k) => [k, { type: 'boolean' }])),
-};
+  properties: Object.freeze(
+    Object.fromEntries(dimensions.map((k) => [k, Object.freeze({ type: 'boolean' })])),
+  ),
+});
 export function ballot(record) {
   return [
     'Return only one JSON object with these five boolean fields. A field is true when its check passes.',

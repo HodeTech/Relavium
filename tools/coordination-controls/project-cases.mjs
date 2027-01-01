@@ -1,4 +1,4 @@
-// Independent, synthetic conformance cases. Only packet() crosses the
+// Independent, synthetic conformance cases. Only the task packets and schema cross the
 // model boundary. No repository access, actions or publication.
 import { isDeepStrictEqual } from 'node:util';
 
@@ -9,7 +9,7 @@ const object = (properties) => ({
   required: Object.keys(properties),
   additionalProperties: false,
 });
-const answer = object({ action: { type: 'string' }, count: { type: 'integer' } });
+const answer = () => object({ action: { type: 'string' }, count: { type: 'integer' } });
 const keyed = (fn) => Object.fromEntries(roles.map((key, i) => [key, fn(i)]));
 function example(text, action, count) {
   return { text, expected: { action, count } };
@@ -246,7 +246,7 @@ export function study(project, seed, team) {
             JSON.stringify(keyed((i) => cases[i].packet)),
         ]
       : cases.map((c) => instruction + c.packet),
-    schema: solo ? object(keyed(() => answer)) : answer,
+    schema: solo ? object(keyed(answer)) : answer(),
     grade(output) {
       const valid = solo
         ? output && isDeepStrictEqual(Object.keys(output).sort(), [...roles].sort())
