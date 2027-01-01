@@ -99,8 +99,9 @@ it.each(['complete', 'gap', 'verdict'])(
         required: ['path'],
         additionalProperties: false,
       });
-      expect(path.enum).toHaveLength(5);
-      expect(brief.text).toContain(JSON.stringify(path.enum));
+      expect(path.enum).toEqual(['@originals.json']);
+      expect(brief.text).toContain('"paths":[');
+      expect(request.system).toContain('ANY slot is null');
     }
     const frame = run.inspect();
     if (mode === 'verdict') {
@@ -696,7 +697,8 @@ it.each([2, 10, 20])(
         unchecked: [],
       });
       if (policy.reverseReads) {
-        expect(receipts[0]?.endsWith('m4')).toBe(true);
+        expect(receipts[0]?.endsWith('m0')).toBe(true);
+        expect(policy.firstReported.endsWith('m4')).toBe(true);
         for (const position of [1, 2, 19, 20]) {
           const reading = report.evidence(position);
           expect(reading?.observations.map((row) => row.member.slice(-2))).toEqual([

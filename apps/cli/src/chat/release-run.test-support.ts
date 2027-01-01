@@ -84,6 +84,7 @@ function controls() {
     failRecheck: false,
     reader: true,
     reverseReads: false,
+    firstReported: '',
     ordered: false,
     wrongVerdict: false,
     denyOnFifth: 0,
@@ -508,35 +509,46 @@ export function readerFixture(
           yield { type: 'text_delta', text: 'I will read the five supplied values.' };
         const part = request.messages.find((message) => message.role === 'user')?.content[0];
         if (part?.type !== 'text') throw new Error('No reader task');
-        const paths = z
-          .object({ paths: z.array(z.string()).length(5) })
-          .parse(JSON.parse(part.text)).paths;
-        if (policy.reverseReads) paths.reverse();
-        for (const [n, path] of paths.entries()) {
-          const id = 'read-' + n;
-          yield { type: 'tool_call_start', id, name: 'read_file' };
-          yield { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path }) };
-          yield { type: 'tool_call_end', id };
-        }
+        const id = 'read-set';
+        yield { type: 'tool_call_start', id, name: 'read_file' };
+        yield {
+          type: 'tool_call_delta',
+          id,
+          argsJsonDelta: JSON.stringify({ path: '@originals.json' }),
+        };
+        yield { type: 'tool_call_end', id };
         yield stop('tool_use');
         return;
       }
       const observations = results.flatMap((part) => {
         if (part.isError) return [];
         const payload = z.object({ content: z.string() }).parse(part.result);
-        const item = z
-          .object({ member: z.string(), version: z.string(), value: z.number(), unit: z.string() })
+        const slots = z
+          .array(
+            z
+              .object({
+                member: z.string(),
+                version: z.string(),
+                value: z.number(),
+                unit: z.string(),
+              })
+              .nullable(),
+          )
+          .length(5)
           .parse(JSON.parse(payload.content));
-        receipts.push(item.member);
-        return [item];
+        return slots.flatMap((item) => {
+          if (!item) return [];
+          receipts.push(item.member);
+          return [item];
+        });
       });
-      if (policy.reverseReads) observations.reverse();
       const readVerdict = () => {
         if (observations.length !== 5) return 'incomplete';
         if (observations[0]?.value === observations[1]?.value) return 'equal';
         return 'different';
       };
       const verdict = readVerdict();
+      if (policy.reverseReads) observations.reverse();
       if (late && observations[0]?.member === 's0-c0-m0')
         await new Promise((resolve) => setTimeout(resolve, 100));
       if (policy.ordered) {
@@ -554,6 +566,7 @@ export function readerFixture(
         );
         return;
       }
+      policy.firstReported ||= observations[0]?.member ?? '';
       yield* textTurn(JSON.stringify({ observations, verdict }));
     },
   };

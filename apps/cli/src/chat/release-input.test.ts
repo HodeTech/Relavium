@@ -1,6 +1,7 @@
 import { ReleaseBook } from '@relavium/core';
 import { expect, it, vi } from 'vitest';
 import { originals } from './release-run.test-support.js';
+import { releaseBatch } from './release-batch.js';
 import { releaseInput } from './release-input.js';
 
 function setup() {
@@ -83,4 +84,74 @@ it('refuses the first read if a permission callback retires the reader', async (
   await expect(fs.readFile('s0-c0-m0.json', {})).rejects.toThrow('Unavailable');
   expect(scope.current()).toBe(false);
   expect(input.counts().logical).toBe(0);
+});
+
+it.each([0, 1, 2, 3, 4])(
+  'keeps an explicit unavailable slot %i and its four receipts',
+  async (slot) => {
+    const { scope, fs, reader, input } = setup();
+    const batch = releaseBatch(scope);
+    const readFile = vi.fn<typeof fs.readFile>((path, options, signal) =>
+      path === scope.paths[slot]
+        ? Promise.reject(new Error('Temporary'))
+        : fs.readFile(path, options, signal),
+    );
+    const view = batch.bind({ fs: { ...fs, readFile } }).fs;
+    if (!view) throw Error('Missing view');
+    const result = await view.readFile(batch.filename, {});
+    expect(result.content).toBe(
+      JSON.stringify(reader.originals.map((item, i) => (slot === i ? null : item))),
+    );
+    expect(readFile.mock.calls.map(([path]) => path)).toEqual(scope.paths);
+    expect(input.counts()).toMatchObject({ logical: 4, physical: 4 });
+    expect(batch.usable()).toBe(true);
+    await expect(view.readFile(batch.filename, {})).rejects.toThrow();
+    expect(batch.usable()).toBe(false);
+    expect(readFile).toHaveBeenCalledTimes(5);
+  },
+);
+it.each(['content', 'receipt', 'revoked', 'aborted', 'multiple'])(
+  'discards a partial batch on %s',
+  async (fault) => {
+    const { scope, fs, live } = setup();
+    const signal = new AbortController();
+    const batch = releaseBatch(scope);
+    const readFile = vi.fn<typeof fs.readFile>(async (path, options, stop) => {
+      if (fault === 'multiple' && path !== scope.paths[0]) throw Error('Missing');
+      const result = await fs.readFile(path, options, stop);
+      if (path === scope.paths[1]) {
+        if (fault === 'revoked') live.mockReturnValue(false);
+        if (fault === 'aborted') signal.abort();
+        if (fault === 'content') return { ...result, content: 'other' };
+        if (fault === 'receipt') throw Error('Already read');
+      }
+      return result;
+    });
+    const view = batch.bind({ fs: { ...fs, readFile } }).fs;
+    if (!view) throw Error('Missing view');
+    await expect(view.readFile(batch.filename, {}, signal.signal)).rejects.toThrow(
+      'Unavailable release set',
+    );
+    expect(readFile).toHaveBeenCalledTimes(fault === 'multiple' ? 5 : 2);
+    expect(batch.usable()).toBe(false);
+  },
+);
+it('requires a dedicated scope and refuses ordinary paths, globs and ranges without reading', async () => {
+  const { scope, input } = setup();
+  expect(() => releaseBatch(scope).bind({})).toThrow();
+  for (const field of ['path', 'glob', 'range']) {
+    const batch = releaseBatch(scope);
+    const view = batch.bind(scope.host).fs;
+    if (!view) throw Error('Missing view');
+    const path = field === 'path' ? 's0-c0-m0.json' : batch.filename;
+    await expect(
+      view.readFile(path, {
+        ...(field === 'glob' ? { glob: true } : {}),
+        ...(field === 'range' ? { range: { unit: 'bytes', start: 0, end: 1 } } : {}),
+      }),
+    ).rejects.toThrow('Unavailable release set');
+    await expect(view.readFile(batch.filename, {})).rejects.toThrow();
+    expect(batch.usable()).toBe(false);
+  }
+  expect(input.counts()).toMatchObject({ logical: 0, physical: 0 });
 });

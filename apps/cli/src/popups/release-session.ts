@@ -77,7 +77,7 @@ function terms(view: ReleaseView) {
       String(view.conditional) +
       ' fresh rechecks.',
     'Parallel readers can continue unrelated sections while one is blocked. A complete answer needs every primary reading and each required recheck.',
-    'Each reader reads five supplied values and compares the first two. The source pair must agree. No other tools, project files or session history.',
+    'Each reader uses one read_file call to read five supplied originals and compares the first two. The source pair must agree. No other tools, project files or session history.',
     'One recheck per section for the first difference. Unused places go to remaining differences in order when all sections finish. Excess differences require a decision.',
     'Destination · ' + view.provider + ' / ' + view.model + ' · ' + view.effort + ' effort',
     'Up to ' +

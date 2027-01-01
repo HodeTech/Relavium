@@ -366,7 +366,7 @@ export interface BuildChatSessionOptions {
   /** A one-use allowance supplied by the worker owner. */
   readonly singleRead?: import('../delegation/single-read.js').SingleRead;
   /** A release reader may only request whole originals from its issued manifest. */
-  readonly releasePaths?: readonly string[];
+  readonly releaseBatch?: ReturnType<typeof import('./release-batch.js').releaseBatch>;
   /** A reviewed reader shares pressure with other local chats. */
   readonly onReviewPressure?: () => void;
   /** One-shot callers disable only unused after-turn work; active authored summary permission survives. */
@@ -736,7 +736,7 @@ type SessionRuntimeOptions = Pick<
   | 'oneShot'
   | 'delegationParent'
   | 'onReviewPressure'
-  | 'releasePaths'
+  | 'releaseBatch'
   | 'singleRead'
   | 'maxTokensEstimate'
   | 'deadlineTimer'
@@ -952,13 +952,14 @@ function buildSessionRuntime(
     ? builtins.map((def): ToolDef => {
         // Keep the original dispatcher and its independent scope checks. The
         // general file tool advertises partial reads this host must refuse.
-        if (def.id === 'read_file' && opts.releasePaths) {
+        if (def.id === 'read_file' && opts.releaseBatch) {
           return {
             ...def,
-            description: 'Read one complete original. Supply the exact listed filename as path.',
+            description:
+              'Read the five pinned originals together once. A null slot means unavailable.',
             llmVisibleParams: {
               type: 'object',
-              properties: { path: { type: 'string', enum: [...opts.releasePaths] } },
+              properties: { path: { type: 'string', enum: [opts.releaseBatch.filename] } },
               required: ['path'],
               additionalProperties: false,
             },
@@ -1109,14 +1110,15 @@ function buildSessionRuntime(
   const activateUndo = () => {
     releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);
   };
-  const originalHost: ToolHost =
-    opts.toolHost ??
-    (http && authored
-      ? {
-          ...factoryEnv.host,
-          egress: createNodeEgressCapability({ deps: authored, reviewedChat: true }),
-        }
-      : factoryEnv.host);
+  const originalHost: ToolHost = opts.releaseBatch
+    ? opts.releaseBatch.bind(opts.toolHost)
+    : (opts.toolHost ??
+      (http && authored
+        ? {
+            ...factoryEnv.host,
+            egress: createNodeEgressCapability({ deps: authored, reviewedChat: true }),
+          }
+        : factoryEnv.host));
   const fs = originalHost.fs;
   const baseHost: ToolHost =
     outputStore === undefined || fs === undefined

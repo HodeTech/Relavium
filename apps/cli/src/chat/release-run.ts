@@ -977,7 +977,11 @@ export class ReleaseRun {
     const cancel = () => this.#record(lease, 'cancel requested');
     controller.signal.addEventListener('abort', cancel, { once: true });
     phase('building');
-    const expire = () => controller.abort();
+    const expire = () => {
+      if (!controller.signal.aborted)
+        phase(this.#now() >= deadline ? 'release deadline' : 'reader timeout');
+      controller.abort();
+    };
     const deadlineTimer = setTimeout(expire, Math.max(0, deadline - this.#now()));
     let remaining = this.#port.readerMs;
     let started = performance.now();
@@ -1066,6 +1070,7 @@ export class ReleaseRun {
           this.#changed();
         },
         uncertain: () => {
+          phase('usage unresolved');
           this.stop('uncertain');
           controller.abort();
         },

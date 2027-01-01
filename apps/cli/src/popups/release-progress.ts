@@ -13,6 +13,15 @@ const disputeLabels = {
   coverage: 'Incomplete or inconsistent coverage',
   verdict: 'Verdict conflicts with the first two values',
 } as const;
+function disputeLabel(row: Reading) {
+  const reason = row.settlement?.dispute;
+  if (!reason) return row.state;
+  if (row.settlement?.missing.length === 1) {
+    if (reason === 'verdict') return 'One read missing · expected an incomplete verdict';
+    if (reason === 'coverage') return 'Reported gap does not match the missing read';
+  }
+  return disputeLabels[reason];
+}
 const gap = (row: Reading) =>
   row.current && ['missing', 'disputed', 'uncertain'].includes(row.state);
 const finding = (row: Reading) =>
@@ -64,9 +73,7 @@ function findingRows(
             first.firstMissingRead +
             ' · ' +
             failedReads[0]
-          : first.settlement?.dispute
-            ? disputeLabels[first.settlement.dispute]
-            : first.state) +
+          : disputeLabel(first)) +
         ' · ' +
         affected +
         ' affected',
@@ -214,14 +221,14 @@ export function releaseAttempt(
       row.occurrence +
       (row.current ? '' : ' · replaced'),
     s.provider + ' / ' + s.model + ' · ' + s.effort + ' effort',
-    'Read five supplied values with read_file. Compare the first two integers. No other tool or skill.',
+    'One read_file call reads five supplied originals. Compare the first two integers. No other tool or skill.',
     m
       ? (m.requests ?? 'Unknown') +
         ' requests · ' +
         (m.microcents === undefined ? 'cost unresolved' : formatUsdExact(m.microcents)) +
         (row.state === 'uncertain' ? ' known · unknown exposure' : '')
       : 'Active reader. Sent requests can still incur charges.',
-    ...(m?.dispute ? [disputeLabels[m.dispute]] : []),
+    ...(m?.dispute ? [disputeLabel(row)] : []),
     ...(m?.missing.length ? ['Missing · ' + m.missing.join(', ')] : []),
     ...(gap(row)
       ? ['Affects ' + row.affected + ' positions. The gap cannot support a complete answer.']
