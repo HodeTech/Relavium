@@ -197,6 +197,25 @@ it.skipIf(!installed).each(cases)(
         await run.done;
         if (repair) {
           const initial = run.inspect();
+          // Capture counts before validating identity. Hidden history can
+          // represent revoked access or expiry even when attempts were made.
+          console.log(
+            'PACKED_BEFORE_REPAIR',
+            JSON.stringify({
+              home,
+              size,
+              elapsed: performance.now() - start,
+              attempts: initial.attempts,
+              visible: initial.history.length,
+              verified: initial.verified,
+              pending: initial.pendingReaders.length,
+              reason: initial.reason,
+              unknown: initial.unknownExposure,
+              remainingMs: initial.remainingMs,
+              storageFailed: initial.storageFailed,
+              canRepair: initial.canRepair,
+            }),
+          );
           inventory.dispositions(initial, true);
           expect(initial).toMatchObject({
             attempts: size - 1,

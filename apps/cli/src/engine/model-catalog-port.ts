@@ -193,7 +193,7 @@ export function createModelCatalogPort(params: {
         now,
         scope === 'connected',
         roster,
-        params.requiresVerifiedPricing?.() === true,
+        params.requiresVerifiedPricing,
         reviewedCache,
       );
       for (const entry of reviewed) {

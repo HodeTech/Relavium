@@ -130,6 +130,7 @@ it.each(['operator', 'catalog'] as const)(
         },
       ]);
       const cache = {};
+      const pricing = vi.fn(() => true);
       const cached = (catalog = matching, at = 110) =>
         readReviewedModelChoices(
           db,
@@ -140,12 +141,18 @@ it.each(['operator', 'catalog'] as const)(
           at,
           true,
           catalog,
-          true,
+          pricing,
           cache,
         )[0];
       const first = cached();
       expect(first?.accountListing).toBe('listed');
       expect(cached()).toBe(first);
+      expect(pricing).toHaveBeenCalledTimes(2);
+      pricing.mockReturnValueOnce(false);
+      const changedPolicy = cached();
+      expect(changedPolicy).toBeDefined();
+      expect(changedPolicy).not.toBe(first);
+      expect(cached()).not.toBe(changedPolicy);
       expect(cached(matching, 109)).not.toBe(first);
       bindingRevision++;
       expect(cached()?.accountListing).toBeUndefined();

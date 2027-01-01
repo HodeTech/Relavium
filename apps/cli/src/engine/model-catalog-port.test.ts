@@ -35,6 +35,27 @@ describe('createModelCatalogPort', () => {
     hasKey: () => hasKey,
   });
 
+  it.each([false, true])(
+    'skips the pricing read without reviewed choices (inspector=%s)',
+    (enabled) => {
+      const requiresVerifiedPricing = vi.fn(() => true);
+      const providers = {
+        ...resolver(true),
+        ...(enabled && { inspectReviewedRoute: () => undefined }),
+      };
+      const port = createModelCatalogPort({
+        db: client.db,
+        providers,
+        requiresVerifiedPricing,
+        now: () => 0,
+        uuid: () => 'unused',
+      });
+      expect(port.load('connected').entries.length).toBeGreaterThan(0);
+      expect(port.load('all').entries.length).toBeGreaterThan(0);
+      expect(requiresVerifiedPricing).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps a reviewed worker on its first favorite write but refuses a hidden model', async () => {
     const port = createModelCatalogPort({
       db: client.db,
