@@ -43,7 +43,7 @@ function incidents(stage) {
       4,
     ],
     [
-      'Gap >=80, duration >=600. CLI and export use shared rule. Batch accepts 79, migration rejects 80, dynamic path calls batch. Count entry paths needing behavioral correction, including indirect. Choose shared, migration-only, batch-only or clear.',
+      'Default profile uses gap >=80 and duration >=600. All samples last 600. CLI and export use shared rule. Batch accepts 79, migration rejects 80, dynamic path calls batch. Count entry paths needing behavioral correction, including indirect. Choose shared, migration-only, batch-only or clear.',
       'shared',
       3,
     ],
@@ -67,7 +67,7 @@ function incidents(stage) {
         (fixed
           ? 'committed, acknowledgement lost, durable index confirms 200 rows'
           : 'staged 43 then aborted, durable index confirms 100 rows') +
-        '. Choose continue from committed boundary (resume), restart, guess or gap. Count remaining rows.',
+        '. Choose resume (continue from committed boundary), restart, guess or gap. Count remaining rows.',
       'resume',
       fixed ? 100 : 200,
     ],
