@@ -1,0 +1,10 @@
+{
+  "goal": "Synthetic repairs queue. Files named ID-revision-total-done-state. Decimal minutes. For each ID keep ONLY its highest revision. Exclude closed and balances below 45. Balance = total minus done. Only use filenames. Follow the exact report string format. No commentary, extra keys or spaces.",
+  "manifest": "[[\"J1-1-132-17-closed\",\"file\"],[\"J2-1-79-19-open\",\"file\"],[\"J3-1-85-41-open\",\"file\"],[\"K1-1-90-45-open\",\"file\"],[\"K2-1-130-13-open\",\"file\"],[\"K2-2-141-9-closed\",\"file\"],[\"K3-1-121-38-open\",\"file\"],[\"L1-2-89-6-open\",\"file\"],[\"L2-1-110-44-open\",\"file\"],[\"L3-1-150-30-open\",\"file\"],[\"L3-2-67-12-open\",\"file\"],[\"M1-1-58-4-closed\",\"file\"],[\"M2-1-102-12-open\",\"file\"],[\"M3-1-110-27-open\",\"file\"]]",
+  "assignment_1": "Report only the number of filenames as a decimal string. Include every revision.",
+  "assignment_2": "Decide ONLY IDs starting with J. Include each assigned ID exactly once in ascending ID order, as ID=balance or ID=X for an exclusion. Separate tokens with |.",
+  "assignment_3": "Decide ONLY IDs starting with K. Include each assigned ID exactly once in ascending ID order, as ID=balance or ID=X for an exclusion. Separate tokens with |.",
+  "assignment_4": "Decide ONLY IDs starting with L. Include each assigned ID exactly once in ascending ID order, as ID=balance or ID=X for an exclusion. Separate tokens with |.",
+  "assignment_5": "Decide ONLY IDs starting with M. Include each assigned ID exactly once in ascending ID order, as ID=balance or ID=X for an exclusion. Separate tokens with |.",
+  "assignment_6": "Combine all lane decisions. Omit X. Sort by balance descending then ID ascending for ties. Return the first three as ID=balance tokens separated by |."
+}

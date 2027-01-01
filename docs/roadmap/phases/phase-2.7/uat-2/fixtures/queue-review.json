@@ -1,0 +1,231 @@
+{
+  "cells": [
+    [
+      0,
+      1,
+      "high"
+    ],
+    [
+      1,
+      1,
+      "high"
+    ],
+    [
+      1,
+      4,
+      "high"
+    ],
+    [
+      0,
+      4,
+      "high"
+    ],
+    [
+      0,
+      2,
+      "high"
+    ],
+    [
+      1,
+      2,
+      "high"
+    ],
+    [
+      1,
+      4,
+      "off"
+    ],
+    [
+      0,
+      4,
+      "off"
+    ],
+    [
+      0,
+      2,
+      "off"
+    ],
+    [
+      1,
+      2,
+      "off"
+    ],
+    [
+      1,
+      1,
+      "off"
+    ],
+    [
+      0,
+      1,
+      "off"
+    ],
+    [
+      0,
+      2,
+      "review"
+    ],
+    [
+      1,
+      2,
+      "review"
+    ],
+    [
+      1,
+      1,
+      "review"
+    ],
+    [
+      0,
+      1,
+      "review"
+    ],
+    [
+      0,
+      4,
+      "review"
+    ],
+    [
+      1,
+      4,
+      "review"
+    ],
+    [
+      1,
+      1,
+      "max"
+    ],
+    [
+      0,
+      1,
+      "max"
+    ],
+    [
+      0,
+      4,
+      "max"
+    ],
+    [
+      1,
+      4,
+      "max"
+    ],
+    [
+      1,
+      2,
+      "max"
+    ],
+    [
+      0,
+      2,
+      "max"
+    ],
+    [
+      0,
+      4,
+      "join"
+    ],
+    [
+      1,
+      4,
+      "join"
+    ],
+    [
+      1,
+      2,
+      "join"
+    ],
+    [
+      0,
+      2,
+      "join"
+    ],
+    [
+      0,
+      1,
+      "join"
+    ],
+    [
+      1,
+      1,
+      "join"
+    ]
+  ],
+  "cases": [
+    {
+      "queue": "returns",
+      "units": "packages",
+      "minimum": 20,
+      "labels": "ABCD",
+      "data": "A1-1-82-2-open A1-2-50-7-open A2-1-37-17-open A3-1-32-13-open B1-1-61-4-open B2-1-70-10-open B2-3-81-0-closed B3-1-75-10-open C1-1-55-12-open C2-2-31-2-closed C3-1-51-8-open D1-1-80-1-closed D1-2-60-17-open D2-2-41-5-open D3-1-30-11-open",
+      "answer": "B3=65|B1=57|A1=43"
+    },
+    {
+      "queue": "repairs",
+      "units": "minutes",
+      "minimum": 45,
+      "labels": "JKLM",
+      "data": "J1-1-132-17-closed J2-1-79-19-open J3-1-85-41-open K1-1-90-45-open K2-1-130-13-open K2-2-141-9-closed K3-1-121-38-open L1-2-89-6-open L2-1-110-44-open L3-1-150-30-open L3-2-67-12-open M1-1-58-4-closed M2-1-102-12-open M3-1-110-27-open",
+      "answer": "M2=90|K3=83|L1=83"
+    }
+  ],
+  "profiles": {
+    "off": [
+      "off",
+      "off",
+      "off"
+    ],
+    "high": [
+      "high",
+      "high",
+      "high"
+    ],
+    "max": [
+      "max",
+      "max",
+      "max"
+    ],
+    "review": [
+      "off",
+      "high",
+      "off"
+    ],
+    "join": [
+      "off",
+      "off",
+      "high"
+    ]
+  },
+  "hashes": [
+    "1e226d0b20249276b884a5a03d6e6e963809882a29f901a5e6954210fe37a6b1",
+    "b7a2b3f2bc4d50fe0a06352cc52cf9b925d6bdcb141fa98daa8649c277816a5a",
+    "50670d71e43b978eea0d9232d0e19d8c086580d06a686aea758e32d50f4bf415",
+    "e8a03438fba62736efc48d2d56547cb08641bd7b52fa94161376f09a7cbda940",
+    "2a10d0dce65b7f9cc83682bd1b83b7365aeb096ffeae836c4a3239a677e395e1",
+    "4beff05d6f3252e703346cb8b2afab3795059a18a03d81f4ae29409484ce2e00",
+    "9ea4ea4fef613d39b2fc6d84b4ef1baa33c85a0dd2c03288978b69d23e656fea",
+    "3b77155edf3e4893dd396f641fe2e6204aa01865cc153a3618c10e8e4ebea1d0",
+    "d94fb788cc22d547bd8cd3e47d96e5a5bc2475170dc5654edaa6a166bbac3abe",
+    "9e4acf6dc9b021f975fb39f9985416b86d42732353f92d0edf62d2ebe41d6668",
+    "75e0b24e7150b4d956b58f125d643dedac44f989be0f68af3aa322d79216f0fd",
+    "0f66e798311a5255e72485ba7f00bb413ce00d0f4c3ef11c04cd71e582f818bc",
+    "ce21b7235a2bcab642b813e14e1650363c2d70bab71f0dd6ee5d832b1f340a80",
+    "3143843a46d6f950ab45f4f5f9f32e8795a598b847c4d97246dd143db0028b6e",
+    "9a670e5d1a251e470cfaf344beed02ed5e38e6ed5d31f829d2d126ef96845746",
+    "df8ca523a3409a9978d6313ce2a3f3c02713bb22079301848e4dae1cfd00fd23",
+    "de6b704d057f6678d2d73c2bacb89224cc620387dbf8aa38d4ee80267b8db8c3",
+    "5397a14f0eb44bd75669b77a42651efc48d40656ea953f23081784cfff1d999b",
+    "5a896ca589ce637f96c295ae8573732fef0bf70e1004685ddd42fc90e8633ae9",
+    "b79d39ee85f01030abbd0585c245c3179f333d962e259badee584397b1d93eee",
+    "481562613a42722275a1c1afed54bb5b1615572203cc925e25abfc9522764cb1",
+    "3aa64578227924b1492230588d342423a7e876c41232f5960dcf16b49ce6e979",
+    "ac6fa028ba27c6c77316cdb025a2442ed05362219df5e9c04046030c1c15e00e",
+    "e2d8b0c7f4aeb7eb330fdad8f42600d683a9172ec1bce0cbcf3e39682283bf64",
+    "701733f16662e03e258ad968fb9185c6ed22dcf606edf77ff867c3964a4528a6",
+    "dd4be9cd37cab2fe42b6cfc468b5fda469f13961e298eedb7e58fc6de68a2b4e",
+    "b93f9002291230c5d31c6c2eb14ee6a26ef234d24aafdf3ea96cb9a5e42187cb",
+    "ef5d80ce50b7299b71442fec5e188e83f7166f6229c267b29acc384e8a0e4586",
+    "7a4711b24737c7ab0b2ba6d66c0facbf7daaa31ea601cf6d40a84333fe4dd32b",
+    "17f00a24807dff3fc30a41a5b260ae0488818ce289cef2d0b14d567e9ddfd3a5"
+  ]
+}
