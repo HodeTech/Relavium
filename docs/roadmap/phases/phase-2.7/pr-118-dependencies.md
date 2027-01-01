@@ -107,6 +107,17 @@ retained versions outside the supplied ranges.
 
 ## Compatibility evidence on 2027-01-01
 
+- The isolated macOS arm64 consumer installed the package from each
+  of `af1c66e92` and `b7922c96d` using Node 22.23.1 and pnpm 9.12.3.
+  The latter used all eight verified native assets from
+  [run 53120700601](https://github.com/HodeTech/Relavium/actions/runs/53120700601).
+  Its test archive SHA-256 was
+  `d7a9ec9d8e19895f8e30d8e886de900afd54d97e1186a080099fc5c678a61775`.
+  The 177 controls and ten installed smoke cases passed. Each consumer
+  lock had 242 package entries. The older install matched alert 77
+  through Zod 3.25.76. The updated install resolved Zod 4.6.7 and
+  matched none of the 33 pnpm alert ranges. This measurement covers
+  these two fresh installs only.
 - The [budget replay](../../../../tools/budget-replay-compat/README.md)
   keeps the old reader and its dependencies frozen. The current producer
   uses the separately checked Zod 4 package. All six stages passed,
@@ -138,3 +149,12 @@ retained versions outside the supplied ranges.
   An occupied output, other error or persistent lock still fails the
   build. The receipt stays last. Local Python 3.13 discovery on macOS
   ran 176 tests, with 174 passes and two platform skips.
+- The next [x64](https://github.com/HodeTech/Relavium/actions/runs/53120700601/job/164500408764)
+  and [ARM64](https://github.com/HodeTech/Relavium/actions/runs/53120700601/job/164500408750)
+  Windows jobs stopped earlier, during the archive fixture round trip.
+  The new ZIP writer defaults to a DOS creator on Windows. Selecting
+  that creator explicitly reproduced the same failure on macOS.
+  The [test fixture](../../../../tools/native-cli/host/src/archive.rs)
+  now uses the Unix creator on every platform to match
+  [the package writer](../../../../tools/native-cli/bundle.py).
+  The production reader and permission checks are unchanged.
