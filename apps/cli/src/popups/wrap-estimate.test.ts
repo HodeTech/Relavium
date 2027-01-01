@@ -18,6 +18,12 @@ it('keeps a literal private-use character in an agent path, even beside a real e
   expect(rows).toEqual([path, 'Est. $1.2345']);
 });
 
+it('restores literal spaces even when a long word forces a break inside the placeholder', () => {
+  const text = 'm'.repeat(61) + 'Est. $123.4567/alpha';
+  const rows = wrapEstimate(text, 66, (grouped) => wrapRows(grouped, 66));
+  expect(rows.join('')).toBe(text);
+});
+
 it.each(['界界', 'e\u0301', 'A\tB'])(
   'keeps the exact amount together beside %s in the popup',
   (prefix) => {

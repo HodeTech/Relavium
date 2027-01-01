@@ -13,5 +13,5 @@ export function wrapEstimate(
     pair.length > room ? pair : pair.replace(' ', marker),
   );
   const rows = wrap(grouped);
-  return rows.map((row) => row.replaceAll('Est.' + marker + '$', 'Est. $'));
+  return rows.map((row) => row.replaceAll(marker, ' '));
 }

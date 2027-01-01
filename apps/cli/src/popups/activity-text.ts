@@ -236,7 +236,7 @@ export function workerChatLines(
 
 /** The word an inline run's status carries in its heading and summary. */
 export function inlineWorkflowStatusWord(
-  run: Pick<InlineWorkflowSnapshot, 'status'> & { readonly workflowId?: string },
+  run: Pick<InlineWorkflowSnapshot, 'status' | 'projectPaused'> & { readonly workflowId?: string },
 ): string {
   if (run.status === 'failed') {
     if (run.workflowId === 'Project review · partial') return 'partial coverage';
@@ -244,7 +244,7 @@ export function inlineWorkflowStatusWord(
   }
   switch (run.status) {
     case 'running':
-      return 'running';
+      return run.projectPaused ? 'paused' : 'running';
     case 'completed':
       return 'completed';
     case 'failed':
@@ -418,20 +418,25 @@ export function inlineNodeProgress(run: InlineWorkflowSnapshot): string {
   return `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`;
 }
 
-/** Show the initiating task ahead of other nodes, even if siblings settled first. */
-export function inlineWorkflowReportLines(
-  run: InlineWorkflowSnapshot,
-  width = WIDTH,
-): readonly string[] {
+/** One coverage and cost statement for the report and its controls. */
+export function inlineWorkflowSummary(run: InlineWorkflowSnapshot): string {
   const tokens =
     run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete);
-  const summary = [
+  return [
     inlineWorkflowStatusWord(run),
     inlineNodeProgress(run),
     formatElapsed(run.elapsedMs),
     tokens,
     run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
   ].join(' · ');
+}
+
+/** Show the initiating task ahead of other nodes, even if siblings settled first. */
+export function inlineWorkflowReportLines(
+  run: InlineWorkflowSnapshot,
+  width = WIDTH,
+): readonly string[] {
+  const summary = inlineWorkflowSummary(run);
   const definition =
     run.definition === undefined
       ? []

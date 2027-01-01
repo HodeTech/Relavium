@@ -27,6 +27,8 @@ export interface InlineWorkflowDefinition {
 export interface InlineWorkflowSnapshot {
   /** Live control is never included in a settled journal projection. */
   readonly project?: import('./adaptive-project.js').AdaptiveProject;
+  /** Display snapshot only. A pause holds new work while the run remains live. */
+  readonly projectPaused?: true;
   readonly id: string;
   readonly workflowId: string;
   readonly status: 'running' | 'completed' | 'failed' | 'cancelled';
@@ -136,6 +138,7 @@ export interface InlineWorkflowActivity extends InlineWorkflowActivityView {
 interface RunRecord {
   projectUsage?: readonly import('./adaptive-project.js').ProjectUsage[];
   project?: import('./adaptive-project.js').AdaptiveProject;
+  projectPaused?: boolean;
   id: string;
   workflowId: string;
   status: InlineWorkflowSnapshot['status'];
@@ -190,6 +193,7 @@ export function createInlineWorkflowActivity(input: {
     const endedAt = run.endedAt;
     return {
       ...(run.project ? { project: run.project } : {}),
+      ...(run.project && run.projectPaused ? { projectPaused: true } : {}),
       id: run.id,
       workflowId: run.workflowId,
       status: run.status,
@@ -263,6 +267,7 @@ export function createInlineWorkflowActivity(input: {
       if (run?.status !== 'running') return;
       const { observation, usage } = project.view;
       run.project = project;
+      run.projectPaused = observation.status === 'paused';
       run.costMicrocents = usage.reduce((total, attempt) => total + (attempt.cost ?? 0), 0);
       run.costComplete =
         usage.length > 0 &&

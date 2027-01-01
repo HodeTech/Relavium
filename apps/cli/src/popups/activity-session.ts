@@ -26,6 +26,7 @@ import type { ReportOpenRequest } from './report-port.js';
 import {
   activityTokens,
   inlineNodeProgress,
+  inlineWorkflowSummary,
   inlineWorkflowReportLines,
   inlineWorkflowStatusWord as inlineStatusWord,
 } from './activity-text.js';
@@ -70,7 +71,7 @@ function statusWord(worker: DelegationSnapshot): string {
 function inlineRole(run: InlineWorkflowSnapshot): StatusGlyphRole {
   switch (run.status) {
     case 'running':
-      return 'running';
+      return run.projectPaused ? 'paused' : 'running';
     case 'completed':
       return 'completed';
     case 'failed':
@@ -156,14 +157,7 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
 
 function inlineDetail(run: InlineWorkflowSnapshot): string {
   if (run.project) return 'Project review · ' + run.project.view.observation.status;
-  const done = run.summary.filter((node) => node.status === 'completed').length;
-  return [
-    inlineStatusWord(run),
-    `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`,
-    formatElapsed(run.elapsedMs),
-    run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete),
-    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
-  ].join(' · ');
+  return inlineWorkflowSummary(run);
 }
 
 /** The fixed line a restored row carries so a read-only history is never mistaken for live work. */

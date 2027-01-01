@@ -87,6 +87,12 @@ describe('workflow Activity', () => {
     await paint();
     expect(rig.words()).toContain('1 node retained');
     expect(rig.words()).not.toContain('0/1 nodes');
+    rig.press('', { escape: true });
+    await paint();
+    const menu = rig.content();
+    if (menu.kind !== 'list') throw new Error('Missing workflow controls');
+    expect(menu.lead).toContain('1 node retained');
+    expect(menu.lead).not.toContain('0/1 nodes');
   });
 
   it('keeps earlier runs separate and follows starts, node changes and settlement with a paged reader', async () => {

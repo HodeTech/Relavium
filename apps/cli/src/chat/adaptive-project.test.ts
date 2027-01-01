@@ -945,6 +945,45 @@ it('shows amounts without explicit coverage as unverified in live and settled Ac
     await project.close();
   }
 });
+it('distinguishes a live project pause from completion in the workflow list and preview', async () => {
+  const { createInlineWorkflowActivity } = await import('./inline-activity.js');
+  const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
+  const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+  const store = createInlineWorkflowActivity({ now: Date.now });
+  const { project, admit } = setup({ update: () => store.project?.('live', project, false) });
+  const rig = reportRig({ turn: true });
+  const selected = () => {
+    const list = rig.content();
+    if (list.kind !== 'list') throw new Error('Missing workflows');
+    return { lead: list.lead, row: list.rows.find((item) => item.id === 'inline:live') };
+  };
+  try {
+    admit.mockReturnValue(false);
+    store.start({
+      id: 'live',
+      workflowId: 'Project review',
+      startedAt: Date.now(),
+      stop: () => project.stop(),
+    });
+    await project.run(start, undefined);
+    expect(project.pause(true)).toBe(true);
+    rig.open({ activity: createDelegationsActivityPort(undefined, store) }, { kind: 'activity' });
+    rig.show();
+    await settleWork();
+    expect(selected().lead).toContain('1 paused');
+    expect(selected().row?.tail).toMatchObject({ status: 'paused', words: 'paused' });
+    expect(selected().row?.effect).toContain('paused ·');
+    expect(selected().row?.effect).toContain('Cost pending');
+    expect(selected().row?.controls?.some((control) => control.key === 's')).toBe(true);
+    expect(project.pause(false)).toBe(true);
+    await settleWork();
+    expect(selected().row?.tail).toMatchObject({ status: 'running', words: 'running' });
+    expect(selected().lead).toContain('1 running');
+  } finally {
+    await project.close();
+  }
+});
+
 it('requires the complete guidance review on the live activity surface', async () => {
   const { reportLinesFit } = await import('../popups/frame-model.js');
   const { createInlineWorkflowActivity } = await import('./inline-activity.js');
