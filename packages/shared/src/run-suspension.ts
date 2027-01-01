@@ -812,6 +812,10 @@ export class RunSuspensionReducer {
         this.releasedDispatchBasis(runId).length > 0 ||
         this.pendingGates(runId).length > 0 ||
         this.pendingMediaJobs(runId).length > 0 ||
+        (this.#contractVersions.get(runId) === CATALOG_ADMISSION_VERSIONS.composition &&
+          [...(this.#dispatchAttempts.get(runId)?.values() ?? [])].some(
+            (life) => life.nodeType === 'subworkflow',
+          )) ||
         (this.#recovered.has(runId) && (this.#unfinished.get(runId)?.size ?? 0) > 0))
     );
   }
