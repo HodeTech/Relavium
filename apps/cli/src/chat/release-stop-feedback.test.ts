@@ -1,5 +1,5 @@
 /** ADR-0291. Visible acknowledgement must not wait for a child's final join. */
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { WorkerProjection } from '../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../home/hosted-activity.js';
 import { highlightedRow } from '../popups/popup-reducer.js';
@@ -116,6 +116,13 @@ it.each(cases)(
       m.skip(2300);
       m.key(key);
     };
+    const shown = vi.spyOn(m.popups, 'shown');
+    // The reducer can move before the renderer acknowledges its new
+    // selection. A second key on that unseen frame can be ignored.
+    const waitForPaint = () =>
+      vi.waitFor(() => expect(shown.mock.calls.at(-1)?.[0]).toBe(m.popups.getSnapshot()), {
+        timeout: 3000,
+      });
     const selected = () => {
       const frame = m.popupFrame();
       return frame && highlightedRow(frame)?.id;
@@ -139,10 +146,12 @@ it.each(cases)(
       press(KEYS.enter);
       await visible('Resume requests');
       for (let i = 0; i < 8 && selected() !== 'stop'; i++) {
+        await waitForPaint();
         const before = selected();
         press(KEYS.down);
         await expect.poll(selected).not.toBe(before);
       }
+      await waitForPaint();
       expect(selected()).toBe('stop');
       press(KEYS.enter);
       await visible('Stop every outstanding reader');
@@ -167,10 +176,12 @@ it.each(cases)(
         // The physical join is still blocked. The first Stop must not
         // hide a later reconciliation failure or enable another reader.
         for (let i = 0; i < 6 && selected() !== 'read/4'; i++) {
+          await waitForPaint();
           const before = selected();
           press(KEYS.down);
           await expect.poll(selected, { timeout: 3000 }).not.toBe(before);
         }
+        await waitForPaint();
         expect(selected()).toBe('read/4');
         press(KEYS.enter);
         await visible('Attempt 4 · generation');
@@ -232,6 +243,7 @@ it.each(cases)(
     } finally {
       fail();
       unlock();
+      shown.mockRestore();
       m.unmount();
     }
   },
