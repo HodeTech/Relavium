@@ -1305,6 +1305,66 @@ it.each([
   },
 );
 
+it.each([
+  { synthesis: true, wave: 1 },
+  { synthesis: false, wave: 2 },
+])(
+  'leaves room for separate completions and repair after 26 operations · synthesis $synthesis',
+  async ({ synthesis, wave }) => {
+    const { project, execute, send, settled, tree, close } = scheduling(undefined, 4);
+    try {
+      const required = Array.from({ length: 4 }, (_, i) => ({
+        id: 'goal' + i,
+        deliverable: 'Check item ' + i,
+      }));
+      const planner = () => {
+        expect(project.attempts.reserve({}, root.provider, root.model, undefined)).toBe(true);
+        project.attempts.invoked?.();
+      };
+      planner();
+      const opened = await project.run(
+        {
+          ...start,
+          plan: { ...plan, required, ...(synthesis ? { synthesis: inherit } : {}) },
+        },
+        undefined,
+      );
+      expect(opened.status, opened.reason).toBe('ok');
+      await settled('scout');
+      for (let i = 0; i < 24; i++) {
+        planner();
+        const lookup = await project.run(
+          { action: 'lookup', operation: 'look' + i, page: 1 },
+          undefined,
+        );
+        expect(lookup.status).toBe('ok');
+      }
+      planner();
+      const observed = await send({
+        action: 'observe',
+        operation: 'discover',
+        after: 0,
+        waitMs: 0,
+      });
+      expect(observed.observation?.requests).toBe(28);
+      expect(observed.information).toMatchObject({
+        coordination: {
+          firstWaveIfIndependent: wave,
+          nextReviewBudget: {
+            workerRequests: 27,
+            maxOneReadWave: wave,
+            oneReadRepairIncluded: true,
+          },
+        },
+      });
+      expect(tree.active).toBe(0);
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      await close();
+    }
+  },
+);
+
 it('withholds the revision example when planner reservations consume the revision', async () => {
   const { project, begin, send, execute, close } = scheduling();
   try {

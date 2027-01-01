@@ -626,14 +626,40 @@ a usable job with a matching current attempt receipt. Of those,
 Replayed reports can overlap that count. Do not add the page size to
 it or infer a number of independent reviewers.
 
-After a single usable scout, `firstWaveIfIndependent` can suggest a
-first group if the required outcomes really are independent. It is
-bounded by the gaps, free slots and four concurrent jobs. Zero means
-no immediate parallel capacity unless `verifiedEmpty` confirms an
-empty scope. A suggestion reserves no slot, approves no effort and
-does not establish coverage. Joining still checks acknowledged
-receipts, live access and current sources. Linked follow-ups retain
-their selected reviewer.
+For remaining work after all current jobs have usable results,
+`nextReviewBudget` estimates capacity for another revision. It counts
+request admissions, including reservations that never reached the
+provider. The usage rows still count actual invocations.
+
+- `workerRequests` gives the total worker request ceiling for a fresh
+  revision with one observation, at most 27. Each additional planning
+  call in that revision takes one from this ceiling. Allow one request
+  per input and one per report when planning a review.
+- `oneReadRepairIncluded` indicates whether the estimate also leaves
+  room for one separately approved single-read repair, its report and
+  the planning calls to request and observe it.
+- `maxOneReadWave` counts single-read jobs assuming they finish
+  separately. Each needs its own observation. The calculation includes
+  task slots, concurrency, remaining operations, the revision and run
+  request limits, any repair allowance and the final handoff.
+- If even one such job cannot fit, `limitedBy` identifies `requests`,
+  `operations`, `tasks` or `revisions`. The host omits the suggested
+  group size and revision example.
+
+After a single usable scout, `firstWaveIfIndependent` further limits
+the suggested group by open outcomes and free slots. Use it only for
+optional independent work. Zero means no immediate capacity unless
+`verifiedEmpty` confirms an empty scope. When the user delegates effort
+selection, `reviewEffortIfDelegated` can suggest low for literal reads
+and high for conflicts. The host offers this comparison only for a
+single reviewer choice with both tiers explicitly available and no
+unspecified tier.
+
+These estimates reserve no slots and confer no permission. Preserve
+explicit counts, independence and effort. Extra tool rounds, retries
+and further pages can reduce the available capacity. Joining still
+checks acknowledged receipts, live access and current sources. Linked
+follow-ups retain their selected reviewer.
 
 The [model-facing result](../../../packages/core/src/tools/types.ts)
 limits each delivery. Leave 20 KiB for the observation and refuse an
