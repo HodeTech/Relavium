@@ -13,6 +13,7 @@ import {
   writeFileSync,
   renameSync,
   chmodSync,
+  utimesSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { devNull, tmpdir } from 'node:os';
@@ -280,6 +281,8 @@ function exerciseStaleness(base, changes) {
   writeFileSync(first.file, '// Later edit\n');
   equal(current(first), false);
   writeFileSync(first.file, target.before);
+  // Ensure a distinct timestamp even on a coarse filesystem.
+  utimesSync(first.file, 1000000000, 1000000000);
   equal(current(first), false);
   const [second] = review(base, [target], 'before');
   renameSync(second.file, second.file + '.old');
@@ -407,6 +410,21 @@ export async function runCandidates() {
     equal(fixed.candidate, restored.candidate);
     deepEqual(broken.observed, again.observed);
     deepEqual(fixed.observed, restored.observed);
+    // Cross the compiled revisions to exercise each partial N02 repair.
+    for (const corrected of ['archive', 'loader']) {
+      const single = await observe('N02', (name) =>
+        require(
+          join(
+            base,
+            name === corrected ? 'verified-corrected' : 'verified-baseline',
+            'ParcelDesk',
+            'N02',
+            name + '.js',
+          ),
+        ),
+      );
+      deepEqual(single.failures, [corrected === 'archive' ? 'flush' : 'manifest']);
+    }
     const negative = temporary();
     try {
       install(negative, revisions);

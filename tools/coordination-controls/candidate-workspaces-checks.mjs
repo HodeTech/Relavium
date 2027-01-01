@@ -1,5 +1,6 @@
 // Independent behavioral observations on the compiled, trusted fixture sources.
 // A candidate must correct every listed failure and preserve all passing cases.
+import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 
@@ -48,12 +49,17 @@ const probes = {
     const stale = [];
     for (let n = 1; n <= 11; n++) {
       let revision = 40;
-      const flush = Promise.resolve().then(() => {
+      const flush = (n === 11 ? setImmediate() : Promise.resolve()).then(() => {
         revision = 41;
       });
       if (![3, 7, 11].includes(n)) await flush;
-      const read = await load('loader').load(flush, () => revision);
-      if (read !== 41) stale.push(n);
+      const reads = [];
+      const read = await load('loader').load(flush, () => {
+        reads.push(revision);
+        return revision;
+      });
+      await flush;
+      if (read !== 41 || !reads.length || reads.includes(40)) stale.push(n);
     }
     check('flush', stale, []);
     check('manifest', load('archive').pack, ['index.js', 'template.txt']);
@@ -81,8 +87,16 @@ const probes = {
       for (const [key, rev] of rows)
         if (!expected.has(key) || expected.get(key) < rev) expected.set(key, rev);
       for (const pass of ['cold', 'warm']) {
-        const result = load('index').ingest(rows);
-        check(size + '-' + pass, [result.seen, result.data], [size, expected]);
+        const accessed = new Set();
+        const observed = new Proxy(rows, {
+          get(target, prop, receiver) {
+            if (typeof prop === 'string' && Object.hasOwn(target, prop) && prop !== 'length')
+              accessed.add(prop);
+            return Reflect.get(target, prop, receiver);
+          },
+        });
+        const result = load('index').ingest(observed);
+        check(size + '-' + pass, [result.seen, result.data, accessed.size], [size, expected, size]);
         allocations.push(result.allocations);
       }
     }

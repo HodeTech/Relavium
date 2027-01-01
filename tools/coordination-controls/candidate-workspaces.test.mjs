@@ -1,6 +1,7 @@
 import { deepEqual, equal, notEqual, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import { candidateTasks, fixtureRevisions, scoreDiagnosis } from './candidate-workspaces.mjs';
+import { observe } from './candidate-workspaces-checks.mjs';
 import { runCandidates } from './candidate-workspaces-run.mjs';
 
 const ids = Array.from({ length: 12 }, (_, i) => 'N' + String(i + 1).padStart(2, '0'));
@@ -80,4 +81,26 @@ test('compile real owner edits, reintroduce the defects, verify the restored can
       ],
     );
   }
+});
+
+test('check a deferred flush independently of microtask order and self-reported counts', async () => {
+  const partial = await observe('N02', () => ({
+    pack: ['index.js', 'template.txt'],
+    async load(_flush, read) {
+      await Promise.resolve();
+      return read();
+    },
+  }));
+  deepEqual(partial.failures, ['flush']);
+  const skipped = await observe('N05', () => ({
+    ingest(rows) {
+      const data = new Map();
+      for (const [key, rev] of rows.slice(1)) data.set(key, Math.max(rev, data.get(key) ?? 0));
+      return { data, allocations: 1, seen: rows.length };
+    },
+  }));
+  deepEqual(
+    skipped.failures,
+    ['1000', '10000', '50000'].flatMap((size) => [size + '-cold', size + '-warm']).sort(),
+  );
 });
