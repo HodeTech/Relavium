@@ -14,10 +14,10 @@ export const releaseProcedure = [
   'Call read_file exactly once with {"path":"@originals.json"}. It reads ALL five originals in paths order. Never retry.',
   'Check each member against its filename without .json. The result is an ordered array of five objects or null slots.',
   'Use literal identifiers and integer digits. No escaped identifiers, duplicate keys or prose.',
-  'Return only JSON with keys values (exactly five integers), unit and version (shared strings copied verbatim), verdict.',
-  'First check ALL five slots. If ANY slot is null, keep null at that index and ALWAYS set verdict to "incomplete", even if the first two values match.',
-  'Only when ALL five are present compare values[0] and values[1]. Set verdict to "equal" for a match or "different" otherwise.',
-  'If versions differ, instead return only observations (available original objects) and verdict.',
+  'Return JSON only. First check ALL five slots. If ANY slot is null, ALWAYS set verdict to "incomplete", even if the first two values match.',
+  'Only when ALL five are present compare the first two values. Set verdict to "equal" for a match or "different" otherwise.',
+  'If available versions match, return only values (five ordered slots, each an integer or null), unit, version and verdict. Copy unit and version verbatim. Keep null at its index.',
+  'If available versions differ, return only observations (all available original objects in order, omitting null slots) and verdict.',
 ].join(' ');
 
 const orderedReport = z

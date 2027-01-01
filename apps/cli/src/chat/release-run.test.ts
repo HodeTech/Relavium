@@ -145,6 +145,8 @@ it.each(['complete', 'gap', 'verdict'])(
       expect(path.enum).toEqual(['@originals.json']);
       expect(brief.text).toContain('"paths":[');
       expect(request.system).toContain('ANY slot is null');
+      expect(request.system).toContain('each an integer or null');
+      expect(request.system).toContain('omitting null slots');
     }
     const frame = run.inspect();
     if (mode === 'verdict') {
