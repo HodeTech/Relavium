@@ -38,23 +38,24 @@ function root(cap = 1_000_000_000) {
   });
 }
 
+function heap() {
+  if (!globalThis.gc) throw new Error('Use node --expose-gc for the memory sample');
+  globalThis.gc();
+  return process.memoryUsage().heapUsed;
+}
+/** @param {ReturnType<typeof repairedGroup>} group */
+function collect(group) {
+  for (let n = 0; n < 201; n++) {
+    const job = group.claim(1, n === 200);
+    assert(job);
+    group.capture(job.lease, 1);
+  }
+}
+
 // Compare retained engine objects at quiescent boundaries. The ratio to
 // serialized bytes is specific to this fixture and engine. No child
 // context, provider stream or saved history is constructed here.
 function footprint() {
-  function heap() {
-    if (!globalThis.gc) throw new Error('Use node --expose-gc for the memory sample');
-    globalThis.gc();
-    return process.memoryUsage().heapUsed;
-  }
-  /** @param {ReturnType<typeof repairedGroup>} group */
-  function collect(group) {
-    for (let n = 0; n < 201; n++) {
-      const job = group.claim(1, n === 200);
-      assert(job);
-      group.capture(job.lease, 1);
-    }
-  }
   const warm = repairedGroup();
   collect(warm);
   warm.encoded();
@@ -139,7 +140,7 @@ function repairedGroup() {
       }),
     },
   );
-  if (admitted.state !== 'eligible') throw Error('Insufficient capacity');
+  if (admitted.state !== 'eligible') throw new Error('Insufficient capacity');
   const pool = new ReviewPool(
     admitted,
     positions.map((job) => ({
@@ -405,9 +406,7 @@ async function replay(limit, adapt, retry) {
       assert(!trace.has(key));
       trace.set(key, 0);
       const charge = await governor.checkPreEgress(request());
-      assert(
-        charge && charge.reservedMicrocents !== undefined && charge.reservedMicrocents >= 3002,
-      );
+      assert(charge?.reservedMicrocents !== undefined && charge.reservedMicrocents >= 3002);
       assert(pool.current(access.permit));
       starts.add(position);
       const failed = retry && position === 38 && step === 1 && !extra;
@@ -423,7 +422,7 @@ async function replay(limit, adapt, retry) {
       assert(peak <= limit);
     }
   }
-  throw Error('Unfinished at deadline');
+  throw new Error('Unfinished at deadline');
 }
 
 async function closeBudget() {

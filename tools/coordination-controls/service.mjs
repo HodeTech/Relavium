@@ -65,7 +65,7 @@ function inventory(chain, reverse, stagger) {
       quote: () => ({ permission: {}, scope: 'chat', validThrough: 5000, estimate }),
     },
   );
-  if (admitted.state !== 'eligible') throw Error('Unexpected refusal');
+  if (admitted.state !== 'eligible') throw new Error('Unexpected refusal');
   const next = new Map(positions.slice(chain ? 90 : 100, 99).map((id) => [id, id + 1]));
   return { admitted, ids, next };
 }
@@ -143,7 +143,7 @@ function replay({ admitted, ids, next }, policy, slow) {
     }
     idle += 4 - running.size;
   }
-  throw Error('No progress');
+  throw new Error('No progress');
 }
 
 // Deterministic draws without replacement. The trial never uses a
