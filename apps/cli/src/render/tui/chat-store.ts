@@ -1394,6 +1394,7 @@ export function createChatStore(
     observeNested: (event) => {
       if (sealed) return false;
       state = appendNestedProgress(state, event);
+      reconcileListSelection();
       flush();
       return true;
     },

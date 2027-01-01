@@ -1895,10 +1895,18 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // appended (immutable session-view-model), so the memo hits across ticks and busts on a real append or a resize.
   // The rows are the grid's (`transcriptRows`, at the content column's width): the scroll, the copy and the acknowledgement read the same rows.
   const fullScreen = viewport !== undefined;
-  const lastSeen = useRef(state.transcript.length);
+  // Appending a child event replaces the tail group without growing
+  // the transcript. Its immutable counters change only on an arrival.
+  const length = state.transcript.length;
+  const tail = state.transcript.at(-1);
+  const nested = tail?.role === 'notice' ? tail.nested : undefined;
+  const lastSeen = useRef({ length, nested });
+  const newContent =
+    length > lastSeen.current.length ||
+    (nested !== undefined && nested !== lastSeen.current.nested);
   useLayoutEffect(() => {
-    if (viewport?.scroll.following !== false) lastSeen.current = state.transcript.length;
-  }, [viewport?.scroll.following, state.transcript.length]);
+    if (viewport?.scroll.following !== false) lastSeen.current = { length, nested };
+  }, [viewport?.scroll.following, length, nested]);
   const mouse = useMouseHints();
   const presentedTranscript =
     viewport?.expandedToolGroups === undefined
@@ -1998,7 +2006,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const scrollHint = () => {
     if (!viewport || viewport.scroll.following) return undefined;
     if (props.cardDocked === true) return props.readingKey;
-    if (state.transcript.length > lastSeen.current) return 'Ctrl+End';
+    if (newContent) return 'Ctrl+End';
     return undefined;
   };
   return (
@@ -2015,7 +2023,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           columns={viewport.cols}
           color={color}
           reading={scrollHint()}
-          newContent={state.transcript.length > lastSeen.current}
+          newContent={newContent}
           accent
         />
       )}

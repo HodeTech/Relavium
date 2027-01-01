@@ -258,6 +258,37 @@ describe('interactive tool groups in both chat hosts', () => {
     },
   );
 
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: signals a new event in the same group without moving a paused reader',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount(variant, {
+        seed: {
+          transcript: Array.from({ length: 60 }, (_, i) => ({
+            role: 'notice' as const,
+            text: 'History row ' + String(i),
+          })),
+        },
+      });
+      chat = m;
+      const pair = { parent: 'lead', name: 'child' };
+      m.store.observeNested({ ...pair, status: 'started' });
+      await vi.waitFor(() => expect(m.text()).toContain('Nested agents'));
+      m.key('\x1b[5~');
+      await vi.waitFor(() => expect(m.text()).not.toContain('Nested agents'));
+      const position = () => m.frame().find((row) => row.includes('History row'));
+      const before = position();
+      expect(before).toBeDefined();
+      expect(m.text()).not.toContain('New messages below');
+      m.store.observeNested({ ...pair, status: 'completed' });
+      await vi.waitFor(() => expect(m.text()).toContain('New messages below'));
+      expect(position()).toBe(before);
+      m.key('\x1b[1;5F');
+      await vi.waitFor(() => expect(m.text()).toContain('1 completed'));
+      expect(m.text()).not.toContain('New messages below');
+    },
+  );
+
   it('only marks host agent events, and leaves a refusal visible between disclosures', async () => {
     const m = await mountHostedChat({ ...variant, color: true });
     chat = m;

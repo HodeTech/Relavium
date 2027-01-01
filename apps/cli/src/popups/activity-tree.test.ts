@@ -269,6 +269,33 @@ describe('Activity worker inspection', () => {
     expect(rows.find((r) => r.id === 'delegate:false')?.effect).toContain('no report');
     expect(rows.every((r) => r.effect?.includes('Cost unverified'))).toBe(true);
   });
+  it('keeps mixed child conditions visible on a compact folded branch', async () => {
+    const { projection, owner, rig, open } = arrange();
+    for (const name of ['A', 'other-top-worker']) {
+      projection.register({ ...worker(name), name }, undefined, owner);
+      for (let i = 0; i < 4; i++)
+        projection.register(
+          {
+            ...worker(name + String(i), 2),
+            ...(i === 0 ? { question: 'Continue?' } : {}),
+            ...(i === 1 ? { status: 'failed' as const } : {}),
+          },
+          name,
+          owner,
+        );
+    }
+    open();
+    await painted(rig);
+    expect(select(rig)).toBe('delegate:A');
+    rig.press(' ');
+    const frame = rig.host.getSnapshot().frame;
+    if (!frame) throw new Error('Missing Activity');
+    for (const renderer of ['alt', 'inline'] as const) {
+      const rows = popupBoxOf(frame, { renderer, color: false, size: { cols: 80, rows: 24 } }).rows;
+      expect(rows.join('\n')).toMatch(/1 waiting .* 1 alert .* 1 failed/u);
+    }
+  });
+
   it('keeps the child alert and selected parent legible with duplicate long names', async () => {
     const { projection, owner, rig, open } = arrange();
     for (const id of ['one', 'two']) {

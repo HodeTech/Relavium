@@ -424,6 +424,7 @@ export class ActivityTree {
       const delivery = op?.delivery?.(worker.id, worker.revision);
       const cost = formatWorkerCost(worker).full;
       const alert = op?.alert?.(worker.id)?.reason;
+      const conditions = branch ? priority(worker) : '';
       const elapsed = formatElapsed(liveWorkerElapsed(worker));
       const parent = worker.parentId ? op?.worker(worker.parentId) : undefined;
       const family = parent
@@ -450,13 +451,14 @@ export class ActivityTree {
       if (op?.previewStop(worker.id)) controls.push(stopControl);
       return {
         id: 'delegate:' + worker.id,
-        label: padTo(label, column),
+        label: conditions || alert ? label : padTo(label, column),
         detail,
         effect: [report, 'Host ' + (worker.effort ?? 'unset'), cost, elapsed]
           .filter(Boolean)
           .join(' · '),
         effectDetails: [
           ...(alert ? ['Alert · ' + flowLine(alert)] : []),
+          ...(conditions ? ['Children · ' + conditions] : []),
           ...(family ? [family] : []),
           ...(delivery ? ['Delivery · ' + clipLine(flowLine(delivery), 46)] : []),
           (same ? 'Task (same task summary) · ' : 'Task · ') +

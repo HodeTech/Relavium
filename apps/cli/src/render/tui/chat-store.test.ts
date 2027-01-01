@@ -569,6 +569,46 @@ describe('operator launch summary', () => {
     expect(store.getSnapshot().state.transcript[0]?.text).toContain('1 needs attention');
   });
 
+  it.each([false, true])(
+    'keeps Details on the same call when a nested group arrives or grows (open %s)',
+    (open) => {
+      const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+      store.apply(started);
+      store.apply(turnStarted);
+      const pair = { parent: 'lead', name: 'child' };
+      for (const [index, toolId] of ['delegate_task', 'invoke_agent'].entries()) {
+        const callId = 'session-tool:2:' + String(index);
+        store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+        expect(
+          store.observeLaunch(callId, {
+            status: 'accepted',
+            workerId: String(index),
+            omitted: false,
+          }),
+        ).toBe(true);
+        store.applyToolLiveEvent({ phase: 'completed', callId, toolId, outcome: 'success' });
+      }
+      if (open) {
+        store.observeNested({ ...pair, status: 'started' });
+        const entry = store.getSnapshot().state.transcript.at(-1);
+        if (entry?.role !== 'notice' || !entry.disclosure) throw new Error('Missing group');
+        store.toggleToolGroup(entry.disclosure.id);
+      }
+      store.openDetails();
+      const id = 'session-tool:2:1';
+      expect(store.getSnapshot().review?.callId).toBe(id);
+      store.observeNested({ ...pair, status: open ? 'completed' : 'started' });
+      const snap = store.getSnapshot();
+      const rows = detailRows(
+        snap.state.transcript,
+        snap.expandedGroups ?? new Set(),
+        snap.toolDisplays,
+      );
+      expect(snap.review?.callId).toBe(id);
+      expect(rows[snap.review?.selected ?? -1]?.callId).toBe(id);
+    },
+  );
+
   it('keeps follow-up counts separate from the first settlement in the same group', () => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
     for (const status of ['started', 'completed', 'followUp'] as const)
