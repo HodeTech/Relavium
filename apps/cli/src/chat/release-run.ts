@@ -382,7 +382,7 @@ export class ReleaseRun {
   // Use one clock origin so different attempts can be compared without wall time.
   readonly #origin = performance.now();
   #queued = 0;
-  readonly #timings = new Map<number, { phase: ReaderPhase; at: number }[]>();
+  readonly #timings = new Map<number, { phase: ReaderPhase; at: number; allowanceMs?: number }[]>();
   readonly #active = new Map<ReleaseLease, AbortController>();
   readonly #clocks = new Map<ReleaseLease, { limit: number; left: () => number }>();
   readonly #acknowledged = new Map<ReleaseLease, { requests: number; microcents: number }>();
@@ -502,7 +502,7 @@ export class ReleaseRun {
   }
   /** Copy only the selected attempt. The shared progress frame remains inert. */
   timing(assignment: number) {
-    return this.#timings.get(assignment)?.map(({ phase, at }) => ({ phase, at })) ?? [];
+    return this.#timings.get(assignment)?.map((item) => ({ ...item })) ?? [];
   }
   evidence(assignment: number) {
     if (!this.#visible()) return;
@@ -990,14 +990,15 @@ export class ReleaseRun {
       }
     }
   }
-  #record(lease: ReleaseLease, phase: ReaderPhase) {
+  #record(lease: ReleaseLease, phase: ReaderPhase, allowanceMs?: number) {
     const trace = this.#timings.get(lease.assignment);
     if (!trace) return;
     const at = Math.max(0, Math.floor(performance.now() - this.#origin));
     const last = trace.at(-1);
     if (last?.phase === phase) {
       if (phase === 'last token') last.at = at;
-    } else if (trace.length < 48) trace.push({ phase, at });
+    } else if (trace.length < 48)
+      trace.push({ phase, at, ...(allowanceMs !== undefined ? { allowanceMs } : {}) });
   }
   async #execute(lease: ReleaseLease, controller: AbortController, limit: number) {
     const { host, deadline, agent, source, price, perRequest, window } = this.#port;
@@ -1012,7 +1013,7 @@ export class ReleaseRun {
         this.#phases.set(lease, { phase: value, start, since: performance.now() });
     };
     this.#timings.set(lease.assignment, [{ phase: 'group queued', at: this.#queued }]);
-    this.#record(lease, 'claimed');
+    this.#record(lease, 'claimed', limit);
     const cancel = () => this.#record(lease, 'cancel requested');
     controller.signal.addEventListener('abort', cancel, { once: true });
     phase('building');
@@ -1025,10 +1026,8 @@ export class ReleaseRun {
     let remaining = limit;
     let started = performance.now();
     let suspended = false;
-    this.#clocks.set(lease, {
-      limit,
-      left: () => remaining - (suspended ? 0 : Math.max(0, performance.now() - started)),
-    });
+    const left = () => remaining - (suspended ? 0 : Math.max(0, performance.now() - started));
+    this.#clocks.set(lease, { limit, left });
     let timer = setTimeout(expire, remaining);
     let permit: object | undefined;
     let calls = 0;
@@ -1175,6 +1174,14 @@ export class ReleaseRun {
           }
         },
       });
+      // A synchronous final callback can run past the reader timer
+      // before the event loop dispatches it. Keep the paid receipt.
+      if (receipt.answer !== undefined) {
+        if (left() <= 0 || this.#now() >= deadline) {
+          expire();
+          receipt = { ...receipt, answer: undefined };
+        } else phase('return captured');
+      }
     } catch {
       if (invoked || this.#acknowledged.has(lease)) this.stop('uncertain');
       else receipt = { ...receipt, uncertain: false };

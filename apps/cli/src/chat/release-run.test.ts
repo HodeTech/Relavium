@@ -1169,6 +1169,46 @@ it.each([false, true])(
     }
   },
 );
+it.each([5000, 10000])(
+  'rejects a late second answer without dropping paid observations (%i ms)',
+  async (limit) => {
+    const { context, input, policy, requests } = await rig(1);
+    let monotonic = performance.now();
+    let wall = context.host.now();
+    const offer = reviewRelease(
+      { ...context, host: { ...context.host, now: () => wall }, readReaderCeilingMs: () => limit },
+      input,
+    );
+    if (!offer) throw Error('Missing timed offer');
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => monotonic);
+    policy.onSend = () => {
+      if (requests.length === 2) {
+        monotonic += limit;
+        wall += limit;
+      }
+    };
+    try {
+      const run = offer.confirm(offer.view);
+      if (!run) throw Error('Missing run');
+      cleanups.push(() => run.close());
+      await run.done;
+      const state = run.inspect();
+      expect(state.complete).toBe(false);
+      expect(state.verified).toBe(0);
+      expect(state.requests).toBe(2);
+      expect(state.reads).toBe(5);
+      expect(state.microcents).toBeGreaterThan(0);
+      expect(run.timing(1)).toContainEqual(
+        expect.objectContaining({ phase: 'claimed', allowanceMs: limit }),
+      );
+      expect(run.timing(1).map((t) => t.phase)).toContain('reader timeout');
+      expect(run.timing(1).map((t) => t.phase)).not.toContain('return captured');
+      expect(state.history[0]?.state).toBe('disputed');
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
 it('reports a lost time window at confirmation without attributing it to money', async () => {
   const { context, input, requests } = await rig(20);
   const refused = vi.fn();

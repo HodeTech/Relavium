@@ -284,7 +284,6 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
   ) {
     try {
       answer = releaseAnswer(body, paths);
-      if (answer !== undefined) reader.phase?.('return captured');
     } catch {
       /* An ill-formed return cannot support a comparison. */
     }
