@@ -34,6 +34,18 @@ function priority(row: Reading) {
   return finding(row) ? 1 : 2;
 }
 
+export function repairLabel(s: ReleaseStatus) {
+  return s.missing.length === 1
+    ? 'Review one replacement'
+    : 'Review ' + s.missing.length + ' replacements';
+}
+const repairReasons = {
+  disputed: 'Disputed evidence needs inspection. A new reading cannot resolve it.',
+  capacity: 'The replacements and remaining checks would exceed 201 starts.',
+  limit: 'More than four readings are missing. Inspect the partial results.',
+  used: 'The replacement round is spent. Inspect the remaining gaps.',
+};
+
 function nextStep(s: ReleaseStatus, first: Reading | undefined, critical: Reading | undefined) {
   if (s.unknownExposure) return 'Check /cost. Do not retry.';
   if (s.storageFailed) return 'Inspect committed results';
@@ -42,7 +54,7 @@ function nextStep(s: ReleaseStatus, first: Reading | undefined, critical: Readin
     return 'Inspect the stopped work';
   }
   if (s.repairExpired) return 'Too late for a replacement';
-  if (s.canRepair && !s.busy) return 'Review one replacement';
+  if (s.canRepair && !s.busy) return repairLabel(s);
   if (first) return 'Inspect the gap';
   if (s.complete) return 'Inspect the verified release';
   if (s.partialAccepted) return 'Inspect accepted omissions';
@@ -104,7 +116,8 @@ export function releaseProgress(s: ReleaseStatus) {
   const critical = ordered.find(finding);
   const confirmed = s.testDifference && ordered.find((r) => r.current && r.role === 'blind');
   const spare = s.ceiling - s.attempts;
-  const needed = spare + 1;
+  const extra = s.missing.length;
+  const needed = spare + extra;
   const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
   const next = nextStep(s, first, critical);
   const lead =
@@ -185,6 +198,7 @@ export function releaseProgress(s: ReleaseStatus) {
       gaps.filter((r) => r.state === 'disputed').length +
       ' · affected positions ' +
       affected,
+    ...(s.repairBlock ? [repairReasons[s.repairBlock]] : []),
     ...(s.canRepair
       ? [
           needed +
@@ -192,9 +206,13 @@ export function releaseProgress(s: ReleaseStatus) {
             spare +
             ' available · short by ' +
             Math.max(0, needed - spare),
-          'Start limit · ' + s.ceiling + ' now · ' + (s.ceiling + 1) + ' proposed',
-          'One extra start adds up to ' + formatUsdExact(s.perReader) + ' to the limit.',
-          'Replacement and remaining work together · up to ' + formatUsdExact(s.perReader * needed),
+          'Start limit · ' + s.ceiling + ' now · ' + (s.ceiling + extra) + ' proposed',
+          (extra === 1 ? 'One extra start adds up to ' : extra + ' extra starts add up to ') +
+            formatUsdExact(s.perReader * extra) +
+            ' to the limit.',
+          (extra === 1 ? 'Replacement' : 'Replacements') +
+            ' and remaining work together · up to ' +
+            formatUsdExact(s.perReader * needed),
           ...(s.unassigned ? ['Conditional checks awaiting selection · ' + s.unassigned] : []),
         ]
       : []),

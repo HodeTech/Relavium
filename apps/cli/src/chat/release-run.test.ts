@@ -169,6 +169,62 @@ it.each(['complete', 'gap', 'verdict'])(
   },
 );
 
+it('prices and saves two missing readings as one decision with no replay', async () => {
+  const faults = new Set(['s0-c1-m4.json', 's1-c2-m4.json']);
+  const { context, input, client, root, requests } = await rig(2, faults);
+  const access = {
+    sessionId: root.sessionId,
+    project: 'a'.repeat(64),
+    recipient: 'b'.repeat(64),
+    current: () => true,
+    policyRevision: () => 0,
+    permits: () => true,
+    now: context.host.now,
+  };
+  const host = new ReleaseHost({ ...context, storage: { db: client.db, access } }, () => input);
+  cleanups.push(() => host.close());
+  const view = host.review(true);
+  const run = view && host.confirm(view, view.storage);
+  if (!run) throw Error('Missing release');
+  await run.done;
+  expect(faults.size).toBe(0);
+  const first = run.inspect();
+  expect(first.missing).toHaveLength(2);
+  const detail = releaseProgress(first);
+  expect(detail.next).toBe('Review 2 replacements');
+  expect(detail.needed).toBe(22 - first.attempts);
+  expect(detail.detail).toContain('Start limit · 20 now · 22 proposed');
+  expect(detail.detail).toContain(
+    '2 extra starts add up to ' + formatUsdExact(2 * run.perReader) + ' to the limit.',
+  );
+
+  const proposal = run.repair();
+  if (!proposal) throw Error('Missing repair');
+  expect(proposal.replacements.map((r) => r.failed)).toEqual(first.missing);
+  expect(proposal.pending).toBe(22 - first.attempts);
+  expect(run.approve(proposal, 21)).toBe(false);
+  expect(requests).toHaveLength(first.requests);
+  expect(run.approve(proposal, 22)).toBe(true);
+  await run.done;
+  expect(run.approve(proposal, 22)).toBe(false);
+  expect(run.inspect()).toMatchObject({
+    complete: true,
+    attempts: 22,
+    verified: 20,
+    requests: 44,
+    captured: 22,
+  });
+  const history = recoveryHistory(client.db, access);
+  const [saved] = history.list();
+  if (!saved) throw Error('Missing saved release');
+  expect(history.inspect(saved.key)).toMatchObject({
+    attempts: 22,
+    uncertain: 0,
+    report: { complete: true, supported: 20 },
+  });
+  expect(requests).toHaveLength(44);
+});
+
 it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ sections, fail }))))(
   'checks $sections release sections with a post-admission fifth-read fault $fail',
   async ({ sections, fail }) => {

@@ -35,7 +35,7 @@ export class ReviewReads {
   #logical = 0;
   #bytes = 0;
 
-  // Capacity includes the receipts of the single admitted replacement.
+  // Capacity includes the receipts of all admitted replacements.
   // A reservation is never a grant. Every consumer still needs current().
   constructor(
     source: Source,

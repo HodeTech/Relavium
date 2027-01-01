@@ -285,7 +285,7 @@ export function trialInventory(sections: number, repair: boolean) {
 
 export async function rig(
   sections: number,
-  fail: boolean | string = false,
+  fail: boolean | string | Set<string> = false,
   different?: (s: number, n: number) => boolean,
   late = false,
   sectionNames?: readonly string[],
@@ -374,8 +374,12 @@ export async function rig(
                   policy.failRecheck = false;
                   return Promise.reject(new Error('Temporary recheck failure'));
                 }
-                if (fail && path === (fail === true ? 's0-c1-m4.json' : fail)) {
-                  fail = false;
+                if (
+                  fail instanceof Set
+                    ? fail.delete(path)
+                    : fail && path === (fail === true ? 's0-c1-m4.json' : fail)
+                ) {
+                  if (!(fail instanceof Set)) fail = false;
                   return Promise.reject(new Error('Temporary read failure'));
                 }
                 if (path === 's0-c0-m4.json') policy.checkGrant = policy.denyGrant;

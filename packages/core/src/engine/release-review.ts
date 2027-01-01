@@ -65,7 +65,13 @@ export interface ReleasePartial {
   readonly unchecked: readonly string[];
   readonly undecided: readonly string[];
 }
+interface Replacement {
+  readonly failed: number;
+  readonly subject: string;
+  readonly occurrence: 1 | 2;
+}
 export interface ReleaseRepair {
+  readonly replacements: readonly Replacement[];
   readonly operation: string;
   readonly revision: number;
   readonly failed: number;
@@ -145,7 +151,7 @@ export class ReleaseBook {
   #now: number;
   #ceiling: number;
   #generation = 1;
-  #repaired = false;
+  #repairCount = 0;
   #offered: ReturnType<typeof releaseTests>;
   #added = false;
   readonly #conditional: number;
@@ -155,7 +161,7 @@ export class ReleaseBook {
   #partial: ReleasePartial | undefined;
   #accepted = false;
   #repair: ReleaseRepair | undefined;
-  #replacement: Work | undefined;
+  readonly #replacements = new Set<Work>();
   readonly #sections = new Map<string, 'active' | 'paused' | 'stopped'>();
   readonly #order: string[] = [];
   readonly #queue = new Map<string, Work[]>();
@@ -262,8 +268,10 @@ export class ReleaseBook {
       return false;
     this.#sections.set(section, state);
     if (state === 'stopped') this.#endOfferIfIdle();
-    if (state === 'stopped' && this.#replacement?.section === section)
-      this.#replacement = undefined;
+    if (state === 'stopped') {
+      for (const work of this.#replacements)
+        if (work.section === section) this.#replacements.delete(work);
+    }
     this.#change();
     return true;
   }
@@ -282,7 +290,7 @@ export class ReleaseBook {
       )
         selecting = true;
     };
-    if (this.#replacement) include(this.#replacement);
+    for (const work of this.#replacements) include(work);
     for (const { work, state } of this.#current.values()) if (state === 'running') include(work);
     for (const work of this.#base.values()) if (this.#eligible(work)) include(work);
     for (const target of selection.due) pending.add(target.section);
@@ -317,8 +325,8 @@ export class ReleaseBook {
     return undefined;
   }
   #ready(due = this.#allocations.inspect().due): Work | undefined {
-    if (this.#replacement && this.#sections.get(this.#replacement.section) === 'active')
-      return this.#replacement;
+    for (const work of this.#replacements)
+      if (this.#sections.get(work.section) === 'active') return work;
     for (let i = 0; i < this.#order.length; i++) {
       const section = this.#order[(this.#cursor + i) % this.#order.length];
       const next = section && this.#next(section, due);
@@ -334,7 +342,7 @@ export class ReleaseBook {
       this.#accepted ||
       !this.#hold ||
       this.#running ||
-      this.#replacement ||
+      this.#replacements.size ||
       this.#history.length >= this.#ceiling
     )
       return [];
@@ -383,7 +391,7 @@ export class ReleaseBook {
       this.#running ||
       !this.#offered ||
       this.#revision !== revision ||
-      this.#repaired
+      this.#repairCount > 0
     )
       return false;
     const originals = [...this.#offered];
@@ -412,7 +420,7 @@ export class ReleaseBook {
       return;
     const work = this.#ready();
     if (!work) return;
-    const replacement = work === this.#replacement;
+    const replacement = this.#replacements.has(work);
     const activation = work.target
       ? this.#allocations.claim(work.target, this.#ceiling - this.#base.size, replacement)
       : undefined;
@@ -441,7 +449,7 @@ export class ReleaseBook {
     if (served < this.#cursor || next === 0) this.#moved = false;
     this.#cursor = next;
     this.#running++;
-    this.#replacement = undefined;
+    this.#replacements.delete(work);
     this.#current.set(key(work), entry);
     this.#history.push(entry);
     this.#change();
@@ -457,7 +465,7 @@ export class ReleaseBook {
         this.#allocations.record(row.work.row.id, row.revision + 1, 'missing');
       row.state = 'stopped';
     }
-    if (this.#replacement === row.work) this.#replacement = undefined;
+    this.#replacements.delete(row.work);
   }
   #retireDependents(lease: ReleaseLease) {
     if (lease.role === 'source') {
@@ -567,44 +575,61 @@ export class ReleaseBook {
       const selection = this.#allocations.inspect();
       if (selection.settled) {
         this.#offered = undefined;
-        this.#ceiling = this.#base.size + selection.targets.length + Number(this.#repaired);
+        this.#ceiling = this.#base.size + selection.targets.length + this.#repairCount;
       }
     }
     this.#endOfferIfIdle();
     return true;
   }
+  // ADR-0308. Price the whole recovery before granting a single new lease.
+  #repairTerms():
+    | 'used'
+    | 'disputed'
+    | 'capacity'
+    | 'limit'
+    | { gaps: Entry[]; required: number }
+    | undefined {
+    if (
+      this.#stop ||
+      this.#accepted ||
+      this.#hold ||
+      this.#running ||
+      [...this.#sections.values()].some((s) => s !== 'active') ||
+      this.#ready()
+    )
+      return;
+    const current = [...this.#current.values()];
+    if (current.some((e) => e.state === 'disputed')) return 'disputed';
+    const gaps = current.filter((e) => e.state === 'missing');
+    if (!gaps.length) return;
+    if (this.#repairCount) return 'used';
+    if (gaps.length > REVIEW_LIMITS.releaseReplacements) return 'limit';
+    const required = this.#ceiling + gaps.length;
+    if (required > REVIEW_LIMITS.attempts) return 'capacity';
+    return { gaps, required };
+  }
   /** The host must display the entire change and reserve the remaining
    * assignment costs before committing this exact view. */
   repair(now: number) {
-    if (
-      !this.#advance(now) ||
-      this.#hold ||
-      this.#running ||
-      this.#ready() ||
-      [...this.#sections.values()].some((s) => s !== 'active') ||
-      this.#repaired
-    )
-      return;
-    const gaps = [...this.#current.values()].filter((e) => e.state === 'missing');
-    const [gap] = gaps;
-    if (
-      !gap ||
-      gaps.length !== 1 ||
-      [...this.#current.values()].some((e) => e.state === 'disputed')
-    )
-      return;
-    const count = this.#history.length;
-    const required = this.#ceiling + 1;
-    const { subject, assignment, occurrence } = gap.lease;
+    if (!this.#advance(now)) return;
+    const terms = this.#repairTerms();
+    if (!terms || typeof terms === 'string') return;
+    const { gaps, required } = terms;
+    const replacements = Object.freeze(
+      gaps.map(({ lease: { assignment, subject, occurrence } }) =>
+        Object.freeze({ failed: assignment, subject, occurrence }),
+      ),
+    );
+    const first = replacements[0];
+    if (!first) return;
     this.#partial = undefined;
     this.#repair = Object.freeze({
       operation: this.#operation,
       revision: this.#revision,
-      failed: assignment,
-      subject,
-      occurrence,
+      ...first,
+      replacements,
       required,
-      pending: required - count,
+      pending: required - this.#history.length,
       expires: this.#expires,
     });
     return this.#repair;
@@ -614,15 +639,19 @@ export class ReleaseBook {
       !this.#advance(now) ||
       view !== this.#repair ||
       view.revision !== this.#revision ||
-      this.#repaired ||
-      attempts !== view.required ||
-      attempts > REVIEW_LIMITS.attempts
+      attempts !== view.required
     )
       return false;
-    const gap = this.#history[view.failed - 1];
-    if (gap?.state !== 'missing' || this.#current.get(key(gap.work)) !== gap) return false;
-    this.#replacement = gap.work;
-    this.#repaired = true;
+    const terms = this.#repairTerms();
+    if (
+      !terms ||
+      typeof terms === 'string' ||
+      terms.required !== attempts ||
+      terms.gaps.some((gap, i) => gap.lease.assignment !== view.replacements[i]?.failed)
+    )
+      return false;
+    for (const gap of terms.gaps) this.#replacements.add(gap.work);
+    this.#repairCount = terms.gaps.length;
     this.#offered = undefined;
     this.#generation++;
     this.#ceiling = attempts;
@@ -699,23 +728,15 @@ export class ReleaseBook {
             };
           })
       : [];
+    const terms = this.#repairTerms();
     return {
       ...status,
       history,
       elapsedMs: this.#now - this.#started,
       primary: this.#base.size,
       conditional: this.#conditional,
-      canRepair:
-        visible &&
-        !this.#stop &&
-        !this.#accepted &&
-        !this.#hold &&
-        !this.#running &&
-        !status.ready &&
-        !this.#repaired &&
-        status.missing.length === 1 &&
-        history.some((r) => r.current && r.state === 'missing') &&
-        status.sections.every((s) => s.state === 'active'),
+      canRepair: typeof terms === 'object',
+      repairBlock: typeof terms === 'string' ? terms : undefined,
     };
   }
   inspect(now: number) {

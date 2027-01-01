@@ -17,6 +17,7 @@ export const REVIEW_LIMITS = Object.freeze({
   evidenceBytes: 8 * 1024 * 1024,
   proposalBytes: 512 * 1024,
   attempts: 201,
+  releaseReplacements: 4,
   physicalRequests: 4_096,
 });
 

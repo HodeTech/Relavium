@@ -1,4 +1,9 @@
-import { ReleaseReviewSchema, releaseTests, type ReleaseObservation } from '@relavium/shared';
+import {
+  REVIEW_LIMITS,
+  ReleaseReviewSchema,
+  releaseTests,
+  type ReleaseObservation,
+} from '@relavium/shared';
 import type { ToolHost, ReleaseLease } from '@relavium/core';
 import { reviewGrant } from './review-grant.js';
 import { ReviewReads } from './review-reads.js';
@@ -59,7 +64,12 @@ export function releaseInput(
     return;
   }
   const reads = new ReviewReads(captured, {
-    receiptCapacity: plan.sections.length * 50 + 5 + (tests ? 10 : 0),
+    receiptCapacity:
+      5 *
+      Math.min(
+        REVIEW_LIMITS.attempts,
+        plan.sections.length * 10 + REVIEW_LIMITS.releaseReplacements + (tests ? 2 : 0),
+      ),
     readBytes: 8388608,
   });
   // Keep the exact producing identity after its running scope closes.

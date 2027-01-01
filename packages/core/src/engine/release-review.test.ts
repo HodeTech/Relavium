@@ -156,7 +156,7 @@ it('keeps a closed partial result terminal when a different reader loses its gra
     partialAccepted: false,
   });
 });
-function drain(book: ReleaseBook, fail?: string, reverse = false, now = 1) {
+function drain(book: ReleaseBook, fail?: string | readonly string[], reverse = false, now = 1) {
   const all: ReleaseLease[] = [];
   for (;;) {
     const batch: ReleaseLease[] = [];
@@ -169,7 +169,8 @@ function drain(book: ReleaseBook, fail?: string, reverse = false, now = 1) {
     if (!batch.length) break;
     expect(book.claim(now)).toBeUndefined();
     for (const lease of reverse ? batch.reverse() : batch) {
-      const result = receipt(lease, lease.subject + '/' + lease.role === fail);
+      const id = lease.subject + '/' + lease.role;
+      const result = receipt(lease, typeof fail === 'string' ? fail === id : fail?.includes(id));
       expect(book.settle({ ...lease }, result, now)).toBe(false);
       expect(book.settle(lease, result, now)).toBe(true);
       expect(book.settle(lease, result, now)).toBe(false);
@@ -177,6 +178,89 @@ function drain(book: ReleaseBook, fail?: string, reverse = false, now = 1) {
   }
   return all;
 }
+it.each([
+  ['s0-c1/comparison', 's1-c2/comparison'],
+  ['s0-c0/source', 's1-c2/comparison'],
+  ['s0-c1/recheck', 's1-c2/recheck'],
+  ['s0-c1/recheck', 's1-c2/comparison', 's2-c3/recheck', 's3-c4/comparison'],
+])(
+  'binds every approved replacement and dependent to the same revision starting at %s',
+  (...failures) => {
+    const book = new ReleaseBook(inventory(4), { ...limits, attempts: 40 });
+    const old = drain(book, failures, true);
+    const v = book.repair(2);
+    if (!v) throw Error('No batch offer');
+    expect(v.replacements).toHaveLength(failures.length);
+    expect(v.pending).toBe(40 + failures.length - old.length);
+    expect(Object.isFrozen(v.replacements)).toBe(true);
+    for (const row of v.replacements) {
+      expect(Object.isFrozen(row)).toBe(true);
+      expect(old[row.failed - 1]).toMatchObject({
+        subject: row.subject,
+        occurrence: row.occurrence,
+      });
+    }
+    expect(book.approve({ ...v }, v.required, 2)).toBe(false);
+    expect(book.approve(v, 41, 2)).toBe(false);
+    expect(book.claim(2)).toBeUndefined();
+    expect(book.approve(v, v.required, 2)).toBe(true);
+    const fresh = drain(book, undefined, true, 3);
+    expect(fresh.filter((l) => failures.includes(l.subject + '/' + l.role))).toHaveLength(
+      failures.length,
+    );
+    expect(book.inspect(3)).toMatchObject({
+      generation: 2,
+      verified: 40,
+      complete: true,
+      attempts: 40 + failures.length,
+      reads: 200 + 4 * failures.length,
+    });
+  },
+);
+it('does not reopen a replacement after a second omission', () => {
+  const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
+  const gaps = ['s0-c1/comparison', 's1-c2/comparison'];
+  drain(book, gaps);
+  const v = book.repair(2);
+  if (!v) throw Error('No offer');
+  expect(book.approve(v, 22, 2)).toBe(true);
+  drain(book, gaps[0], true, 3);
+  expect(book.progress(3)).toMatchObject({ complete: false, canRepair: false });
+  expect(book.repair(3)).toBeUndefined();
+});
+it.each([5, 20])('refuses over-limit repairs for %i sections before a claim', (n) => {
+  const book = new ReleaseBook(inventory(n), { ...limits, attempts: n * 10 });
+  drain(
+    book,
+    Array.from({ length: n === 20 ? 2 : 5 }, (_, i) => 's' + i + '-c' + (i + 1) + '/comparison'),
+  );
+  expect(book.progress(2).canRepair).toBe(false);
+  expect(book.repair(2)).toBeUndefined();
+  expect(book.claim(2)).toBeUndefined();
+});
+
+it.each(['paused', 'stopped'] as const)(
+  'keeps sibling grants separate when one repair is %s',
+  (state) => {
+    const book = new ReleaseBook(inventory(2), { ...limits, attempts: 20 });
+    drain(book, ['s0-c1/comparison', 's1-c2/comparison']);
+    const view = book.repair(2);
+    if (!view) throw Error('No repair');
+    expect(book.approve(view, 22, 2)).toBe(true);
+    expect(book.branch('s0', state, 2)).toBe(true);
+    const next = book.claim(2);
+    if (!next) throw Error('No sibling');
+    expect(next.subject).toBe('s1-c2');
+    book.settle(next, receipt(next), 2);
+    expect(book.branch('s0', 'active', 2)).toBe(state === 'paused');
+    const leases = drain(book, undefined, true, 3);
+    expect(leases.filter((l) => l.subject === 's0-c1' && l.role === 'comparison')).toHaveLength(
+      Number(state === 'paused'),
+    );
+    expect(book.progress(3).complete).toBe(state === 'paused');
+  },
+);
+
 it.each([10, 20])('checks exactly the independent obligations across %i sections', (size) => {
   const plan = inventory(size);
   const book = new ReleaseBook(plan, { ...limits, attempts: size * 10 });

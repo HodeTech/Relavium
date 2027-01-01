@@ -75,7 +75,12 @@ interface Port {
   readonly current: () => boolean;
   readonly resumeBefore: (count: number) => number;
   readonly recipient: string;
-  readonly reserve: (assignments: number, renewal: object, reviewed: Balance) => Funds | undefined;
+  readonly reserve: (
+    assignments: number,
+    renewal: object,
+    reviewed: Balance,
+    replacements: number,
+  ) => Funds | undefined;
   readonly price: ReturnType<typeof priceModel>;
   readonly perRequest: number;
   readonly deadline: number;
@@ -226,7 +231,13 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     conservative: governor.conservativeState().microcents,
   });
   const initial = balance();
-  const quote = (assignments: number, expires: number, reviewed: Balance, renewal?: object) => {
+  const quote = (
+    assignments: number,
+    expires: number,
+    reviewed: Balance,
+    renewal?: object,
+    replacements?: number,
+  ) => {
     if (
       parent.usageStop?.stopped() ||
       !active() ||
@@ -238,7 +249,17 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     const start = host.now();
     if (!Number.isSafeInteger(start) || start < now || start + duration(assignments) >= expires)
       return 'time' as const;
-    return reserve({ provider, model, assignments, perRequest, retry: false }, renewal);
+    return reserve(
+      {
+        provider,
+        model,
+        assignments,
+        perRequest,
+        retry: false,
+        ...(replacements === undefined ? {} : { replacements }),
+      },
+      renewal,
+    );
   };
 
   const recovery =
@@ -345,8 +366,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         resumeBefore: (count) => expires - duration(count),
         recipient: plan.recipient,
         balance,
-        reserve: (count, renewal, reviewed) => {
-          const next = quote(count, expires, reviewed, renewal);
+        reserve: (count, renewal, reviewed, replacements) => {
+          const next = quote(count, expires, reviewed, renewal, replacements);
           return next === 'time' ? undefined : next;
         },
         price,
@@ -535,7 +556,9 @@ export class ReleaseRun {
     this.#visible();
     const now = this.#now();
     const status = this.#book.progress(now);
-    const repairBefore = this.#port.resumeBefore(status.ceiling + 1 - status.attempts);
+    const repairBefore = this.#port.resumeBefore(
+      status.ceiling + Math.max(1, status.missing.length) - status.attempts,
+    );
     const repairExpired = status.canRepair && now >= repairBefore;
     const measured = performance.now();
     const pendingReaders = Array.from(this.#phases, ([lease, item]) => ({
@@ -855,7 +878,12 @@ export class ReleaseRun {
     this.#repair = undefined;
     if (!this.#visible() || this.#book.inspect(this.#now()).revision !== view.revision)
       return false;
-    const funds = this.#port.reserve(view.pending, this.#funds.renewal, reviewed);
+    const funds = this.#port.reserve(
+      view.pending,
+      this.#funds.renewal,
+      reviewed,
+      view.replacements.length,
+    );
     if (!funds) return false;
     const now = this.#now();
     if (
