@@ -566,6 +566,7 @@ describe('quick Doctor native availability', () => {
     );
     const sample = await resolver.sampleForDisplay?.('openai', signal);
     expect(sample?.()).toMatchObject({ status: 'repair-required' });
+    expect(sample?.()).toBeUndefined();
     expect(get).not.toHaveBeenCalled();
     expect(display.read).not.toHaveBeenCalled();
   });

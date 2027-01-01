@@ -119,6 +119,8 @@ describe('the deep tier in a chat reports MCP and contacts only what its line na
     const probes = assembleDoctorProbes({
       noticeSurface: 'tui',
       cwd: '/tmp/doctor-mcp',
+      // Both diagnostic tiers stay local to this fixture.
+      keychain: { get: () => null, set: () => undefined, delete: () => false },
       resolver,
       agentMcpServers: [{ id: 'files' }],
       mcpSkipped: [{ server: 'files', name: 'delete', reason: 'not in allowlist' }],

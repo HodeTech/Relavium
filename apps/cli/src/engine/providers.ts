@@ -1209,11 +1209,16 @@ export function createProviderResolver(
       const current = binding(id);
       return snapshot.identity === current.identity && snapshot.reference === current.reference;
     };
-    if (!snapshot.active)
-      return () =>
-        valid() && interrupted(id)
+    if (!snapshot.active) {
+      let consumed = false;
+      return () => {
+        if (consumed) return;
+        consumed = true;
+        return valid() && interrupted(id)
           ? { status: 'repair-required', keychainHealth: 'unknown' }
           : undefined;
+      };
+    }
     const revision = JSON.stringify([snapshot.identity, snapshot.reference]);
     presence ??= displayPresence(display);
     let sample = await presence(keychainAccount(id), revision, signal, valid);
