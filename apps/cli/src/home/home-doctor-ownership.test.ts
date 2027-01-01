@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClient, createSessionStore, runMigrations } from '@relavium/db';
@@ -29,6 +29,7 @@ vi.mock('../secrets/os-keychain.js', () => ({
  */
 const cases = [
   'healthy',
+  'saved-provider',
   'publication-fault',
   'known-refusal',
   'held-deep',
@@ -59,10 +60,28 @@ it.each(cases)('actual Home doctor retains original publication and work: %s', a
   });
   const stall = hanging();
   const anthropic = recordingProvider('anthropic', () => stall.promise);
+  const hasKey = vi.fn((id: string) => id === 'anthropic');
+  const sampleForDisplay = vi.fn((id: string) =>
+    Promise.resolve(() =>
+      id === 'anthropic'
+        ? ({
+            status: 'usable',
+            source: { kind: 'keychain', label: 'OS keychain' },
+            keychainHealth: 'available',
+          } as const)
+        : ({ status: 'missing', keychainHealth: 'available' } as const),
+    ),
+  );
+  if (mode === 'saved-provider')
+    writeFileSync(
+      join(cwd, 'absent.toml'),
+      '[preferences]\ndefault_provider = "anthropic"\ndefault_model = "claude-haiku-5-5"\n',
+    );
   const resolver: ProviderResolver = {
     resolveProvider: (id) => (id === 'anthropic' ? anthropic : undefined),
     keyFor: () => KEY,
-    hasKey: (id) => id === 'anthropic',
+    hasKey,
+    ...(mode === 'saved-provider' ? { sampleForDisplay } : {}),
     endpointContext: () => 'Official endpoint: https://api.anthropic.com',
   };
   let props: RootAppProps | undefined;
@@ -145,11 +164,16 @@ it.each(cases)('actual Home doctor retains original publication and work: %s', a
         if (mode === 'publication-fault' || mode === 'ownerless-publication-fault') throw cause;
       }
     });
+    hasKey.mockClear();
     controller.handleKey('/', {});
     for (const char of 'doctor') controller.handleKey(char, {});
     controller.handleKey('', { return: true });
     await vi.waitFor(() => expect(hits).toBe(1));
     expect(controller.getSnapshot().notice, 'DOCTOR_WRITES_NO_HOME_NOTICE').toBeUndefined();
+    if (mode === 'saved-provider') {
+      expect(sampleForDisplay).toHaveBeenCalledTimes(4);
+      expect(hasKey).not.toHaveBeenCalled();
+    }
     if (mode === 'known-refusal') {
       const content = checks();
       expect(

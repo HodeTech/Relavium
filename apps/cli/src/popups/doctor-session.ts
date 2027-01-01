@@ -275,9 +275,18 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       await pause();
       if (expired()) break;
       try {
-        const read = await display(id, deadline);
-        if (expired()) break;
-        samples.set(id, read);
+        // Expiry cancels only a pending read. Earlier samples still have
+        // to pass the lifecycle, account and route checks at publication.
+        const pending = new AbortController();
+        const cancel = () => pending.abort();
+        deadline.addEventListener('abort', cancel, { once: true });
+        try {
+          const read = await display(id, AbortSignal.any([signal, pending.signal]));
+          if (expired()) break;
+          samples.set(id, read);
+        } finally {
+          deadline.removeEventListener('abort', cancel);
+        }
       } catch {
         // A failed read remains unchecked.
       }

@@ -159,6 +159,41 @@ describe('the quick tier (ADR-0148 §8)', () => {
     expect(seam.keyFor).not.toHaveBeenCalled();
   });
 
+  it('retains a current completed sample when a later display query times out', async () => {
+    const r = doctorRig();
+    const seam = stubResolver({ keys: {}, providers: {} });
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+    try {
+      let attempts = 0;
+      const probes = stubProbes({
+        ...seam.resolver,
+        sampleForDisplay: (_id, signal) => {
+          if (++attempts === 2) timeout.abort();
+          return Promise.resolve(() =>
+            signal.aborted
+              ? undefined
+              : {
+                  status: 'usable',
+                  source: { kind: 'keychain', label: 'OS keychain' },
+                  keychainHealth: 'available',
+                },
+          );
+        },
+      });
+      const checkedKeys = vi.fn();
+      r.open({ probes, checkedKeys });
+      r.show();
+      await settleWork();
+      expect(attempts).toBe(2);
+      expect(r.words()).toContain('1 of 4 providers have a key; 3 could not be checked');
+      expect(checkedKeys).not.toHaveBeenCalled();
+      expect(seam.availability).not.toHaveBeenCalled();
+    } finally {
+      deadline.mockRestore();
+    }
+  });
+
   it('drops a late sample and never substitutes an earlier positive on an async failure', async () => {
     const r = doctorRig();
     const seam = stubResolver({ keys: {}, providers: {} });
