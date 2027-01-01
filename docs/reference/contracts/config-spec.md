@@ -233,6 +233,7 @@ max_tool_corrections = 3           # consecutive no-progress rounds a turn toler
 # web_page_reads_per_turn = 5      # Independent optional page cap, off when omitted.
 # Delegation and budgets (ADR-0202). These are operator defaults/ceilings; a project or workspace
 # [chat] value may only lower them, and a repository 0 never erases a positive cap here.
+stop_on_unknown_usage = false       # optional global chat spending stop (ADR-0298)
 chat_max_cost_microcents = 0        # 0 = off; >0 = whole-chat pre-egress cost cap (project/workspace override: max_cost_microcents)
 chat_max_total_tokens = 0           # 0 = off; >0 = whole-chat token cap checked before each USER turn
 delegation_max_active = 20          # live workers across the whole tree; 0 = unlimited
@@ -514,6 +515,39 @@ reading and writing. Settings use the existing atomic global-config
 publication and visible rewrite disclosure.
 A model switch also rebuilds the driver with reloaded settings.
 
+### Local workflow review
+
+[ADR-0292](../../decisions/0292-rehearse-portable-workflow-cases-without-launch-authority.md)
+adds three optional boolean keys to the selected operator
+`[preferences]`. All default to `false`. The repository and workspace
+have no equivalent. An explicit `--config` inside a repository remains
+an operator file under [ADR-0172](../../decisions/0172-settings-edits-operator-preferences-one-row-at-a-time.md).
+Read the validated layers through the pinned invocation reader on
+opening `/create` or `/author`. Keep that set of choices through the
+review. Surface a failed read and disable optional actions. Live
+startup-mode revocation and budget observations still apply.
+
+| Key | When enabled |
+|---|---|
+| `workflow_examples` | Review a project graph, design a comparison or a two-approval procedure, or prepare the gated comparison and read-only CI examples. Each file needs separate approval. |
+| `workflow_rehearsal` | With examples enabled, offer a deliberate isolated rehearsal. No live recipients, tools or real approvals. |
+| `workflow_comparison` | Compare two finished runs in this project. With examples and rehearsal enabled, also compare freshly rehearsed checks. |
+
+The separate optional boolean `stop_on_unknown_usage` in the same
+operator `[preferences]` defaults to `false`. New chats with it enabled
+block further model starts across their worker tree when usage is uncertain.
+Check [receipts](../cli/chat-session.md) before continuing.
+
+Use [Agents & budgets](../cli/settings.md#agents--budgets) to edit them.
+Before [rollback](../../roadmap/phases/phase-2.7-agent-workflow-coordination.md#rollout-and-rollback),
+follow [compatibility and rollback](../cli/commands.md#compatibility-and-rollback).
+Remove all four keys that are present with `d`, including saved `false` values.
+Check that the selected file no longer contains these keys. Keep a
+compatible history reader when the store cannot be downgraded safely.
+The [case file](workflow-cases.md) cannot change execution.
+Saved workflow YAML stays subject to the original admission and
+fresh launch review.
+
 ### Delegation and budgets — Phase 2.6.N
 
 [ADR-0202](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md) makes delegation limits and
@@ -524,6 +558,7 @@ budgets operator controls. The canonical counts and behavior are in
 |---|---|---|---|
 | `delegation_max_active` | Live workers across the whole tree; `0` = unlimited | 20 | 0 to 256 |
 | `delegation_max_depth` | 1 = direct workers only (a worker cannot delegate); 3 = three worker levels (the contract maximum) | 3 | 1 to 3 |
+| `stop_on_unknown_usage` | Global preferences only. Freeze new provider starts in the affected chat, workers and inline runs on lost usage confirmation. Reopen after checking settlement. See [chat recovery](../cli/chat-session.md#incomplete-answers-and-unconfirmed-usage) | false | boolean |
 | `chat_max_cost_microcents` / `[chat].max_cost_microcents` | Whole-chat pre-egress cost cap; `0` = off | 0 | ≥ 0 integer |
 | `chat_max_total_tokens` / `[chat].max_total_tokens` | Whole-chat token cap, checked before each user turn; `0` = off | 0 | ≥ 0 integer |
 | `delegation_child_max_cost_microcents` | Per-worker cost cap; `0` = no separate slice | 0 | ≥ 0 integer |
@@ -531,9 +566,18 @@ budgets operator controls. The canonical counts and behavior are in
 
 The global names live in `[preferences]`; the `[chat]` names live in `project.toml` / `workspace.toml`. Resolution is
 lower-only: a repository value and a positive operator value resolve to the smaller; `0` means "no cap" and never
-erases a positive cap from the other layer; absent at both layers takes the default. The operator values are what
+erases a positive cap from the other layer; apply the live worker default below before comparing the layers. The operator values are what
 [`/settings`](../cli/settings.md#agents--budgets) edits. A cost row is entered in USD and stored as integer
 micro-cents; a token row is a whole count; `0` reads `Off` (`Unlimited` for the live ceiling).
+
+For `delegation_max_active`, use the project value when present, even
+when it is zero. Otherwise use the workspace value. The operator ceiling
+is the saved preference or 20 when absent. Apply the smaller positive
+limit. Only an explicit operator zero removes that ceiling. For example,
+project zero over workspace four leaves 20 with no operator preference
+and allows unlimited live workers with an explicit operator zero. Previously
+an unset preference let project 100 or zero raise or remove the limit.
+See the [ADR-0202 clarification](../../decisions/0202-delegation-limits-and-budgets-are-operator-controls.md).
 
 **Enforcement.** The live ceiling is a shared `DelegationTree`, not a per-host count, so nested hosts cannot
 multiply past it. Depth is a grant boundary: a worker at the floor receives no child delegation tools. Cost stays

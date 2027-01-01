@@ -56,7 +56,7 @@ function stepInto(current: unknown, step: PathStep): unknown {
   return undefined;
 }
 
-function parsePath(path: string, location: string | undefined): PathStep[] {
+export function parsePath(path: string, location?: string): PathStep[] {
   const steps: PathStep[] = [];
   let i = 0;
   while (i < path.length) {

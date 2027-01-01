@@ -4,6 +4,7 @@ import type { defaultSubscribeSignals } from '../process/signals.js';
 import type { RendererCreationOwner } from './workflow-terminal.js';
 import { WorkflowLifetime } from './workflow-lifetime.js';
 import { finishLeg } from '../run-core/finish-leg.js';
+import { shellComposition } from './composition-review.js';
 import { prepareRun } from '../run-core/prepare-run.js';
 import { RunResources } from '../run-core/run-resources.js';
 
@@ -54,6 +55,7 @@ export interface RunCommandArgs {
 }
 
 export interface RunCommandDeps {
+  readonly reviewTree?: import('../run-core/composition-prompts.js').CompositionInteraction;
   /** The original bootstrap invocation; native authority stays host-only. */
   readonly invocation?: CliInvocation;
   /** Host-owned subscription, injectable without installing ambient OS listeners in retained-owner tests. */
@@ -168,6 +170,21 @@ async function runOwned(
       { workflow: args.workflow, rawInputs },
       { ...deps, noticeSurface: 'shell' }, // scripted output: a warning names the shell command that fixes it
       {
+        ...(mayPrompt && headless === undefined && !deps.global.json
+          ? {
+              tree: {
+                producer: 'run',
+                open: () => {
+                  if (deps.reviewTree) return deps.reviewTree;
+                  const prompt = (deps.selectGatePrompter ?? selectGatePrompter)(
+                    deps.io,
+                    deps.global,
+                  );
+                  return prompt ? shellComposition(deps.io, prompt) : undefined;
+                },
+              },
+            }
+          : {}),
         secretInputs: (def) => readRunSecrets(args, deps, def, lifetime),
         consentGate: (homeDir) =>
           deps.consentGate ??
@@ -199,7 +216,7 @@ async function runOwned(
           mouse: false,
           copyOnSelect: false,
         });
-    const handle = prepared.start();
+    const handle = prepared.resumeTree ? await prepared.resumeTree() : prepared.start();
 
     // Hand the live run and the already-registered command lifetime to the shared driver (2.G). It owns
     // the primary event loop and the reserved renderer lifecycle (output mode per
@@ -207,6 +224,8 @@ async function runOwned(
     // human-gate prompt when an interactive prompter is present (CI / --json / no-TTY → no prompter → a gate
     // pause exits 3, resumable by `relavium gate`).
     const outcome = await driveRun({
+      tree: prepared.tree,
+      ...(prepared.pending ? { restoredGates: prepared.pending } : {}),
       lifetime,
       engine,
       handle,

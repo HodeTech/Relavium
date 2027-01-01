@@ -29,7 +29,15 @@ aggregate. Each result has `id`, `passed`, and evidence or an error. Overall
   and unknown `logs nope` (exit 2) checks in separate required cases. Each owns a
   fresh HOME and refuses any keychain or network dispatch.
 - Run the actual transform workflow and installed migrations; discover a paused
-  human gate and resume it in a fresh process. Produce a real budget pause, reject
+  human gate and resume it in a fresh process. The [two-decision
+  check](coordination.mjs) also runs an ordinary 1.0 graph in a clean
+  profile and one created with the installed migration journal through
+  0066. The latter contains a copy of the completed transform history,
+  checked before and after the decision run. Answer in opposite orders,
+  remove the operator preferences between decisions, approve both in
+  the clean profile and reject the second answer after upgrade. Require
+  one matching outcome after both answers. This checks an older schema
+  with a controlled history. It does not run an older executable. Produce a real budget pause, reject
   four invalid decisions without durable mutation, abort and repeat idempotently.
   A documented `agent run --fixture` cassette drives an actual governed write
   denial: no target file, dispatch or effect-journal mutation. The same required

@@ -31,6 +31,7 @@ import type {
 } from '@relavium/shared';
 
 import {
+  CATALOG_ADMISSION_VERSIONS,
   CorruptRunEventError,
   UsageCoverageFold,
   type UsageCoverageSnapshot,
@@ -49,6 +50,8 @@ export interface CheckpointNodeState {
   readonly status: 'completed' | 'failed' | 'skipped' | 'paused';
   /** The node output, for a `completed` vertex (incl. a resumed gate's decision payload). */
   readonly output?: unknown;
+  /** Only a durable agent completion can carry proof of delivery. Gate payloads never supply it. */
+  readonly evidence?: import('@relavium/shared').WorkflowAttemptEvidence;
   /** The failure, for a `failed` vertex. */
   readonly error?: NodeFailure;
   /** A `completed` `condition`'s selected immediate target ids — restores `selectedTargets` on resume. */
@@ -125,6 +128,7 @@ export interface CheckpointState {
   readonly unresolvedDispatches?: readonly string[];
   readonly schemaVersion: number;
   readonly runStatus: RunStatus;
+  readonly failureCode?: Extract<RunEvent, { type: 'run:failed' }>['error']['code'];
   /** The surrogate `workflows.id` UUID from `run:started` — resume refuses a different workflow (identity guard). */
   readonly workflowId: string;
   /** `run:started.timestamp` as epoch ms — the resumed run keeps measuring `durationMs` from the ORIGINAL
@@ -146,9 +150,13 @@ export interface CheckpointState {
   readonly executionMode: ExecutionMode;
   /** Durable admission event (ADR-0195); absent for historical unmarked runs. */
   readonly catalogAdmissionVersion?: number;
+  readonly parentRunId?: string;
+  /** V3 outstanding child calls rejoin the recorded dispatch. */
+  readonly childWaits?: ReadonlyMap<string, number>;
   /** Exact admission suspension, if still held; never a synthetic gate or job. */
   readonly pendingDispatchHold?: RunDispatchBlockedEvent;
   /** Continued dispatches not yet started/settled, with their original attempt and deadline. */
+  readonly unsafeReleasedDispatch?: true;
   readonly releasedDispatchBasis?: readonly DispatchContinuationBasis[];
   /** Per-vertex settled/paused state; a vertex absent here is `pending` (never started, or running at crash). */
   readonly nodeStates: ReadonlyMap<string, CheckpointNodeState>;
@@ -170,6 +178,8 @@ export interface CheckpointState {
   /** Kind evidence for operator idempotency; absence on an external checkpoint proves no budget kind. */
   readonly resolvedBudgetGateIds?: readonly string[];
   /** The highest persisted `sequenceNumber` — the resumed run seeds its counter to this + 1 (gap-free). */
+  /** Latest durable private event time. A resumed clock must not precede it. */
+  readonly privateClockFloorMs?: number;
   readonly lastSequenceNumber: number;
   /** Running token totals (summed from `node:completed`), restored so a resumed run's `run:completed` totals stay correct. */
   readonly totalInputTokens: number;
@@ -265,6 +275,8 @@ export interface Checkpointer {
 
 /** The mutable fold accumulator, threaded through the per-category appliers below. */
 interface ReconAccumulator {
+  readonly childWaits: Map<string, number>;
+  parentRunId?: string;
   runId: string;
   started: boolean;
   workflowId: string;
@@ -294,6 +306,7 @@ const RUN_STATUS_BY_EVENT: Partial<Record<RunEvent['type'], RunStatus>> = {
 function applyRunEvent(acc: ReconAccumulator, event: RunEvent): void {
   if (event.type === 'run:started') {
     acc.started = true;
+    if (event.parentRunId !== undefined) acc.parentRunId = event.parentRunId;
     acc.runId = event.runId;
     acc.workflowId = event.workflowId;
     acc.startedAtMs = Date.parse(event.timestamp);
@@ -327,6 +340,7 @@ function applyNodeEvent(acc: ReconAccumulator, event: RunEvent): void {
       acc.nodeStates.set(event.nodeId, {
         status: 'completed',
         output: event.output,
+        ...(event.evidence ? { evidence: event.evidence } : {}),
         ...(event.selected === undefined ? {} : { selectedTargets: event.selected }),
       });
       acc.totalInputTokens += event.tokensUsed.input;
@@ -450,6 +464,19 @@ function verifyReplayAdmissionEvent(
   eventCount: number,
   catalogAdmissionVersion: number | undefined,
 ): number | undefined {
+  if (
+    (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition ||
+      (event.type === 'run:admission_contract' &&
+        event.version === CATALOG_ADMISSION_VERSIONS.composition)) &&
+    event.type.startsWith('run:') &&
+    ('parentRunId' in event ? event.parentRunId : undefined) !== acc.parentRunId
+  )
+    throw new CorruptRunEventError(
+      acc.runId,
+      event.sequenceNumber,
+      event.type,
+      new Error('The nested run parent changed.'),
+    );
   if (catalogAdmissionVersion !== undefined && event.runId !== acc.runId)
     throw new CorruptRunEventError(
       acc.runId,
@@ -509,12 +536,15 @@ export function createCheckpointReconstructor(): {
     nodeDispatches: 0,
     cumulativeCostMicrocents: 0,
     conservativeCostMicrocents: 0,
+    childWaits: new Map(),
     nodeStates: new Map(),
     suspensions: new RunSuspensionReducer(),
     nodeLife: new NodeLifeClockReducer(),
   };
 
   let catalogAdmissionVersion: number | undefined;
+  let failureCode: CheckpointState['failureCode'];
+  let clockFloor = Number.NEGATIVE_INFINITY;
   let eventCount = 0;
   let ledgerUnpricedCalls = 0;
   let snapshotUnpricedCalls = 0;
@@ -526,6 +556,13 @@ export function createCheckpointReconstructor(): {
       catalogAdmissionVersion,
     );
     eventCount++;
+    if (event.type === 'run:failed') failureCode = event.error.code;
+    if (
+      event.type === 'run:started' ||
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData ||
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition
+    )
+      clockFloor = Math.max(clockFloor, Date.parse(event.timestamp));
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
     // Only the coverage fold can accept a disposition for a live invocation. Its
@@ -625,10 +662,34 @@ export function createCheckpointReconstructor(): {
       );
     }
     applyRunEvent(acc, event);
+    if (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition) {
+      if (event.type === 'node:started' && event.nodeType === 'subworkflow') {
+        if (
+          acc.childWaits.has(event.nodeId) ||
+          acc.nodeStates.has(event.nodeId) ||
+          (event.attemptNumber ?? 1) !== 1
+        )
+          throw new CorruptRunEventError(
+            acc.runId,
+            event.sequenceNumber,
+            event.type,
+            new Error('Repeated child dispatch.'),
+          );
+        acc.childWaits.set(event.nodeId, 1);
+      } else if (
+        event.type === 'node:completed' ||
+        event.type === 'node:failed' ||
+        event.type === 'node:skipped'
+      )
+        acc.childWaits.delete(event.nodeId);
+    }
     applyNodeEvent(acc, event);
     applyMediaJobEvent(acc, event);
     acc.nodeLife.apply(event, transition);
     applyGateEvent(acc, transition);
+    // A tree gate reports the limiting owner's projection. This run's
+    // own money comes only from its own usage, step and terminal rows.
+    if (catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition) return;
     if (event.type === 'budget:paused') {
       acc.cumulativeCostMicrocents = Math.max(acc.cumulativeCostMicrocents, event.spentMicrocents);
     } else if (event.type === 'budget:authorization' && event.authorization.state === 'paused') {
@@ -656,6 +717,16 @@ export function createCheckpointReconstructor(): {
     }
     const pendingDispatchHold = acc.suspensions.pendingDispatchHold(acc.runId);
     const releasedDispatchBasis = acc.suspensions.releasedDispatchBasis(acc.runId);
+    const gates = acc.suspensions.pendingGates(acc.runId);
+    // A crash can split a gate event and the aggregate pause. For private
+    // text runs only, read the actual outstanding decisions under the lease.
+    const runStatus =
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData &&
+      (acc.runStatus === 'running' || acc.runStatus === 'paused')
+        ? pendingDispatchHold || gates.length || acc.suspensions.pendingMediaJobs(acc.runId).length
+          ? 'paused'
+          : 'running'
+        : acc.runStatus;
     const completedNodeIds = [...acc.nodeStates]
       .filter(([, s]) => s.status === 'completed')
       .map(([id]) => id);
@@ -671,17 +742,23 @@ export function createCheckpointReconstructor(): {
       // A queued snapshot may already include later ledger rows, so never add these two counts.
       cumulativeUnpricedCalls: Math.max(ledgerUnpricedCalls, snapshotUnpricedCalls),
       schemaVersion: CHECKPOINT_SCHEMA_VERSION,
-      runStatus: acc.runStatus,
+      runStatus,
+      ...(failureCode === undefined ? {} : { failureCode }),
       workflowId: acc.workflowId,
+      ...(acc.parentRunId === undefined ? {} : { parentRunId: acc.parentRunId }),
       startedAtMs: acc.startedAtMs,
       admittedInputs: acc.admittedInputs,
       executionMode: acc.executionMode,
       ...(catalogAdmissionVersion === undefined ? {} : { catalogAdmissionVersion }),
       ...(pendingDispatchHold === undefined ? {} : { pendingDispatchHold }),
+      ...(acc.suspensions.unsafeReleasedDispatch(acc.runId)
+        ? { unsafeReleasedDispatch: true as const }
+        : {}),
       ...(releasedDispatchBasis.length === 0 ? {} : { releasedDispatchBasis }),
+      ...(acc.childWaits.size ? { childWaits: acc.childWaits } : {}),
       nodeStates: acc.nodeStates,
       completedNodeIds,
-      pendingGates: acc.suspensions.pendingGates(acc.runId).map((gate) => ({
+      pendingGates: gates.map((gate) => ({
         nodeId: gate.nodeId,
         gateId: gate.gateId,
         isBudgetGate: gate.isBudgetGate,
@@ -708,6 +785,10 @@ export function createCheckpointReconstructor(): {
       })),
       resolvedGateIds: acc.suspensions.resolvedGateIds(acc.runId),
       resolvedBudgetGateIds: acc.suspensions.resolvedGateIds(acc.runId, 'budget'),
+      ...(catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.textData ||
+      catalogAdmissionVersion === CATALOG_ADMISSION_VERSIONS.composition
+        ? { privateClockFloorMs: clockFloor }
+        : {}),
       lastSequenceNumber: acc.lastSequenceNumber,
       totalInputTokens: acc.totalInputTokens,
       totalOutputTokens: acc.totalOutputTokens,

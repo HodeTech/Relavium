@@ -21,7 +21,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
-import { createClient, runMigrations, type DbClient } from '@relavium/db';
+import { publishPortableComparison } from '../authoring/portable-procedure.test-support.js';
+import { createWorkflowRunQueue } from '../authoring/workflow-tool.js';
+import { WorkflowSharing } from '../chat/workflow-sharing.js';
+import { readWorkflowNames } from '../workflows/catalog.js';
+import { createClient, createRunHistoryReader, runMigrations, type DbClient } from '@relavium/db';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
 import type { Key } from 'ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -298,7 +302,7 @@ interface Rig {
   readonly states: LaunchState[];
   readonly startCalls: { readonly request: HostedStartRequest }[];
   readonly builds: ReturnType<typeof vi.fn>;
-  readonly startMcpClient: ReturnType<typeof vi.fn>;
+  readonly startMcpClient: ReturnType<typeof vi.fn<typeof realStartMcpClient>>;
   readonly home: string;
   readonly homeIo: ReturnType<typeof captureIo>;
   readonly snapshots: string[];
@@ -341,7 +345,7 @@ function rig(
     snapshots.push(JSON.stringify(channel.ui.getSnapshot()));
   });
   const builds = vi.fn();
-  const startMcpClient = vi.fn(() => realStartMcpClient([]));
+  const startMcpClient = vi.fn<typeof realStartMcpClient>(() => realStartMcpClient([]));
   const host = new RunHost({
     invocation: f.invocation,
     io: homeIo.io,
@@ -593,6 +597,69 @@ describe('the picker offers only what can run', () => {
     expect(await opened).toBe('');
     expect(r.startCalls).toHaveLength(0);
   });
+});
+
+it('requires fresh inputs and confirmation after a shared name is queued', async () => {
+  root = realpathSync(root);
+  const r = rig();
+  const k = keys(r);
+  const workflow = 'review-counts';
+  const reviewed = await publishPortableComparison({ cwd: root, home: r.home }, workflow);
+  const sharing = new WorkflowSharing();
+  sharing.bind({
+    destination: 'reviewer',
+    list: true,
+    launch: true,
+    current: () => true,
+    changed: vi.fn(),
+    read: () =>
+      readWorkflowNames({ cwd: root, projectConfigDir: join(root, '.relavium'), homeDir: r.home }),
+  });
+  const page = await sharing.review();
+  if (!page) throw Error('Expected a local catalog');
+  expect(page.selected).toEqual([]);
+  expect(await sharing.apply(page, [workflow], new AbortController().signal)).toBe(true);
+  const queue = createWorkflowRunQueue((name) => sharing.select(name));
+  const starts: string[] = [];
+  for (const confirm of [false, true]) {
+    expect(await queue.request({ workflow })).toMatchObject({ status: 'queued' });
+    const [request] = queue.drain();
+    if (!request) throw Error('Missing queued request');
+    expect(await sharing.recheck(request)).toBe('current');
+    const opened = r.launch.open(request.workflow, undefined, {
+      ...request.review,
+      leaveOnBack: true,
+      onStarted: (id) => starts.push(id),
+    });
+    const values = confirm ? reviewed.changed : reviewed.baseline;
+    for (const [index, name] of (['al', 'ar', 'bl', 'br', 'cl', 'cr'] as const).entries()) {
+      await shows(r, 'text', 'Input ' + (index + 1) + ' of 6: ' + name);
+      k.type(values[name]);
+      k.enter();
+    }
+    await shows(
+      r,
+      'chord',
+      'Run Compare supplied pairs with al=' + values.al + ', ar=13, bl=18, br=12, cl=4, cr=7?',
+    );
+    expect(runCount()).toBe(0);
+    expect(r.startCalls).toHaveLength(0);
+    if (!confirm) {
+      k.ctrlN();
+      expect(await opened).toBe(LAUNCH_CANCELLED);
+      expect(starts).toHaveLength(0);
+      expect(runCount()).toBe(0);
+      continue;
+    }
+    k.ctrlY();
+    expect(await opened).toContain('Started Compare supplied pairs · run ');
+  }
+  await idle(r);
+  expect(starts).toHaveLength(1);
+  expect(runStatuses()).toEqual(['completed']);
+  const [id] = starts;
+  if (!id) throw Error('Missing hosted run');
+  reviewed.validate(createRunHistoryReader(client.db).loadRunEvents(id), true);
 });
 
 describe('a double submit starts one run', () => {
@@ -982,12 +1049,16 @@ describe('a stop that reaches a run that is starting ends the flow (LAUNCH-2)', 
         cwd: spawn.cwd,
         grantedAt: '2026-11-24T00:00:00.000Z',
       });
-      let connectSignal: AbortSignal | undefined;
+      let connectSignal: Parameters<typeof realStartMcpClient>[1];
       r.startMcpClient.mockImplementation(
-        (_configs: unknown, signal?: AbortSignal) =>
+        (_configs, signal) =>
           new Promise<never>((_resolve, reject) => {
             connectSignal = signal;
-            signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+            const cancelConnect = () => {
+              signal?.removeEventListener('abort', cancelConnect);
+              reject(new Error('aborted'));
+            };
+            signal?.addEventListener('abort', cancelConnect);
           }),
       );
       const k = keys(r);
@@ -2812,4 +2883,86 @@ it('reloads a fixed project snapshot and requires a fresh launch with current ac
   await idle(r);
   expect(sent).toHaveBeenCalledTimes(3);
   expect(runStatuses().filter((s) => s === 'completed')).toHaveLength(1);
+}, 15000);
+
+it('rechecks an external grant before confirmation and binds it through the Home start', async () => {
+  const { scriptedResolver, textTurn } = await import('../chat/test-support.js');
+  const yaml = `schema_version: '1.0'
+workflow:
+  id: ref-check
+  inputs:
+    - { name: n, type: number }
+  agents:
+    - { $ref: ../agents/reader.agent.yaml }
+  nodes:
+    - { id: start, type: input }
+    - { id: read, type: agent, agent_ref: reader, prompt_template: 'Check {{inputs.n}}' }
+    - { id: answer, type: output }
+  edges:
+    - { from: start, to: read }
+    - { from: read, to: answer }
+`;
+  writeWorkflow('ref-check.relavium.yaml', yaml);
+  const directory = join(root, '.relavium', 'agents');
+  mkdirSync(directory);
+  const grant = (allowed: boolean) =>
+    writeFileSync(
+      join(directory, 'reader.agent.yaml'),
+      JSON.stringify({
+        id: 'reader',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        system_prompt: 'PRIVATE_READER',
+        tools: allowed ? ['read_file'] : [],
+      }),
+    );
+  grant(true);
+  const requests: import('@relavium/llm').LlmRequest[] = [];
+  const r = rig({
+    providers: scriptedResolver([textTurn('pass')], 'anthropic', (request) =>
+      requests.push(request),
+    ),
+  });
+  const key = keys(r);
+  const pick = async () => {
+    await shows(r, 'select', 'Run which workflow?');
+    key.enter();
+    await shows(r, 'text', 'Input 1 of 1: n');
+    key.type('42');
+  };
+  const first = r.launch.open();
+  await pick();
+  grant(false);
+  key.enter();
+  expect((await lastStep(r)).message).toContain('changed');
+  expect(await first).toBe('');
+  expect(r.startCalls).toHaveLength(0);
+  grant(true);
+  const second = r.launch.open();
+  await pick();
+  key.enter();
+  await shows(r, 'chord', 'Run ');
+  grant(false);
+  key.ctrlY();
+  expect((await lastStep(r)).message).toContain('A referenced agent changed');
+  expect(await second).toBe('');
+  expect(r.startCalls).toHaveLength(1);
+  expect(r.startCalls[0]?.request.expectedReferenceDigest).toBeDefined();
+  expect(runCount()).toBe(0);
+  expect(requests).toHaveLength(0);
+  const fresh = r.launch.open();
+  await pick();
+  key.enter();
+  await shows(r, 'chord', 'Run ');
+  key.ctrlY();
+  expect(await fresh).toMatch(/^Started ref-check/u);
+  await idle(r);
+  const before = r.startCalls[0]?.request;
+  const after = r.startCalls[1]?.request;
+  expect(after?.expectedSourceDigest).toBe(before?.expectedSourceDigest);
+  expect(after?.expectedReferenceDigest).toBeDefined();
+  expect(after?.expectedReferenceDigest).not.toBe(before?.expectedReferenceDigest);
+  expect(runStatuses()).toEqual(['completed']);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.tools ?? []).toEqual([]);
 }, 15000);

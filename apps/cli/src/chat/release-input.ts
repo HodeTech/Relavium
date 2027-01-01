@@ -1,0 +1,153 @@
+import { ReleaseReviewSchema, releaseTests, type ReleaseObservation } from '@relavium/shared';
+import type { ToolHost, ReleaseLease } from '@relavium/core';
+import { reviewGrant } from './review-grant.js';
+import { ReviewReads } from './review-reads.js';
+import { captureSuppliedReview, type ReviewSourceOwner } from './review-source.js';
+
+/** Only the independently supplied original collection can satisfy a read.
+ * Never substitute a workspace read or reuse a previous reader's receipt. */
+export function releaseInput(
+  input: unknown,
+  source: ReviewSourceOwner,
+  reader: object,
+  pages: unknown,
+  offeredTests?: unknown,
+) {
+  const parsed = ReleaseReviewSchema.safeParse(input);
+  if (!parsed.success) return;
+  const plan = parsed.data;
+  const tests = offeredTests === undefined ? undefined : releaseTests(plan, offeredTests);
+  if (offeredTests !== undefined && !tests) return;
+  // A lost origin invalidates the capture. A lost consumer retires that
+  // exact reader, including a denial observed only inside ReviewReads.
+  const authorized = reviewGrant();
+  const consumers = new WeakMap<object, ReturnType<typeof reviewGrant>>();
+  const captured = captureSuppliedReview(
+    {
+      get project() {
+        return source.project;
+      },
+      get selector() {
+        return source.selector;
+      },
+      get excluded() {
+        return source.excluded;
+      },
+      current: () => authorized(() => source.current()),
+      canRead: (path, version, recipient) => {
+        const check = recipient === reader ? authorized : consumers.get(recipient);
+        return !!check && check(() => source.canRead(path, version, recipient));
+      },
+    },
+    reader,
+    pages,
+  );
+  if (!captured) return;
+  const order = plan.sections
+    .flatMap((s) => [s.source, ...s.comparisons])
+    .flatMap((row) => row.originals);
+  if (tests) order.push(...tests);
+  const valid =
+    captured.inventory.members.length === order.length &&
+    order.every((item, index) => {
+      if (captured.inventory.members[index] !== item.member) return false;
+      const member = captured.read(item.member, reader);
+      return member?.version === item.version && member.text === JSON.stringify(item);
+    });
+  if (!valid || !captured.inventory.current()) {
+    captured.release();
+    return;
+  }
+  const reads = new ReviewReads(captured, {
+    receiptCapacity: plan.sections.length * 50 + 5 + (tests ? 10 : 0),
+    readBytes: 8388608,
+  });
+  // Keep the exact producing identity after its running scope closes.
+  // Only recheck eligibility here. Reading still needs a live scope.
+  const producers = new Set<ReleaseLease>();
+  const permitted = (lease: ReleaseLease) =>
+    lease.originals.every((o) => captured.eligible(o.member, lease));
+  return Object.freeze({
+    tests,
+    get plan() {
+      return structuredClone(plan);
+    },
+    current: () => captured.inventory.current(),
+    withdrawn() {
+      const lost: ReleaseLease[] = [];
+      for (const lease of producers) {
+        if (permitted(lease)) continue;
+        producers.delete(lease);
+        lost.push(lease);
+      }
+      return lost;
+    },
+    counts: () => reads.counts,
+    release: () => {
+      producers.clear();
+      reads.close();
+    },
+    scope(lease: ReleaseLease, live: () => boolean) {
+      if (!consumers.has(lease)) consumers.set(lease, reviewGrant());
+      producers.add(lease);
+      const allowed = new Map(lease.originals.map((item) => [item.member + '.json', item]));
+      const seen = new Set<string>();
+      const successful: { item: Readonly<ReleaseObservation>; handle: object }[] = [];
+      let invalid = false;
+      const current = () =>
+        live() &&
+        permitted(lease) &&
+        successful.every(
+          ({ item, handle }) => reads.view(handle, lease)?.text === JSON.stringify(item),
+        );
+      const unavailable = () => Promise.reject(new Error('Unavailable release observation.'));
+      const host: ToolHost = {
+        fs: {
+          writeFile: unavailable,
+          listDirectory: unavailable,
+          readFile: (path, options, signal) => {
+            const item = allowed.get(path);
+            if (
+              !item ||
+              signal?.aborted ||
+              options.glob ||
+              options.range ||
+              seen.has(path) ||
+              !current()
+            ) {
+              invalid = true;
+              return unavailable();
+            }
+            seen.add(path);
+            const handle = reads.observe(item.member, { reader: lease, current: live });
+            const member = handle && reads.view(handle, lease);
+            if (
+              !handle ||
+              !member ||
+              member.version !== item.version ||
+              member.text !== JSON.stringify(item) ||
+              !current()
+            )
+              return unavailable();
+            successful.push({ item, handle });
+            return Promise.resolve({
+              content: member.text,
+              mimeType: 'application/json',
+              sizeBytes: Buffer.byteLength(member.text),
+              lastModified: '1970-01-01T00:00:00.000Z',
+            });
+          },
+        },
+      };
+      return {
+        host,
+        current,
+        paths: [...allowed.keys()],
+        observations: () => successful.map((row) => row.item),
+        omission: () => !invalid && successful.length === 4 && current(),
+        complete: () => !invalid && seen.size === 5 && successful.length === 5 && current(),
+      };
+    },
+  });
+}
+export type ReleaseInput = NonNullable<ReturnType<typeof releaseInput>>;

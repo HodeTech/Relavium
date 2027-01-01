@@ -84,11 +84,13 @@ describe('ADR-0104 session coverage foundations', () => {
       )
       .map((row) => row.name);
     // 0052 adds six model guards. 0062 and 0066 protect the export seed.
-    // All twelve coverage triggers remain.
+    // 0072 keeps both private delivery handles visible. All twelve coverage triggers remain.
     expect(triggers).toEqual([
       'agent_sessions_admission_delete',
       'agent_sessions_admission_insert',
       'agent_sessions_admission_update',
+      'agent_sessions_private_removal',
+      'agent_sessions_private_visibility',
       'session_costs_usage_delete',
       'session_costs_usage_insert',
       'session_costs_usage_update',

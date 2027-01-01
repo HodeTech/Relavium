@@ -73,11 +73,18 @@ export function chatGrid(columns: number): ChatGrid {
 /**
  * What the margin of a row can say, closed on purpose: only the host sets one, from a fixed set, so no string of a model or a person can be one.
  * `yourTurn` is the first row of the person's turn (and the host's question record), `toolCall` a row of a tool call, `modelSwitch` the host's
- * model-switch notice, `agent` the first row of a reply, and `notice` a row of a notice. `notice` uses its word in both renderers. The reply uses
+ * model-switch notice, `agent` the first row of a reply, `agentActivity` a host delegation update and `notice` a general notice.
+ * `agentActivity` reads as `note` inline and `agent` in full screen. `notice` uses its word in both renderers. The reply uses
  * a word only inline, which is also how a row of a reply or a notice that starts
  * with one of the words says whose it is there (review round 1, S-2).
  */
-export type MarginRole = 'yourTurn' | 'toolCall' | 'modelSwitch' | 'agent' | 'notice';
+export type MarginRole =
+  | 'yourTurn'
+  | 'toolCall'
+  | 'modelSwitch'
+  | 'agent'
+  | 'notice'
+  | 'agentActivity';
 
 /** How a margin cell is drawn: the table's glyph, its plain (ASCII) form, or the inline renderer's role word. */
 export type MarginForm = 'glyph' | 'ascii' | 'word';
@@ -92,6 +99,7 @@ export const MARGIN_WORDS: Readonly<Record<MarginRole, string>> = Object.freeze(
   modelSwitch: 'note',
   agent: 'agent',
   notice: 'note',
+  agentActivity: 'note',
 });
 
 /** The longest role word determines when inline scrollback can safely advance. */
@@ -179,8 +187,11 @@ export function marginCell(role: MarginRole | undefined, grid: ChatGrid, form: M
   if (grid.margin <= 0) return '';
   const blank = ' '.repeat(grid.margin);
   if (role === undefined) return blank;
-  if (form === 'word' || role === 'notice') {
-    const word = MARGIN_WORDS[role];
+  if (form === 'word' || role === 'notice' || role === 'agentActivity') {
+    // In full screen replies have a blank margin. In spoken scrollback
+    // 'agent' already means a reply, so activity keeps the host's 'note'.
+    const word =
+      role === 'agentActivity' && form !== 'word' ? MARGIN_WORDS.agent : MARGIN_WORDS[role];
     return word.length + 1 <= grid.margin ? word.padEnd(grid.margin) : blank;
   }
   const glyphRole = GLYPH_OF_ROLE[role];

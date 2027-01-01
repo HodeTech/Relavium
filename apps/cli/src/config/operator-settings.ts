@@ -45,7 +45,7 @@ export const SETTINGS_SECTIONS = [
     id: 'delegation',
     label: 'Agents & budgets',
     effect:
-      'Choose how many delegated workers may run at once, how deep they may delegate, and an optional cost or token budget for the chat and for each worker.',
+      'Set worker limits, budgets and the response to unknown usage. Manage workflow examples, rehearsal and comparison.',
   },
   {
     id: 'context',
@@ -108,7 +108,13 @@ export const settingsHomeSummary = `Home only: ${homeSections}.`;
 export const settingsHomeHint = `${settingsHomeSummary} Open Maintenance for Chat history, Workflow runs or Agent & inline runs. Choose Resume on Home to return to a saved chat.`;
 
 export type SettingValue = boolean | number | string;
-export type SettingsTiming = 'user-turn' | 'chat' | 'restart' | 'model-list' | 'display';
+export type SettingsTiming =
+  | 'user-turn'
+  | 'chat'
+  | 'restart'
+  | 'model-list'
+  | 'display'
+  | 'authoring';
 
 type EditableFields = {
   preferences:
@@ -117,6 +123,9 @@ type EditableFields = {
     | 'command_timeout_seconds'
     | 'terminal_palette_v1'
     | 'reduce_motion'
+    | 'workflow_examples'
+    | 'workflow_rehearsal'
+    | 'workflow_comparison'
     | 'alt_screen'
     | 'mouse'
     | 'copy_on_select'
@@ -130,6 +139,7 @@ type EditableFields = {
     | 'prompt_cache'
     | 'chat_max_cost_microcents'
     | 'chat_max_total_tokens'
+    | 'stop_on_unknown_usage'
     | 'delegation_max_active'
     | 'delegation_max_depth'
     | 'delegation_child_max_cost_microcents'
@@ -327,7 +337,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'delegation_max_active',
     label: 'Live workers',
     detail:
-      'The most delegated workers that may run at once across this chat’s tree. 0 is unlimited; a project can only lower this ceiling.',
+      'Limits live workers across the chat tree. Set 0 to remove your ceiling. A lower repository limit still applies.',
     kind: 'count',
     default: 20,
     bounds: { min: 0, max: 256, suggested: 20 },
@@ -345,6 +355,50 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     default: 3,
     bounds: { min: 1, max: 3, suggested: 3 },
     timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'stop_on_unknown_usage',
+    label: 'Stop on unknown usage',
+    detail:
+      'Block new model requests in a chat and its workers if a usage receipt is missing. Active requests can still finish. Check /cost before continuing.',
+    kind: 'toggle',
+    default: false,
+    timing: 'chat',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'workflow_examples',
+    label: 'Workflow examples',
+    tasks: 'workflow author create procedure CI',
+    detail: 'Review and save local examples in /create and /author. Each file needs approval.',
+    kind: 'toggle',
+    default: false,
+    timing: 'authoring',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'workflow_rehearsal',
+    label: 'Rehearse workflow examples',
+    tasks: 'workflow examples test procedure',
+    detail: 'Test examples locally without models or live tools. Enable Workflow examples first.',
+    kind: 'toggle',
+    default: false,
+    timing: 'authoring',
+  },
+  {
+    section: 'delegation',
+    table: 'preferences',
+    name: 'workflow_comparison',
+    label: 'Compare workflow runs',
+    tasks: 'workflow history comparison',
+    detail: 'Compare two finished runs in this project or two rehearsed examples. No run starts.',
+    kind: 'toggle',
+    default: false,
+    timing: 'authoring',
   },
   {
     section: 'terminal',
@@ -723,6 +777,13 @@ export function settingEffect(
 ): string | undefined {
   if (before === after) return undefined;
   switch (id) {
+    case 'preferences.stop_on_unknown_usage':
+    case 'preferences.workflow_examples':
+    case 'preferences.workflow_rehearsal':
+    case 'preferences.workflow_comparison':
+      return after === undefined
+        ? undefined
+        : 'Remove this preference before using an older CLI that cannot read it.';
     case 'preferences.terminal_palette_v1':
       if (after === 'pastel-dark')
         return 'Use on a dark background. If unsure, cancel and choose Terminal.';

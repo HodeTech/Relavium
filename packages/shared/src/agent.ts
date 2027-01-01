@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import {
   URL_HAS_CREDENTIALS,
+  authoredUrl,
   chatLimit,
   findDuplicates,
   jsonSchemaMetadataSchema,
@@ -44,7 +45,7 @@ import { SessionContextLiteralsSchema } from './session-context-data.js';
 export const MAX_MODEL_FALLBACKS = 64;
 export const BuiltInProviderSchema = z.enum(LLM_PROVIDERS);
 
-/** Keep the Zod 3 adapter on the same pattern and reserved namespaces
+/** Keep the adapter on the same pattern and reserved namespaces
  * as ProviderIdentitySchema. Its Zod 4 form is shipped in the pinned
  * catalog validator. provider-definition.test.ts exercises both. */
 export const ProviderSchema = z
@@ -240,7 +241,7 @@ export const McpServerRefSchema = z
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
     env: z.record(z.string(), z.string()).optional(),
-    url: z.string().url().optional(),
+    url: authoredUrl.optional(),
     // Opt into a private/loopback network endpoint (ADR-0053 §3), scoped to the declared host:port — relaxes the
     // SSRF range-block AND permits plaintext for THAT local endpoint only. Network transports only.
     allow_local_endpoint: z.boolean().optional(),

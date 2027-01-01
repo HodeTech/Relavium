@@ -430,6 +430,7 @@ export function createSessionPersister(
     userDisplayText: string | undefined,
     tokensUsed: { input: number; output: number },
     toolHistory: readonly SessionToolHistoryEntry[],
+    finishReason: string,
     interruption?: SessionInterruption,
   ): void => {
     const direct = instruction.type === 'session_evidence' ? instruction : undefined;
@@ -485,6 +486,9 @@ export function createSessionPersister(
     deps.store.writeTurn({
       messages: staged.map((message) => ({
         message,
+        ...(interruption === undefined && message === staged.at(-1)
+          ? { meta: { finishReason } }
+          : {}),
         ...(message === user && userDisplayText !== undefined ? { meta: { userDisplayText } } : {}),
       })),
       session: record('active', { input: nextInput, output: nextOutput }),
@@ -613,6 +617,7 @@ export function createSessionPersister(
               pendingUserDisplayText,
               event.tokensUsed,
               event.toolHistory ?? [],
+              event.stopReason,
               event.interruption,
             );
             if (pendingReceipt) {
@@ -958,12 +963,18 @@ export function createSessionPersister(
         usageCoverage: snapshot.coverage,
       };
     },
-    begin: async (draft) => {
+    registerChild: (input) => {
+      if (!started || closed || durabilityFailure !== undefined)
+        throw new Error('session persistence is unavailable');
+      return deps.usageStore.registerChild({ ...input, sessionId: deps.sessionId });
+    },
+    begin: async (draft, child) => {
       if (!started || closed || durabilityFailure !== undefined)
         throw new Error('session persistence is unavailable');
       let receipt: SessionUsageReceipt | undefined;
       persistDurably(() => {
         receipt = deps.usageStore.beginInvocation({
+          ...(child ? { child } : {}),
           sessionId: deps.sessionId,
           model: draft.model,
           producerId,

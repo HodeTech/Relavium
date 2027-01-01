@@ -18,7 +18,7 @@ const workflowInquiry = z
   .strict();
 const adaptiveCall = z.object({ adaptive: AdaptiveOperationSchema }).strict();
 const launches = new Set(['delegate_task', 'invoke_agent', 'run_workflow', 'author_workflow']);
-type Origin = 'assignment' | 'user' | 'automatic' | 'attachment' | 'derived';
+type Origin = 'assignment' | 'user' | 'automatic' | 'single-read-return' | 'attachment' | 'derived';
 
 /** Bound by the host holding the turn lock. Model text, tool results,
  * project instructions and relay cards cannot manufacture an origin. */
@@ -48,8 +48,13 @@ export class WorkMandate {
       throw new Error('Workflow unavailable in this turn.');
     this.#adaptive = host;
   }
+  get statusOnly() {
+    return this.#origin === 'single-read-return';
+  }
   workflowOffer(id: string) {
     if (this.#textOnly) return false;
+    if (this.statusOnly) return id === 'delegation_status';
+    if (this.#origin === 'automatic' && !this.#adaptive && launches.has(id)) return false;
     return (
       !this.#adaptive ||
       (this.#adaptive.open?.() !== false &&
@@ -122,6 +127,11 @@ export class WorkMandate {
 
   check(calls: readonly Call[]): string | undefined {
     if (this.#textOnly && calls.length) return 'Explain the example in text without using tools.';
+    if (this.statusOnly) {
+      return calls.some((call) => call.name !== 'delegation_status' || call.providerExecuted)
+        ? 'Automatic single-read results allow status checks only. Report distinct workers and gaps. Do not start, retry or replace work.'
+        : undefined;
+    }
     if (this.#adaptive) return this.#checkProject(calls, this.#adaptive);
     if (this.#target) return this.#checkTarget(calls, this.#target);
     return this.#checkChanges(calls);
@@ -184,7 +194,12 @@ export class WorkMandate {
       this.#observe?.(target.id) !== target.revision
     )
       return blocked;
-    if (target.intent !== 'continue') return only.name === 'delegate_task' ? undefined : blocked;
+    if (target.intent !== 'continue') {
+      if (only.name !== 'delegate_task') return blocked;
+      if (z.object({ single_read: z.literal(true) }).safeParse(only.args).success)
+        return 'A selected Activity action cannot guarantee a single read. Start a separate direct assignment.';
+      return;
+    }
     const parsed = DelegationControlSchema.safeParse(only.args);
     if (only.name !== 'delegation_control' || !parsed.success) return blocked;
     const { id, action, assignmentRevision } = parsed.data;
@@ -226,7 +241,10 @@ export class WorkMandate {
         if (issue) return issue;
         if (action !== 'send') continue;
       } else if (!launches.has(call.name)) continue;
-      if (!this.#canLaunch()) return 'Only a new user instruction can authorize this work.';
+      if (!this.#canLaunch())
+        return this.#origin === 'automatic'
+          ? 'This automatic return cannot authorize new work. Report what started and what is missing. Do not retry.'
+          : 'Only a new user instruction can authorize this work.';
     }
     return undefined;
   }

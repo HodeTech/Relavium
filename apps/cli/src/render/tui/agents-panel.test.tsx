@@ -1,7 +1,7 @@
 import { WorkerProjection } from '../../delegation/worker-activity.js';
 import { withoutStyles } from './harness-util.js';
 import { createElement } from 'react';
-import { Box } from 'ink';
+import { Box, useApp } from 'ink';
 import { cleanup, render } from 'ink-testing-library';
 import type { DelegationSnapshot } from '@relavium/shared';
 import { createInlineWorkflowActivity } from '../../chat/inline-activity.js';
@@ -36,6 +36,49 @@ const worker = (overrides: Partial<DelegationSnapshot> = {}): DelegationSnapshot
 });
 
 describe('the delegated-agents dock', () => {
+  it('flushes a new review label once and leaves progress on the normal frame clock', async () => {
+    let app: ReturnType<typeof useApp> | undefined;
+    function Dock({ review, workflows }: { review?: string; workflows: number }) {
+      app = useApp();
+      return (
+        <AgentsPanel
+          workers={[]}
+          review={review}
+          workflows={workflows}
+          state={{ open: false, selected: 0 }}
+          nowMs={0}
+          color={false}
+        />
+      );
+    }
+    const view = render(<Dock workflows={1} />);
+    await new Promise((resolve) => setImmediate(resolve));
+    if (!app) throw Error('No renderer');
+    const flush = vi.spyOn(app, 'waitUntilRenderFlush').mockRejectedValueOnce(new Error('Closed'));
+    try {
+      view.rerender(<Dock workflows={1} review="Release review" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(flush).toHaveBeenCalledOnce();
+      expect(view.lastFrame()).toContain('Release review');
+      view.rerender(<Dock workflows={2} review="Release review" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(view.lastFrame()).toContain('2 workflows');
+      expect(flush).toHaveBeenCalledOnce();
+      view.rerender(<Dock workflows={2} review="2 reviews" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(view.lastFrame()).toContain('2 reviews');
+      expect(flush).toHaveBeenCalledTimes(2);
+      view.rerender(<Dock workflows={2} />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(flush).toHaveBeenCalledTimes(2);
+      view.rerender(<Dock workflows={2} review="Independent readings" />);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(flush).toHaveBeenCalledTimes(3);
+    } finally {
+      flush.mockRestore();
+    }
+  });
+
   it('updates a still dock on a workflow start, ignores node churn and detaches on unmount', async () => {
     const inline = createInlineWorkflowActivity({ now: () => 3 });
     let launching = false;
@@ -212,6 +255,37 @@ describe('the delegated-agents dock', () => {
     view.unmount();
   });
 
+  it('keeps the waiting count and opener on one line when a large mixed tree overflows', () => {
+    const workers = [
+      worker({ id: 'question', question: 'Which project?' }),
+      worker({ id: 'active' }),
+      ...Array.from({ length: 29 }, (_, i) =>
+        worker({ id: String(i), status: 'completed', endedAt: 1 }),
+      ),
+    ];
+    const view = render(
+      createElement(
+        Box,
+        { width: 64 },
+        createElement(AgentsPanel, {
+          workers,
+          workflows: 2,
+          nowMs: 2,
+          state: { open: false, selected: 0 },
+          columns: 64,
+          color: false,
+        }),
+      ),
+    );
+    const text = withoutStyles(view.lastFrame() ?? '');
+    expect(text).toContain('1 waiting');
+    expect(text).toContain('1 running');
+    expect(text).toContain('2 workflows');
+    expect(text).toContain('Down open');
+    expect(text.split('\n')).toHaveLength(1);
+    view.unmount();
+  });
+
   it('shows newly active and waiting workers ahead of old settlements on overflow', () => {
     const workers = [
       ...Array.from({ length: 7 }, (_, index) =>
@@ -349,7 +423,7 @@ it.each([40, 80])(
       result: () => ({ status: 'ok', worker: row }),
     });
     p.recordDelivery(row.id, row.revision, 'Clipped', true);
-    const frame = () => {
+    const frame = (review?: 'Independent readings' | '2 reviews') => {
       const view = render(
         createElement(
           Box,
@@ -357,6 +431,7 @@ it.each([40, 80])(
           createElement(AgentsPanel, {
             workers: [],
             page: p.operator.snapshot(),
+            ...(review ? { review } : {}),
             state: { open: false, selected: 0 },
             nowMs: 70_000,
             color: false,
@@ -373,6 +448,16 @@ it.each([40, 80])(
     expect(text).toContain(columns === 80 ? '1 finished' : '1 worker');
     expect(text).toContain('Down open');
     expect(text.split('\n')).toHaveLength(1);
+    for (const label of ['Independent readings', '2 reviews'] as const) {
+      const combined = frame(label);
+      expect(combined).toContain('1 alert');
+      expect(combined).toContain('Down open');
+      if (columns === 80) {
+        expect(combined).toContain(label);
+        expect(combined).toContain('with draft');
+      }
+      expect(combined.split('\n')).toHaveLength(1);
+    }
     const alert = p.operator.alert?.(row.id);
     if (!alert) throw new Error('Expected delivery alert');
     expect(p.operator.acknowledge?.(alert)).toBe(true);

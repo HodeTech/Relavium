@@ -5,7 +5,9 @@ import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   symlinkSync,
@@ -183,4 +185,61 @@ export function snapshotDependencyClosure(repository, owned, pins, portableBytes
   };
   writeFileSync(join(owned, 'dependency-runtime.json'), `${JSON.stringify(runtime, null, 2)}\n`);
   return runtime;
+}
+
+// The previous reader and its closed graph stay frozen. Only imports from
+// the current producer may select this separate, dependency-free Zod build.
+export function addProducerZod(repository, owned, runtime) {
+  const version = '4.6.7';
+  const relativePackageRoot = 'producer/zod@' + version;
+  const source = join(repository, 'node_modules/.pnpm', 'zod@' + version, 'node_modules/zod');
+  assert.equal(realpathSync(source), source, 'Producer validator root changed');
+  assert.equal(
+    lookup(join(repository, 'packages/shared'), 'zod'),
+    source,
+    'Producer validator version changed',
+  );
+  const target = join(owned, 'dependencies', relativePackageRoot);
+  const inventory = [];
+  const paths = readdirSync(source, { recursive: true })
+    .map(portable)
+    .filter((path) => !path.startsWith('src/') && /\.(?:[cm]?js|json)$/u.test(path))
+    .sort(byCodeUnit);
+  for (const path of paths) {
+    const original = join(source, path);
+    assert.equal(realpathSync(original), original, 'Producer validator file redirected');
+    assert.ok(lstatSync(original).isFile());
+    const bytes = readFileSync(original);
+    inventory.push({ path, bytes: bytes.length, sha256: digest(bytes) });
+    const destination = join(target, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, bytes, { flag: 'wx' });
+  }
+  assert.equal(
+    digest(JSON.stringify(inventory)),
+    '38fa804789a79b7c2a6a5a514ceeb0c92873ab21c3bf410afc7a7264610d23c8',
+    'Changed producer Zod package requires inventory review',
+  );
+  const metadata = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+  assert.equal(metadata.version, version);
+  assert.equal(metadata.name, 'zod');
+  assert.deepEqual(declaredEdges(metadata), []);
+  const producer = join(owned, 'producer');
+  mkdirSync(join(producer, 'node_modules'), { recursive: true });
+  symlinkSync(target, join(producer, 'node_modules/zod'), 'dir');
+  assert.equal(lookup(producer, 'zod'), target);
+  const predecessor = runtime.rootImports.find((item) => item.name === 'zod');
+  assert.equal(
+    lookup(join(owned, 'frozen'), 'zod'),
+    join(owned, 'dependencies', predecessor.target),
+  );
+  runtime.packages.push({ name: 'zod', relativePackageRoot, edges: [] });
+  runtime.producerZod = relativePackageRoot;
+  for (const file of inventory) {
+    runtime.files.push({
+      ...file,
+      path: portable(relative(owned, join(target, file.path))),
+      package: relativePackageRoot,
+    });
+  }
 }

@@ -258,7 +258,9 @@ describe('build*Args (argv → typed core args)', () => {
   });
 
   it('gate: a missing runId is the clean invocation fault (a bare `gate` without `list`)', () => {
-    expect(() => buildGateArgs(input([]))).toThrow(/`relavium gate` requires a <runId>/);
+    expect(() => buildGateArgs(input([]))).toThrow(
+      /`relavium gate` requires a <runId>.*gate list.*gate --close-private <sessionId>/,
+    );
   });
 
   it('provider.list: verify defaults false, true when the flag is present', () => {

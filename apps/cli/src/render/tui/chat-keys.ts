@@ -65,6 +65,11 @@ export const CHAT_KEYS = {
     verb: 'from an empty draft, take the last queued message back to edit it',
     presses: [{ input: '', key: { upArrow: true } }],
   },
+  inspectActivity: {
+    keys: 'Ctrl+↓',
+    verb: 'inspect work without losing a draft or answering a card',
+    presses: [{ input: '', key: { ctrl: true, downArrow: true } }],
+  },
   preferences: {
     keys: 'Ctrl+P',
     verb: 'open Settings while idle and keep your draft',

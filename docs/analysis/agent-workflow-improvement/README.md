@@ -1,6 +1,6 @@
 # Designing Relavium agents and workflows around verifiable outcomes
 
-> Product research and design proposal · 2026-12-29 · [Analysis](../README.md) · [Glossary](../../glossary.md)
+> Product research and design proposal · Updated 2026-12-30 · [Analysis](../README.md) · [Glossary](../../glossary.md)
 
 The [Phase 2.7 plan](../../roadmap/phases/phase-2.7-agent-workflow-coordination.md)
 maps these findings to engineering work, operator journeys and acceptance tests.
@@ -41,6 +41,12 @@ request**. Reversing the release groups changed which 24 were missing.
 Only 52 reports were common to both final sets. Home and standalone chat
 agreed. These numbers concern complete bodies in specific requests. They
 do not measure model comprehension or prove all copies were lost.
+
+The [80–200 report replay](delivery-boundaries-2026-12-30.md) found a
+drop from 80 complete reports to 73 in the next summary when just one
+more worker returned. At 200, reversing the return groups produced two
+sets of 80 with no common report. This is why the phase checks exact
+identities at every delivery boundary.
 
 The [decision trial](reduction-trial-2026-12-29.md) shows how one omitted fact
 can reverse a release decision. A [separate assessment control](experiments-2026-12-29.md#separate-valid-evidence-from-a-true-sentence)
@@ -148,8 +154,10 @@ family. The evidence gives no universal best team size.
 | How to adapt a plan when one observation changes many decisions | [Directed communication and a 200-role simulation](directed-communication-2026-12-29.md) |
 | What happened with 100 and 200 child sessions on four slots | [Data-dependent checks and one targeted repair](team-trial-2026-12-29.md) |
 | How to move from conversation to repeatable execution | [Workflow design, working YAML example and promotion review](workflows-2026-12-29.md) |
+| Can a completed workflow reach the wrong conclusion? | [Reproducible input and approval controls](workflow-controls-2026-12-30.md) |
 | Which evidence informed each design choice | [Research, limitations and local tests](research-2026-12-29.md) |
 | What was measured on this checkout | [Local experiments, controls and reproduction instructions](experiments-2026-12-29.md) |
+| Which reports reach the next summary in both hosts | [Delivery boundaries and reproducible 80, 81, 100 and 200 report trials](delivery-boundaries-2026-12-30.md) |
 | How to test completeness and a single contrary finding | [Executable reduction experiment](reduction-trial-2026-12-29.md) |
 | How to compare quality, cost, latency and usability fairly | [Evaluation protocol and qualification gates](evaluation-2026-12-29.md) |
 | Which trade-offs informed the phase | [Roadmap fit, delivery order, recovery and rollback](phase-inputs-2026-12-29.md) |

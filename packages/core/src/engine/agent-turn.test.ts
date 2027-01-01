@@ -1742,6 +1742,74 @@ describe('runAgentTurn — tool loop', () => {
       ]);
     });
 
+    it('withholds transfer arguments on correction and accepts a fresh grant for the same request', async () => {
+      const same = (id: string): StreamChunk[] => [
+        { type: 'tool_call_start', id, name: 'echo' },
+        { type: 'tool_call_delta', id, argsJsonDelta: '{"item":"PRIVATE_TRANSFER"}' },
+        { type: 'tool_call_end', id },
+        STOP('tool_use'),
+      ];
+      const inner = scriptedProvider('anthropic', [
+        same('first'),
+        same('again'),
+        [{ type: 'text_delta', text: 'done' }, STOP()],
+      ]);
+      const requests: string[] = [];
+      const provider: LlmProvider = {
+        ...inner,
+        stream(req, key) {
+          requests.push(JSON.stringify(req.messages));
+          return inner.stream(req, key);
+        },
+      };
+      const normal = stubRegistry();
+      let checks = 0;
+      const registry: ToolRegistry = {
+        ...normal,
+        dispatch(call, ctx) {
+          if (++checks === 1)
+            throw new ToolDeniedByUserError('echo', 'user_rejected', 'denied', {
+              denialClass: 'transfer',
+            });
+          return normal.dispatch(call, ctx);
+        },
+      };
+      const result = await runAgentTurn(baseParams(provider, { registry, limits: chatLimits }));
+      expect(result.text).toBe('done');
+      expect(checks).toBe(2);
+      expect(requests[1]).toContain('independent review pending');
+      expect(requests[1]).toContain('No approval is waiting');
+      expect(requests[1]).not.toContain('review a fresh assignment');
+      expect(requests[1]).not.toContain('PRIVATE_TRANSFER');
+      expect(requests[2]).toContain('PRIVATE_TRANSFER');
+    });
+    it.each(['transfer', 'stale_transfer', 'relay'] as const)(
+      'stops an identical %s refusal without claiming a mode decision',
+      async (denialClass) => {
+        const registry = stubRegistry(() => {
+          throw new ToolDeniedByUserError('echo', 'user_rejected', 'SECRET', {
+            denialClass,
+            explanation: 'PRIVATE',
+          });
+        });
+        const params = baseParams(
+          scriptedProvider('anthropic', [
+            toolUseTurn('first'),
+            toolUseTurn('second'),
+            toolUseTurn('third'),
+          ]),
+          { registry, limits: { ...chatLimits, maxToolCorrections: 5 } },
+        );
+        await expect(runAgentTurn(params)).rejects.toMatchObject({ code: 'tool_denied' });
+        const results = failedSummaries(params);
+        expect(results).toHaveLength(2);
+        expect(results[0]).toContain(
+          denialClass === 'relay' ? 'current question' : 'independent review pending',
+        );
+        expect(results[0]).not.toMatch(/PRIVATE|SECRET|current mode|user declined/u);
+      },
+    );
+
     it('lets a model that keeps calling denied tools end the turn on the correction budget', async () => {
       const registry = stubRegistry(() => {
         throw new ToolDeniedByUserError('echo', 'user_rejected', 'denied', { denialClass: 'mode' });
@@ -2093,6 +2161,98 @@ describe('runAgentTurn — the tool-round limit and its checkpoint (ADR-0136)', 
       Error.stackTraceLimit = saved;
     }
   }
+
+  it.each([15, 16, 17, 100])(
+    '2.7.A admits or refuses all %i sibling calls as one response',
+    async (width) => {
+      const ids = Array.from({ length: width }, (_, i) => 'batch-' + i);
+      const batch: StreamChunk[] = ids.flatMap((id) => [
+        { type: 'tool_call_start', id, name: 'echo' },
+        { type: 'tool_call_end', id },
+      ]);
+      for (const preceding of [0, 1]) {
+        const { provider, calls } = counted([
+          ...toolRounds(preceding),
+          [...batch, STOP('tool_use')],
+          [STOP()],
+        ]);
+        const registry = stubRegistry();
+        const completed: string[] = [];
+        const turn = runAgentTurn(
+          baseParams(provider, {
+            registry: {
+              ...registry,
+              dispatch: async (call, context) => {
+                const outcome = await registry.dispatch(call, context);
+                completed.push(call.id);
+                return outcome;
+              },
+            },
+          }),
+        );
+        if (width > 16) await expect(turn).rejects.toMatchObject({ code: 'turn_limit' });
+        else await turn;
+        expect(completed).toEqual([...(preceding ? ['c0'] : []), ...(width > 16 ? [] : ids)]);
+        expect(calls()).toBe(preceding + (width > 16 ? 1 : 2));
+      }
+    },
+  );
+
+  it.each([15, 16, 17, 100])(
+    '2.7.A counts actual dispatches across %i productive rounds',
+    async (rounds) => {
+      for (const limit of [16, undefined]) {
+        const { provider, calls } = counted([...toolRounds(rounds), [STOP()]]);
+        const { registry, dispatched } = counting();
+        const turn = runAgentTurn(
+          baseParams(provider, {
+            registry,
+            limits: {
+              ...(limit === undefined ? {} : { maxToolTurns: limit }),
+              maxToolCorrections: 3,
+            },
+          }),
+        );
+        if (limit !== undefined && rounds > limit)
+          await expect(turn).rejects.toMatchObject({ code: 'turn_limit' });
+        else await turn;
+        expect(dispatched()).toBe(Math.min(rounds, limit ?? rounds));
+        expect(calls()).toBe(dispatched() + 1);
+      }
+    },
+  );
+
+  it('2.7.C holds repeated empty observations at the explicit bound without limiting the next productive turn', async () => {
+    for (const capped of [true, false]) {
+      const { provider, calls } = counted([...toolRounds(20), [STOP()]]);
+      const pages: string[] = [];
+      const registry = stubRegistry((call) => {
+        const page = capped ? '' : call.id;
+        pages.push(page);
+        return {
+          output: page,
+          mediaAttachments: markUntrusted([]),
+          toolResult: markUntrusted({ type: 'tool_result', toolCallId: call.id, result: page }),
+          truncated: false,
+          events: {
+            call: { toolId: call.name, toolInput: {} },
+            result: { toolId: call.name, success: true, outputSummary: page },
+          },
+        };
+      });
+      const turn = runAgentTurn(
+        baseParams(provider, {
+          registry,
+          limits: { ...(capped ? { maxToolTurns: 4 } : {}), maxToolCorrections: 2 },
+        }),
+      );
+      if (capped) await expect(turn).rejects.toMatchObject({ code: 'turn_limit' });
+      else await turn;
+      expect(pages).toHaveLength(capped ? 4 : 20);
+      expect(new Set(pages).size).toBe(capped ? 1 : 20);
+      expect(calls()).toBe(pages.length + 1);
+    }
+  });
 
   describe('where nobody can answer (a hard stop)', () => {
     it('holds the round it refuses: nothing runs at the limit, and the turn ends with turn_limit', async () => {

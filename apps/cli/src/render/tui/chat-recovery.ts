@@ -9,6 +9,7 @@ export interface TurnAdvice {
   readonly saved?: 'saved' | 'empty' | 'failed';
   readonly sources?: DriverSources;
   readonly toolRounds?: number | undefined;
+  readonly directWorkers?: { readonly registered: number; readonly ongoing: number };
 }
 
 function home(advice: TurnAdvice | undefined): string {
@@ -145,7 +146,63 @@ export function limitSource(
   return '';
 }
 
-export function turnAdvice(message?: string, cap?: number, advice?: TurnAdvice) {
+type Completed = Extract<
+  import('@relavium/core').SessionStreamHandleEvent,
+  { type: 'session:turn_completed' }
+>;
+export function replyProgress(event: Completed) {
+  const coverage = event.usageCoverage;
+  return {
+    ...(event.toolHistory && {
+      recorded: event.toolHistory.length,
+      ok: event.toolHistory.filter((pair) => pair.result.outcome === 'ok').length,
+    }),
+    ...(coverage && {
+      pending: coverage.pendingInvocations,
+      unknown: coverage.unknownCalls,
+      unverified: coverage.unverified,
+    }),
+  };
+}
+
+export function blockedReply(
+  width: import('@relavium/shared').SessionInterruption['responseLimit'],
+  progress?: ReturnType<typeof replyProgress>,
+  workers?: TurnAdvice['directWorkers'],
+) {
+  if (
+    !width ||
+    !Number.isSafeInteger(width.requested) ||
+    !Number.isSafeInteger(width.allowed) ||
+    width.allowed <= 0 ||
+    width.requested <= width.allowed
+  )
+    return;
+  const parts = [
+    `${width.requested} tool calls in one reply (limit ${width.allowed}). None from that reply ran.`,
+  ];
+  if (progress?.recorded !== undefined)
+    parts.push(
+      `Earlier in this turn, ${progress.ok} of ${progress.recorded} recorded calls returned OK.`,
+    );
+  if (workers)
+    parts.push(
+      `Direct workers on record at that point · ${workers.registered} registered, ${workers.ongoing} ongoing.`,
+    );
+  if (progress?.unverified || progress?.unknown || progress?.pending)
+    parts.push(
+      `Usage unresolved · ${progress.pending} pending, ${progress.unknown} unknown. Check provider usage before continuing.`,
+    );
+  return parts.join(' ');
+}
+
+export function turnAdvice(
+  message?: string,
+  cap?: number,
+  advice?: TurnAdvice,
+  width?: import('@relavium/shared').SessionInterruption['responseLimit'],
+  progress?: ReturnType<typeof replyProgress>,
+) {
   const review =
     advice?.host === 'plain'
       ? 'Check the turn limits before another invocation.'
@@ -162,6 +219,12 @@ export function turnAdvice(message?: string, cap?: number, advice?: TurnAdvice) 
   // These failures all share turn_limit. Only name the configured ceiling
   // if the engine reported that exact stop. Never echo the diagnostic.
   const active = 'The session is still active. ';
+  const blocked = blockedReply(width, progress, advice?.directWorkers);
+  if (blocked) {
+    const inspect =
+      advice?.host === 'plain' ? 'Check earlier results' : 'Check /activity for earlier work';
+    return `${blocked} ${inspect} before continuing in smaller groups. The session is still active.`;
+  }
   const limit = advice?.toolRounds;
   if (limit !== undefined && message === `agent exceeded the ${limit}-round tool-call limit`)
     return (

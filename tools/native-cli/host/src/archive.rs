@@ -528,6 +528,9 @@ mod tests {
                 zip.start_file(
                     format!("relavium/{name}"),
                     SimpleFileOptions::default()
+                        // Match bundle.py's create_system = 3 on every build host.
+                        // A DOS creator loses the signed inventory's Unix modes.
+                        .system(zip::System::Unix)
                         .compression_method(zip::CompressionMethod::Deflated)
                         .unix_permissions(mode(name)),
                 )

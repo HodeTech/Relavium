@@ -2,6 +2,7 @@ import { render } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { OwnedTtyInput, OwnedTtyOutput } from '../../test-support.js';
+import type { NoticeFlush } from '../../engine/effect-retention.js';
 import { createChatStore } from './chat-store.js';
 import { createHomeController } from './home-controller.js';
 import { RootApp } from './home-app.js';
@@ -49,10 +50,15 @@ describe.each(['home', 'standalone'] as const)('mounted searchable picker in %s'
           onExit: () => {},
           onError: () => {},
         });
+        let flush: NoticeFlush | undefined;
+        const onRendererReady = (ready: NoticeFlush) => {
+          flush = ready;
+        };
         const mounted = render(
           surface === 'home'
             ? createElement(RootApp, {
                 controller,
+                onRendererReady,
                 nativePrompt: channel.ui,
                 nowMs: () => 0,
                 color,
@@ -65,7 +71,7 @@ describe.each(['home', 'standalone'] as const)('mounted searchable picker in %s'
                   };
                 },
               })
-            : createElement(NativePromptHost, { ui: channel.ui, color }),
+            : createElement(NativePromptHost, { ui: channel.ui, color, onRendererReady }),
           {
             stdin: input,
             stdout: output,
@@ -96,6 +102,10 @@ describe.each(['home', 'standalone'] as const)('mounted searchable picker in %s'
           const answer = channel.flow.pick({ message: 'Resume a session', load });
           await vi.waitFor(() => expect(channel.ui.getSnapshot().options).toHaveLength(6));
           await vi.waitFor(() => expect(output.frames.join('')).toContain('Session 0'));
+          // Output capture can precede the frame acknowledgement that admits a paste.
+          await vi.waitFor(() => expect(flush).toBeDefined());
+          if (!flush) throw Error('Picker did not mount');
+          await flush();
           input.push('\x1b[200~' + 'q'.repeat(256) + '\x1b[201~');
           await vi.waitFor(() => expect(channel.ui.getSnapshot().display).toHaveLength(256));
           await vi.waitFor(() => expect(channel.ui.getSnapshot().options).toHaveLength(6));

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,6 +16,9 @@ import {
   loadRunSnapshot,
   type RunHistoryStore,
 } from './run-history-store.js';
+import { createPrivateRunCustody } from './private-run-custody.js';
+import { unsettledRuns } from './run-settlement.js';
+import { unsettledSessions } from './history-archive-store.js';
 import { runs, runEvents, stepExecutions } from './schema.js';
 
 const TS = '2026-12-05T00:00:00.000Z';
@@ -38,9 +44,19 @@ describe('durable run admission contract', () => {
   let client: DbClient;
   let store: RunHistoryStore;
   let started: Extract<RunEvent, { type: 'run:started' }>;
+  let dir: string;
+  let previous: DbClient;
   beforeEach(async () => {
-    client = createClient(':memory:');
+    dir = mkdtempSync(join(tmpdir(), 'admit-owner-'));
+    const file = join(dir, 'db.sqlite');
+    previous = createClient(file);
+    client = createClient(file);
     runMigrations(client.db);
+    client.sqlite
+      .prepare(
+        "INSERT INTO agent_sessions (id, agent_slug, working_dir, created_at, updated_at) VALUES (?, 'default', ?, 1, 1)",
+      )
+      .run('chat', projectRoot);
     let next = 0;
     store = createRunHistoryStore(client.db, {
       uuid: () => `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`,
@@ -58,7 +74,11 @@ describe('durable run admission contract', () => {
       executionMode: 'local',
     };
   });
-  afterEach(() => client.sqlite.close());
+  afterEach(() => {
+    previous.sqlite.close();
+    client.sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   function arm(
     privateAuthority?: RunPrivateAuthorityBinding,
@@ -98,6 +118,236 @@ describe('durable run admission contract', () => {
       ],
     };
   }
+
+  function reserve() {
+    const custody = createPrivateRunCustody(client.db, () => Date.parse(TS));
+    const owner = {
+      runId: '43210000-0000-4000-8000-000000000001',
+      artifactId: '98760000-0000-4000-8000-000000000002',
+      ownerSessionId: 'chat',
+    };
+    const authority = binding(2);
+    const pending = custody.reserve(owner, authority, WORKFLOW.definitionJson, started.inputs);
+    const admission = {
+      privateOwner: owner,
+      privateAuthority: authority,
+      version: 2,
+      definitionJson: WORKFLOW.definitionJson,
+    } as const;
+    return { owner, custody, pending, admission, event: { ...started, runId: owner.runId } };
+  }
+
+  it('reserves the last custody slot through interrupted retirement and frees it only at finish', async () => {
+    const { pending, custody, owner } = reserve();
+    const add = (n: number) =>
+      custody.reserve(
+        {
+          ...owner,
+          runId: owner.runId.slice(0, -4) + String(n).padStart(4, '0'),
+          artifactId: owner.artifactId.slice(0, -4) + String(n).padStart(4, '0'),
+        },
+        binding(2),
+        WORKFLOW.definitionJson,
+        started.inputs,
+      );
+    for (let n = 3; n < 130; n++) add(n);
+    const retiring = await custody.retire(pending, 'cancel-start', () => undefined);
+    expect(custody.lookup('elsewhere', owner.runId)).toBeUndefined();
+    expect(custody.lookup('chat', owner.runId)).toEqual(retiring);
+    expect(() => add(130)).toThrow(RunAdmissionContractError);
+    expect(custody.pending('chat')).toHaveLength(128);
+    // Simulate an inherited over-capacity home with interrupted retirement.
+    client.sqlite
+      .prepare(
+        'INSERT INTO private_run_custody(run_id,artifact_id,owner_session_id,source_digest,invocation_digest,retiring) SELECT ?,?,owner_session_id,source_digest,invocation_digest,1 FROM private_run_custody WHERE run_id=?',
+      )
+      .run(
+        'ffffffff-0000-4000-8000-000000000001',
+        'ffffffff-0000-4000-8000-000000000002',
+        owner.runId,
+      );
+    expect(custody.page('chat').more).toBe(true);
+    expect(() => custody.pending('chat')).toThrow();
+    const last = custody.lookup('chat', 'ffffffff-0000-4000-8000-000000000001');
+    if (!last) throw Error('Missing retirement');
+    custody.finish(last);
+    expect(custody.page('chat').more).toBe(false);
+    custody.finish(retiring);
+    expect(add(130)).toBeDefined();
+  });
+
+  it('serializes start against pre-entry cancellation and rejects a late start after retirement', async () => {
+    const { owner, custody, pending, admission, event } = reserve();
+    store.armCatalogAdmission(admission);
+    expect(custody.pending('elsewhere')).toEqual([]);
+    expect(() => reserve()).toThrow(RunAdmissionContractError);
+    expect(() => custody.finish(pending)).toThrow(RunAdmissionContractError);
+    await expect(custody.retire(pending, 'delivered', () => undefined)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    const retiring = await custody.retire(pending, 'cancel-start', () => undefined);
+    expect(custody.pending('chat')).toEqual([retiring]);
+    custody.finish(retiring);
+    await expect(store.persistEvent(event)).rejects.toThrow(RunAdmissionContractError);
+    expect(loadRunSnapshot(client.db, owner.runId)).toBeUndefined();
+  });
+
+  it.each(['inputs', 'owner', 'artifact', 'binding', 'missing'] as const)(
+    'keeps the reservation for changed %s',
+    async (field) => {
+      const { owner, custody, pending, admission, event } = reserve();
+      const changed = {
+        ...owner,
+        ...(field === 'owner' ? { ownerSessionId: 'other' } : {}),
+        ...(field === 'artifact' ? { artifactId: owner.runId } : {}),
+      };
+      store.armCatalogAdmission({
+        version: 2,
+        definitionJson: WORKFLOW.definitionJson,
+        ...(field === 'missing' ? {} : { privateOwner: changed }),
+        privateAuthority:
+          field === 'binding' ? { ...binding(2), routes: [] } : admission.privateAuthority,
+      });
+      await expect(
+        store.persistEvent(field === 'inputs' ? { ...event, inputs: {} } : event),
+      ).rejects.toThrow(RunAdmissionContractError);
+      expect(custody.pending('chat')).toEqual([pending]);
+      expect(loadRunSnapshot(client.db, owner.runId)).toBeUndefined();
+    },
+  );
+
+  it('requires the same visible chat workspace at reservation', () => {
+    const update = previous.sqlite.prepare(
+      'UPDATE agent_sessions SET working_dir=?,deleted_at=? WHERE id=?',
+    );
+    update.run('/other', null, 'chat');
+    expect(reserve).toThrow(RunAdmissionContractError);
+    update.run(projectRoot, 1, 'chat');
+    expect(reserve).toThrow(RunAdmissionContractError);
+    previous.sqlite.exec("DELETE FROM agent_sessions WHERE id='chat'");
+    expect(reserve).toThrow(RunAdmissionContractError);
+  });
+
+  it('retires a direct failure after the admission append consumed sequence one', async () => {
+    const { owner, custody, pending, admission, event } = reserve();
+    store.armCatalogAdmission(admission);
+    await store.persistEvent(event);
+    const lease = store.leases.acquire(owner.runId, 'owner', 1000);
+    if (!lease) throw new Error('missing fixture lease');
+    const fence = { ownerId: lease.ownerId, generation: lease.generation };
+    await store.persistEvent(
+      {
+        runId: owner.runId,
+        timestamp: TS,
+        type: 'run:failed',
+        sequenceNumber: 2,
+        error: { code: 'internal', message: 'Interrupted', retryable: false },
+        partialOutputs: {},
+      },
+      { fence },
+    );
+    await expect(
+      custody.retire({ ...pending, state: 'entered' }, 'delivered', () => undefined),
+    ).rejects.toThrow(RunAdmissionContractError);
+    store.leases.release(owner.runId, lease.ownerId, lease.generation);
+    const retiring = await custody.retire(
+      { ...pending, state: 'entered' },
+      'delivered',
+      () => undefined,
+    );
+    custody.finish(retiring);
+    expect(custody.pending('chat')).toEqual([]);
+    expect(store.loadRun(owner.runId)?.status).toBe('failed');
+  });
+
+  it('holds both history owners through start, settlement and interrupted scratch removal', async () => {
+    const { owner, custody, pending, admission, event } = reserve();
+    const id = owner.runId;
+    const retained = (expected: boolean) => {
+      expect(unsettledSessions(client.db, ['chat']).has('chat')).toBe(expected);
+      expect(unsettledRuns(client.db, [id]).has(id)).toBe(expected);
+    };
+    retained(true);
+    store.armCatalogAdmission(admission);
+    await store.persistEvent(event);
+    expect(() =>
+      previous.sqlite.prepare('INSERT INTO run_admission_writes(run_id) VALUES (?)').run(id),
+    ).toThrow(/private delivery/);
+    const entered = { ...pending, state: 'entered' } as const;
+    expect(custody.pending('chat')).toEqual([entered]);
+    await expect(custody.retire(pending, 'cancel-start', () => undefined)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    await expect(custody.retire(entered, 'delivered', () => undefined)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    const lease = store.leases.acquire(id, 'owner', 1000);
+    if (!lease) throw new Error('missing lease');
+    const fence = { ownerId: lease.ownerId, generation: lease.generation };
+    await store.persistEvent(
+      { ...barrier, runId: id, version: 2 },
+      { fence, expectedLastSequenceNumber: 0 },
+    );
+    await store.persistEvent(
+      { runId: id, timestamp: TS, sequenceNumber: 2, type: 'run:cancelled' },
+      { fence, expectedLastSequenceNumber: 1 },
+    );
+    retained(true);
+    for (const [table, key] of [
+      ['runs', id],
+      ['agent_sessions', 'chat'],
+    ] as const) {
+      for (const assignment of ['deleted_at=1', "history_archive_id='archive'"]) {
+        expect(() =>
+          previous.sqlite.prepare(`UPDATE ${table} SET ${assignment} WHERE id=?`).run(key),
+        ).toThrow(/private run delivery/);
+      }
+    }
+    await expect(custody.retire(entered, 'delivered', () => undefined)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    for (const value of [NaN, Infinity, -1]) {
+      await expect(
+        createPrivateRunCustody(client.db, () => value).retire(
+          entered,
+          'delivered',
+          () => undefined,
+        ),
+      ).rejects.toThrow(RunAdmissionContractError);
+    }
+    store.leases.release(id, lease.ownerId, lease.generation);
+    const change = previous.sqlite.prepare(
+      'UPDATE runs SET workflow_definition_snapshot=? WHERE id=?',
+    );
+    change.run('changed', id);
+    await expect(custody.retire(entered, 'delivered', () => undefined)).rejects.toThrow(
+      RunAdmissionContractError,
+    );
+    change.run(WORKFLOW.definitionJson, id);
+    let checks = 0;
+    await expect(
+      custody.retire(entered, 'delivered', () => {
+        if (++checks === 2)
+          previous.sqlite.prepare("UPDATE agent_sessions SET updated_at=2 WHERE id='chat'").run();
+      }),
+    ).rejects.toThrow(RunAdmissionContractError);
+    expect(checks).toBeGreaterThanOrEqual(2);
+    expect(custody.pending('chat')).toEqual([entered]);
+    const retiring = await custody.retire(entered, 'delivered', () => undefined);
+    retained(true);
+    expect(() => custody.finish({ ...retiring, ownerSessionId: 'other' })).toThrow(
+      RunAdmissionContractError,
+    );
+    const reopened = createPrivateRunCustody(client.db);
+    expect(reopened.pending('chat')).toEqual([retiring]);
+    reopened.finish(retiring);
+    retained(false);
+    expect(previous.sqlite.prepare('UPDATE runs SET deleted_at=1 WHERE id=?').run(id).changes).toBe(
+      1,
+    );
+    previous.sqlite.prepare('UPDATE runs SET deleted_at=NULL WHERE id=?').run(id);
+    expect(store.loadRun(id)?.status).toBe('cancelled');
+  });
 
   function ownedFirstEvent() {
     const lease = store.leases.acquire(runId, 'owner', 1000);
@@ -173,7 +423,7 @@ describe('durable run admission contract', () => {
     expect(() =>
       store.armCatalogAdmission({
         // @ts-expect-error - exercise the runtime guard for an untyped host caller.
-        version: 3,
+        version: 4,
         definitionJson: WORKFLOW.definitionJson,
       }),
     ).toThrow(RunAdmissionContractError);

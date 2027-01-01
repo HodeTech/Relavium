@@ -1,3 +1,4 @@
+import { clearCommittedTreeTerminals } from '../run-core/composition-close.js';
 import { randomUUID } from 'node:crypto';
 
 import { type NodeExecutor, WorkflowEngine } from '@relavium/core';
@@ -60,6 +61,7 @@ export function reconcileInterruptedRuns(
       now: () => Date.now(),
       workflow: RECONCILE_ONLY_SCOPE,
     });
+    await clearCommittedTreeTerminals(store, terminalOutboxPath);
     const host = createCliHost(store, {
       media: { referenceDb: db },
       terminalOutboxPath,

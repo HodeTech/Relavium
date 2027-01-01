@@ -36,14 +36,24 @@ import {
   type SQL,
 } from 'drizzle-orm';
 
+import {
+  closeComposition,
+  type CompositionClosure,
+  compositionWrite,
+  compositionInvocationDigest,
+  type CompositionOwner,
+} from './composition-store.js';
 import type { Db, TxDb } from './client.js';
 import { withBusyRetry, withBusyRetryAsync } from './retry.js';
 import {
   encodePrivateAuthorityBinding,
+  privateInvocationDigest,
   RunAdmissionContractError,
   type RunCatalogAdmission,
 } from './run-admission.js';
 import {
+  compositionRuns,
+  privateRunCustody,
   runAdmissionWrites,
   runCosts,
   runEvents,
@@ -283,6 +293,7 @@ export interface RunHistoryWorkflow {
 }
 
 export interface RunHistoryStoreDeps {
+  readonly composition?: CompositionOwner;
   /** Row-PK source (the engine supplies run/node ids inside events, but DB row ids are the store's). */
   readonly uuid: () => string;
   /** epoch-ms clock — used only for the `workflows` catalog row, which `resolveWorkflowId` mints before any event. */
@@ -992,7 +1003,17 @@ function readInterruptedRuns(db: Db): InterruptedRunInfo[] {
     })
     .from(runs)
     .leftJoin(runEvents, eq(runEvents.runId, runs.id))
-    .where(and(inArray(runs.status, [...NON_TERMINAL_STATUSES]), isNull(runs.deletedAt)))
+    // Version 3 recovers from the reviewed root with every owner present.
+    .where(
+      and(
+        inArray(runs.status, [...NON_TERMINAL_STATUSES]),
+        isNull(runs.deletedAt),
+        or(
+          isNull(runs.catalogAdmissionVersion),
+          ne(runs.catalogAdmissionVersion, CATALOG_ADMISSION_VERSIONS.composition),
+        ),
+      ),
+    )
     .orderBy(asc(runs.id), asc(runEvents.seq))
     .all();
   const interrupted = new Map<string, InterruptedRunInfo>();
@@ -1195,6 +1216,11 @@ function verifyAdmissionAppend(
       return;
     return refuse();
   }
+  if (
+    marker === CATALOG_ADMISSION_VERSIONS.composition &&
+    (!ctx?.fence || ctx.expectedLastSequenceNumber === undefined)
+  )
+    refuse();
   if (second.seq !== 1 || second.eventType !== 'run:admission_contract') return refuse();
   const barrier = tx
     .select({
@@ -1233,8 +1259,9 @@ function verifyDispatchTransition(
     .where(eq(runs.id, runId))
     .get();
   if (
-    row?.version !== CATALOG_ADMISSION_VERSIONS.textData ||
-    row.privateAuthority === null ||
+    !row ||
+    (row.version !== CATALOG_ADMISSION_VERSIONS.composition &&
+      (row.version !== CATALOG_ADMISSION_VERSIONS.textData || row.privateAuthority === null)) ||
     (row.status !== 'running' && row.status !== 'paused') ||
     ctx?.fence === undefined ||
     ctx.expectedLastSequenceNumber === undefined
@@ -1302,7 +1329,8 @@ function verifyRunAppendGuards(
   event: RunEvent,
   runId: string,
   ctx: DurableWriteContext | undefined,
-): void {
+): number | null {
+  let predecessor: number | null = null;
   // **The compare-and-append (ADR-0078 §2), INSIDE this transaction and through `tx`.** Outside it the
   // read and the insert would be two statements a concurrent writer could interleave, which is the exact
   // race the guard exists to close; through the outer `db` it would, on a pooled Postgres driver, be a
@@ -1312,15 +1340,16 @@ function verifyRunAppendGuards(
   // `max(seq)` rather than a denormalized `runs.last_event_seq`: the unique index on (run_id, seq) already
   // serves it, so there is no migration, no drizzle snapshot regeneration, and no second source of truth
   // that can drift from the rows it describes.
-  if (ctx?.expectedLastSequenceNumber !== undefined) {
+  const expected = ctx?.expectedLastSequenceNumber;
+  if (expected !== undefined) {
     const actual =
       tx
         .select({ max: sql<number | null>`max(${runEvents.seq})` })
         .from(runEvents)
         .where(eq(runEvents.runId, runId))
         .get()?.max ?? -1;
-    if (actual !== ctx.expectedLastSequenceNumber) {
-      throw new AppendConflictError(runId, ctx.expectedLastSequenceNumber, actual);
+    if (actual !== expected) {
+      throw new AppendConflictError(runId, expected, actual);
     }
     // **…and the event must be AHEAD of the log, which the equality above does not say.** Sequence gaps
     // are legitimate — a transient event consumes a number without becoming a row — so the `(run_id, seq)`
@@ -1329,13 +1358,12 @@ function verifyRunAppendGuards(
     // at 5, `applyDerived` marked the run finished, and `listInterruptedRuns()` stopped reporting it. The
     // terminal-outbox drain is the reachable path, and it deletes its recovery entry on that false success.
     if (event.sequenceNumber <= actual) {
-      throw new AppendConflictError(
-        runId,
-        ctx.expectedLastSequenceNumber,
-        actual,
-        event.sequenceNumber,
-      );
+      throw new AppendConflictError(runId, expected, actual, event.sequenceNumber);
     }
+    // Only the guarded durable head observed here can explain a jump.
+    // Even a reclaimed terminal may have followed an unsuccessful write.
+    if (actual >= 0 && event.sequenceNumber > actual + 1 && !TERMINAL_EVENT_TYPES.has(event.type))
+      predecessor = actual;
   }
   // **The fence (ADR-0079 §2), beside the append guard and inside the SAME transaction.** Checked here
   // rather than before it because both are refusals of the same write and both must be atomic with it;
@@ -1358,14 +1386,20 @@ function verifyRunAppendGuards(
       throw new LeaseFencedError(runId, ctx.fence.ownerId, ctx.fence.generation, lease?.generation);
     }
   }
+  return predecessor;
 }
 
 /** Wire a {@link RunHistoryStore} over a `@relavium/db` connection. */
-export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHistoryStore {
+export function createRunHistoryStore(
+  db: Db,
+  deps: RunHistoryStoreDeps,
+): RunHistoryStore & { closeTree: (members: readonly CompositionClosure[]) => void } {
   // The store's own read methods are the workflow-agnostic reader's — one implementation per query, and the
   // 2.I read commands reach the same SQL without this store's workflow scope (createRunHistoryReader).
   const reader = createRunHistoryReader(db);
+  const composition = deps.composition ? structuredClone(deps.composition) : undefined;
   interface ArmedAdmission {
+    readonly privateOwner?: RunCatalogAdmission['privateOwner'];
     readonly version: CatalogAdmissionVersion;
     readonly definitionJson: string;
     readonly privateAuthorityBindingJson: string | null;
@@ -1379,6 +1413,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
     if (
       creationAttempted ||
       triggerMetadata !== undefined ||
+      composition !== undefined ||
       bindings.size === 0 ||
       bindings.size > 512 ||
       [...bindings].some(([name, version]) => name === '' || !/^[a-f0-9]{64}$/u.test(version))
@@ -1392,6 +1427,11 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       creationAttempted ||
       armedAdmission !== undefined ||
       !isWritableCatalogAdmissionVersion(admission.version) ||
+      (admission.privateOwner !== undefined &&
+        admission.version !== CATALOG_ADMISSION_VERSIONS.textData) ||
+      (admission.version === CATALOG_ADMISSION_VERSIONS.composition) !==
+        (composition !== undefined) ||
+      (composition && (admission.privateAuthority !== undefined || !deps.projectRoot)) ||
       admission.definitionJson !== deps.workflow.definitionJson
     )
       throw new RunAdmissionContractError(
@@ -1412,6 +1452,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         );
     }
     armedAdmission = {
+      privateOwner: admission.privateOwner && { ...admission.privateOwner },
       version: admission.version,
       definitionJson: admission.definitionJson,
       projectRoot: deps.projectRoot ?? null,
@@ -1430,6 +1471,19 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
   // retried as an unmarked historical run on this store instance.
   const creationAdmission = (event: RunEvent): ArmedAdmission | undefined => {
     if (event.type !== 'run:started') return undefined;
+    if (
+      composition &&
+      (!armedAdmission ||
+        !deps.projectRoot ||
+        composition.invocationDigest !==
+          compositionInvocationDigest(
+            composition.planDigest,
+            deps.projectRoot,
+            armedAdmission.definitionJson,
+            event.inputs,
+          ))
+    )
+      throw new RunAdmissionContractError('The reviewed workflow invocation changed.');
     if (triggerMetadata !== undefined && (creationAttempted || event.sequenceNumber !== 0))
       throw new RunAdmissionContractError('The workflow’s MCP launch evidence is unavailable.');
     if (
@@ -1561,6 +1615,45 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
           updatedAt: ts,
         };
         tx.insert(runs).values(row).run();
+        const owner = admission?.privateOwner;
+        if (owner) {
+          const authority = admission.privateAuthorityBindingJson;
+          if (
+            !authority ||
+            owner.runId !== runId ||
+            tx
+              .update(privateRunCustody)
+              .set({ enteredRunId: runId })
+              .where(
+                and(
+                  eq(privateRunCustody.runId, runId),
+                  eq(privateRunCustody.artifactId, owner.artifactId),
+                  eq(privateRunCustody.ownerSessionId, owner.ownerSessionId),
+                  eq(
+                    privateRunCustody.invocationDigest,
+                    privateInvocationDigest(authority, event.inputs),
+                  ),
+                  isNull(privateRunCustody.enteredRunId),
+                  eq(privateRunCustody.retiring, false),
+                ),
+              )
+              .run().changes !== 1
+          )
+            throw new RunAdmissionContractError(
+              'The private invocation no longer matches its review.',
+            );
+        } else if (
+          admission?.version === CATALOG_ADMISSION_VERSIONS.textData &&
+          tx
+            .select({ id: privateRunCustody.runId })
+            .from(privateRunCustody)
+            .where(eq(privateRunCustody.runId, runId))
+            .get()
+        ) {
+          throw new RunAdmissionContractError(
+            'The private invocation needs its original chat review.',
+          );
+        }
         return;
       }
       case 'node:started': {
@@ -1865,7 +1958,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
     admission?: ArmedAdmission,
     abandon = false,
   ): void => {
-    verifyRunAppendGuards(tx, event, runId, ctx);
+    const checkedPreviousSeq = verifyRunAppendGuards(tx, event, runId, ctx);
     // **Exactly one terminal (ADR-0036), held HERE for every writer.** Neither check above stops a second
     // one: the engine exempts its terminal from the append guard (ADR-0078 §2), and a writer that never
     // acquired a lease carries no fence. The reachable case is a `reconcile()` in another process settling a
@@ -1890,10 +1983,13 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
             .from(runs)
             .where(eq(runs.id, runId))
             .get()?.version;
+    if ((version === CATALOG_ADMISSION_VERSIONS.composition) !== (composition !== undefined))
+      throw new RunAdmissionContractError('Use the reviewed workflow tree to continue this run.');
     verifyAdmissionAppend(tx, event, runId, ctx, version);
     const dispatchStatus = verifyDispatchTransition(tx, event, runId, ctx, abandon);
     const compatibleWriter = version === CATALOG_ADMISSION_VERSIONS.textData;
-    if (compatibleWriter) tx.insert(runAdmissionWrites).values({ runId }).run();
+    if (compatibleWriter)
+      tx.insert(runAdmissionWrites).values({ runId, privateDelivery: true }).run();
     try {
       // The DB guard derives the active suspension from the immutable event log.
       // A verified release appends before updating the row, atomically; all other
@@ -1903,6 +1999,7 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         id: deps.uuid(),
         runId,
         seq: event.sequenceNumber,
+        checkedPreviousSeq,
         eventType: event.type,
         nodeId: 'nodeId' in event ? event.nodeId : null,
         // The full canonical RunEvent (lossless); the seq/eventType/nodeId/ts columns are denormalized projections.
@@ -1919,6 +2016,34 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
   };
 
   return {
+    closeTree: (members) =>
+      withBusyRetry(() =>
+        db.transaction(
+          (tx) =>
+            closeComposition(
+              tx,
+              composition,
+              deps.projectRoot,
+              deps.now(),
+              deps.uuid(),
+              members,
+              (draft, ctx) => {
+                const event = RunEventSchema.parse(draft);
+                if (!event.runId) throw new RunAdmissionContractError('Missing run for closure.');
+                fold(
+                  tx,
+                  event,
+                  event.runId,
+                  isoToEpochMs(event.timestamp),
+                  ctx,
+                  undefined,
+                  event.type === 'run:dispatch_released',
+                );
+              },
+            ),
+          { behavior: 'immediate' },
+        ),
+      ),
     armCatalogAdmission,
     armMcpNetworkBindings,
     resolveWorkflowId: (slug) => {
@@ -1978,9 +2103,21 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         // before we sleep. Within a single branch the engine awaits these sequentially, so no event can
         // overtake its own predecessor.
         await withBusyRetryAsync(() =>
-          db.transaction((tx) => fold(tx, parsed, runId, ts, ctx, admission), {
-            behavior: 'immediate',
-          }),
+          db.transaction(
+            (tx) =>
+              compositionWrite(
+                tx,
+                composition,
+                runId,
+                deps.projectRoot,
+                deps.now,
+                () => fold(tx, parsed, runId, ts, ctx, admission),
+                parsed,
+              ),
+            {
+              behavior: 'immediate',
+            },
+          ),
         );
       } catch (error) {
         // Preserve the root cause (error-handling.md): never swallow it to rethrow a vaguer one.
@@ -1999,20 +2136,38 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
         db.transaction(
           (tx) => {
             const ts = isoToEpochMs(parsed.timestamp);
-            fold(tx, parsed, parsed.runId, ts, ctx, undefined, true);
+            compositionWrite(
+              tx,
+              composition,
+              parsed.runId,
+              deps.projectRoot,
+              deps.now,
+              () => fold(tx, parsed, parsed.runId, ts, ctx, undefined, true),
+              parsed,
+            );
             // No gap where an older writer can settle the released run. The user
             // abandonment and actual terminal are one transaction.
             const cancelled: RunEvent = {
               type: 'run:cancelled',
+              ...(parsed.parentRunId ? { parentRunId: parsed.parentRunId } : {}),
               runId: parsed.runId,
               timestamp: parsed.timestamp,
               sequenceNumber: nextSequence,
               cumulativeCostMicrocents: currentRunCost(tx, parsed.runId),
             };
-            fold(tx, cancelled, parsed.runId, ts, {
-              ...ctx,
-              expectedLastSequenceNumber: parsed.sequenceNumber,
-            });
+            compositionWrite(
+              tx,
+              composition,
+              parsed.runId,
+              deps.projectRoot,
+              deps.now,
+              () =>
+                fold(tx, cancelled, parsed.runId, ts, {
+                  ...ctx,
+                  expectedLastSequenceNumber: parsed.sequenceNumber,
+                }),
+              cancelled,
+            );
           },
           { behavior: 'immediate' },
         ),
@@ -2027,38 +2182,43 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       acquire: (runId, ownerId, ttlMs) =>
         withBusyRetry(() =>
           db.transaction(
-            (tx) => {
-              const now = deps.now();
-              const current = tx.select().from(runLeases).where(eq(runLeases.runId, runId)).get();
-              // A DIFFERENT owner holding a LIVE lease is the only refusal. Same owner ⇒ renewal; expired ⇒
-              // takeover. Expiry is `deps.now()`, the store's clock, never the caller's.
-              if (current !== undefined && current.ownerId !== ownerId && current.expiresAt > now) {
-                return undefined;
-              }
-              const generation = (current?.generation ?? 0) + 1;
-              const row: NewRunLeaseRow = {
-                runId,
-                ownerId,
-                generation,
-                expiresAt: now + ttlMs,
-                createdAt: current?.createdAt ?? now,
-                updatedAt: now,
-              };
-              if (current === undefined) {
-                tx.insert(runLeases).values(row).run();
-              } else {
-                tx.update(runLeases)
-                  .set({ ownerId, generation, expiresAt: row.expiresAt, updatedAt: now })
-                  .where(eq(runLeases.runId, runId))
-                  .run();
-              }
-              return {
-                runId,
-                ownerId,
-                generation,
-                expiresAt: row.expiresAt,
-              } satisfies RunLease;
-            },
+            (tx) =>
+              compositionWrite(tx, composition, runId, deps.projectRoot, deps.now, () => {
+                const now = deps.now();
+                const current = tx.select().from(runLeases).where(eq(runLeases.runId, runId)).get();
+                // A DIFFERENT owner holding a LIVE lease is the only refusal. Same owner ⇒ renewal; expired ⇒
+                // takeover. Expiry is `deps.now()`, the store's clock, never the caller's.
+                if (
+                  current !== undefined &&
+                  current.ownerId !== ownerId &&
+                  current.expiresAt > now
+                ) {
+                  return undefined;
+                }
+                const generation = (current?.generation ?? 0) + 1;
+                const row: NewRunLeaseRow = {
+                  runId,
+                  ownerId,
+                  generation,
+                  expiresAt: now + ttlMs,
+                  createdAt: current?.createdAt ?? now,
+                  updatedAt: now,
+                };
+                if (current === undefined) {
+                  tx.insert(runLeases).values(row).run();
+                } else {
+                  tx.update(runLeases)
+                    .set({ ownerId, generation, expiresAt: row.expiresAt, updatedAt: now })
+                    .where(eq(runLeases.runId, runId))
+                    .run();
+                }
+                return {
+                  runId,
+                  ownerId,
+                  generation,
+                  expiresAt: row.expiresAt,
+                } satisfies RunLease;
+              }),
             { behavior: 'immediate' },
           ),
         ),
@@ -2066,23 +2226,33 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       heartbeat: (runId, ownerId, generation, ttlMs) =>
         withBusyRetry(() =>
           db.transaction(
-            (tx) => {
-              const now = deps.now();
-              // Matching on (owner, generation) is what makes this discover a takeover without a second
-              // query: a newer generation means someone fenced us out, and the update matches nothing.
-              const updated = tx
-                .update(runLeases)
-                .set({ expiresAt: now + ttlMs, updatedAt: now })
-                .where(
-                  and(
-                    eq(runLeases.runId, runId),
-                    eq(runLeases.ownerId, ownerId),
-                    eq(runLeases.generation, generation),
-                  ),
-                )
-                .run();
-              return updated.changes > 0;
-            },
+            (tx) =>
+              compositionWrite(
+                tx,
+                composition,
+                runId,
+                deps.projectRoot,
+                deps.now,
+                () => {
+                  const now = deps.now();
+                  // Matching on (owner, generation) is what makes this discover a takeover without a second
+                  // query: a newer generation means someone fenced us out, and the update matches nothing.
+                  const updated = tx
+                    .update(runLeases)
+                    .set({ expiresAt: now + ttlMs, updatedAt: now })
+                    .where(
+                      and(
+                        eq(runLeases.runId, runId),
+                        eq(runLeases.ownerId, ownerId),
+                        eq(runLeases.generation, generation),
+                      ),
+                    )
+                    .run();
+                  return updated.changes > 0;
+                },
+                undefined,
+                'heartbeat',
+              ),
             { behavior: 'immediate' },
           ),
         ),
@@ -2090,19 +2260,29 @@ export function createRunHistoryStore(db: Db, deps: RunHistoryStoreDeps): RunHis
       release: (runId, ownerId, generation) => {
         withBusyRetry(() =>
           db.transaction(
-            (tx) => {
-              // Scoped to (owner, generation) so a process that has ALREADY been fenced out cannot delete
-              // the new owner's lease on its way down — a release must never steal.
-              tx.delete(runLeases)
-                .where(
-                  and(
-                    eq(runLeases.runId, runId),
-                    eq(runLeases.ownerId, ownerId),
-                    eq(runLeases.generation, generation),
-                  ),
-                )
-                .run();
-            },
+            (tx) =>
+              compositionWrite(
+                tx,
+                composition,
+                runId,
+                deps.projectRoot,
+                deps.now,
+                () => {
+                  // Scoped to (owner, generation) so a process that has ALREADY been fenced out cannot delete
+                  // the new owner's lease on its way down — a release must never steal.
+                  tx.delete(runLeases)
+                    .where(
+                      and(
+                        eq(runLeases.runId, runId),
+                        eq(runLeases.ownerId, ownerId),
+                        eq(runLeases.generation, generation),
+                      ),
+                    )
+                    .run();
+                },
+                undefined,
+                'release',
+              ),
             { behavior: 'immediate' },
           ),
         );
@@ -2692,4 +2872,93 @@ export function loadRunSnapshot(db: Db, runId: string): RunResumeSnapshot | unde
         privateAuthorityBindingJson: row.privateAuthorityBindingJson,
         ...(row.triggerMetadata === '{}' ? {} : { triggerMetadata: row.triggerMetadata }),
       };
+}
+
+/** ADR-0292. An explicit local comparison may examine the bounded
+ * historical definition in its own project. Never return launch inputs,
+ * trigger data, private authority or a document for another project. */
+export function loadComparisonDefinition(db: Db, runId: string, projectRoot: string) {
+  if (!projectRoot) return;
+  const row = db
+    .select({
+      snapshot: gatedDocument(runs.workflowDefinitionSnapshot),
+    })
+    .from(runs)
+    .leftJoin(privateRunCustody, eq(privateRunCustody.runId, runs.id))
+    .leftJoin(compositionRuns, eq(compositionRuns.runId, runs.id))
+    .where(
+      and(
+        eq(runs.id, runId),
+        eq(runs.projectRoot, projectRoot),
+        eq(runs.executionMode, 'local'),
+        eq(runs.triggerType, 'manual'),
+        isNull(runs.deletedAt),
+        isNull(privateRunCustody.runId),
+        isNull(compositionRuns.runId),
+        isNull(runs.catalogAdmissionVersion),
+        isNull(runs.privateAuthorityBindingJson),
+      ),
+    )
+    .get();
+  return row?.snapshot ?? undefined;
+}
+
+/** ADR-0296. Compare the entire ordered projection with the already validated
+ * pages in their original transaction. Include rows below the display cursor.
+ * The read-only CLI can open a pre-0075 database without migrating it. */
+export function comparisonContinuity(
+  db: Db,
+  runId: string,
+  events: readonly { readonly seq: number; readonly type: string }[],
+) {
+  if (!db.$client.inTransaction || !events.length || events.length > 20 * MAX_RUN_TAIL_EVENTS)
+    return;
+  const columns = db.$client
+    .prepare("SELECT name FROM pragma_table_info('run_events') ORDER BY cid")
+    .pluck()
+    .all();
+  const linked = columns.includes('checked_previous_seq');
+  if (
+    !linked &&
+    columns.join(',') !== 'id,run_id,step_execution_id,seq,event_type,level,node_id,payload_json,ts'
+  )
+    return;
+  const previous = linked
+    ? sql<
+        number | null
+      >`case when typeof(${runEvents.checkedPreviousSeq}) in ('integer','null') then ${runEvents.checkedPreviousSeq} else -1 end`
+    : sql<null>`null`;
+  const rows = db
+    .select({
+      seq: sql<number>`case when typeof(${runEvents.seq})='integer' then ${runEvents.seq} else -1 end`,
+      type: sql<string>`case when typeof(${runEvents.eventType})='text' and length(cast(${runEvents.eventType} as blob))<=128 then ${runEvents.eventType} else '' end`,
+      previous,
+    })
+    .from(runEvents)
+    .where(eq(runEvents.runId, runId))
+    .orderBy(asc(runEvents.seq))
+    .limit(events.length + 1)
+    .all();
+  if (rows.length !== events.length) return;
+  let prior = -1;
+  let jumps = 0;
+  for (const [index, row] of rows.entries()) {
+    const event = events[index];
+    if (
+      !event ||
+      row.type !== event.type ||
+      row.seq !== event.seq ||
+      !Number.isSafeInteger(row.seq) ||
+      row.seq <= prior
+    )
+      return;
+    if (row.seq === prior + 1) {
+      if (row.previous !== null) return;
+    } else {
+      if (prior < 0 || row.previous !== prior || TERMINAL_EVENT_TYPES.has(row.type)) return;
+      jumps++;
+    }
+    prior = row.seq;
+  }
+  return { jumps };
 }

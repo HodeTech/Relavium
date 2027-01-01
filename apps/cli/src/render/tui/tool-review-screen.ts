@@ -28,7 +28,7 @@ import {
   type ReviewDocument,
   type ReviewPage,
 } from './tool-review-projection.js';
-import { displayWidth } from './viewport.js';
+import { displayWidth, wrapWords as wrapCells } from './viewport.js';
 import { popupGeometry } from '../../popups/geometry.js';
 
 /**
@@ -712,6 +712,21 @@ export interface CallListView {
 /** What a call list entry needs from a {@link ToolDisplay}. */
 export type CallListEntry = import('./tool-fold.js').DetailRow;
 
+// A child event already has its own selectable row. Only repeat it when
+// that row clipped it. Wrap long names at display-cell boundaries.
+function notePreview(disclosure: CallListEntry['disclosure'], width: number): string[] {
+  const room = width - 4;
+  if (disclosure?.nestedEvent) {
+    const line = sanitizeUntrustedInline(disclosure.summary).replaceAll(' · ', separator());
+    return displayWidth(line) <= room ? [] : wrapCells(line, room, true);
+  }
+  return (
+    disclosure?.body
+      ?.split('\n')
+      .flatMap((line) => wrapWords(sanitizeUntrustedInline(line), room)) ?? []
+  );
+}
+
 /** A mark that is not a table glyph (`?`, `…`), padded to the list's status column in the form in force. */
 const statusColumn = (mark: string): string => mark.padEnd(statusCellWidth(plainFormInForce()));
 
@@ -810,14 +825,11 @@ export function callListView(input: {
   // The host's retained note can be far outside the transcript viewport.
   // Make it readable here, without moving the user's position in chat.
   const space = callListCapacity(input.terminalRows);
-  const note =
-    current?.disclosure?.body?.split('\n').flatMap((line) =>
-      wrapWords(sanitizeUntrustedInline(line), width - 4).map((text) => ({
-        selected: false,
-        text: escapedFit('    ' + text, width),
-        tone: 'dim' as const,
-      })),
-    ) ?? [];
+  const note = notePreview(current?.disclosure, width).map((text) => ({
+    selected: false,
+    text: escapedFit('    ' + text, width),
+    tone: 'dim' as const,
+  }));
   const extra = note.slice(0, space - 1);
   if (note.length > extra.length && extra.length) {
     extra[extra.length - 1] = {
@@ -848,7 +860,7 @@ export function callListView(input: {
           return outcomeMark(call.outcome).tone;
         };
         const expandMarker = () => {
-          if (call.group) {
+          if (call.group && !disclosure.nestedEvent) {
             if (call.group.expanded) return ' [-] ';
             return ' [+] ';
           }

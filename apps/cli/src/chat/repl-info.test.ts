@@ -10,6 +10,7 @@ import {
   compactionNotice,
   manualCompactionHeading,
   costNotice,
+  receiptReviewLines,
   trimNotice,
   modelSwitchNotice,
 } from './repl-info.js';
@@ -35,7 +36,8 @@ describe('costNotice', () => {
     const coverage = { unverified: true, pendingInvocations: 0, unknownCalls: 1 };
     const empty = 'No open USD receipts for this conversation.';
     const reviewed = costNotice(0, [], { coverage, receipts: [] });
-    expect(reviewed).toContain(empty);
+    expect(reviewed).not.toContain(empty);
+    expect(reviewed).toContain('Usage unresolved');
     expect(reviewed).not.toContain('No-charge');
     expect(costNotice(0, [], { coverage, noChargeAttempt: 'unconfirmed' })).toContain(
       '$0 reserved · outcome unconfirmed',
@@ -47,7 +49,13 @@ describe('costNotice', () => {
     });
     expect(mixed).toContain('No-charge attempt on record · $0 reserved · settled at $0');
     expect(mixed).toContain('Provider receipts hold $0.00000001');
-    expect(costNotice(500, [], { coverage, receipts: [] })).toContain(empty);
+    expect(costNotice(500, [], { coverage, receipts: [] })).not.toContain(empty);
+    expect(
+      receiptReviewLines({
+        coverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
+        receipts: [],
+      }),
+    ).toContain(empty);
     expect(costNotice(0, [], { coverage })).not.toContain(empty);
     expect(costNotice(0, [], { coverage, receipts: [], routeHeldMicrocents: 1 })).not.toContain(
       empty,
@@ -400,6 +408,19 @@ describe('costNotice — the per-model breakdown', () => {
     expect(out).toContain('2 calls');
     expect(out).not.toMatch(/[$%]/u);
     expect(out).toContain('300 known tokens'); // the tokens were real, even though the money is unknown
+  });
+
+  it('distinguishes an unpriced call with measured usage from a missing receipt', () => {
+    const out = costNotice(
+      0,
+      [row({ model: 'unpriced', costMicrocents: 0, callCount: 1, unpricedCalls: 1 })],
+      {
+        receipts: [],
+        coverage: { unknownCalls: 0, unverified: false, pendingInvocations: 0 },
+      },
+    );
+    expect(out).toContain('price unknown');
+    expect(out).not.toContain('Usage unresolved');
   });
 
   it('a PARTIALLY unpriced row still flags the unpriced calls (2.6.Q can price a model mid-session)', () => {

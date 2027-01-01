@@ -1,3 +1,5 @@
+import { replyProgress } from './chat-recovery.js';
+import { replyNotice } from '../../chat/reply-state.js';
 import { dropOrphanPrefix } from './screen-text.js';
 import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { SessionToolNameSchema } from '@relavium/shared';
@@ -155,6 +157,8 @@ function stoppedTurn(
 /** The per-turn summary shown after a completed assistant turn. */
 export interface TurnSummary {
   readonly advice?: import('./chat-recovery.js').TurnAdvice;
+  readonly responseLimit?: import('@relavium/shared').SessionInterruption['responseLimit'];
+  readonly earlier?: ReturnType<typeof replyProgress>;
   readonly recovery?: StopDetails;
   readonly toolStop?: TurnCompletedEvent['toolStop'];
   readonly incomplete?: TurnComponents;
@@ -203,12 +207,14 @@ export interface TurnSummary {
 export interface LaunchCounts {
   readonly count: number;
   readonly attention: number;
+  readonly grantsOnly?: true;
 }
 
 export type NoticeHeading =
   | string
   | Readonly<{ summary: string; compact: string }>
-  | Readonly<{ informational: true }>;
+  | Readonly<{ informational: true }>
+  | Readonly<{ agentActivity: true }>;
 
 /** One rendered transcript entry — a user line, a completed assistant turn, or a command-output notice. */
 export type TranscriptEntry =
@@ -220,6 +226,13 @@ export type TranscriptEntry =
       /** Live completion without model text. Preserve the same accounting as a text reply. */
       readonly turn?: TurnSummary;
       readonly launches?: LaunchCounts;
+      /** A host-authored delegation receipt. This never represents a model reply. */
+      readonly agentActivity?: true;
+      readonly nested?: {
+        readonly started: number;
+        readonly completed: number;
+        readonly followUps: number;
+      };
       /** Only host-authored informational records. The original stays available to inline and copy. */
       readonly disclosure?: {
         readonly id: string;
@@ -691,6 +704,9 @@ export function appendNotice(
       role: 'notice',
       text,
       ...(hostLead === undefined ? {} : { hostLead }),
+      ...(typeof heading === 'object' && 'agentActivity' in heading
+        ? { agentActivity: true as const }
+        : {}),
       ...(typeof heading === 'object' && 'informational' in heading
         ? { informational: true as const }
         : {}),
@@ -1138,6 +1154,10 @@ function reduceTurnCompleted(
         : { errorCode: event.error.code, errorMessage: event.error.message }),
     });
     const summary: TurnSummary = {
+      ...(event.interruption?.responseLimit && {
+        responseLimit: event.interruption.responseLimit,
+        earlier: replyProgress(event),
+      }),
       ...(event.error && advice ? { advice } : {}),
       ...(stage && (event.error || event.stopReason === 'aborted')
         ? { recovery: stoppedTurn(event, stage, base.liveToolCalls) }
@@ -1168,31 +1188,20 @@ function reduceTurnCompleted(
   // silently lose its head the instant the turn completes. The durable session record (via the persister, from the
   // raw events) always keeps the FULL text; the marker says "this echo was shortened; see the record".
   const text = base.turnTextTruncated ? `…${rawText}` : rawText;
-  // This is a live host notice only. An empty completion is neither an assistant
-  // message to restore nor a reason to resend. Tool-only turns have their own rows.
-  const blankReply =
-    !event.error &&
-    (event.stopReason === 'stop' ||
-      event.stopReason === 'length' ||
-      event.stopReason === 'content_filter') &&
-    !summary.toolsRan &&
-    !base.turnTextTruncated &&
-    rawText.trim().length === 0;
-  const blankReplyText = () => {
-    if (event.stopReason === 'length') return 'No reply text. The output limit was reached.';
-    return event.stopReason === 'content_filter'
-      ? 'No reply text. The provider applied a content filter.'
-      : 'The model finished without reply text.';
-  };
+  const warning = event.error
+    ? undefined
+    : replyNotice(
+        event.stopReason,
+        base.turnTextTruncated || !!rawText.trim(),
+        summary.toolsRan === true,
+      );
   const completedTranscript = () => {
-    if (blankReply)
-      return appendTranscript(base.transcript, {
-        role: 'notice',
-        text: blankReplyText(),
-        turn: summary,
-      });
-    if (rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted')
-      return appendTranscript(base.transcript, { role: 'assistant', text, summary });
+    if (warning && !rawText.trim() && !base.turnTextTruncated)
+      return appendTranscript(base.transcript, { role: 'notice', text: warning, turn: summary });
+    if (rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted') {
+      const answered = appendTranscript(base.transcript, { role: 'assistant', text, summary });
+      return warning ? appendTranscript(answered, { role: 'notice', text: warning }) : answered;
+    }
     return base.transcript;
   };
   const transcript = completedTranscript();

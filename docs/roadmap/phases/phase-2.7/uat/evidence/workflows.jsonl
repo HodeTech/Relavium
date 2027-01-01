@@ -1,0 +1,84 @@
+{"series":"options","examples":0,"rehearsal":0,"comparison":0,"observed":"none","stable":true,"runs":0,"chats":0}
+{"series":"options","examples":0,"rehearsal":0,"comparison":1,"observed":"history","stable":true,"runs":0,"chats":0}
+{"series":"options","examples":0,"rehearsal":1,"comparison":0,"observed":"none","stable":true,"runs":0,"chats":0}
+{"series":"options","examples":0,"rehearsal":1,"comparison":1,"observed":"history","stable":true,"runs":0,"chats":0}
+{"series":"options","examples":1,"rehearsal":0,"comparison":0,"observed":"review","stable":true,"runs":0,"chats":0}
+{"series":"options","examples":1,"rehearsal":0,"comparison":1,"observed":"review","stable":true,"runs":0,"chats":0}
+{"series":"options","examples":1,"rehearsal":1,"comparison":0,"observed":"rehearse","stable":true,"runs":0,"chats":0}
+{"series":"options","examples":1,"rehearsal":1,"comparison":1,"observed":"rehearse","stable":true,"runs":0,"chats":0}
+{"series":"pairs","case":"baseline","exit":0,"events":25,"ms":604,"observed":[0,1,0],"passed":true}
+{"series":"pairs","case":"change-al","exit":0,"events":25,"ms":605,"observed":[1,1,0],"passed":true}
+{"series":"pairs","case":"change-ar","exit":0,"events":25,"ms":579,"observed":[-1,1,0],"passed":true}
+{"series":"pairs","case":"change-bl","exit":0,"events":25,"ms":582,"observed":[0,0,0],"passed":true}
+{"series":"pairs","case":"change-br","exit":0,"events":25,"ms":580,"observed":[0,0,0],"passed":true}
+{"series":"pairs","case":"change-cl","exit":0,"events":25,"ms":581,"observed":[0,1,1],"passed":true}
+{"series":"pairs","case":"change-cr","exit":0,"events":25,"ms":599,"observed":[0,1,-1],"passed":true}
+{"series":"pairs","case":"reverse-b","exit":0,"events":25,"ms":605,"observed":[0,-1,0],"passed":true}
+{"series":"pairs","case":"omit-al","exit":2,"events":1,"ms":505,"observed":"missing required input 'al'.","passed":true}
+{"series":"pairs","case":"omit-ar","exit":2,"events":1,"ms":480,"observed":"missing required input 'ar'.","passed":true}
+{"series":"pairs","case":"omit-bl","exit":2,"events":1,"ms":456,"observed":"missing required input 'bl'.","passed":true}
+{"series":"pairs","case":"omit-br","exit":2,"events":1,"ms":457,"observed":"missing required input 'br'.","passed":true}
+{"series":"pairs","case":"omit-cl","exit":2,"events":1,"ms":459,"observed":"missing required input 'cl'.","passed":true}
+{"series":"pairs","case":"omit-cr","exit":2,"events":1,"ms":467,"observed":"missing required input 'cr'.","passed":true}
+{"series":"pairs","case":"drawer","exit":0,"events":25,"ms":589,"observed":[-1,1,0],"passed":true}
+{"series":"pairs","case":"correct-a","exit":0,"events":25,"ms":588,"observed":[0,1,0],"passed":true}
+{"series":"pairs","case":"correct-b","exit":0,"events":25,"ms":584,"observed":[0,0,0],"passed":true}
+{"series":"pairs","case":"missing-zero","exit":2,"events":1,"ms":484,"observed":"missing required input 'cr'.","passed":true}
+{"series":"pairs","case":"changed","exit":0,"events":25,"ms":634,"observed":[0,0,-1],"passed":true}
+{"series":"pairs","case":"wrong-key","exit":2,"events":1,"ms":462,"observed":"unknown input in --input.","passed":true}
+{"series":"pairs","case":"wrong-type","exit":2,"events":1,"ms":458,"observed":"input 'cr' must be a decimal number.","passed":true}
+{"series":"pairs","case":"broken-sidecar","exit":0,"events":25,"ms":600,"observed":[-1,1,0],"passed":true}
+{"series":"pairs","case":"negative","exit":0,"events":25,"ms":577,"observed":[1,-1,0],"passed":true}
+{"series":"pairs","case":"drawer-r2","exit":0,"events":25,"ms":578,"observed":[-1,1,0],"passed":true}
+{"series":"pairs","case":"drawer-r3","exit":0,"events":25,"ms":590,"observed":[-1,1,0],"passed":true}
+{"series":"pairs","case":"drawer-r4","exit":0,"events":25,"ms":580,"observed":[-1,1,0],"passed":true}
+{"series":"pairs","case":"drawer-r5","exit":0,"events":25,"ms":578,"observed":[-1,1,0],"passed":true}
+{"series":"limits","test":"L1","fault":null,"result":"same","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L2","fault":null,"result":"different","exit":0,"events":26,"decision":"reject"}
+{"series":"limits","test":"L3","fault":null,"result":"different","exit":0,"events":26,"decision":"approve"}
+{"series":"limits","test":"L4","fault":null,"result":"gap","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L5","fault":null,"result":"same","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L6","fault":null,"result":"gap","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L7","fault":null,"result":"same","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L8","fault":null,"result":"different","exit":0,"events":26,"decision":"reject"}
+{"series":"limits","test":"L2","fault":"removed","result":"gap","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L2","fault":"reverse","result":"gap","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L2","fault":"number","result":"gap","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L2","fault":"swap","result":"gap","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L2","fault":"forged","result":"gap","exit":0,"events":23,"decision":null}
+{"series":"limits","test":"L2","fault":"omit","result":"failed-as-required","exit":1,"events":18,"decision":null}
+{"series":"limits","test":"L2","fault":null,"result":"different","exit":0,"events":26,"decision":"reject"}
+{"series":"gates","test":"joint00","a":"approve","b":"approve","order":"ab","exits":[3,0],"resolved":["a","b"],"guarded":1,"pending":[],"expected":"YES","result":"YES","events":24,"ms":13892,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint01","a":"approve","b":"approve","order":"ba","exits":[3,0],"resolved":["b","a"],"guarded":1,"pending":[],"expected":"YES","result":"YES","events":24,"ms":13809,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint02","a":"approve","b":"approve","order":"sim","exits":[3,6],"resolved":["a"],"guarded":0,"pending":["b"],"expected":"YES","result":null,"events":13,"ms":8346,"lateNoOps":["approve","reject"],"recovery":{"pending":"b","completed":"YES","repeatExit":0,"events":24,"ms":7397}}
+{"series":"gates","test":"joint03","a":"approve","b":"reject","order":"ab","exits":[3,0],"resolved":["a","b"],"guarded":0,"pending":[],"expected":"NO","result":"NO","events":24,"ms":13937,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint04","a":"approve","b":"reject","order":"ba","exits":[3,0],"resolved":["b","a"],"guarded":0,"pending":[],"expected":"NO","result":"NO","events":24,"ms":13850,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint05","a":"approve","b":"reject","order":"sim","exits":[3,6],"resolved":["a"],"guarded":0,"pending":["b"],"expected":"NO","result":null,"events":13,"ms":8502,"lateNoOps":["approve","reject"],"recovery":{"pending":"b","completed":"NO","repeatExit":0,"events":24,"ms":7327}}
+{"series":"gates","test":"joint06","a":"reject","b":"approve","order":"ab","exits":[3,0],"resolved":["a","b"],"guarded":0,"pending":[],"expected":"NO","result":"NO","events":24,"ms":13819,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint07","a":"reject","b":"approve","order":"ba","exits":[3,0],"resolved":["b","a"],"guarded":0,"pending":[],"expected":"NO","result":"NO","events":24,"ms":13770,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint08","a":"reject","b":"approve","order":"sim","exits":[3,6],"resolved":["a"],"guarded":0,"pending":["b"],"expected":"NO","result":null,"events":13,"ms":8363,"lateNoOps":["approve","reject"],"recovery":{"pending":"b","completed":"NO","repeatExit":0,"events":24,"ms":7300}}
+{"series":"gates","test":"joint09","a":"reject","b":"reject","order":"ab","exits":[3,0],"resolved":["a","b"],"guarded":0,"pending":[],"expected":"NO","result":"NO","events":24,"ms":13741,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint10","a":"reject","b":"reject","order":"ba","exits":[3,0],"resolved":["b","a"],"guarded":0,"pending":[],"expected":"NO","result":"NO","events":24,"ms":13813,"lateNoOps":["approve","reject"]}
+{"series":"gates","test":"joint11","a":"reject","b":"reject","order":"sim","exits":[3,6],"resolved":["a"],"guarded":0,"pending":["b"],"expected":"NO","result":null,"events":13,"ms":8326,"lateNoOps":["approve","reject"],"recovery":{"pending":"b","completed":"NO","repeatExit":0,"events":24,"ms":7322}}
+{"series":"fixed","packet":"F200","absent":false,"repeat":1,"checked":200,"events":9,"ms":804,"match":true,"sha256":"6c0b59fd37481ed2cbeec349472333eb1b4c91bd3734bc473db2d56b2b260085"}
+{"series":"fixed","packet":"F200","absent":false,"repeat":2,"checked":200,"events":9,"ms":580,"match":true,"sha256":"6c0b59fd37481ed2cbeec349472333eb1b4c91bd3734bc473db2d56b2b260085"}
+{"series":"fixed","packet":"F200","absent":false,"repeat":3,"checked":200,"events":9,"ms":578,"match":true,"sha256":"6c0b59fd37481ed2cbeec349472333eb1b4c91bd3734bc473db2d56b2b260085"}
+{"series":"fixed","packet":"F200","absent":false,"repeat":4,"checked":200,"events":9,"ms":568,"match":true,"sha256":"6c0b59fd37481ed2cbeec349472333eb1b4c91bd3734bc473db2d56b2b260085"}
+{"series":"fixed","packet":"F200","absent":false,"repeat":5,"checked":200,"events":9,"ms":576,"match":true,"sha256":"6c0b59fd37481ed2cbeec349472333eb1b4c91bd3734bc473db2d56b2b260085"}
+{"series":"fixed","packet":"K200","absent":false,"repeat":1,"checked":200,"events":9,"ms":585,"match":true,"sha256":"cde9b4a540f401bab50aeb1c16d72f9e293539a58ee1dea04039137520613595"}
+{"series":"fixed","packet":"K200","absent":false,"repeat":2,"checked":200,"events":9,"ms":583,"match":true,"sha256":"cde9b4a540f401bab50aeb1c16d72f9e293539a58ee1dea04039137520613595"}
+{"series":"fixed","packet":"K200","absent":false,"repeat":3,"checked":200,"events":9,"ms":573,"match":true,"sha256":"cde9b4a540f401bab50aeb1c16d72f9e293539a58ee1dea04039137520613595"}
+{"series":"fixed","packet":"K200","absent":false,"repeat":4,"checked":200,"events":9,"ms":579,"match":true,"sha256":"cde9b4a540f401bab50aeb1c16d72f9e293539a58ee1dea04039137520613595"}
+{"series":"fixed","packet":"K200","absent":false,"repeat":5,"checked":200,"events":9,"ms":596,"match":true,"sha256":"cde9b4a540f401bab50aeb1c16d72f9e293539a58ee1dea04039137520613595"}
+{"series":"fixed","packet":"K200","absent":true,"repeat":1,"checked":200,"events":9,"ms":585,"match":true,"sha256":"80a3a64217c9d563707454a9daf97b000a06254b8d20bc7c03a557649d320b87"}
+{"series":"fixed","packet":"K200","absent":true,"repeat":2,"checked":200,"events":9,"ms":588,"match":true,"sha256":"80a3a64217c9d563707454a9daf97b000a06254b8d20bc7c03a557649d320b87"}
+{"series":"fixed","packet":"K200","absent":true,"repeat":3,"checked":200,"events":9,"ms":596,"match":true,"sha256":"80a3a64217c9d563707454a9daf97b000a06254b8d20bc7c03a557649d320b87"}
+{"series":"fixed","packet":"K200","absent":true,"repeat":4,"checked":200,"events":9,"ms":591,"match":true,"sha256":"80a3a64217c9d563707454a9daf97b000a06254b8d20bc7c03a557649d320b87"}
+{"series":"fixed","packet":"K200","absent":true,"repeat":5,"checked":200,"events":9,"ms":614,"match":true,"sha256":"80a3a64217c9d563707454a9daf97b000a06254b8d20bc7c03a557649d320b87"}
+{"series":"home","version":1,"input":[3,5,4,3,0,0],"observed":[-1,1,0],"events":25,"cost":0}
+{"series":"home","version":2,"input":[3,3,4,4,0,0],"observed":[0,0,0],"events":25,"cost":0}
+{"series":"history","shared":11,"added":0,"removed":0,"gaps":[0,0],"pages":21,"startsAfterInspection":0}
+{"series":"revision","order":"ab","stage":"foreign-gate","exit":2,"returned":1,"unchanged":true}
+{"series":"revision","order":"ab","stage":"resumed","original":"YES","revised":"REVISED","eventsEach":24,"otherRunUnchanged":true}
+{"series":"revision","order":"ba","stage":"foreign-gate","exit":2,"returned":1,"unchanged":true}
+{"series":"revision","order":"ba","stage":"resumed","original":"YES","revised":"REVISED","eventsEach":24,"otherRunUnchanged":true}

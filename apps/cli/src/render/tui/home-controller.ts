@@ -35,7 +35,7 @@ import {
   type ReplCommandContext,
 } from '../../commands/repl-commands.js';
 import type { ResultChips } from '../../delegation/report-selection.js';
-import { isSlashCommandLine, renameArgument } from '../../commands/slash-line.js';
+import { isSlashCommandLine, renameArgument, workerCommand } from '../../commands/slash-line.js';
 import { directAuthoringRequest } from '../../authoring/direct-request.js';
 import type { ModelCatalogPort } from '../../engine/model-catalog-port.js';
 import { providerDisplayName } from '../../engine/providers.js';
@@ -1019,7 +1019,7 @@ export interface HomeControllerDeps {
         readonly chat: ReportsPort;
         readonly turnInFlight: () => boolean;
         readonly submitApprovedSkill?: (line: string) => void | Promise<void>;
-      }) => void)
+      }) => void | Promise<void>)
     | undefined;
   /**
    * Open one of the settings popups ([ADR-0148](../../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -1135,6 +1135,8 @@ export interface HomeController {
     connectionIssue?: HomeConnectionIssue,
   ) => void;
   /** Dispatch one `useInput` event (the single raw-mode owner forwards every key here). */
+  readonly openingActivity: () => boolean;
+  readonly inspectActivity: () => boolean;
   readonly handleKey: (input: string, key: HomeKeyEvent) => void;
   /** A key the host consumed before the controller (an open card takes every key): it still ends the armed interrupt state, so
    *  `Ctrl+C`, a key, `Ctrl+C` is two first presses and never an exit (ADR-0115 §1). */
@@ -4519,6 +4521,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   };
   const submit = (): void => {
     if (exiting) return;
+    const worker = workerCommand(state.input.text);
+    if (worker) {
+      if (!worker.raw) answerLandingWord('/' + worker.kind, false);
+      else set({ notice: 'Open a chat before sending a worker request.' });
+      return;
+    }
     if (renameArgument(state.input.text) !== undefined) {
       rename(undefined, state.input.text, true);
       return;
@@ -5289,6 +5297,20 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const step = foldPresentedPaletteKey(input, key, open);
     if (
       step.kind === 'run' &&
+      active &&
+      (step.command?.name === 'spawn' || step.command?.name === 'tell')
+    ) {
+      set({ palette: undefined });
+      pickEnter.chosen(interruptNow());
+      if (
+        turnInFlight(homeTurnFacts(state)) ||
+        !active.store.workerCommand('/' + step.command.name)
+      )
+        active.store.note('Worker requests need an idle interactive chat.');
+      return;
+    }
+    if (
+      step.kind === 'run' &&
       (step.command?.name === 'rename' ||
         (step.command === undefined && renameArgument('/' + open.state.query) !== undefined))
     ) {
@@ -5657,6 +5679,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     input === '@' &&
     key.ctrl !== true &&
     key.meta !== true &&
+    !workerCommand(state.input.text) &&
     renameArgument(state.input.text) === undefined &&
     mentionOpensAt(state.input.text, state.input.cursor);
 
@@ -5713,6 +5736,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
    * The controller's one open adapter (ADR-0148 §2): the popup a routed line names, over the chat in front, through the host's open ports with
    * the chat's own. Reached only for a route {@link routePopupLine} gave for this chat, so the port it names is wired.
    */
+  let openingActivity: HomeChatSession | undefined;
   const openPopupOverChat = (
     active: HomeChatSession,
     route: PopupRoute,
@@ -5735,8 +5759,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         });
       return;
     }
-    if (active.reports !== undefined)
-      deps.openReport?.({
+    if (active.reports !== undefined) {
+      const opening = deps.openReport?.({
         line: route.line,
         chat:
           route.line.kind === 'help'
@@ -5750,6 +5774,15 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
         submitApprovedSkill: (line) =>
           sendChatLine(active, line, undefined, undefined, undefined, restore),
       });
+      if (route.line.kind === 'activity' && opening) {
+        openingActivity = active;
+        const release = () => {
+          if (openingActivity === active) openingActivity = undefined;
+        };
+        // The host owns load errors. Release keyboard custody on either outcome.
+        void opening.then(release, release);
+      }
+    }
   };
 
   // Submit `line`: a leading `!command` runs the shell escape (carried command outputs stay pending — they ride the NEXT
@@ -5782,6 +5815,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // One Enter owns one submission. Even a plain message may settle
     // before its first repeat, leaving a paused group on an empty prompt.
     pickEnter.chosen(interruptNow());
+    if (workerCommand(line)) {
+      if (state.attachments.length)
+        active.store.note('Remove attachments before sending a worker command.');
+      else if (active.store.getSnapshot().resultChips)
+        active.store.note('Remove attached results before sending a worker command.');
+      else if (literalEvidenceIneligible)
+        active.store.note('Type a fresh worker command without pasted evidence.');
+      else if (turnInFlight(homeTurnFacts(state)) || !active.store.workerCommand(line))
+        active.store.note('Wait for this chat to be idle, then review the worker request.');
+      else {
+        submitEpoch++;
+        history = resetHistoryNav(history);
+        set({ input: emptyEditor() });
+      }
+      return;
+    }
     if (renameArgument(line) !== undefined) {
       rename(active, line, true);
       return;
@@ -6910,6 +6959,22 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     },
     openProviderSetup() {
       if (!exiting) openProviderSetup();
+    },
+    openingActivity: () => openingActivity !== undefined && state.session === openingActivity,
+    inspectActivity() {
+      const active = state.mode === 'chat' ? state.session : undefined;
+      if (
+        !active ||
+        exiting ||
+        tearingDown === active ||
+        state.slide ||
+        !deps.openReport ||
+        !active.reports?.activity
+      )
+        return false;
+      active.store.noteForeignInput();
+      openPopupOverChat(active, { kind: 'report', line: { kind: 'activity' } });
+      return true;
     },
     handleKey(input, key) {
       state.session?.store.noteTitleInput?.();

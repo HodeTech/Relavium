@@ -869,3 +869,179 @@ describe.each(VARIANTS)('Workflow Activity at 80×24 in $renderer', (variant) =>
     JOURNEY_TIMEOUT_MS,
   );
 });
+
+describe.each(VARIANTS)('Activity with a pinned card at 80×24 in $renderer', (variant) => {
+  it.each(
+    (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+      (['approval', 'question', 'checkpoint'] as const).map((card) => ({ surface, card })),
+    ),
+  )(
+    'keeps the $surface draft and $card through local inspection',
+    async ({ surface, card }) => {
+      const inline = createInlineWorkflowActivity({ now: () => 2 });
+      const stop = vi.fn();
+      const activity = createDelegationsActivityPort(
+        { list: () => [], result: () => ({ status: 'refused', reason: 'unknown' }), stop },
+        inline,
+      );
+      const setup = { reports: { surface, activity } };
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      const asking = new AbortController();
+      const answer = vi.fn();
+      try {
+        await m.settle();
+        inline.start({ workflowId: 'read-originals', id: 'reading', startedAt: 1, stop });
+        m.key('taslak');
+        await vi.waitFor(() => expect(m.text()).toContain('taslak'));
+        const request =
+          card === 'checkpoint'
+            ? m.store.requestCheckpoint({ rounds: 12, interval: 8 }, asking.signal)
+            : card === 'approval'
+              ? m.store.requestApproval(
+                  { toolId: 'write_file', action: 'fs_write', preview: { path: 'proposal.md' } },
+                  true,
+                  asking.signal,
+                )
+              : m.store.requestQuestion(
+                  {
+                    questions: [
+                      {
+                        header: 'Kaynak',
+                        question: 'Hangi rapor incelensin?',
+                        multiSelect: false,
+                        options: [
+                          { label: 'Yeni', description: 'Son sürüm' },
+                          { label: 'Önceki', description: 'Önceki sürüm' },
+                        ],
+                      },
+                    ],
+                  },
+                  asking.signal,
+                );
+        void request.then(answer, () => {});
+        await m.settle();
+        expect(m.store.getSnapshot()[card]).toBeDefined();
+        m.key('\u001b[1;5B');
+        await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+        expect(m.text()).toContain('read-originals');
+        m.skip(PAST_THE_SETTLE_MS);
+        m.key(bracketed('1\r'));
+        m.key(KEYS.ctrlY);
+        m.key('\x1b[110;5:1u');
+        m.key('\x1b[114;5:1u');
+        await m.settle();
+        expect(answer).not.toHaveBeenCalled();
+        m.key(KEYS.escape);
+        await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+        await m.settle();
+        await new Promise((resolve) => setTimeout(resolve, 550));
+        m.key('\x1b[114;5:2u');
+        await m.settle();
+        expect(m.store.getSnapshot().review?.denial).toBeUndefined();
+        m.key('\x1b[110;5:2u');
+        await m.settle();
+        m.key(KEYS.escape);
+        await new Promise((resolve) => setTimeout(resolve, 90));
+        await m.settle();
+        expect(m.store.getSnapshot()[card]).toBeDefined();
+        expect(answer).not.toHaveBeenCalled();
+        expect(m.text()).not.toMatch(/unavailable|enlarge the terminal/iu);
+        if (card === 'question') {
+          await new Promise((resolve) => setTimeout(resolve, 1650));
+          m.key('2');
+          await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+          expect(JSON.stringify(answer.mock.calls)).toContain('Önceki');
+        } else if (card === 'checkpoint') {
+          m.key('\u001b[1;5B');
+          await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+          m.skip(PAST_THE_SETTLE_MS);
+          m.key('\x1b[99;5:1u');
+          await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+          await new Promise((resolve) => setTimeout(resolve, 550));
+          m.key(KEYS.down);
+          await m.settle();
+          m.key('\x1b[99;5:2u');
+          await m.settle();
+          expect(answer).not.toHaveBeenCalled();
+          expect(m.store.getSnapshot().checkpoint).toBeDefined();
+          m.key('\x1b[99;5:1u');
+          await vi.waitFor(() => expect(answer).toHaveBeenCalledWith('stop'));
+        } else asking.abort();
+        await vi.waitFor(() => expect(m.text()).toContain('taslak'));
+        expect(m.submitted).toEqual([]);
+        expect(stop).not.toHaveBeenCalled();
+      } finally {
+        asking.abort();
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+});
+
+describe.each(VARIANTS)('Activity closing Enter in $renderer', (variant) => {
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'does not choose a hidden option in %s',
+    async (surface) => {
+      const activity = createDelegationsActivityPort({
+        list: () => [],
+        result: () => ({ status: 'refused', reason: 'unknown' }),
+        stop: vi.fn(),
+      });
+      const setup = { reports: { surface, activity } };
+      const m =
+        surface === 'home-chat'
+          ? await mountHostedChat(variant, setup)
+          : mountStandaloneChat(variant, setup);
+      const asking = new AbortController(),
+        answer = vi.fn();
+      try {
+        await m.settle();
+        const pending = m.store.requestQuestion(
+          {
+            questions: [
+              {
+                header: 'Source',
+                question: 'Choose a report',
+                multiSelect: false,
+                options: [
+                  { label: 'Alpha', description: 'First' },
+                  { label: 'Beta', description: 'Second' },
+                ],
+              },
+            ],
+          },
+          asking.signal,
+        );
+        void pending.then(answer, () => {});
+        await m.settle();
+        m.key('\u001b[1;5B');
+        await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+        m.skip(PAST_THE_SETTLE_MS);
+        m.key('\u001b[F');
+        await m.settle();
+        m.skip(PAST_THE_SETTLE_MS);
+        m.key(KEYS.enter);
+        await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+        await new Promise((resolve) => setTimeout(resolve, 550));
+        m.key(KEYS.enter);
+        await m.settle();
+        expect(answer).not.toHaveBeenCalled();
+        expect(m.store.getSnapshot().question).toBeDefined();
+        m.key(KEYS.down);
+        await m.settle();
+        m.key(KEYS.enter);
+        await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+        expect(JSON.stringify(answer.mock.calls)).toContain('Beta');
+        expect(m.submitted).toEqual([]);
+      } finally {
+        asking.abort();
+        m.unmount();
+      }
+    },
+    JOURNEY_TIMEOUT_MS,
+  );
+});

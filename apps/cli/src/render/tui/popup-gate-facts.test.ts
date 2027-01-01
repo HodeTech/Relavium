@@ -35,6 +35,35 @@ describe('the stand-alone chat’s facts (chatPopupRefusal)', () => {
       interruptArmed,
     });
 
+  it('yields only a docked card to inspection and respects a second owner during a turn', () => {
+    const overlays = { ...NO_OVERLAYS, approval: true, review: true };
+    const facts = { overlays, turn: { ...IDLE_TURN, running: true }, interruptArmed: false };
+    const review = { kind: 'approval' as const, screen: 'card' as const, denial: undefined };
+    expect(chatPopupRefusal({ ...facts, review }, 'activity')).toBeUndefined();
+    expect(chatPopupRefusal({ ...facts, review })).toBe('card-open');
+    expect(chatPopupRefusal({ ...facts, review: { ...review, screen: 'full' } }, 'activity')).toBe(
+      'card-open',
+    );
+    expect(
+      chatPopupRefusal({ ...facts, review: { ...review, denial: 'typing' } }, 'activity'),
+    ).toBe('card-open');
+    expect(
+      chatPopupRefusal({ ...facts, review, overlays: { ...overlays, search: true } }, 'activity'),
+    ).toBe('overlay-open');
+    expect(
+      chatPopupRefusal(
+        { ...facts, review, overlays: { ...overlays, nativePrompt: true } },
+        'activity',
+      ),
+    ).toBe('sheet-open');
+    expect(
+      chatPopupRefusal(
+        { ...facts, review, overlays: { ...overlays, instructionConsent: true } },
+        'activity',
+      ),
+    ).toBe('card-open');
+    expect(chatPopupRefusal({ ...facts, review, interruptArmed: true }, 'activity')).toBe('armed');
+  });
   it('opens with nothing in front', () => {
     expect(refusal({})).toBeUndefined();
   });
@@ -145,6 +174,10 @@ describe('the Home’s facts (homePopupRefusal)', () => {
       })
       .catch(() => undefined);
     expect(homePopupRefusal(withChat(question), undefined)).toBe('card-open');
+    for (const store of [question, checkpoint, approval]) {
+      expect(homePopupRefusal(withChat(store), undefined, 'activity')).toBeUndefined();
+      expect(homePopupRefusal(withChat(store), NATIVE_CARD, 'activity')).toBe('sheet-open');
+    }
   });
 
   it('a native card, the exit guard and a gate card are sheets', () => {

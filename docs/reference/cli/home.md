@@ -217,6 +217,10 @@ starter, a configured-model starter or conversational authoring. `/author`
 opens a new default-model chat and its workflow-drafting popup without sending
 an ordinary first chat message. The same choices are available inside a chat.
 See the [review and save contract](chat-session.md#create-and-describe-an-artifact).
+Enable [local workflow review](chat-session.md#review-and-rehearse-a-workflow)
+to inspect a graph, test a fixed comparison or two decisions, save
+examples separately or compare eligible runs. Close the review and
+start a saved workflow separately when ready.
 A saved workflow's **Run workflow** action starts the existing launch flow
 only after Save; the picked and confirmed source must match the reviewed bytes
 and a generated draft must retain sandboxed scope. Closing the launch leaves

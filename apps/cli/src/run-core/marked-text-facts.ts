@@ -1,3 +1,4 @@
+import { assertPrivateEffort } from '../authoring/private-effort.js';
 import { assertMarkedTextProfile, detectAndParse, type ParsedAuthored } from '@relavium/authoring';
 import type { RunPrivateAuthorityBinding } from '@relavium/db';
 import { withAuthoringFacts } from '../authoring/preflight.js';
@@ -27,5 +28,17 @@ export function inspectMarkedTextProfile(
       },
     });
   });
+  if (parsed.kind === 'workflow') {
+    const workflow = parsed.definition.workflow;
+    for (const node of workflow.nodes) {
+      if (node.type !== 'agent') continue;
+      const agent = workflow.agents?.find((a) => 'id' in a && a.id === node.agent_ref);
+      if (!agent || !('id' in agent)) throw new Error('Inline definition required.');
+      const limit = node.max_tokens ?? agent.max_tokens;
+      assertPrivateEffort(agent.provider, node.model ?? agent.model, agent.reasoning_effort, limit);
+      for (const fallback of agent.fallback_chain ?? [])
+        assertPrivateEffort(fallback.provider, fallback.model, agent.reasoning_effort, limit);
+    }
+  }
   return { parsed, routes: [...routes.values()] };
 }

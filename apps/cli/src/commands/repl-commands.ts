@@ -783,6 +783,33 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
     },
   },
   {
+    name: 'spawn',
+    label: 'Start worker',
+    effect: 'write',
+    rest: true,
+    // Native review owns the literal command. A registry lookup alone cannot launch.
+    run: (ctx) => ctx.help(),
+    placements: inChats({
+      group: 'context',
+      rank: 8,
+      description: 'Review a catalog agent and its task before launch.',
+      surface: 'popup',
+    }),
+  },
+  {
+    name: 'tell',
+    label: 'Message worker',
+    effect: 'write',
+    rest: true,
+    run: (ctx) => ctx.help(),
+    placements: inChats({
+      group: 'context',
+      rank: 9,
+      description: 'Review a follow-up to a live worker by ID.',
+      surface: 'popup',
+    }),
+  },
+  {
     name: 'rename',
     label: 'Rename chat',
     effect: 'write',
@@ -1257,6 +1284,8 @@ export const commandHeadings: Readonly<Record<CommandGroup, string>> = {
 /** Syntax is derived from the same arguments and scoped choices used at dispatch. */
 export function commandExamples(command: ReplCommand): string[] {
   const prefix = '/' + command.name;
+  if (command.name === 'spawn') return [prefix + ' <agent> <task>'];
+  if (command.name === 'tell') return [prefix + ' <worker> <message>'];
   if (command.name === 'rename') return [prefix + ' [name]'];
   if (command.rest) {
     const flag = command.args?.[0]?.flag;
@@ -1282,6 +1311,8 @@ const interactiveOnly = new Set([
   'mcp',
   'notes',
   'rename',
+  'spawn',
+  'tell',
   'details',
   'undo',
   'activity',

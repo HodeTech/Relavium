@@ -147,6 +147,48 @@ describe('an inline generated workflow', () => {
     expect(result.reason).toContain('smaller');
     expect(JSON.stringify(result.summary)).not.toContain('unchanged');
   });
+  it.each([false, true])(
+    'honors the parent stop at inline dispatch with budget %s',
+    async (capped) => {
+      for (const early of [true, false]) {
+        const { cwd, home } = root();
+        let held = early;
+        const providerCalled = vi.fn();
+        const pending = vi.fn();
+        const settled = vi.fn();
+        const result = await runInlineWorkflow({
+          yaml: capped
+            ? WORKFLOW.replace(
+                '  agents:',
+                '  budget: { max_cost_microcents: 100000000, on_exceed: fail }\n  agents:',
+              )
+            : WORKFLOW,
+          providers: {
+            ...scriptedResolver([textTurn('never')], 'anthropic', providerCalled),
+            keyFor: () => {
+              held = true;
+              return 'test-key';
+            },
+          },
+          workspaceDir: cwd,
+          fsScopeTier: 'sandboxed',
+          homeDir: home,
+          parentSpentMicrocents: () => 0,
+          usageStop: {
+            stopped: () => held,
+            hold: () => {
+              held = true;
+            },
+          },
+          onUsagePending: pending,
+          onUsageDisposition: settled,
+        });
+        expect(providerCalled).not.toHaveBeenCalled();
+        expect(result.status).toBe('failed');
+        expect(settled).toHaveBeenCalledTimes(pending.mock.calls.length);
+      }
+    },
+  );
   it('waits for the parent usage acknowledgement before invoking a provider', async () => {
     const { cwd, home } = root();
     const providerCalled = vi.fn();

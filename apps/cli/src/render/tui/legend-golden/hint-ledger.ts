@@ -35,6 +35,11 @@ export interface NotALegend {
 
 export const NOT_A_LEGEND: readonly NotALegend[] = [
   {
+    file: 'chat/table-check.ts',
+    contains: 'Esc returns to input.',
+    reason: 'Last sentence in the local @help report. The popup host owns its navigation footer.',
+  },
+  {
     file: 'authoring/draft-sample.ts',
     contains: 'Enter supplied sample text in 1–4,096 characters.',
     reason: 'input validation prose; Enter is a verb, not a key',

@@ -1,3 +1,4 @@
+import { ReviewFunds, type ReviewQuote, type ReleaseQuote } from './review-funds.js';
 import { RelaviumError } from '@relavium/shared';
 
 import {
@@ -157,6 +158,7 @@ export class BudgetPauseError extends RelaviumError {
    */
   toGateRequest(): GateRequest {
     const quote = this.allowanceQuote;
+    const owners = quote?.kind === 'quoted' ? quote.quote.limitingRunIds : undefined;
     const approval =
       quote === undefined
         ? 'No allowance was recorded; approving retries under the current budget checks. '
@@ -166,6 +168,9 @@ export class BudgetPauseError extends RelaviumError {
     return {
       gateType: 'approval',
       message:
+        (owners
+          ? `This dispatch needs approval from all listed run budgets (${owners.join(', ')}). The cap and spend below refer to the first listed budget. `
+          : '') +
         `This agent step's next LLM call would push the run past its budget cap of ${this.limitMicrocents} ` +
         `micro-cents (already spent ${this.spentMicrocents}). ${approval}` +
         `Reject to fail the run with budget_exceeded.`,
@@ -360,6 +365,7 @@ export interface CommitmentOrigin {
 export class BudgetGovernor {
   readonly #budget: Budget;
   readonly #usdCap: number;
+  readonly #approvalCeiling: number | undefined;
   readonly #defaultMaxTokensEstimate: number;
   readonly #emit: (event: GovernorEventDraft) => Promise<void>;
   readonly #overlay: PricingOverlay | undefined;
@@ -382,6 +388,23 @@ export class BudgetGovernor {
    */
   #routeHeldMicrocents = 0;
   #conservativeCostMicrocents = 0;
+  // Each descendant persists its own cumulative amount. Never copy it into
+  // this run's next absolute commitment or replay would charge it twice.
+  #descendantConservative = 0;
+  restoreDescendantUsage(realized: number, conservative: number): void {
+    if (
+      ![
+        realized,
+        conservative,
+        this.#descendantConservative + conservative,
+        this.#cumulativeCostMicrocents + realized,
+      ].every((n) => Number.isSafeInteger(n) && n >= 0)
+    )
+      throw new InvalidTokenEstimateError('unrepresentable_cost');
+    this.recordExternalCost(realized);
+    this.#descendantConservative += conservative;
+  }
+
   /**
    * The durability barrier for conservative commitments (ADR-0074 §2).
    *
@@ -444,6 +467,7 @@ export class BudgetGovernor {
   #reservedCostMicrocents = 0;
   #nextAdmissionId = 0;
   readonly #reservedAdmissions = new Map<number, number>();
+  #review: ReviewFunds | undefined;
   // A warning is deduped while no money has changed across concurrent true attempt admissions, then re-armed by a
   // positive realized-cost update so a long-lived warn-mode session does not go permanently silent.
   #warningArmed = true;
@@ -459,6 +483,7 @@ export class BudgetGovernor {
 
   constructor(params: {
     readonly budget: Budget;
+    readonly approvalCeilingMicrocents?: number;
     readonly defaultMaxTokensEstimate?: number;
     readonly emit: (event: GovernorEventDraft) => Promise<void>;
     /** The user-pricing overlay (2.5.G S10) — makes the PRE-EGRESS estimate price a user-priced model that the
@@ -488,6 +513,7 @@ export class BudgetGovernor {
   }) {
     this.#budget = params.budget;
     this.#usdCap = params.budget.max_cost_microcents ?? 0;
+    this.#approvalCeiling = params.approvalCeilingMicrocents;
     this.#defaultMaxTokensEstimate = params.defaultMaxTokensEstimate ?? DEFAULT_MAX_TOKENS_ESTIMATE;
     this.#emit = params.emit;
     this.#overlay = params.resolvePrice;
@@ -611,7 +637,137 @@ export class BudgetGovernor {
   }
 
   /** Evaluate against the authoritative realized total plus every live admission, without mutating either. */
-  #evaluate(info: PreEgressInfo, token?: DispatchAllowanceToken): BudgetEvaluation {
+  #evaluate(info: PreEgressInfo, token?: DispatchAllowanceToken, key?: object): BudgetEvaluation {
+    const evaluation = this.#priceCheck(info, token);
+    const plan = this.#review;
+    if (!plan && key === undefined) return evaluation;
+    const estimate = evaluation.estimateMicrocents;
+    if (
+      plan &&
+      estimate !== undefined &&
+      !evaluation.unpricedModalities?.length &&
+      (key === undefined || plan.accepts(key, info, estimate)) &&
+      plan.fits(this.#usdCap, this.exposureMicrocents + (key === undefined ? estimate : 0))
+    )
+      // A physical token estimate can be lower than the approved
+      // ceiling. Keep the full bound until measured settlement.
+      return key === undefined
+        ? evaluation
+        : { ...evaluation, estimateMicrocents: plan.bound(key) };
+    return {
+      result: {
+        kind: 'fail',
+        error: new BudgetExceededError(
+          this.#cumulativeCostMicrocents,
+          this.#usdCap,
+          undefined,
+          'The remaining review and this request do not fit the current allowance.',
+          'allowance_exhausted',
+        ),
+      },
+    };
+  }
+
+  /** This includes paid and uncertain work exactly once, without the
+   * review's unclaimed holds. No asynchronous reads on this path. */
+  get exposureMicrocents() {
+    return (
+      this.#cumulativeCostMicrocents +
+      this.#conservativeCostMicrocents +
+      this.#descendantConservative +
+      this.#reservedCostMicrocents
+    );
+  }
+
+  #canReserveReview(prior?: ReviewFunds) {
+    return !(
+      this.#review !== prior ||
+      this.#budget.on_exceed === 'warn' ||
+      this.#commitmentFailure ||
+      this.#legacyMediaJobNodes.size ||
+      this.#pendingCommitments
+    );
+  }
+  reserveReview(quote: ReviewQuote) {
+    const plan = new ReviewFunds(quote);
+    if (!this.#canReserveReview()) return;
+    const allocation = plan.open(this.#usdCap, this.exposureMicrocents);
+    if (!allocation) return;
+    this.#review = plan;
+    const { ticket, ...controls } = this.#reviewControls(plan);
+    return Object.freeze({
+      starts: Object.freeze(allocation.starts.map(ticket)),
+      close: allocation.close ? ticket(allocation.close) : undefined,
+      ...controls,
+    });
+  }
+
+  reserveRelease(quote: ReleaseQuote, renewal?: object) {
+    const prior = renewal === undefined ? undefined : this.#review;
+    if (renewal !== undefined && !prior?.replaces(renewal, quote)) return;
+    const plan = new ReviewFunds({
+      provider: quote.provider,
+      model: quote.model,
+      attempts: quote.assignments,
+      perAttempt: quote.perRequest,
+      close: 0,
+    });
+    const retry = quote.retry;
+    if (!this.#canReserveReview(prior)) return;
+    const allocation = plan.pair(this.#usdCap, this.exposureMicrocents, retry);
+    if (!allocation) return;
+    this.#review = plan;
+    const { ticket, ...controls } = this.#reviewControls(plan);
+    return Object.freeze({
+      renewal: plan.renewal,
+      assignments: Object.freeze(
+        allocation.pairs.map(({ read, answer }) =>
+          Object.freeze({ read: ticket(read), answer: ticket(answer) }),
+        ),
+      ),
+      retry: allocation.extra ? ticket(allocation.extra) : undefined,
+      ...controls,
+    });
+  }
+  #reviewControls(plan: ReviewFunds) {
+    const ticket = (key: object) => {
+      let used = false;
+      return Object.freeze({
+        reservation: key,
+        preEgress: async (info: PreEgressInfo) => {
+          if (used)
+            throw new BudgetExceededError(
+              this.#cumulativeCostMicrocents,
+              this.#usdCap,
+              undefined,
+              'This review call already ended.',
+              'allowance_exhausted',
+            );
+          used = true;
+          try {
+            return await this.#check(info, undefined, false, key);
+          } finally {
+            plan.retire(key);
+          }
+        },
+        release: () => {
+          used = true;
+          plan.retire(key);
+        },
+      });
+    };
+    return Object.freeze({
+      ticket,
+      remaining: () => (this.#review === plan ? plan.remaining : 0),
+      current: () => this.#review === plan && plan.fits(this.#usdCap, this.exposureMicrocents),
+      hold: (held: boolean) => plan.hold(held),
+      release: () => {
+        if (this.#review === plan) this.#review = undefined;
+      },
+    });
+  }
+
+  #priceCheck(info: PreEgressInfo, token?: DispatchAllowanceToken): BudgetEvaluation {
     const { model } = info;
     if (token !== undefined && info.route === 'text' && info.scopedSpend !== undefined) {
       const scope = info.scopedSpend;
@@ -792,8 +948,31 @@ export class BudgetGovernor {
     const projected =
       this.#cumulativeCostMicrocents +
       this.#conservativeCostMicrocents +
+      this.#descendantConservative +
       this.#reservedCostMicrocents +
       estimate;
+    // An approval overrides the ordinary workflow policy only. A parallel
+    // sibling may have reserved additional funds since the confirmation.
+    if (
+      token !== undefined &&
+      this.#approvalCeiling !== undefined &&
+      (!Number.isSafeInteger(this.#approvalCeiling) ||
+        !Number.isSafeInteger(projected) ||
+        projected > this.#approvalCeiling)
+    ) {
+      return {
+        result: {
+          kind: 'fail',
+          error: new BudgetExceededError(
+            this.#cumulativeCostMicrocents,
+            this.#approvalCeiling,
+            projected,
+            'The approved request no longer fits the current chat limit.',
+            'allowance_exhausted',
+          ),
+        },
+      };
+    }
     if (this.#usdCap <= 0 || projected <= this.#usdCap) {
       return { result: { kind: 'allow' }, estimateMicrocents: estimate, ...gap };
     }
@@ -850,9 +1029,26 @@ export class BudgetGovernor {
    * fail/pause outcome. Earlier durability/legacy-job barriers complete before evaluating headroom.
    * The returned admission MUST be settled, conservatively committed, or released exactly once by the attempt owner.
    */
-  async checkPreEgress(
+  checkPreEgress(
     info: PreEgressInfo,
     token?: DispatchAllowanceToken,
+    descendant = false,
+  ): Promise<BudgetAdmission | undefined> {
+    if (info.route === 'text' && info.reviewReservation !== undefined) {
+      // Only the original root may exchange this hold. No override
+      // token, secondary ledger or descendant may claim it.
+      if (token !== undefined || descendant)
+        return Promise.reject(this.#allowanceError('exhausted'));
+      return this.#check(info, undefined, false, info.reviewReservation);
+    }
+    return this.#check(info, token, descendant);
+  }
+
+  async #check(
+    info: PreEgressInfo,
+    token: DispatchAllowanceToken | undefined,
+    descendant: boolean,
+    key?: object,
   ): Promise<BudgetAdmission | undefined> {
     const { model } = info;
     this.#assertAllowanceLive(token);
@@ -905,7 +1101,7 @@ export class BudgetGovernor {
       await Promise.all([...this.#legacyMediaJobNodes.values()].map((e) => e.promise));
       this.#assertAllowanceLive(token);
     }
-    const evaluation = this.#evaluate(info, token);
+    const evaluation = this.#evaluate(info, token, key);
     const { result } = evaluation;
     const overridesCap =
       token !== undefined &&
@@ -927,11 +1123,16 @@ export class BudgetGovernor {
     // an awaited operation can interleave a sibling: it must see this admission, including on the warn arm.
     let admission: BudgetAdmission | undefined;
     try {
-      admission = permits ? this.#admit(model, evaluation.estimateMicrocents, debit) : undefined;
+      admission = permits
+        ? this.#admit(model, evaluation.estimateMicrocents, debit, descendant)
+        : undefined;
     } catch (error) {
       debit?.release();
       throw error;
     }
+    // The physical reservation is in the same ledger. No callback or
+    // await may observe both the hold and its admitted replacement.
+    if (key && admission) this.#review?.admitted(key);
     // Freeze a refused call's quote before advisory callbacks can change pricing/routing inputs.
     const pauseQuote =
       result.kind === 'pause' && !overridesCap ? this.#freezeQuote(info) : undefined;
@@ -1311,11 +1512,18 @@ export class BudgetGovernor {
     }
   }
 
+  /** A priced ancestor owns the cap. The uncapped origin still owns
+   * the receipt so that every ancestor can restore the debit once. */
+  retainTreeEstimate(model: string, microcents: number): BudgetAdmission | undefined {
+    return this.#admit(model, microcents);
+  }
+
   /** Insert globally priced money and bind its lifecycle to the already-acquired dispatch debit. */
   #admit(
     model: string,
     estimateMicrocents: number | undefined,
     debit?: AllowanceDebit,
+    descendant = false,
   ): BudgetAdmission | undefined {
     if (debit === undefined && (estimateMicrocents === undefined || estimateMicrocents <= 0))
       return undefined;
@@ -1355,6 +1563,7 @@ export class BudgetGovernor {
         takeReservation();
         // Global money changes BEFORE the host lifetime predicate inside debit.settle can re-enter admission.
         if (realizedMicrocents > 0) {
+          if (descendant) this.#externalCostMicrocents += realizedMicrocents;
           this.#cumulativeCostMicrocents += realizedMicrocents;
           this.#warningArmed = true;
         }
@@ -1366,6 +1575,12 @@ export class BudgetGovernor {
         const reserved = takeReservation();
         // A genuine zero or an unpriced call cannot manufacture a positive commitment row.
         if (reserved !== undefined && reserved > 0) {
+          if (descendant) {
+            this.#descendantConservative += reserved;
+            this.#warningArmed = true;
+            debit?.retain();
+            return;
+          }
           this.#conservativeCostMicrocents += reserved;
           if (origin?.routeLedgerOwnsCommitment === true) this.#routeHeldMicrocents += reserved;
           this.#warningArmed = true;

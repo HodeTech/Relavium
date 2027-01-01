@@ -16,7 +16,7 @@ export function invocationFixture() {
       };
     },
   };
-  const exit = vi.fn();
+  const exit = vi.fn<(code: number) => void>();
   const registry = new InvocationRegistry(clock);
   const invocation = {
     registry,

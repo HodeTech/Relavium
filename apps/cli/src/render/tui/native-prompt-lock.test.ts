@@ -6,12 +6,14 @@
  * unlock publishes no frame, so a key at that instant is judged exactly as it would be with no lock at all. The legend parts read it for the
  * popup frame and the card alike, and the popup's row at 80 columns keeps the waiting part before every other key but the ways out.
  */
+import { runWorkerCommand } from '../../delegation/operator-command.js';
 import type { Key } from 'ink';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { INIT_ALLOW_LABEL, INIT_DENY_LABEL } from '../../home/project-init.js';
 import { RUN_CONFIRM_ALLOW, RUN_CONFIRM_DENY } from '../../home/run-launch.js';
 import { fittedLegendItems } from '../../popups/frame-model.js';
+import { nativePopupGeometry } from '../../popups/popup-slot.js';
 import { popupInnerWidth } from '../../popups/geometry.js';
 import {
   nativeLegendParts,
@@ -583,3 +585,123 @@ describe('the card form of the same prompts', () => {
     expect(promptLegend(card, false, false)).toBe('Esc denies');
   });
 });
+
+describe('worker review on the real native channel', () => {
+  it.each(['allow', 'hidden', 'deny', 'abort', 'stale', 'typed'] as const)(
+    'applies a live visible answer once (%s)',
+    async (answer) => {
+      const r = rig();
+      const stop = new AbortController();
+      let current = true;
+      let sent = 0;
+      const result = runWorkerCommand({
+        command: { kind: 'spawn', raw: 'reader Compare results' },
+        flow: r.flow,
+        stop: stop.signal,
+        idle: () => true,
+        current: () => current,
+        host: {
+          reviewOperator: (request) => ({
+            details: ['Recipient ' + request.target, request.text],
+            confirm: () => {
+              sent++;
+              return Promise.resolve('started');
+            },
+          }),
+        },
+      });
+      expect(r.ui.getSnapshot()).toMatchObject({
+        kind: 'chord',
+        details: ['Recipient reader', 'Compare results'],
+      });
+      expect(r.ui.getSnapshot().popup).toMatchObject({ title: '/spawn', origin: 'chat' });
+      const layout = (bodyRows: number) =>
+        nativePopupLayout(r.ui.getSnapshot(), {
+          bodyRows,
+          listRows: bodyRows,
+          innerWidth: FLOOR_WIDTH,
+        });
+      expect(layout(14).fits).toBe(true);
+      expect(layout(1).fits).toBe(false);
+      if (answer !== 'hidden') r.ack();
+      r.time.advance(APPROVAL_LOCKOUT_MS);
+      if (answer === 'stale') current = false;
+      if (answer === 'deny') r.ctrlN();
+      else if (answer === 'abort') stop.abort();
+      else if (answer === 'typed') {
+        r.ui.input('y', NONE);
+        r.ui.input('', ENTER);
+      } else r.ctrlY();
+      if (answer === 'hidden' || answer === 'typed') {
+        expect(await settledWith(result)).toBe(PENDING);
+        stop.abort();
+      }
+      if (answer === 'allow') expect(await result).toBe('started');
+      else expect(await result).not.toBe('started');
+      expect(sent).toBe(answer === 'allow' ? 1 : 0);
+      expect(r.ui.getSnapshot().kind).toBe('idle');
+    },
+  );
+});
+
+it.each((['spawn', 'tell'] as const).flatMap((kind) => [80, 160].map((cols) => ({ kind, cols }))))(
+  'presents every worker review page before a $kind approval at $cols columns',
+  async ({ kind, cols }) => {
+    const r = rig();
+    const stop = new AbortController();
+    const text = 'deneme işlemi '.repeat(72).slice(0, 997) + 'son';
+    expect(text).toHaveLength(1000);
+    const route = 'Proje bağlantısı '.repeat(12).trim();
+    const confirm = vi.fn(() => Promise.resolve('Started'));
+    const result = runWorkerCommand({
+      command: { kind, raw: 'work-1 ' + text },
+      flow: r.flow,
+      stop: stop.signal,
+      idle: () => true,
+      current: () => true,
+      host: {
+        reviewOperator: (request) => ({
+          details: ['Work ' + request.target, route, 'Task ' + request.text],
+          confirm,
+        }),
+      },
+    });
+    const seen: string[] = [];
+    try {
+      for (let page = 0; page < 10; page++) {
+        const s = r.ui.getSnapshot();
+        const { layout } = nativePopupGeometry(
+          s,
+          'overlay',
+          { cols, rows: cols === 80 ? 24 : 60 },
+          false,
+        );
+        expect(layout?.fits).toBe(true);
+        expect(confirm).not.toHaveBeenCalled();
+        seen.push(...s.details);
+        if (s.kind === 'chord') {
+          expect(page).toBeGreaterThan(0);
+          r.ctrlY();
+          expect(await settledWith(result)).toBe(PENDING);
+          r.ack();
+          r.time.advance(APPROVAL_LOCKOUT_MS);
+          r.ctrlY();
+          expect(await result).toBe('Started');
+          expect(confirm).toHaveBeenCalledOnce();
+          expect(seen.join('')).toBe('Work work-1' + route + 'Task ' + text);
+          return;
+        }
+        expect(s.kind).toBe('select');
+        r.ack();
+        r.time.advance(APPROVAL_LOCKOUT_MS);
+        r.ui.input('', ENTER);
+        expect(await settledWith(result)).toBe(PENDING);
+      }
+      throw Error('Review did not reach the approval');
+    } finally {
+      stop.abort();
+      await result;
+      r.ui.dispose();
+    }
+  },
+);

@@ -5,6 +5,7 @@ import {
   canonicalJson,
   SessionMessageSchema,
   SessionMessageMetaSchema,
+  StopReasonSchema,
   type AgentSessionRecord,
   type LocalChatName,
   type UsageCoverage,
@@ -35,6 +36,7 @@ import {
   type SessionUsageReceipt,
 } from './session-usage-receipt.js';
 import { titleSubtotals, type TitleSubtotals } from './chat-title-accounting.js';
+import { workerContributions } from './session-child-usage.js';
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 import { withBusyRetry } from './retry.js';
 import { acknowledgeRouteSessionCost } from './route-spend-store.js';
@@ -310,6 +312,8 @@ export function toSessionMessageRow(
     // ADR-0119: NULL for every row but an interruption row; the closed reason (+ the closed code for 'failed').
     interruptionReason: m.interruption?.reason ?? null,
     interruptionCode: m.interruption?.code ?? null,
+    responseRequested: m.interruption?.responseLimit?.requested ?? null,
+    responseAllowed: m.interruption?.responseLimit?.allowed ?? null,
     // ADR-0148 §6: NULL for every row but a record row; the closed kind and the fields of that kind, each in its own column.
     recordKind: m.record?.kind ?? null,
     recordFrom: m.record?.kind === 'mode_change' ? m.record.from : null,
@@ -352,9 +356,13 @@ function recordOf(
 export function fromSessionMessageRow(
   row: Omit<SessionMessageRow, 'userDisplayText'>,
 ): SessionMessage {
-  // ADR-0119: a code with no reason is the one malformed interruption shape that would otherwise vanish without a
-  // signal (the object below is built only when a reason exists), so it is refused here like every other forgery.
-  if (row.interruptionReason === null && row.interruptionCode !== null)
+  // The interruption object is built only with a reason. Refuse stray fields before they disappear.
+  if (
+    row.interruptionReason === null &&
+    (row.interruptionCode !== null ||
+      row.responseRequested !== null ||
+      row.responseAllowed !== null)
+  )
     throw new SessionMessageBoundaryError('message_invalid');
   const candidate = {
     id: row.id,
@@ -372,6 +380,11 @@ export function fromSessionMessageRow(
       : {
           interruption: {
             reason: row.interruptionReason,
+            ...(row.responseRequested === null && row.responseAllowed === null
+              ? {}
+              : {
+                  responseLimit: { requested: row.responseRequested, allowed: row.responseAllowed },
+                }),
             ...(row.interruptionCode === null ? {} : { code: row.interruptionCode }),
           },
         }),
@@ -623,9 +636,14 @@ export interface SessionStore extends ReturnType<typeof createSessionExportStore
    */
   loadSessionCostBreakdown: (
     sessionId: string,
-    options?: { readonly includeSaved?: boolean; readonly includeTitles?: boolean },
+    options?: {
+      readonly includeSaved?: boolean;
+      readonly includeTitles?: boolean;
+      readonly includeWorkers?: boolean;
+    },
   ) => {
     readonly titles?: TitleSubtotals;
+    readonly workers?: ReturnType<typeof workerContributions>;
     /** Saved chat limit counters, never inferred from receipts. Hidden,
      * deleted or absent accounting owners cannot admit a chat turn. */
     readonly saved?: { readonly input: number; readonly output: number };
@@ -658,6 +676,7 @@ export interface SessionStore extends ReturnType<typeof createSessionExportStore
   loadUserDisplayTexts: (
     sessionId: string,
     sequenceNumbers: readonly number[],
+    onFinish?: (sequence: number, reason: string) => void,
   ) => ReadonlyMap<number, string>;
   /** Load a session and its ordered transcript — the resume entry point (`undefined` if the session is absent). */
   loadFull: (
@@ -768,6 +787,8 @@ export function createSessionStore(db: Db): SessionStore {
         compactionDroppedThroughSequence: sessionMessages.compactionDroppedThroughSequence,
         interruptionReason: sessionMessages.interruptionReason,
         interruptionCode: sessionMessages.interruptionCode,
+        responseRequested: sessionMessages.responseRequested,
+        responseAllowed: sessionMessages.responseAllowed,
         // ADR-0148 §6. Named here or read back as absent: this is an EXPLICIT column list (a newer column an older list does not name
         // is not read at all, which is how an older binary reads a record row: as an inert system row).
         recordKind: sessionMessages.recordKind,
@@ -786,6 +807,7 @@ export function createSessionStore(db: Db): SessionStore {
   const loadUserDisplayTexts = (
     sessionId: string,
     sequenceNumbers: readonly number[],
+    onFinish?: (sequence: number, reason: string) => void,
   ): ReadonlyMap<number, string> => {
     if (!validDisplaySelection(sequenceNumbers))
       throw new SessionMessageBoundaryError('metadata_invalid');
@@ -795,6 +817,7 @@ export function createSessionStore(db: Db): SessionStore {
         sequenceNumber: sessionMessages.sequenceNumber,
         role: sessionMessages.role,
         text: sessionMessages.userDisplayText,
+        finish: sessionMessages.finishReason,
       })
       .from(sessionMessages)
       .innerJoin(agentSessions, eq(agentSessions.id, sessionMessages.sessionId))
@@ -808,6 +831,12 @@ export function createSessionStore(db: Db): SessionStore {
       .all();
     const display = new Map<number, string>();
     for (const row of rows) {
+      if (onFinish && row.finish !== null) {
+        const reason = StopReasonSchema.safeParse(row.finish);
+        if (row.role !== 'assistant' || !reason.success)
+          throw new SessionMessageBoundaryError('metadata_invalid');
+        onFinish(row.sequenceNumber, reason.data);
+      }
       if (row.text === null) continue;
       if (row.role !== 'user' || typeof row.text !== 'string')
         throw new SessionMessageBoundaryError('metadata_invalid');
@@ -1146,6 +1175,9 @@ export function createSessionStore(db: Db): SessionStore {
             ),
             ...(options?.includeSaved && owner?.deletedAt === null
               ? { saved: { input: owner.input, output: owner.output } }
+              : {}),
+            ...(options?.includeWorkers && owner?.deletedAt === null
+              ? { workers: workerContributions(tx, sessionId) }
               : {}),
             ...(options?.includeTitles && owner?.deletedAt === null
               ? { titles: titleSubtotals(tx, sessionId) }

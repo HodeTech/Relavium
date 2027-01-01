@@ -274,6 +274,7 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') return;
     expect(content.lead).toContain('1 inline workflow');
+    expect(content.lead).toContain('1 running');
     expect(content.lead).not.toContain('No background work');
     expect(content.rows.map((row) => row.id)).toContain('inline:run-1');
     r.show();
@@ -427,12 +428,12 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     r.show();
     await settleWork();
     expect(r.host.getSnapshot().frame?.spec.id).toBe('activity-worker-work-1');
-    // No transcript → the popup opens on the worker step itself, whose lead must describe the live read.
+    // No transcript → the popup opens on the worker step itself, whose heading must describe the live read.
     const content = r.content(0);
     expect(content.kind).toBe('list');
     if (content.kind !== 'list') return;
-    expect(content.lead).toContain('completed');
-    expect(content.lead).not.toContain('running');
+    expect(content.heading?.statusWord).toBe('completed');
+    expect(content.heading?.text).not.toContain('running');
     // The live read has settled, so the offered actions come from it, not from the running list row.
     expect(content.rows.map((row) => row.id)).not.toContain('stop');
     expect(content.rows.map((row) => row.id)).toContain('read');
@@ -606,6 +607,15 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     const running = first.rows.find((row) => row.id === 'inline:run-1');
     expect(running?.tag).toBeUndefined();
     expect(running?.detail).toBe('1/1 nodes');
+    expect(running?.effect).toContain('Cost pending');
+    run = { ...run, costMicrocents: 30_000_000, costComplete: true };
+    r.press('r');
+    const progress = r.content(0);
+    if (progress.kind !== 'list') throw new Error('Missing progress');
+    const partial = progress.rows.find((row) => row.id === 'inline:run-1');
+    expect(partial?.effect).toContain('Cost pending');
+    expect(partial?.effect).not.toContain('$');
+    expect(partial?.estimate).toBeUndefined();
     run = {
       ...run,
       status: 'completed',
@@ -627,6 +637,9 @@ describe('delegated work in the Home /activity popup (2.6.N)', () => {
     expect(row?.detail).toBe('2/2 nodes');
     expect(row?.estimate).toBe('Est. $0.1000 known');
     expect(row?.tag).toBe('total unverified');
+    expect(row?.previewTitle).toBe('Workflow · inline-review');
+    expect(row?.effect).toContain('total unverified');
+    expect(row?.effectDetails).toContain('2 completed · 0 failed');
     expect(row?.tail?.words).toBe('completed');
   });
 

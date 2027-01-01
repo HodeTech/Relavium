@@ -906,6 +906,7 @@ async function* streamChunks(
   const cumulative = new AnthropicUsageAccumulator();
   let usage: UsageEvidence = missingUsage();
   let stopReason: StopReason = 'stop';
+  let unconfirmedStop = false;
   // The message_delta event carries the authoritative stop_reason + final usage; a stream that ends
   // without it was truncated and must not be reported as a successful stop.
   let sawStop = false;
@@ -958,6 +959,10 @@ async function* streamChunks(
           return;
         }
         stopReason = mapStopReason(event.delta.stop_reason);
+        unconfirmedStop =
+          stopReason === 'stop' &&
+          event.delta.stop_reason !== 'end_turn' &&
+          event.delta.stop_reason !== 'stop_sequence';
         sawStop = final;
       } else if (
         event.type === 'content_block_start' ||
@@ -1002,7 +1007,13 @@ async function* streamChunks(
     yield { type: 'error', error: error.llmError };
     return;
   }
-  yield { type: 'stop', stopReason, ...evidence, usage };
+  yield {
+    type: 'stop',
+    stopReason,
+    ...(unconfirmedStop ? { unconfirmedStop: true } : {}),
+    ...evidence,
+    usage,
+  };
 }
 
 /** Build an Anthropic `LlmProvider`. Exposed as `anthropicAdapter`; the factory enables DI for 1.F. */
@@ -1097,6 +1108,12 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         const result: LlmResult = {
           content: mapContent(message.content),
           stopReason: unexpected ? 'error' : mapStopReason(message.stop_reason),
+          ...(!unexpected &&
+          mapStopReason(message.stop_reason) === 'stop' &&
+          message.stop_reason !== 'end_turn' &&
+          message.stop_reason !== 'stop_sequence'
+            ? { unconfirmedStop: true }
+            : {}),
           usage,
           ...evidence,
           raw: message,

@@ -2,7 +2,7 @@ import { activityReference } from '../chat/session-title.js';
 import { attachmentReview, exactAttachment } from './attachment-review.js';
 import type { WorkerAttachmentPreview } from '../delegation/worker-activity.js';
 import { workerPermissions } from './worker-permissions.js';
-import { ActivityTree, refreshControl } from './activity-tree.js';
+import { ActivityTree, refreshControl, stopControl, workerRole } from './activity-tree.js';
 import { inspectWorker } from './worker-inspector.js';
 import { workerCountsText } from '../delegation/worker-counts.js';
 import type { DelegationSnapshot } from '@relavium/shared';
@@ -15,32 +15,21 @@ import { formatDateTime, formatElapsed, formatWorkerCost } from '../render/notat
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
+import { openReviewHistory } from './review-history-session.js';
+import { openIntegration } from './integration-session.js';
+import { releaseRow, openRelease } from './release-session.js';
+import { comparisonRow, openComparison } from './comparison-session.js';
 import { wrapPopupText } from './popup-text.js';
-import type { PopupSpec } from './popup-reducer.js';
+import { POPUP_KEYS, type PopupSpec } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
 import {
   activityTokens,
+  inlineNodeProgress,
+  inlineWorkflowSummary,
   inlineWorkflowReportLines,
   inlineWorkflowStatusWord as inlineStatusWord,
 } from './activity-text.js';
-
-function statusRole(worker: DelegationSnapshot): StatusGlyphRole {
-  switch (worker.status) {
-    case 'starting':
-      return 'starting';
-    case 'running':
-      return 'running';
-    case 'completed':
-      return 'completed';
-    case 'failed':
-      return 'failed';
-    case 'stopped':
-      return 'cancelled';
-    case 'idle':
-      return 'pending';
-  }
-}
 
 function hostedRole(
   disposition: import('../home/hosted-run-terminal.js').HostedRunDisposition,
@@ -82,7 +71,7 @@ function statusWord(worker: DelegationSnapshot): string {
 function inlineRole(run: InlineWorkflowSnapshot): StatusGlyphRole {
   switch (run.status) {
     case 'running':
-      return 'running';
+      return run.projectPaused ? 'paused' : 'running';
     case 'completed':
       return 'completed';
     case 'failed':
@@ -168,14 +157,7 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
 
 function inlineDetail(run: InlineWorkflowSnapshot): string {
   if (run.project) return 'Project review · ' + run.project.view.observation.status;
-  const done = run.summary.filter((node) => node.status === 'completed').length;
-  return [
-    inlineStatusWord(run),
-    `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`,
-    formatElapsed(run.elapsedMs),
-    run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete),
-    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
-  ].join(' · ');
+  return inlineWorkflowSummary(run);
 }
 
 /** The fixed line a restored row carries so a read-only history is never mistaken for live work. */
@@ -197,6 +179,14 @@ function activityReport(lines: readonly string[]): PopupContent {
   return { kind: 'report', page: true, lines: lines.flatMap((line) => wrapPopupText(line)) };
 }
 
+const fixedIssues = {
+  expired: 'The idle storage limit removed the fixed copy from this chat.',
+  linked: 'This follow-up depends on a previous conversation.',
+  session: 'A live choice, retry, answer or missing assignment requires fresh review.',
+  scope: 'A fixed run cannot preserve narrower access, optional work or a continuation.',
+  validation: 'Review the assignments, models and limits before creating a new workflow.',
+  stale: 'The earlier model or permission is no longer available.',
+};
 function openInline(
   request: ReportOpenRequest,
   context: PopupContext,
@@ -279,9 +269,19 @@ function openInline(
       ]),
     ];
   };
-  const linesOf = (snapshot: InlineWorkflowSnapshot) => {
+  const linesOf = (snapshot: InlineWorkflowSnapshot, group: ReturnType<typeof later>) => {
     if (!historical && snapshot.project) return projectLines(snapshot.project);
-    const report = inlineWorkflowReportLines(snapshot);
+    const report = [
+      ...(!group?.fixed && group?.fixedIssue
+        ? [
+            'Fixed workflow unavailable',
+            fixedIssues[group.fixedIssue],
+            'Continue in chat or create a new workflow.',
+            '',
+          ]
+        : []),
+      ...inlineWorkflowReportLines(snapshot),
+    ];
     if (historical) return [INLINE_HISTORY_NOTE, '', ...report];
     const attempts = port.inline?.projectUsage?.(snapshot.id);
     if (!attempts?.length) return report;
@@ -310,7 +310,8 @@ function openInline(
     ];
   };
   const resultStep = current.project ? 4 : 2;
-  let detailLines = linesOf(current);
+  const openingGroup = later();
+  let detailLines = linesOf(current, openingGroup);
   let selected: import('../chat/adaptive-project.js').ProjectGuidance | undefined;
   let pending: string | undefined;
   const projectActions = (
@@ -381,7 +382,6 @@ function openInline(
       { id: 'close', label: 'Close' },
     ],
   });
-  const openingGroup = later();
   // Results and idle reviewers can arrive after the popup opens. Keep
   // the step indices stable even if neither exists in the first frame.
   const releaseStep = resultStep + 1;
@@ -467,8 +467,9 @@ function openInline(
   const refreshDetail = (child: PopupContext) => {
     const snapshot = read(child);
     if (!snapshot) return false;
-    detailLines = linesOf(snapshot);
-    child.setContent(0, menu(snapshot, later()));
+    const group = later();
+    detailLines = linesOf(snapshot, group);
+    child.setContent(0, menu(snapshot, group));
     child.setContent(1, activityReport(detailLines));
     return true;
   };
@@ -756,7 +757,7 @@ function agentRow(worker: DelegationSnapshot): PopupListRow {
     estimate: worker.costMicrocents > 0 ? (cost.subtotal ?? cost.full) : undefined,
     tag: cost.tag,
     tail: {
-      status: statusRole(worker),
+      status: workerRole(worker),
       words: worker.question === undefined ? statusWord(worker) : 'waiting',
       after: formatElapsed(worker.elapsedMs),
     },
@@ -774,7 +775,17 @@ function earlierReference(kind: 'worker' | 'inline_workflow', id: string, starte
 }
 
 function earlierAgentRow(worker: DelegationSnapshot): PopupListRow {
-  return { ...agentRow(worker), effect: earlierReference('worker', worker.id, worker.startedAt) };
+  return {
+    ...agentRow(worker),
+    previewTitle: 'Recorded agent · ' + flowLine(worker.name),
+    effect: earlierReference('worker', worker.id, worker.startedAt),
+    effectDetails: [
+      [statusWord(worker), formatElapsed(worker.elapsedMs), formatWorkerCost(worker).full].join(
+        ' · ',
+      ),
+      'Task · ' + clipLine(flowLine(worker.task), 52),
+    ],
+  };
 }
 
 function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRow {
@@ -782,14 +793,32 @@ function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRo
   const { full, subtotal, tag } = formatWorkerCost(run);
   return {
     id: `inline:${run.id}`,
-    ...(historical ? { effect: earlierReference('inline_workflow', run.id, run.startedAt) } : {}),
+    previewTitle: (historical ? 'Recorded workflow · ' : 'Workflow · ') + flowLine(run.workflowId),
+    effect: [
+      inlineStatusWord(run),
+      formatElapsed(run.elapsedMs),
+      run.status === 'running' ? 'Cost pending' : full,
+    ].join(' · '),
+    effectDetails: [
+      ...(historical ? [earlierReference('inline_workflow', run.id, run.startedAt)] : []),
+      ...(run.historyNote !== undefined
+        ? ['History · ' + clipLine(flowLine(run.historyNote), 118)]
+        : run.summary.length
+          ? [
+              String(done) +
+                ' completed · ' +
+                String(run.summary.filter((node) => node.status === 'failed').length) +
+                ' failed',
+            ]
+          : []),
+    ],
     label: flowLine(run.workflowId),
     estimate: run.costMicrocents > 0 && run.status !== 'running' ? (subtotal ?? full) : undefined,
     tag: run.status === 'running' ? undefined : tag,
     detail:
       run.summary.length === 0 && run.status === 'running'
         ? 'waiting for its first node'
-        : `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`,
+        : inlineNodeProgress(run),
     tail: {
       status: inlineRole(run),
       words: inlineStatusWord(run),
@@ -821,13 +850,32 @@ export function openHostedActivityPopup(
 ): PopupOpenResult {
   let state = port.activitySnapshot?.() ?? port.snapshot();
   const tree = new ActivityTree(port);
+  const privateWork = request.port.author?.work;
+  let operation = privateWork?.active;
+  const privateCount = (kind: 'agent' | 'workflow') => (operation?.kind === kind ? 1 : 0);
+  const privateRows = (kind: 'agent' | 'workflow'): PopupListRow[] => {
+    if (!operation || operation.kind !== kind) return [];
+    return [
+      {
+        id: 'private-' + operation.id,
+        label: 'Private ' + kind + (operation.stopping ? ' · stopping' : ' · running'),
+        detail: 'Results and decisions in /author',
+        enterVerb: 'inspect',
+        controls: operation.stopping ? [refreshControl] : [refreshControl, stopControl],
+      },
+    ];
+  };
   let inlineRuns = port.inline?.list() ?? [];
   const countInline = () => inlineRuns.filter((run) => !port.history?.inline.has(run.id)).length;
   const countSaved = () => (state.active || state.last || state.launching ? 1 : 0);
-  const workflowCount = () => countInline() + countSaved();
+  const workflowCount = () => countInline() + countSaved() + privateCount('workflow');
   let decision = port.decision?.();
   const jobs = () => port.offline?.() ?? [];
   const chooseTab = (): ActivityTab => {
+    if (operation) return operation.kind === 'agent' ? AGENTS_TAB : WORKFLOWS_TAB;
+    const operator = port.delegations?.operator;
+    if (operator?.integration || operator?.release?.current || operator?.comparison?.current)
+      return AGENTS_TAB;
     if (jobs().length && !tree.counts.current && !workflowCount()) return JOBS_TAB;
     if (!workflowCount())
       return !tree.counts.current && !tree.earlier.length && inlineRuns.length
@@ -869,12 +917,93 @@ export function openHostedActivityPopup(
     enabled: false,
   });
 
+  const operator = port.delegations?.operator;
+  const comparison = operator?.comparison;
+  const release = operator?.release;
+  const integration = operator?.integration;
+  const wait = operator?.wait;
+  // Freeze the assignments shown when the action was rendered. Rows
+  // from older sessions or nested owners are never direct dependencies.
+  let offer: { id: string; targets: readonly { id: string; revision: number }[] } | undefined;
+  let generation = 0;
+  const waitRows = (): PopupListRow[] => {
+    if (!wait || !operator) return [];
+    const watching = wait.current();
+    if (watching) {
+      offer = undefined;
+      const detail = watching.questions
+        ? String(watching.questions) + ' waiting for an answer'
+        : String(watching.pending) + ' of ' + String(watching.count) + ' pending';
+      return [
+        {
+          id: 'leave-wait-' + String(watching.token),
+          label: 'Leave wait',
+          detail: detail + ' · workers continue',
+          previewTitle: 'Waiting for updates',
+          effect: 'Leave this wait without stopping any workers.',
+          enterVerb: 'leave',
+        },
+      ];
+    }
+    const targets = tree.current.flatMap(({ id }) => {
+      const row = operator.worker(id);
+      return row &&
+        row.depth === 1 &&
+        !row.parentId &&
+        (row.status === 'starting' || row.status === 'running')
+        ? [{ id, revision: row.revision }]
+        : [];
+    });
+    if (!targets.length) {
+      offer = undefined;
+      return [];
+    }
+    if (
+      !offer ||
+      offer.targets.length !== targets.length ||
+      targets.some(
+        (row, i) => row.id !== offer?.targets[i]?.id || row.revision !== offer.targets[i]?.revision,
+      )
+    )
+      offer = { id: 'start-wait-' + String(++generation), targets };
+    return [
+      {
+        id: offer.id,
+        label:
+          'Wait for ' +
+          String(targets.length) +
+          (targets.length === 1 ? ' direct worker' : ' direct workers'),
+        detail: 'This page · 30s · chat stays open',
+        previewTitle: 'Wait for updates',
+        effect: 'Watch the direct workers on this page for up to 30s.',
+        effectDetails: ['Leave the wait at any time. Workers continue in the background.'],
+        enterVerb: 'wait',
+      },
+    ];
+  };
   const agentRows = (): PopupListRow[] => {
-    const rows: PopupListRow[] = [];
-    if (tree.current.length) rows.push(sectionRow('agents-current', tree.pageLabel || 'Current'));
+    const rows: PopupListRow[] = privateRows('agent');
+    // The pinned overview already identifies the only group. Leave room
+    // for all ten top-level agents on a standard 24-row terminal.
+    const overviewOnly =
+      tree.current.length > 0 &&
+      !tree.earlier.length &&
+      !tree.previous &&
+      !tree.next &&
+      !rows.length &&
+      !integration &&
+      !release?.current &&
+      !comparison?.current &&
+      !wait?.current();
+    if (tree.current.length && !overviewOnly)
+      rows.push(sectionRow('agents-current', tree.pageLabel || 'Current'));
     if (tree.previous)
       rows.push({ id: 'previous-workers', label: 'Previous workers', enterVerb: 'previous' });
+    const action = waitRows();
+    const active = wait?.current();
+    if (active) rows.unshift(...action);
     rows.push(...(tree.live ? tree.rows() : tree.current.map(agentRow)));
+
     if (tree.next) rows.push({ id: 'next-workers', label: 'Next workers', enterVerb: 'next' });
     if (tree.earlier.length)
       rows.push(
@@ -882,9 +1011,16 @@ export function openHostedActivityPopup(
           'agents-history',
           'Earlier in this session · ' + String(tree.earlier.length) + ' recorded',
         ),
-        ...tree.earlier.map(earlierAgentRow),
+        ...tree.earlierRows(earlierAgentRow),
       );
-    if (rows.length === 0)
+    if (integration)
+      rows.unshift({
+        id: 'integration',
+        label: 'Integration review',
+        detail: 'Inspect the candidate, conflicts, edits and checks',
+        enterVerb: 'inspect',
+      });
+    if (rows.length === 0 && !release?.current && !comparison?.current)
       rows.push(
         emptyRow(
           'empty-agents',
@@ -894,12 +1030,40 @@ export function openHostedActivityPopup(
             : 'The model can start one with delegate_task or invoke_agent.',
         ),
       );
+    const actions: PopupListRow[] = active ? [] : [...action];
+    if (release) {
+      const review = [releaseRow(release)];
+      // Deadline counts survive dismissal, even beside an unsettled charge.
+      if (release.expired) review.push(emptyRow('release-expired', release.expired, ''));
+      if (release.current) rows.unshift(...review);
+      else actions.push(...review);
+      if (release.storage && !release.current)
+        actions.push({
+          id: 'release-save',
+          label: 'Release review with history · fixed scope only',
+          previewTitle: 'Release review with history',
+          effect: 'For optional tests, choose Release review.',
+        });
+      if (release.storage)
+        actions.push({
+          id: 'review-history',
+          label: 'Saved reviews',
+          detail: 'Inspect or remove local results',
+        });
+    }
+    if (comparison) {
+      if (comparison.current) rows.unshift(comparisonRow(comparison));
+      else actions.push(comparisonRow(comparison));
+    }
     if (port.delegations?.operator?.choices)
-      rows.push({
+      actions.push({
         id: 'worker-permissions',
         label: 'Model permissions',
         detail: 'Inspect or withdraw for this chat',
+        previewTitle: 'Model permissions',
+        effect: 'Review which models can be used for assignments in this chat.',
       });
+    if (actions.length) rows.push(sectionRow('agents-actions', 'Actions'), ...actions);
     rows.push({ id: 'close', label: 'Close', enterVerb: 'close' });
     return rows;
   };
@@ -963,7 +1127,7 @@ export function openHostedActivityPopup(
   };
 
   const workflowRows = (): PopupListRow[] => {
-    const rows = savedWorkflowRows();
+    const rows = [...privateRows('workflow'), ...savedWorkflowRows()];
     const inline = [...inlineRuns].sort((left, right) => right.startedAt - left.startedAt);
     const omitted = port.inline?.omitted?.() ?? 0;
     const inlineCurrent = inline.filter((run) => port.history?.inline.has(run.id) !== true);
@@ -1019,6 +1183,8 @@ export function openHostedActivityPopup(
   };
 
   const agentsLead = (): string => {
+    if (operation?.kind === 'agent') return 'Private agent · inspect or stop';
+    if (release?.current || comparison?.current) return 'Inspect progress, pause or stop';
     if (!tree.counts.current && !tree.earlier.length)
       return request.turnInFlight()
         ? 'This turn is running in the foreground; no delegated workers.'
@@ -1026,6 +1192,7 @@ export function openHostedActivityPopup(
     const earlier = tree.earlier.length;
     return [
       workerCountsText(tree.counts, ' · '),
+      tree.overview,
       ...(tree.unresolved
         ? [String(tree.unresolved) + (tree.unresolved === 1 ? ' alert' : ' alerts')]
         : []),
@@ -1036,7 +1203,14 @@ export function openHostedActivityPopup(
   };
 
   const workflowsLead = (): string => {
+    if (operation?.kind === 'workflow') return 'Private workflow · inspect or stop';
     const current = countInline();
+    const activity = new Map<string, number>();
+    for (const run of inlineRuns) {
+      if (port.history?.inline.has(run.id)) continue;
+      const status = inlineStatusWord(run);
+      activity.set(status, (activity.get(status) ?? 0) + 1);
+    }
     const earlier = inlineRuns.length - current;
     const workflowStatus = () => {
       if (state.launching) return 'Starting';
@@ -1052,6 +1226,7 @@ export function openHostedActivityPopup(
         ...(current
           ? [String(current) + (current === 1 ? ' inline workflow' : ' inline workflows')]
           : []),
+        ...Array.from(activity, ([status, count]) => String(count) + ' ' + status),
         ...(savedStatus ? ['Saved run · ' + savedStatus] : []),
         ...(earlier ? [String(earlier) + ' earlier'] : []),
       ].join(' · ') || 'No workflows.'
@@ -1071,12 +1246,14 @@ export function openHostedActivityPopup(
       kind: 'list',
       tabs: {
         labels: [
-          `Agents ${String(tree.counts.current)}`,
+          `Agents ${String(tree.counts.current + privateCount('agent'))}`,
           `Workflows ${String(workflowCount())}`,
           ...(jobs().length ? ['Offline ' + String(jobs().length)] : []),
         ],
         selected: which,
         verb: 'tabs',
+        inlineKey: POPUP_KEYS.adjust,
+        inlineControl: 'n',
       },
       lead: [
         leadFor(which),
@@ -1102,6 +1279,7 @@ export function openHostedActivityPopup(
       selected === undefined ? undefined : selectedWorkerId(selected),
     );
     inlineRuns = port.inline?.list() ?? [];
+    operation = privateWork?.active;
     render(context, tab === AGENTS_TAB ? focus : undefined);
   };
 
@@ -1125,7 +1303,68 @@ export function openHostedActivityPopup(
     });
   };
 
+  const inspectPrivate = (context: PopupContext, id: string) => {
+    const selected = operation;
+    if (
+      !privateWork ||
+      !selected ||
+      id !== 'private-' + selected.id ||
+      privateWork.active?.id !== selected.id
+    )
+      return refresh(context);
+    context.openChild(
+      {
+        id: 'private-status',
+        title: 'Private ' + selected.kind,
+        origin: request.origin,
+        steps: [
+          {
+            name: 'Status',
+            content: {
+              kind: 'list',
+              lead: (selected.stopping ? 'Stopping' : 'Running') + ' · ' + selected.id,
+              rows: [
+                {
+                  id: 'back',
+                  label: 'Go back without changes',
+                  detail: 'Inspect results and charges in /author.',
+                  enterVerb: 'back',
+                },
+                ...(!selected.stopping
+                  ? [
+                      {
+                        id: 'stop',
+                        label: 'Stop this private ' + selected.kind,
+                        detail: 'Usage is retained. The parent chat continues.',
+                        enterVerb: 'stop',
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            enter: 'back',
+          },
+        ],
+      },
+      {
+        enter: (child, row) => {
+          if (row?.id === 'stop') {
+            const active = privateWork.active;
+            if (!active || active.id !== selected.id || active.stopping)
+              return child.close('This operation has changed.');
+            privateWork.stop(selected.id);
+            child.close('Private work stop requested.');
+          } else child.close();
+          refresh(context);
+        },
+      },
+    );
+  };
   const stopRow = (context: PopupContext, rowId: string): boolean => {
+    if (rowId.startsWith('private-')) {
+      inspectPrivate(context, rowId);
+      return true;
+    }
     const workerId = selectedWorkerId(rowId);
     if (workerId !== undefined) {
       inspect(context, workerId, true);
@@ -1187,7 +1426,7 @@ export function openHostedActivityPopup(
       steps: [
         {
           name: 'Activity',
-          legendKeep: ['Enter', '↑', '←/→'],
+          legendKeep: ['Enter', 'Space', '↑', '←/→', 'n'],
           content: contentFor(tab),
           controls: [{ key: 'r', verb: 'refresh' }],
           enter: 'details',
@@ -1212,6 +1451,13 @@ export function openHostedActivityPopup(
         refresh(context);
       },
       control: (context, key, row) => {
+        if (key === 'n' && tab === AGENTS_TAB && row) {
+          const id = selectedWorkerId(row.id);
+          const next = id && tree.nextIssue(id);
+          if (next) render(context, next);
+          else refresh(context);
+          return;
+        }
         if (key === ' ' && row) {
           const id = selectedWorkerId(row.id);
           if (id) render(context, tree.toggle(id));
@@ -1240,6 +1486,36 @@ export function openHostedActivityPopup(
       },
       enter: (context, row) => {
         if (row === undefined || row.id === 'close') return context.close();
+        if (row.id === 'integration' && integration)
+          return openIntegration(
+            context,
+            request.origin,
+            integration,
+            () => !request.turnInFlight(),
+          );
+        if (row.id === 'review-history' && release)
+          return openReviewHistory(context, request.origin, release);
+        if ((row.id === 'release' || row.id === 'release-save') && release)
+          return openRelease(
+            context,
+            request.origin,
+            release,
+            () => !request.turnInFlight(),
+            row.id === 'release-save',
+          );
+        if (row.id === 'comparison' && comparison)
+          return openComparison(context, request.origin, comparison, () => !request.turnInFlight());
+        if (row.id.startsWith('start-wait-') || row.id.startsWith('leave-wait-')) {
+          const active = wait?.current();
+          const changed = active
+            ? row.id === 'leave-wait-' + String(active.token) && wait?.leave(active.token)
+            : offer?.id === row.id && wait?.start(offer.targets);
+          if (!changed) context.notify('The wait changed. Check the current workers.');
+          const current = wait?.current();
+          render(context, current ? 'leave-wait-' + String(current.token) : 'close');
+          return;
+        }
+        if (row.id.startsWith('private-')) return inspectPrivate(context, row.id);
         if (row.id.startsWith('job-')) return showJob(context, row);
         if (row.id === 'worker-permissions' && port.delegations?.operator?.choices)
           return workerPermissions(request, context, port.delegations.operator.choices);
@@ -1269,6 +1545,10 @@ export function openHostedActivityPopup(
   if (result.opened) {
     const redraw = () => refresh(result.context, false);
     for (const unsubscribe of [
+      privateWork?.subscribe(redraw),
+      wait?.subscribe(redraw),
+      comparison?.subscribe(redraw),
+      release?.subscribe(redraw),
       port.delegations?.operator?.subscribe(redraw),
       port.inline?.subscribe?.(redraw) ?? port.inline?.observe?.(redraw),
       port.subscribe?.(() => refresh(result.context)),

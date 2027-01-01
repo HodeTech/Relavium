@@ -6,6 +6,14 @@ import { ownNotification } from '../process/owned-notification.js';
 import type { CliIo } from '../process/io.js';
 import type { SessionWorkOwner } from './session-work-owner.js';
 
+// Keep the strict pre-0300 interruption object readable by older NDJSON
+// clients. The live session and stored marker retain the nested pair.
+export function sessionJsonEvent(event: SessionStreamHandleEvent) {
+  if (event.type !== 'session:turn_completed' || !event.interruption?.responseLimit) return event;
+  const { responseLimit, ...interruption } = event.interruption;
+  return { ...event, interruption, responseLimit };
+}
+
 /** Observe before passive bus isolation; seal before cancellation can synchronously emit again. */
 export function ownSessionSubscriber(
   owner: SessionWorkOwner | undefined,

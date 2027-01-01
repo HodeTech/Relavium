@@ -494,11 +494,13 @@ async function journalDispatchFailure(
  * the conservative outcome, reached by the longer route. Rethrowing would discard the dispatch error that
  * actually explains what happened.
  */
-async function discardQuietly(ctx: ToolDispatchContext, toolId: ToolId): Promise<void> {
+async function discardQuietly(ctx: ToolDispatchContext, toolId: ToolId): Promise<boolean> {
   try {
     await ctx.effects.discard(ctx.effectSlot, toolId);
+    return true;
   } catch {
     // Left `prepared`; resume treats it as unresolved, which is the safe reading.
+    return false;
   }
 }
 
@@ -755,6 +757,10 @@ async function dispatch(
   const adaptive =
     ctx.adaptive !== undefined && def.source === 'builtin' && def.id === 'run_workflow';
   const network = def.policy.egress === undefined ? undefined : ctx.reviewNetwork;
+  const localSessionMcp =
+    ctx.sessionMcp &&
+    network === undefined &&
+    (def.source === 'mcp' || (def.source === 'builtin' && def.id === 'mcp_call'));
   const workflowWrite = def.source === 'builtin' && def.id === 'author_workflow';
   if (
     def.source === 'builtin' &&
@@ -791,6 +797,37 @@ async function dispatch(
     };
   }
   const { effective, args, target } = admitArgs(def, toolCall, ctx);
+  let localClaim:
+    | Parameters<NonNullable<ToolDispatchContext['beforeLocalDispatch']>>[2]
+    | undefined;
+  let commandOutcome: number | 'denied' | undefined;
+  const admitDispatch = () => {
+    ctx.beforeDispatch?.(def.id, target);
+    if (!ctx.beforeLocalDispatch) return;
+    if (
+      !localClaim ||
+      localClaim.identity.slot !== ctx.effectSlot ||
+      localClaim.identity.toolId !== def.id
+    )
+      throw new ToolUnavailableError(def.id, 'prepared session operation');
+    if (def.source === 'builtin' && isRecord(args)) {
+      if (
+        def.id === 'write_file' &&
+        typeof args['content'] === 'string' &&
+        !args['append'] &&
+        !args['createDirs']
+      )
+        return ctx.beforeLocalDispatch(def.id, target, localClaim, args['content']);
+      if (
+        def.id === 'run_command' &&
+        args['env'] === undefined &&
+        args['cwd'] === undefined &&
+        args['timeoutMs'] === undefined
+      )
+        return ctx.beforeLocalDispatch(def.id, target, localClaim);
+    }
+    throw new ToolUnavailableError(def.id, 'reviewed local operation');
+  };
   const tier = journaledTier(def, args);
   const outputMapping = snapshotMapping(def, ctx);
   // Stable projection is admitted once, before any lookup or preparation, and reused at atomic prepare.
@@ -979,7 +1016,7 @@ async function dispatch(
             ...commandDisposition,
             beforeRelease: () => {
               throwIfAborted(ctx, def.id);
-              ctx.beforeDispatch?.(def.id, target);
+              admitDispatch();
             },
           };
         if (
@@ -1000,6 +1037,13 @@ async function dispatch(
           const verdict = await prepareEffect(def, tier, projection, ctx);
           effectDispatched = true;
           if (verdict.outcome === 'replay') await savedResult(verdict.result);
+          else if (ctx.beforeLocalDispatch && verdict.sessionClaim) {
+            localClaim = Object.freeze({
+              id: verdict.sessionClaim.id,
+              identity: verdict.sessionClaim.identity,
+              commandOutcome: () => commandOutcome,
+            });
+          }
         }
       }
       if (replayed === NOT_REPLAYED) {
@@ -1007,7 +1051,7 @@ async function dispatch(
           // An asynchronous prepare may return a fresh claim after cancellation.
           // Release it through the same non-dispatch path as a withdrawn grant.
           throwIfAborted(ctx, def.id);
-          ctx.beforeDispatch?.(def.id, target);
+          admitDispatch();
           if (def.source === 'mcp' || def.policy.os === true || def.policy.egress !== undefined)
             ctx.noteExposure?.();
         } catch (cause) {
@@ -1049,6 +1093,15 @@ async function dispatch(
               { recoverable: false, retryable: false },
             );
           output = dispatched.value;
+          // A local MCP server can return diagnostic data with a tool error.
+          // Classify the original envelope before a mapping or spill hides it.
+          // Network receipts have their own classifier. Session effects never replay.
+          if (
+            localSessionMcp &&
+            isRecord(output) &&
+            Object.getOwnPropertyDescriptor(output, 'isError')?.value === true
+          )
+            failedResponse = true;
           // A workflow can settle normally with failed nodes. Classify the host
           // result before mapping or bounding can hide its status or reason.
           // A host refusal is a handled call, but no worker action
@@ -1105,9 +1158,10 @@ async function dispatch(
           ) {
             // Prepared structural hosts use this type only before a workspace
             // mutation, including a native refusal that proves it never ran.
-            if (tier !== undefined) await discardQuietly(ctx, def.id);
+            const discarded = tier !== undefined && (await discardQuietly(ctx, def.id));
             effectDispatched = false;
             if (cause.reason === 'confinement_release_declined') {
+              if (discarded) commandOutcome = 'denied';
               progress.dispatchStarted = false;
               throw new ToolDeniedByUserError(def.id, 'user_rejected', cause.message);
             }
@@ -1152,6 +1206,8 @@ async function dispatch(
               ? 'Delegation response truncated.'
               : 'Delegation response returned.',
           };
+        if (localSessionMcp && failedResponse)
+          bounded = { ...bounded, summary: 'MCP tool returned an error.' };
         if (saveSummary !== undefined) bounded = { ...bounded, summary: saveSummary };
         if (def.source === 'builtin' && def.id === 'list_workflows')
           bounded = {
@@ -1194,6 +1250,14 @@ async function dispatch(
           } else await settleCommitted(ctx, def.id, { ...bounded, value: null }, null, null);
         }
         throwIfAborted(ctx, def.id);
+        if (
+          localClaim &&
+          def.id === 'run_command' &&
+          isRecord(output) &&
+          typeof output['exitCode'] === 'number' &&
+          Number.isInteger(output['exitCode'])
+        )
+          commandOutcome = output['exitCode'];
         // Provisional always authority is committed only once a real non-replay call succeeds.
         if (!failedResponse && prepared?.didMutate?.() !== false) onDispatchSucceeded?.();
       } else {
@@ -1244,6 +1308,9 @@ async function dispatch(
       return {
         output: outputMapped,
         ...(replayHit ? { replayed: true as const } : {}),
+        ...(localSessionMcp && failedResponse && ctx.sessionMcp === 'observed'
+          ? { mcpErrorObserved: true as const }
+          : {}),
         toolResult: markUntrusted(toolResult),
         mediaAttachments: markUntrusted(mediaAttachments),
         truncated: bounded.truncated,

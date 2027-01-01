@@ -49,6 +49,9 @@ function NodeLine(
     <Text {...colorProps(useColor, statusColor(node.status))} wrap="truncate-end">
       {mark} {wordOf(role).padEnd(STATUS_WORD_WIDTH)} {sanitizeInline(node.nodeId)}
       {sanitizeInline(nodeSuffix(node, plain))}
+      {node.nodeType === 'agent' && node.status === 'completed'
+        ? ' - ' + (node.deliveryLabel ?? 'delivery unknown')
+        : ''}
     </Text>
   );
 }
@@ -82,6 +85,12 @@ export function RunApp(props: Readonly<{ store: RunStore; columns?: number }>): 
 
   return (
     <Box flexDirection="column">
+      {state.childrenSummary &&
+        withRowKeys(state.childrenSummary, sanitizeInline).map(({ row: line, key }) => (
+          <Text key={key} wrap="truncate-end">
+            {sanitizeInline(line)}
+          </Text>
+        ))}
       {/* Per-node status list */}
       <Box flexDirection="column">
         {state.nodeOrder.map((id) => {

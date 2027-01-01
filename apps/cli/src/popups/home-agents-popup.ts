@@ -24,6 +24,7 @@ import {
   type PopupContent,
   type PopupListRow,
   type PopupOrigin,
+  type ReportEmphasis,
 } from './frame-model.js';
 import { endedWithEllipsis, stored, storedParagraph } from './home-text.js';
 import type { PopupControl, PopupSpec } from './popup-reducer.js';
@@ -82,6 +83,24 @@ function titleOf(row: AgentRow): string {
   return row.name !== undefined && row.name !== row.slug ? stored(row.name, NAME_COLUMNS) : '';
 }
 
+// The catalog describes a file. Only the running session knows its actual grant.
+function declaredPreview(row: AgentRow) {
+  const detail = row.detail;
+  if (row.state !== 'ready' || !detail) return [];
+  const count = detail.tools.length + detail.toolsMore;
+  return [
+    'Model   ' +
+      stored(detail.provider, 16, 'unknown') +
+      ' / ' +
+      stored(detail.model, 32, 'unknown'),
+    'Declared effort ' +
+      stored(detail.reasoningEffort ?? 'not set', 12, 'not set') +
+      ' · ' +
+      String(count) +
+      (count === 1 ? ' tool' : ' tools'),
+  ];
+}
+
 /** The list: a heading with the count, then a row per agent file, each ending with its state in a glyph and a word. */
 export function agentsListContent(rows: readonly AgentRow[]): PopupContent {
   if (rows.length === 0) return AGENTS_EMPTY_CONTENT;
@@ -94,6 +113,7 @@ export function agentsListContent(rows: readonly AgentRow[]): PopupContent {
       id: 'head',
       label: `This project · ${String(rows.length)} ${rows.length === 1 ? 'agent' : 'agents'}`,
       section: true,
+      sectionStyle: 'divider',
       enabled: false,
     },
     ...rows.map(
@@ -105,6 +125,10 @@ export function agentsListContent(rows: readonly AgentRow[]): PopupContent {
           row.state === 'ready'
             ? { status: 'completed', words: 'ready' }
             : { status: 'failed', words: 'invalid' },
+        columns: { strongLabel: true },
+        previewTitle:
+          (row.state === 'ready' ? 'Definition · ' : 'Cannot load · ') + stored(row.slug, 45, '?'),
+        effectDetails: declaredPreview(row),
         // Under the list while highlighted: where the agent's file is, or why it cannot be opened (the reason first, so a cut takes its end).
         effect:
           row.state === 'ready'
@@ -176,38 +200,39 @@ export function agentDetailContent(row: AgentRow): PopupContent {
     TOOL_ROWS,
   );
   const head = promptRows(detail.promptHead).map((line) => `  ${line}`);
+  const definition = [
+    // Indented as the fields under it are (review round 3, O3-10).
+    `  ${name === '' ? slug : `${slug} · ${name}`}`,
+    '',
+    ...field('Model', stored(detail.model, POPUP_TEXT_COLUMNS - LABEL_WIDTH - 2, 'unknown')),
+    ...field('Provider', stored(detail.provider, POPUP_TEXT_COLUMNS - LABEL_WIDTH - 2, 'unknown')),
+    ...field(
+      'Temperature',
+      detail.temperature === undefined ? 'not set' : String(detail.temperature),
+    ),
+    ...field(
+      'Reasoning effort',
+      stored(detail.reasoningEffort ?? 'not set', POPUP_TEXT_COLUMNS - LABEL_WIDTH - 2, 'not set'),
+    ),
+    ...tools,
+  ];
+  const lines = [
+    ...definition,
+    'System prompt (the first characters)',
+    ...(head.length === 0 ? ['  (empty)'] : head),
+    '',
+    // The saved conversations are `/resume`'s: the strip's Sessions tab went with the strip.
+    'Conversations: /resume lists them',
+  ];
   return {
     kind: 'report',
     page: true,
-    lines: [
-      // Indented as the fields under it are (review round 3, O3-10).
-      `  ${name === '' ? slug : `${slug} · ${name}`}`,
-      '',
-      ...field('Model', stored(detail.model, POPUP_TEXT_COLUMNS - LABEL_WIDTH - 2, 'unknown')),
-      ...field(
-        'Provider',
-        stored(detail.provider, POPUP_TEXT_COLUMNS - LABEL_WIDTH - 2, 'unknown'),
-      ),
-      ...field(
-        'Temperature',
-        detail.temperature === undefined ? 'not set' : String(detail.temperature),
-      ),
-      ...field(
-        'Reasoning effort',
-        stored(
-          detail.reasoningEffort ?? 'not set',
-          POPUP_TEXT_COLUMNS - LABEL_WIDTH - 2,
-          'not set',
-        ),
-      ),
-      ...tools,
-      '',
-      'System prompt (the first characters)',
-      ...(head.length === 0 ? ['  (empty)'] : head),
-      '',
-      // The saved conversations are `/resume`'s: the strip's Sessions tab went with the strip.
-      'Conversations: /resume lists them',
-    ],
+    lines,
+    emphasis: new Map<number, ReportEmphasis>([
+      [0, 'total'],
+      [definition.length, 'section'],
+      [lines.length - 1, 'hint'],
+    ]),
   };
 }
 

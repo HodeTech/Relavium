@@ -202,6 +202,24 @@ const cases: readonly Case[] = [
     },
   },
   {
+    id: 'gate',
+    argv: ['gate', '--close-private', 's1'],
+    positionals: [],
+    options: { closePrivate: 's1' },
+  },
+  {
+    id: 'gate',
+    argv: ['gate', 'r1', '--close-private', 's1'],
+    positionals: ['r1'],
+    options: { closePrivate: 's1' },
+  },
+  {
+    id: 'gate',
+    argv: ['gate', 'r1', '--close-tree'],
+    positionals: ['r1'],
+    options: { closeTree: true },
+  },
+  {
     id: 'budget.resume',
     argv: [
       'budget',

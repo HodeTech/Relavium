@@ -1663,6 +1663,27 @@ it.each([
   },
 );
 
+it.each(['STOP', 'OTHER'])('keeps native stream certainty for %s', async (finishReason) => {
+  const response = {
+    candidates: [{ finishReason, content: { parts: [{ text: 'partial' }] } }],
+    usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 2 },
+  };
+  const adapter = createGeminiAdapter({ transport: fakeTransport(response, [response]) });
+  const terminal = (await collect(adapter.stream(REQ, 'fixture'))).at(-1);
+  if (terminal?.type !== 'stop') throw Error('Missing terminal');
+  expect(terminal.unconfirmedStop).toBe(finishReason === 'OTHER' ? true : undefined);
+});
+it('preserves the compatibility stop without confirming an unknown native finish', async () => {
+  const adapter = createGeminiAdapter({
+    transport: fakeTransport({
+      candidates: [{ finishReason: 'OTHER', content: { parts: [{ text: 'partial' }] } }],
+    }),
+  });
+  await expect(
+    adapter.generate({ model: 'gemini-2.5-flash', messages: [] }, 'fixture'),
+  ).resolves.toMatchObject({ stopReason: 'stop', unconfirmedStop: true });
+});
+
 it('rejects an exact one-shot result with an additional empty raw text part', async () => {
   const adapter = createGeminiAdapter({
     transport: fakeTransport({

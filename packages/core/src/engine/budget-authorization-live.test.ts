@@ -57,6 +57,7 @@ function expectUnknownRun(engine: WorkflowEngine, runId: string): void {
 
 function startRun(
   options: {
+    readonly privateRoute?: () => boolean;
     readonly beforePersist?: (event: RunEvent) => Promise<void>;
     readonly afterPersist?: (event: RunEvent) => Promise<void>;
     readonly cap?: number;
@@ -96,7 +97,10 @@ function startRun(
         await options.afterPersist?.(args[0]);
       },
       listInterruptedRuns: () => store.listInterruptedRuns(),
-      readWorkflowSnapshot: (runId: string) => store.readWorkflowSnapshot(runId),
+      readWorkflowSnapshot: (runId: string) =>
+        options.privateRoute
+          ? Promise.resolve(JSON.stringify(workflow))
+          : store.readWorkflowSnapshot(runId),
     },
   };
   const requests: LlmRequest[] = [];
@@ -132,7 +136,7 @@ function startRun(
   ]);
   const provider: LlmProvider = {
     id: 'openai',
-    customEndpoint: true,
+    ...(options.privateRoute ? {} : { customEndpoint: true as const }),
     supports: {
       tools: tools.length > 0,
       streaming: true,
@@ -298,6 +302,7 @@ function startRun(
             type: 'agent',
             agent_ref: 'a',
             prompt_template: 'hi',
+            ...(options.privateRoute ? { timeout_ms: 5000 } : {}),
             max_tokens: 64,
             ...(options.mediaJob ? { output_modalities: ['image'], count: 2 } : {}),
             ...(options.failProvider
@@ -335,13 +340,29 @@ function startRun(
       },
     }),
   );
-  const engine = new WorkflowEngine({ host, executor, resolvePrice });
+  const build = () =>
+    new WorkflowEngine({
+      host,
+      executor,
+      resolvePrice,
+      ...(options.privateRoute
+        ? {
+            checkPrivateContinuation: () => true,
+            checkDispatchAdmission: () =>
+              options.privateRoute?.() ? true : ('authority_changed' as const),
+          }
+        : {}),
+    });
+  const engine = build();
   const events: RunEvent[] = [];
   let paused: (() => void) | undefined;
   const atPause = new Promise<void>((resolve) => {
     paused = resolve;
   });
-  const handle = engine.start({ workflow });
+  const handle = engine.start({
+    workflow,
+    ...(options.privateRoute ? { catalogAdmissionVersion: 2 } : {}),
+  });
   const drained = (async () => {
     for await (const event of handle.events) {
       events.push(event);
@@ -353,6 +374,7 @@ function startRun(
     host,
     store,
     engine,
+    build,
     events,
     handle,
     drained,
@@ -2583,4 +2605,95 @@ describe('parallel pause publication hands ownership back once all acknowledgeme
         }
       });
     }
+});
+
+it.each([false, true])(
+  'holds and reopens an approved private redispatch without a new life or grant (restart %s)',
+  async (restart) => {
+    let route = true;
+    const blocked = deferred<void>();
+    const run = await parkedRun({
+      privateRoute: () => route,
+      onEvent: (event) => {
+        if (event.type === 'run:dispatch_blocked') blocked.resolve();
+      },
+      afterPersist: async (event) => {
+        if (event.type === 'human_gate:resumed') route = false;
+        await Promise.resolve();
+      },
+    });
+    const { runId } = run.handle;
+    const gateId = run.authority.gateId;
+    const decision = {
+      decision: 'approved',
+      decidedBy: 'operator',
+      approvedAmountMicrocents: run.amount,
+    } as const;
+    if (restart) {
+      await run.handle.depart();
+      const handle = await run
+        .build()
+        .resumeFromCheckpoint({ workflow: run.workflow, runId, gateId, decision });
+      for await (const event of handle.events) {
+        if (event.type === 'run:dispatch_blocked') {
+          await handle.depart();
+          break;
+        }
+      }
+    } else {
+      await run.engine.resume(runId, gateId, decision);
+      await Promise.race([blocked.promise, run.drained]);
+      await run.handle.depart();
+    }
+    const events = run.store.eventsFor(runId);
+    const last = events.at(-1);
+    if (last?.type !== 'run:dispatch_blocked') throw new Error('expected hold, got ' + last?.type);
+    expect(last.nodes).toEqual([{ nodeId: 'agent', nextAttemptNumber: 1 }]);
+    expect(run.requests).toEqual([]);
+    route = true;
+    const renewed = await run.build().resumeFromCheckpoint({
+      workflow: run.workflow,
+      runId,
+      dispatchHoldSequenceNumber: last.sequenceNumber,
+    });
+    for await (const event of renewed.events) {
+      if (event.type === 'run:paused') {
+        expect(event.gateIds).not.toContain(gateId);
+        await renewed.depart();
+        break;
+      }
+    }
+    const rows = run.store.eventsFor(runId);
+    expect(rows.at(-1)?.type).toBe('run:paused');
+    expect(rows.filter((e) => e.type === 'node:started')).toHaveLength(2);
+    expect(run.requests).toEqual([]);
+    expect(reconstructCheckpointState(rows)?.nodeLifeClocks.get('agent')).toEqual(
+      reconstructCheckpointState(events)?.nodeLifeClocks.get('agent'),
+    );
+  },
+);
+
+it('refuses an expired private agent allowance before recording an approval', async () => {
+  const run = await parkedRun({ privateRoute: () => true });
+  const { runId } = run.handle;
+  try {
+    for (let i = 0; i < 6000; i++) run.host.clock.now();
+    await run.engine.resume(runId, run.authority.gateId, {
+      decision: 'approved',
+      decidedBy: 'operator',
+      approvedAmountMicrocents: run.amount,
+    });
+    await run.drained;
+    const events = run.store.eventsFor(runId);
+    expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'run_timeout' } });
+    expect(
+      events.filter((e) => e.type === 'budget:authorization').map((e) => e.authorization.state),
+    ).toEqual(['paused']);
+    expect(events.filter((e) => e.type === 'human_gate:resumed')).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'node:started')).toHaveLength(1);
+    expect(run.requests).toEqual([]);
+  } finally {
+    run.handle.cancel();
+    await run.drained;
+  }
 });

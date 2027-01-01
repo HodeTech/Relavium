@@ -14,6 +14,7 @@ import {
   type InlineWorkflowNodeReceipt,
   type WorkflowAttemptEvidence,
 } from '@relavium/shared';
+import { deliveryRemedy } from '../render/workflow-remedy.js';
 
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
@@ -235,7 +236,7 @@ export function workerChatLines(
 
 /** The word an inline run's status carries in its heading and summary. */
 export function inlineWorkflowStatusWord(
-  run: Pick<InlineWorkflowSnapshot, 'status'> & { readonly workflowId?: string },
+  run: Pick<InlineWorkflowSnapshot, 'status' | 'projectPaused'> & { readonly workflowId?: string },
 ): string {
   if (run.status === 'failed') {
     if (run.workflowId === 'Project review · partial') return 'partial coverage';
@@ -243,7 +244,7 @@ export function inlineWorkflowStatusWord(
   }
   switch (run.status) {
     case 'running':
-      return 'running';
+      return run.projectPaused ? 'paused' : 'running';
     case 'completed':
       return 'completed';
     case 'failed':
@@ -325,18 +326,18 @@ function nextStep(node: InlineWorkflowNodeReceipt): string {
   if (evidence?.cause === 'route_admission_limit')
     return 'Check connection pricing and token limits.';
   if (evidence?.cause === 'route_usage_limit') return 'Check reported usage before repeating work.';
-  if (evidence?.deploymentIndex !== undefined)
-    return evidence.deploymentIndex === 0
-      ? 'Review the primary model connection.'
-      : 'Review the connection for fallback ' + String(evidence.deploymentIndex) + '.';
   if (
     evidence?.send === 'invoked' ||
     evidence?.send === 'unknown' ||
     (evidence?.usageCoverage && !isUsageCoverageComplete(evidence.usageCoverage))
   )
     return 'Check provider usage before sending anything again.';
-  if (evidence?.stopReason === 'length')
-    return 'Review the output limit and split the task if needed.';
+  const delivery = deliveryRemedy(evidence);
+  if (delivery) return delivery;
+  if (evidence?.deploymentIndex !== undefined && evidence.stage !== 'validation')
+    return evidence.deploymentIndex === 0
+      ? 'Review the primary model connection.'
+      : 'Review the connection for fallback ' + String(evidence.deploymentIndex) + '.';
   return 'Review the task and any completed work before continuing.';
 }
 
@@ -406,21 +407,36 @@ function nodeLines(node: InlineWorkflowNodeReceipt, width: number): string[] {
   return rows;
 }
 
+export function inlineNodeProgress(run: InlineWorkflowSnapshot): string {
+  // Size-limited history may retain only the initiating failure. A history
+  // note is prose, so never infer the original denominator from it.
+  if (run.historyNote !== undefined)
+    return (
+      String(run.summary.length) + (run.summary.length === 1 ? ' node retained' : ' nodes retained')
+    );
+  const done = run.summary.filter((node) => node.status === 'completed').length;
+  return `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`;
+}
+
+/** One coverage and cost statement for the report and its controls. */
+export function inlineWorkflowSummary(run: InlineWorkflowSnapshot): string {
+  const tokens =
+    run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete);
+  return [
+    inlineWorkflowStatusWord(run),
+    inlineNodeProgress(run),
+    formatElapsed(run.elapsedMs),
+    tokens,
+    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
+  ].join(' · ');
+}
+
 /** Show the initiating task ahead of other nodes, even if siblings settled first. */
 export function inlineWorkflowReportLines(
   run: InlineWorkflowSnapshot,
   width = WIDTH,
 ): readonly string[] {
-  const done = run.summary.filter((node) => node.status === 'completed').length;
-  const tokens =
-    run.status === 'running' ? 'Usage pending' : activityTokens(run.tokens, run.usageComplete);
-  const summary = [
-    inlineWorkflowStatusWord(run),
-    `${String(done)}/${String(run.definition?.nodes.length ?? run.summary.length)} nodes`,
-    formatElapsed(run.elapsedMs),
-    tokens,
-    run.status === 'running' ? 'Cost pending' : formatWorkerCost(run).full,
-  ].join(' · ');
+  const summary = inlineWorkflowSummary(run);
   const definition =
     run.definition === undefined
       ? []

@@ -1,4 +1,4 @@
-import { assignmentWords } from '../chat/assignment-support.js';
+import { assignmentFacts } from '../chat/assignment-support.js';
 /**
  * The `/agent` popup ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1,
  * [MVP-11 §4.4](../../../../docs/roadmap/phases/mvp-11.md#44-reports-and-settings-as-popups)): the agent the CURRENT chat is bound to, read-only,
@@ -27,7 +27,7 @@ import {
   wrappedTools,
 } from '../chat/agent-notice.js';
 import type { BoundAgentView } from '../chat/bound-agent-view.js';
-import type { PopupContent, PopupOrigin } from './frame-model.js';
+import type { PopupContent, PopupOrigin, ReportEmphasis } from './frame-model.js';
 import { copyControlsFor } from './popup-copy.js';
 import type { PopupSpec } from './popup-reducer.js';
 import { POPUP_TEXT_COLUMNS, scrubPopupCut, scrubPopupText, wrapHanging } from './popup-text.js';
@@ -84,15 +84,26 @@ function toolsField(view: BoundAgentView): string[] {
   return rows.map((row, index) => `${index === 0 ? fieldLead('Tools') : fieldLead('')}${row}`);
 }
 
+function capabilityFields(view: BoundAgentView) {
+  if (!view.assignments) return [];
+  const facts = assignmentFacts(view.assignments);
+  return [
+    ...field('Assignments', facts.launch),
+    ...(facts.relay ? field('Questions', facts.relay) : []),
+    ...field('Workflows', facts.workflows),
+    ...(facts.save ? field('Save agent', facts.save) : []),
+  ];
+}
+
 /**
  * The report's lines: the agent's title, a blank row, then one field per row, each wrapped to the popup's width: the name (and that it is the
  * built-in agent), the file label, the provider and the model, the temperature, the reasoning effort the session uses (with the declared one
  * when it differs), the tool grant with its marks and the head of the system prompt. Every string passes the full scrub first.
  */
-export function agentReportLines(view: BoundAgentView): readonly string[] {
+function agentReport(view: BoundAgentView) {
   const scrubbed = scrubbedAgentView(view);
   const { detail } = scrubbed;
-  return [
+  const lines = [
     agentTitle(scrubbed),
     '',
     ...field('Name', nameText(scrubbed)),
@@ -104,15 +115,29 @@ export function agentReportLines(view: BoundAgentView): readonly string[] {
       detail.temperature === undefined ? NOT_SET : String(detail.temperature),
     ),
     ...field('Reasoning effort', effortText(scrubbed)),
-    ...(scrubbed.assignments ? field('Assignments', assignmentWords(scrubbed.assignments)) : []),
+  ];
+  const emphasis = new Map<number, ReportEmphasis>([[0, 'total']]);
+  const capabilities = capabilityFields(scrubbed);
+  if (capabilities.length) {
+    emphasis.set(lines.length, 'heading');
+    lines.push('Coordination in this chat', ...capabilities);
+  }
+  emphasis.set(lines.length, 'heading');
+  lines.push(
+    'Tools and instructions',
     ...toolsField(scrubbed),
     ...field('System prompt', detail.promptHead === '' ? EMPTY_PROMPT : detail.promptHead),
-  ];
+  );
+  return { lines, emphasis };
+}
+
+export function agentReportLines(view: BoundAgentView): readonly string[] {
+  return agentReport(view).lines;
 }
 
 /** The popup's one step's content for `view`. */
 export function agentContent(view: BoundAgentView): PopupContent {
-  return { kind: 'report', page: true, lines: agentReportLines(view) };
+  return { kind: 'report', page: true, ...agentReport(view) };
 }
 
 /** The content of the one step when the view could not be made. */

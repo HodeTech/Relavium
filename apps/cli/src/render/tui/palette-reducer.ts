@@ -1,5 +1,5 @@
 import { homeOnlyPointer, type ReplCommand } from '../../commands/repl-commands.js';
-import { isAbsolutePathPrompt, renameArgument } from '../../commands/slash-line.js';
+import { isAbsolutePathPrompt, renameArgument, workerCommand } from '../../commands/slash-line.js';
 import { isUnmarkedBulkInput } from '../../notes/quote-sources.js';
 import { dropLastCodePoint, isBareEnter } from './chat-input.js';
 import {
@@ -202,6 +202,8 @@ export function pathPastedInPalette(
   const query = palette.state.query;
   const text = query === '' && paste.startsWith('/') ? paste : `/${query}${paste}`;
   return isAbsolutePathPrompt(text) ||
+    workerCommand(text) !== undefined ||
+    (text.length > 1 && ['/spawn', '/tell'].some((name) => name.startsWith(text))) ||
     renameArgument(text) !== undefined ||
     (text.length > 1 && '/rename'.startsWith(text))
     ? text
@@ -313,7 +315,11 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
 function edited(list: PaletteList, query: string, unmarkedBulk: boolean): PaletteStep {
   const text = `/${query}`;
   const provenance = unmarkedBulk && query.length > 0 ? { unmarkedBulk: true as const } : {};
-  if (isAbsolutePathPrompt(text) || (text !== '/rename' && renameArgument(text) !== undefined))
+  if (
+    isAbsolutePathPrompt(text) ||
+    (workerCommand(text) && text !== '/spawn' && text !== '/tell') ||
+    (text !== '/rename' && renameArgument(text) !== undefined)
+  )
     return { kind: 'draft', text, ...provenance };
   const rows = filterPaletteEntries(list.entries, query);
   return {

@@ -69,6 +69,8 @@ export function QuestionCardHost(
     store: ChatStoreController;
     size: { cols: number; rows: number };
     hasCustody: () => boolean;
+    /** The parent has display=none. A suspended terminal can still lay out a fresh frame. */
+    hidden?: boolean;
     /** Whether colour output is on. */
     color?: boolean | undefined;
     /** How the sheet's wait clock is drawn (ADR-0147 §2): `ticking` in the alternate screen, static inline (the default: no timer). */
@@ -137,7 +139,7 @@ export function QuestionCardHost(
   // Commit on EVERY render, as the approval card's host does: a flush that lost custody (Ctrl-Z in the window) is retried by
   // the next render instead of leaving the card silently unanswerable.
   useLayoutEffect(() => {
-    if (shown === undefined) {
+    if (shown === undefined || props.hidden === true) {
       acknowledgement.invalidate();
       if (blocked !== undefined) setBlocked(undefined);
       return;

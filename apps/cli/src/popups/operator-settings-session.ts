@@ -26,6 +26,7 @@ import {
 import { ConfigRecoveryError, RetainedConfigRecoveryError } from '../config/recovery.js';
 import {
   describeBudget,
+  describeLiveWorkers,
   describeChatLimit,
   describeCompactionPreference,
   isBudgetKey,
@@ -198,13 +199,23 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
   return String(value);
 }
 
+function workerLabel(row: OperatorSetting, policy: ReturnType<typeof describeLiveWorkers>) {
+  const operator = policy.operatorSource + ' ' + valueLabel(row, policy.ceiling);
+  const details = policy.repositorySource
+    ? policy.repositorySource + ' ' + valueLabel(row, policy.repository) + ' · ' + operator
+    : policy.operatorSource;
+  return valueLabel(row, policy.value) + ' (' + details + ')';
+}
+
 function timing(row: OperatorSetting): string {
   if (row.name === 'command_isolation')
     return 'Applies to new chats and the next workflow start or resume.';
   if (row.timing === 'user-turn') return 'Before each user turn, including queued messages.';
-  if (isBudgetKey(row.name)) return 'On start, resume, model switch or Refresh tools.';
+  if (isBudgetKey(row.name) || row.name === 'delegation_max_active')
+    return 'On start, resume, model switch or Refresh tools.';
   if (row.kind === 'count' && row.webLimit)
     return 'Applies on chat start, resume, model switch or Refresh tools.';
+  if (row.timing === 'authoring') return 'Applies when opening an authoring action.';
   if (row.timing === 'display') return 'Applies now and on restart.';
   if (row.timing === 'restart') return 'Applies the next time Relavium starts.';
   if (row.timing === 'model-list') return 'Applies the next time you list models from the shell.';
@@ -238,6 +249,9 @@ const ACTIVITY_HISTORY_ALIASES = historyAliases(
 );
 
 const UNAVAILABLE_SETTING_PREFIX = 'unavailable:';
+const authoringSettings = new Set<string>(
+  OPERATOR_SETTINGS.filter((row) => row.timing === 'authoring').map(settingId),
+);
 
 function explainUnavailableSetting(row: PopupListRow): PopupListRow {
   if (row.enabled !== false || row.section === true) return row;
@@ -713,6 +727,25 @@ export function openOperatorSettings(
     const pin = port.activeSources?.[name];
     return !workerMissing && pin && pin.value === active && active ? ' (' + pin.source + ')' : '';
   };
+  const workerDetails = (row: OperatorSetting, editing = false): string[] => {
+    if (!loaded || row.name !== 'delegation_max_active') return [];
+    const layers = [loaded.projectConfig?.chat, loaded.workspaceConfig?.chat] as const;
+    const next = describeLiveWorkers(...layers, loaded.globalConfig);
+    const lines = ['On reload: ' + workerLabel(row, next)];
+    if (!atHome) {
+      const pin = port.activeSources?.delegation_max_active;
+      const current = port.activeMaxWorkers;
+      const active = () => {
+        if (port.workerAvailable === false) return 'Workers unavailable';
+        if (current === undefined) return 'Unavailable';
+        return pin?.value === current ? workerLabel(row, pin) : valueLabel(row, current);
+      };
+      lines.unshift('This chat: ' + active());
+    }
+    if (!editing && configuredSetting(config(), row) !== undefined)
+      lines.push('Reset: ' + workerLabel(row, describeLiveWorkers(...layers, undefined)));
+    return lines;
+  };
   const budgetDetails = (row: OperatorSetting, editing = false): string[] => {
     if (loaded === undefined || !isBudgetKey(row.name)) return [];
     const project = loaded.projectConfig?.chat;
@@ -902,6 +935,7 @@ export function openOperatorSettings(
     };
     const used = appliedDisplayValue();
     const extra = [
+      ...workerDetails(row),
       ...budgetDetails(row),
       resolved,
       used === undefined ? undefined : 'Used now: ' + valueLabel(row, used),
@@ -1439,6 +1473,7 @@ export function openOperatorSettings(
   const paintSections = (context: PopupContext): void => {
     searchSections.clear();
     const rows: PopupListRow[] = [...shortcuts];
+    const authoring: PopupListRow[] = [];
     let install: PopupListRow | undefined;
     for (const { id, label, effect } of sections) {
       const steps = sectionSteps.get(id);
@@ -1468,7 +1503,9 @@ export function openOperatorSettings(
       for (const row of searchable) {
         if (row.section === true || shortcuts.some((action) => action.id === row.id)) continue;
         const unavailable = row.id.startsWith(UNAVAILABLE_SETTING_PREFIX);
-        rows.push({
+        const setting = unavailable ? row.id.slice(UNAVAILABLE_SETTING_PREFIX.length) : row.id;
+        const results = authoringSettings.has(setting) ? authoring : rows;
+        results.push({
           ...row,
           label: `${label} / ${row.label}`,
           match: [id, row.match, row.effect].filter((part) => part !== undefined).join(' '),
@@ -1480,6 +1517,9 @@ export function openOperatorSettings(
       }
     }
     if (!atHome) rows.push(historyHelp);
+    // Keep history actions first for "workflow runs" and "history".
+    // Explicit comparison and rehearsal queries still reach their settings.
+    rows.push(...authoring);
     // Prefer actionable settings over matches in the install facts.
     if (install) rows.push(install);
     context.setContent(1, { kind: 'list', lead: header, rows, initialRow: anchor?.selection });
@@ -1704,23 +1744,30 @@ export function openOperatorSettings(
         ({ row }) =>
           row.kind === 'count' && row.chatLimit !== undefined && row.default === undefined,
       );
-      const lines = prepared.removals.flatMap(({ row, previous, effective, source, warnOnly }) => {
-        const after = source === 'Default' ? effective : row.default;
-        const effect = settingEffect(settingId(row), previous, after);
-        const lowersCap =
-          row.kind === 'count' &&
-          row.chatLimit !== undefined &&
-          typeof after === 'number' &&
-          typeof previous === 'number' &&
-          after < previous;
-        return [
-          `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})${warnOnly ? ' · warn only' : ''}`,
-          timing(row),
-          ...(source === 'Default' ? [] : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
-          ...(effect === undefined ? [] : [effect]),
-          ...(lowersCap ? [LOW_LIMIT] : []),
-        ];
-      });
+      const lines = prepared.removals.flatMap(
+        ({ row, previous, effective, source, warnOnly, workers }) => {
+          const after = source === 'Default' ? effective : row.default;
+          const effect = settingEffect(settingId(row), previous, after);
+          const lowersCap =
+            row.kind === 'count' &&
+            row.chatLimit !== undefined &&
+            typeof after === 'number' &&
+            typeof previous === 'number' &&
+            after < previous;
+          const warning = warnOnly ? ' · warn only' : '';
+          return [
+            workers
+              ? row.label + ': ' + valueLabel(row, previous) + ' → ' + workerLabel(row, workers)
+              : `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})${warning}`,
+            timing(row),
+            ...(source === 'Default'
+              ? []
+              : [`Operator fallback: ${valueLabel(row, row.default)}.`]),
+            ...(effect === undefined ? [] : [effect]),
+            ...(lowersCap ? [LOW_LIMIT] : []),
+          ];
+        },
+      );
       context.setContent(
         restore,
         {
@@ -1841,6 +1888,7 @@ export function openOperatorSettings(
       row.unit === 'percent'
         ? `Enter a whole percentage from 1 to 100. ${timing(row)}`
         : `Whole number from ${String(row.bounds.min)} to ${String(row.bounds.max)}. ${timing(row)}`,
+      ...workerDetails(row, true),
       ...(isBudgetKey(row.name)
         ? ['0 = Off for the operator. Other limits still apply.', ...budgetDetails(row, true)]
         : []),
@@ -1946,13 +1994,25 @@ export function openOperatorSettings(
 
     const next = value === null ? current.row.default : value;
     const effect = settingEffect(settingId(current.row), prepared.previous, next);
-    if (prepared.budget || effect !== undefined || prepared.reformats === true) {
+    if (
+      prepared.workers ||
+      prepared.budget ||
+      effect !== undefined ||
+      prepared.reformats === true
+    ) {
       const nodeHint =
         current.row.name === 'node_test_confinement' && next === true
           ? nodeTestConfinementHint()
           : undefined;
       const disclosure = [
         `Save ${current.row.label} as ${valueLabel(current.row, next)}?`,
+        ...(prepared.workers
+          ? [
+              'Changes the operator setting across projects.',
+              timing(current.row),
+              'On reload: ' + workerLabel(current.row, prepared.workers),
+            ]
+          : []),
         ...(prepared.budget
           ? [
               'Changes the operator setting across projects.',

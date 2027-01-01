@@ -1,6 +1,16 @@
 import { fileURLToPath } from 'node:url';
 import { defaultExclude, defineConfig } from 'vitest/config';
 
+// Vitest 4 applies coverage exclusions to absolute paths with substring matching.
+// A parent named worktrees or apps must not exempt the active checkout itself.
+function fromActiveRoot(glob: string): string {
+  const root = process
+    .cwd()
+    .replaceAll('\\', '/')
+    .replace(/[?*[\]{}()!+@]/gu, String.raw`\$&`);
+  return root + '/' + glob;
+}
+
 /**
  * Directories that hold a SECOND checkout of this repo inside the working tree, and must never be collected
  * by a root run (`CR-90`).
@@ -81,8 +91,10 @@ export default defineConfig({
     // Vitest scans from either the repository or the CLI package root.
     // A local native build can leave tens of thousands of objects in
     // target/debug/deps. Never walk Cargo output to find TypeScript tests.
+    // Keep the coverage gate's synthetic tests out of concurrent repository runs.
     exclude: [
       ...defaultExclude,
+      '.turbo/relavium-coverage-floor-*/**',
       ...REPO_LOCAL_CHECKOUTS,
       'apps/cli/native/fs-metadata/target/**',
       'native/fs-metadata/target/**',
@@ -108,7 +120,13 @@ export default defineConfig({
       // because this line becomes genuinely threshold-load-bearing the moment anyone adds a global threshold,
       // and a maintainer deciding whether it is still needed should not be reading a mechanism that does not
       // exist.
-      exclude: ['**/*.test.ts', '**/*.test.tsx', '**/apps/**', ...REPO_LOCAL_CHECKOUTS],
+      exclude: [
+        '**/*.test.ts',
+        '**/*.test.tsx',
+        fromActiveRoot('apps/**'),
+        fromActiveRoot('.turbo/relavium-coverage-floor-*/**'),
+        ...REPO_LOCAL_CHECKOUTS.map(fromActiveRoot),
+      ],
       // The Phase-1 engine floor targets core, llm and mcp through per-package globs.
       // shared/db remain measured without a floor; the CI-only subset is documented below.
       //

@@ -1,3 +1,4 @@
+import { installedDecisions } from './coordination.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, statSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -148,6 +149,13 @@ export async function assertInstalledWorkflows(context) {
     'Installed drizzle migrations must execute',
   );
 
+  const decisions = await installedDecisions(
+    context,
+    dbPath,
+    completed.runId,
+    sequentialEvents,
+    checkpoint,
+  );
   checkpoint('human-gate');
   const human = join(home, 'human.relavium.yaml');
   writeFileSync(
@@ -471,6 +479,7 @@ export async function assertInstalledWorkflows(context) {
   checkpoint('complete');
   return {
     workflow: {
+      decisions,
       terminal: completed,
       eventTypes: sequentialEvents.map((event) => event.type),
       migrations: query('SELECT count(*) AS count FROM __drizzle_migrations')[0].count,

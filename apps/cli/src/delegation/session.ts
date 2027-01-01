@@ -14,9 +14,13 @@ import type { AgentDefinition, AskUserDelegate } from '@relavium/core';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
 import type { DelegationDelegates } from './port.js';
 
+type BindWorkerUsage = NonNullable<import('./host.js').DelegatedChildSession['bindWorkerUsage']>;
+
 export interface DelegationSessionFactoryOptions {
   readonly buildSession: typeof buildChatSession;
   readonly parentUsage?: DelegatedUsageWriter | undefined;
+  readonly reviewedPricing?: DelegatedUsageWriter['resolvePrice'];
+  readonly invocationInputs?: Readonly<Record<string, string>>;
   readonly cwd: string;
   readonly projectConfigDir: string | undefined;
   readonly homeDir: string;
@@ -41,23 +45,27 @@ export interface DelegationSessionFactoryOptions {
 export function createDelegationSessionFactory(options: DelegationSessionFactoryOptions): (
   agent: AgentDefinition,
   child: {
+    readonly singleRead?: import('./single-read.js').SingleRead;
     readonly maxCostMicrocents: number | undefined;
     readonly modelDeployment?: ReviewedModelDeployment;
     readonly onListenerError: (note: string) => void;
     readonly askUser?: AskUserDelegate;
     readonly delegation?: DelegationDelegates;
   },
-) => Promise<BuiltChatSession> {
+) => Promise<BuiltChatSession & { readonly bindWorkerUsage: BindWorkerUsage }> {
   return async (agent, child) => {
     const parent = options.parentUsage;
     if (parent === undefined)
       throw new Error('Durable usage for the delegated request is unavailable.');
     const built = await options.buildSession({
       delegationParent: parent,
+      ...(options.invocationInputs ? { invocationInputs: options.invocationInputs } : {}),
       ...(parent.maxTokensEstimate === undefined
         ? {}
         : { maxTokensEstimate: parent.maxTokensEstimate }),
-      ...(parent.resolvePrice === undefined ? {} : { resolvePrice: parent.resolvePrice }),
+      ...((options.reviewedPricing ?? parent.resolvePrice) === undefined
+        ? {}
+        : { resolvePrice: options.reviewedPricing ?? parent.resolvePrice }),
       requestContext: 'none',
       instructions: noInstructions,
       oneShot: true,
@@ -80,6 +88,7 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       uuid: options.uuid,
       ...(child.askUser === undefined ? {} : { askUser: child.askUser }),
       ...(child.delegation === undefined ? {} : { delegation: child.delegation }),
+      ...(child.singleRead && { singleRead: child.singleRead }),
       disableMcp: true,
       outputStoreFactory: () => Promise.resolve(undefined),
       onListenerError: child.onListenerError,
@@ -98,8 +107,21 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
       return effectTurn;
     });
     built.attachEffectJournal(() => unwiredEffectJournal());
-    // No child row exists. Use the very same invocation at route dispatch,
+    // The root remains the sole charge owner. Use the same invocation at route dispatch,
     // parent settlement and any late receipt, including priced attempts.
+    let origin: (() => import('@relavium/db').ChildAssignment) | undefined;
+    let bound = false;
+    const bindWorkerUsage: BindWorkerUsage = (workerId, assignment, immediate) => {
+      if (bound) throw new Error('A worker cannot change its accounting parent.');
+      bound = true;
+      const owner = parent.bindChild?.({
+        workerId,
+        childRunId: built.sessionId,
+        ...(immediate ? { parent: immediate } : {}),
+      });
+      if (owner) origin = () => ({ owner, assignment: assignment() });
+      return owner;
+    };
     built.attachUsageWriter({
       // Start this new worker's display coverage empty. The root still issues
       // every invocation and owns all durable accounting, including late receipts.
@@ -109,7 +131,7 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
         started: true,
         highWater: 0,
       }),
-      begin: parent.begin,
+      begin: (draft) => (origin ? parent.begin(draft, origin()) : parent.begin(draft)),
       disposition: parent.disposition,
       record: parent.record,
     });
@@ -118,6 +140,6 @@ export function createDelegationSessionFactory(options: DelegationSessionFactory
         ? parent.persistCommitment(commitment)
         : parent.governor.flushBudgetCommitments(),
     );
-    return built;
+    return Object.assign(built, { bindWorkerUsage });
   };
 }

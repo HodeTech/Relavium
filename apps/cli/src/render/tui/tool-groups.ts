@@ -231,7 +231,8 @@ export function useToolGroups(
         owner.toggleToolGroup(action.id);
         const pause = { offset: frame.firstRow, following: false, noteAnchor: {} };
         const row = event.row - 1 - geometry.top + frame.firstRow;
-        if (frame.lines[row]?.margin === 'notice') {
+        const margin = frame.lines[row]?.margin;
+        if (margin === 'notice' || margin === 'agentActivity') {
           // A click already restored the pre-gesture follow state. Keep it for
           // notes unless following the new tail would scroll the heading away.
           // onFrame still reflows a reader who deliberately scrolled up.

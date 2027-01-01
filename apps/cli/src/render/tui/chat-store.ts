@@ -60,6 +60,7 @@ import {
 } from './question-card-model.js';
 import { questionTranscriptText } from './question-card-record.js';
 import { reduceCheckpointKey, type CheckpointCardState } from './checkpoint-card.js';
+import { questionCurrent } from '../../chat/question-lifetime.js';
 import type { InstructionConsentHost } from '../../chat/ask-user-port.js';
 import {
   openInstructionCard,
@@ -90,8 +91,8 @@ import {
   type QueueState,
   type QueuedMessage,
 } from './type-ahead-queue.js';
-import type { LaunchObservation } from '../../delegation/port.js';
-import { createLaunchSummary } from './launch-summary.js';
+import type { LaunchObservation, NestedProgress } from '../../delegation/port.js';
+import { appendNestedProgress, createLaunchSummary } from './launch-summary.js';
 
 import {
   REVIEWER_BOUNDS,
@@ -294,6 +295,7 @@ export interface ChatStoreController extends ChatStore {
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
   observeLaunch: (callId: string, launch: LaunchObservation) => boolean;
+  observeNested: (event: NestedProgress) => boolean;
   launchAttention: (workerId: string) => void;
   applyToolLiveEvent: (event: ToolLiveEvent) => void;
   /**
@@ -310,7 +312,7 @@ export interface ChatStoreController extends ChatStore {
   toggleToolGroup: (id: string) => void;
   openDetails: (callId?: string) => void;
   closeDetails: () => void;
-  invalidateToolReview: () => void;
+  invalidateToolReview: (reason?: 'overlay') => void;
   /**
    * The key history the store's guards read (the previous key, the last foreign key, the last resolution): the one given in
    * {@link ChatStoreOptions.history}, or its own. A popup host of the same terminal host stamps it too (ADR-0148 §2: one key history per host).
@@ -377,6 +379,8 @@ export interface ChatStoreController extends ChatStore {
   summaryText: () => string;
   /** Set the active chat mode (Shift+Tab / `/mode`) — updates the footer; the caller also re-applies the turn
    *  policy via `applyChatMode`. Flushes immediately (a mode switch feels instant). */
+  bindWorkerCommand: (open: (raw: string) => void) => void;
+  workerCommand: (raw: string) => boolean;
   bindRenameChat: (open: (raw: string) => void) => void;
   renameChat: (raw: string) => boolean;
   bindTitleInput?: (interrupt: () => void) => void;
@@ -562,6 +566,7 @@ export function createChatStore(
   const sheetEnter = createPickEnterLock();
   let reportedSheetEnter = false;
   let chatTitle: ChatStoreSnapshot['chatTitle'];
+  let workerRequest: ((raw: string) => void) | undefined;
   let rename: ((raw: string) => void) | undefined;
   let mode: ChatMode = DEFAULT_CHAT_MODE;
   let reasoningEffort: ReasoningEffort | undefined;
@@ -612,6 +617,7 @@ export function createChatStore(
   }
   let pendingQuestion:
     | {
+        readonly current: () => boolean;
         readonly resolve: (answer: AskUserAnswer) => void;
         readonly reject: (reason: Error) => void;
       }
@@ -905,8 +911,7 @@ export function createChatStore(
     dirty = false;
   };
 
-  const canRename = () =>
-    rename !== undefined &&
+  const canOpenCommand = () =>
     !sealed &&
     !waitingOnPerson() &&
     !review &&
@@ -914,6 +919,7 @@ export function createChatStore(
     state.status !== 'running' &&
     !queue.opening &&
     !queue.release;
+  const canRename = () => rename !== undefined && canOpenCommand();
   const renameChat = (raw: string) => {
     if (!canRename()) return false;
     rename?.(raw);
@@ -1070,6 +1076,19 @@ export function createChatStore(
     const open = question;
     const settling = pendingQuestion;
     if (open === undefined || settling === undefined) return;
+    // Checking a descendant's deadline can synchronously dismiss the
+    // card. A stale key still belongs to this frame and is consumed.
+    const current = settling.current();
+    if (settling !== pendingQuestion) return;
+    if (!current) {
+      question = undefined;
+      questionFrame = undefined;
+      pendingQuestion = undefined;
+      state = approvalClosed(state, Date.now());
+      settling.reject(abortError());
+      flush();
+      return;
+    }
     question = undefined;
     questionFrame = undefined;
     pendingQuestion = undefined;
@@ -1372,6 +1391,13 @@ export function createChatStore(
       retainToolDisplays();
       flush();
     },
+    observeNested: (event) => {
+      if (sealed) return false;
+      state = appendNestedProgress(state, event);
+      reconcileListSelection();
+      flush();
+      return true;
+    },
     observeLaunch: (callId, launch) => {
       if (sealed) return false;
       const next = launches.observe(state, callId, launch);
@@ -1512,11 +1538,11 @@ export function createChatStore(
     closeDetails: () => {
       if (dismissDetails()) flush();
     },
-    invalidateToolReview: () => {
+    invalidateToolReview: (reason) => {
       invalidateQueueFrame();
       // A resize or a resume from suspend: the open question's frame must be measured and flushed again.
       if (question !== undefined) {
-        if (question.reviewPage) question = { ...question, reviewPage: 0 };
+        if (reason !== 'overlay' && question.reviewPage) question = { ...question, reviewPage: 0 };
         mintQuestionFrame();
         flush();
       }
@@ -2259,7 +2285,7 @@ export function createChatStore(
     notice: (text, hostLead, summary) => {
       // Strip control sequences (keep intended newlines) — command output can't inject ANSI/OSC into the view.
       const noticeHeading = () => {
-        if (summary === undefined || (typeof summary === 'object' && 'informational' in summary))
+        if (summary === undefined || (typeof summary === 'object' && !('summary' in summary)))
           return summary;
         if (typeof summary === 'string') return sanitizeInline(summary);
         return {
@@ -2281,6 +2307,14 @@ export function createChatStore(
     },
     flush,
     summaryText: () => formatSessionFooter(state),
+    bindWorkerCommand: (open) => {
+      workerRequest = open;
+    },
+    workerCommand: (raw) => {
+      if (!workerRequest || !canOpenCommand()) return false;
+      workerRequest(raw);
+      return true;
+    },
     bindRenameChat: (open) => {
       rename = open;
     },
@@ -2509,6 +2543,7 @@ export function createChatStore(
         };
         signal?.addEventListener('abort', onAbort);
         pendingQuestion = {
+          current: () => questionCurrent(signal),
           resolve: (answer) => {
             signal?.removeEventListener('abort', onAbort);
             // The person answered or skipped a question: whatever they typed before it may no longer be what they want (ADR-0158 section 3).

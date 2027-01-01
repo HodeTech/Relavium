@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../render/workflow-remedy.js';
 import type { RunDetailRecord, StepSummaryRecord } from '@relavium/db';
 import {
   isCorruptRunEventError,
@@ -877,6 +878,25 @@ export interface RunDetailInput {
   readonly terminalHeld?: boolean;
 }
 
+// Report only a known last terminal, never a sibling's text or a
+// previous attempt's controls. Aggregate rows can reuse an ordinal.
+export function recordedDelivery(
+  log: NodeEventLog | undefined,
+  status: NodeRowStatus,
+  attempt?: number,
+): { deliveryLines?: readonly string[] } {
+  const end = log?.lastTerminal;
+  if (!end || (end.type === 'node:completed' ? 'completed' : 'failed') !== status) return {};
+  const ordinal = end.attemptNumber ?? 1;
+  if (attempt !== undefined && attempt !== ordinal) return {};
+  if (
+    log?.groups.at(-1)?.attemptNumber !== ordinal ||
+    log.groups.filter((g) => g.attemptNumber === ordinal).length !== 1
+  )
+    return {};
+  return deliveryReceipt(end.evidence);
+}
+
 export interface NodeRow {
   /** The raw identity a drill-down looks the node up with. Never draw it; draw {@link label}. */
   readonly nodeId: string;
@@ -896,6 +916,7 @@ export interface NodeRow {
   readonly cost: NodeCost;
   /** Why the node was skipped, as words; present for a `skipped` row with a recorded reason. */
   readonly skippedReason?: string;
+  readonly deliveryLines?: readonly string[];
   readonly toolActivity: ToolActivityView;
 }
 
@@ -1131,6 +1152,7 @@ function nodeRowOf(nodeId: string, context: RunRowContext): NodeRow {
     ...(status === 'skipped' && skipped !== undefined
       ? { skippedReason: SKIP_REASON_TEXT[skipped.reason] }
       : {}),
+    ...(nodeType === 'agent' ? recordedDelivery(log, status, last?.attemptNumber) : {}),
     toolActivity: buildToolActivity(log?.lastTerminal, absence),
   };
 }

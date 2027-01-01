@@ -3,6 +3,8 @@ import type {
   DelegationResult,
   DelegationSnapshot,
   DelegationTranscriptEntry,
+  LlmRequestEvidence,
+  StopReason,
   ReasoningEffort,
 } from '@relavium/shared';
 import { countWorkers } from './worker-counts.js';
@@ -66,6 +68,10 @@ export interface WorkerStopPreview {
 export type WorkerIntent = 'continue' | 'independent' | 'handoff';
 export interface WorkerAttachmentPreview {
   readonly workflow?: string;
+  readonly privateResult?: {
+    readonly kind: 'agent' | 'workflow';
+    readonly current: () => boolean;
+  };
   readonly intent?: WorkerIntent;
   readonly id: string;
   readonly revision: number;
@@ -112,6 +118,9 @@ export interface LaunchEffort {
   readonly source: 'catalog' | 'inherited' | 'review' | 'choice' | 'default';
 }
 export interface WorkerAttempt {
+  stopReason?: StopReason;
+  controls?: LlmRequestEvidence;
+  maxTokens?: number;
   ordinal: number;
   purpose: string;
   effort: string;
@@ -120,6 +129,13 @@ export interface WorkerAttempt {
   revision?: number;
 }
 export interface WorkerActivity {
+  readonly integration?: import('../chat/integration-host.js').IntegrationHost;
+  readonly release?: import('../chat/release-host.js').ReleaseHost;
+  readonly comparison?: Pick<
+    import('../chat/comparison-host.js').ComparisonHost,
+    'review' | 'confirm' | 'decide' | 'current' | 'dismiss' | 'discard' | 'subscribe' | 'maxReaders'
+  >;
+  readonly wait?: import('./sibling-wait.js').WaitControls;
   readonly time?: (id: string) => WorkerTime | undefined;
   readonly choices?: import('./worker-choices.js').ChoiceActions;
   readonly launchEffort?: (id: string) => LaunchEffort | undefined;

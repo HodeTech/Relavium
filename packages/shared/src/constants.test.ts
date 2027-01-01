@@ -11,12 +11,13 @@ import {
 
 describe('admission contract writer identities', () => {
   it('keeps staging and the reserved text/data marker distinct', () => {
-    expect(CATALOG_ADMISSION_VERSIONS).toEqual({ staging: 1, textData: 2 });
+    expect(CATALOG_ADMISSION_VERSIONS).toEqual({ staging: 1, textData: 2, composition: 3 });
     expect(isWritableCatalogAdmissionVersion(1)).toBe(true);
     expect(isWritableCatalogAdmissionVersion(2)).toBe(true);
+    expect(isWritableCatalogAdmissionVersion(3)).toBe(true);
   });
 
-  it.each([undefined, null, 0, 3, '2', 1.5])('refuses unassigned producer value %s', (value) => {
+  it.each([undefined, null, 0, 4, '2', 1.5])('refuses unassigned producer value %s', (value) => {
     expect(isWritableCatalogAdmissionVersion(value)).toBe(false);
   });
 });

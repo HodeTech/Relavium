@@ -152,7 +152,7 @@ function setup(
     p: LlmProvider,
     context = ctx,
     keyFor: () => Promise<string> | string = () => 'offline-synthetic-key',
-    clock: Pick<AgentRunnerDeps, 'newAbortController' | 'setTimer'> = {},
+    clock: Pick<AgentRunnerDeps, 'newAbortController' | 'setTimer' | 'usageStop'> = {},
   ) =>
     createAgentNodeExecutor({
       ...clock,
@@ -431,6 +431,8 @@ for (const media of [false, true]) {
 
 for (const [gemini, fault] of [
   ['image', 'stale'],
+  ['image', 'early-stop'],
+  ['image', 'late-stop'],
   ['image', 'cancel'],
   ['video', 'deadline'],
   ['image', 'transport'],
@@ -463,6 +465,7 @@ for (const [gemini, fault] of [
           generateMedia: () => Promise.reject(new Error('unknown dispatch')),
         }),
       };
+      let held = fault === 'early-stop';
       const execution = test.execute(
         adapter,
         {
@@ -472,8 +475,18 @@ for (const [gemini, fault] of [
         },
         undefined,
         {
+          usageStop: {
+            stopped: () => held,
+            hold: () => {
+              held = true;
+            },
+          },
           newAbortController: () => new AbortController(),
           setTimer: (_ms, fire) => {
+            if (fault === 'late-stop')
+              queueMicrotask(() => {
+                held = true;
+              });
             // Race a synchronous provider entry followed by the adapter's lazy import.
             if (fault === 'cancel') queueMicrotask(() => controller.abort());
             if (fault === 'deadline') queueMicrotask(fire);

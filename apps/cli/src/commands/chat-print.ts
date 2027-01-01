@@ -12,7 +12,12 @@ import {
 } from '../render/sanitize.js';
 import { addReceipt, meterForms, type Meter } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
-import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presentation.js';
+import { blockedReply, replyProgress } from '../render/tui/chat-recovery.js';
+import {
+  sessionJsonEvent,
+  ownSessionOutput,
+  ownSessionSubscriber,
+} from '../chat/session-presentation.js';
 import type { SessionWorkOwner } from '../chat/session-work-owner.js';
 
 export const EMPTY_PRINT_PROMPT =
@@ -61,8 +66,13 @@ export function printFailure(
   message: string | undefined,
   verbosity: GlobalOptions['verbosity'],
   toolsRan = false,
+  completed?: Completed,
 ): string {
   const summary = 'turn failed: ' + code + '\n';
+  if (verbosity !== 'quiet' && code === 'turn_limit' && completed?.interruption?.responseLimit) {
+    const line = blockedReply(completed.interruption.responseLimit, replyProgress(completed));
+    if (line) return summary + line + ' Check earlier effects before requesting smaller groups.\n';
+  }
   if (
     verbosity === 'quiet' ||
     code !== 'validation' ||
@@ -108,7 +118,7 @@ export async function drivePrint(args: {
     ownSessionSubscriber(args.owner, (event) => {
       if (event.type === 'session:turn_completed') completed = event;
       if (args.global.json) {
-        io.writeOut(`${stringifyJsonLine(event)}\n`);
+        io.writeOut(`${stringifyJsonLine(sessionJsonEvent(event))}\n`);
         return;
       }
       if (event.type === 'cost:updated') meter = addReceipt(meter, event);
@@ -147,6 +157,7 @@ export async function drivePrint(args: {
             completed.error?.message,
             args.global.verbosity,
             toolsRan || Boolean(completed.toolHistory?.length || completed.toolStop),
+            completed,
           ),
         );
       } else {

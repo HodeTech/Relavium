@@ -1,4 +1,9 @@
-import { TOOL_ACTIVITY_TOOL_ID_PATTERN, type WorkflowAttemptEvidence } from '@relavium/shared';
+import { deliveryRemedy } from '../workflow-remedy.js';
+import {
+  isUsageCoverageComplete,
+  TOOL_ACTIVITY_TOOL_ID_PATTERN,
+  type WorkflowAttemptEvidence,
+} from '@relavium/shared';
 
 import { clipLine } from './sheet-frame.js';
 import { sanitizeUntrustedInline } from '../sanitize.js';
@@ -30,17 +35,23 @@ function nextAction(code: string, evidence?: WorkflowAttemptEvidence): string {
   if (evidence?.cause === 'route_admission_limit')
     return 'Check connection pricing and token limits.';
   if (evidence?.cause === 'route_usage_limit') return 'Check reported usage before repeating work.';
-  if (evidence?.deploymentIndex !== undefined)
+  if (
+    evidence?.send === 'unknown' ||
+    evidence?.send === 'invoked' ||
+    (evidence?.usageCoverage && !isUsageCoverageComplete(evidence.usageCoverage))
+  )
+    return evidence.stage === 'tools' || evidence.stage === 'correction'
+      ? 'Check provider activity and billing first. Check the tool inputs and results.'
+      : 'Check provider activity and billing before repeating work.';
+  const delivery = deliveryRemedy(evidence);
+  if (delivery) return delivery;
+  if (evidence?.deploymentIndex !== undefined && evidence.stage !== 'validation')
     return evidence.deploymentIndex === 0
       ? 'Review the primary model connection.'
       : 'Review the connection for fallback ' + String(evidence.deploymentIndex) + '.';
-  if (evidence?.send === 'unknown' || evidence?.send === 'invoked')
-    return 'Check provider activity and billing before repeating work.';
   if (evidence?.stage === 'admission') return 'Check model access and run limits.';
   if (evidence?.stage === 'tools' || evidence?.stage === 'correction')
     return 'Check the tool inputs, permissions and recorded results.';
-  if (evidence?.delivery === 'truncated')
-    return 'Review the output limit and split the task if needed.';
   if (evidence?.stage === 'validation')
     return 'Compare the result with the required output format.';
   return 'Inspect the run log before repeating work.';

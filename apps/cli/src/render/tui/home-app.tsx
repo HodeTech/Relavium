@@ -76,7 +76,7 @@ import {
   createTranscriptAcknowledgement,
   type TranscriptAcknowledgement,
 } from './transcript-acknowledgement.js';
-import type { EditorState } from './chat-input.js';
+import { opensActivity, type EditorState } from './chat-input.js';
 import { useDragAutoScroll } from './selection-autoscroll.js';
 import { chordOf, pressesOnly } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
@@ -111,6 +111,7 @@ import {
   noticePagingBlocked,
   occupiesRows,
   overlayOwnsKeyboard,
+  inspectionOverlays,
   pointerBlocked,
   promptHidden,
   scrollKeysBlocked,
@@ -336,6 +337,7 @@ function ChatRegion(
   const viewport = props.viewport;
   // The rows the region is bounded to: the viewport's own, else the room a native card leaves, else none.
   const boundedRows = viewport === undefined ? props.promptHeight : viewport.rows;
+  const hidden = props.discardOpen || boundedRows === 0;
   // A sheet's wait clock ticks in the alternate screen (the viewport is present exactly there) and is static inline (ADR-0147 §2).
   const waitClock = waitClockForm(viewport !== undefined);
   const body = (
@@ -343,7 +345,7 @@ function ChatRegion(
     // height to fill below any keyboard-owning overlay (palette / search / model-picker / …); inline ⇒ unbounded.
     <Box
       flexDirection="column"
-      display={props.discardOpen || boundedRows === 0 ? 'none' : 'flex'}
+      display={hidden ? 'none' : 'flex'}
       width={layoutColumns(props.cols)}
       {...(boundedRows === undefined ? {} : { height: boundedRows, overflowY: 'hidden' })}
     >
@@ -412,6 +414,7 @@ function ChatRegion(
         <ToolReviewHost
           store={props.store}
           size={props.reviewSize}
+          hidden={hidden}
           hasCustody={props.reviewCustody}
           clipboard={props.reviewClipboard}
           writeControl={props.writeApprovalControl}
@@ -423,6 +426,7 @@ function ChatRegion(
       <QuestionCardHost
         store={props.store}
         size={props.reviewSize}
+        hidden={hidden}
         hasCustody={props.reviewCustody}
         color={color}
         waitClock={waitClock}
@@ -431,11 +435,13 @@ function ChatRegion(
       <CheckpointCardHost
         store={props.store}
         size={props.reviewSize}
+        hidden={hidden}
         hasCustody={props.reviewCustody}
         color={color}
         waitClock={waitClock}
       />
       <InstructionConsentHost
+        hidden={hidden}
         store={props.store}
         size={props.reviewSize}
         hasCustody={props.reviewCustody}
@@ -773,16 +779,20 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       popups,
       acknowledgement: popupAcknowledgement,
       // The opening rules (ADR-0148 §2): no turn running, no card or sheet open, no two-step armed, nothing else owning the keyboard.
-      gate: () =>
-        homePopupRefusal(controller.getSnapshot(), propsRef.current.nativePrompt?.getSnapshot()),
-      // A popup that opens over a card (only a race can do it) resets the card's acknowledgement and dwell origin: the card is measured again
+      gate: (inspection) =>
+        homePopupRefusal(
+          controller.getSnapshot(),
+          propsRef.current.nativePrompt?.getSnapshot(),
+          inspection,
+        ),
+      // A popup that opens over a card (inspection or a race) resets the card's acknowledgement and dwell origin: the card is measured again
       // on a new frame before anything on it counts. Synchronous, in the popup host's own publication.
       onReturn: controller.promptRestored,
       onRevoke: () => {
         homeFrame.invalidate();
         cardFrame.invalidate();
         nativeAcknowledgement?.invalidate();
-        controller.getSnapshot().session?.store.invalidateToolReview();
+        controller.getSnapshot().session?.store.invalidateToolReview('overlay');
       },
       // A sheet that ARRIVES over a popup wins: the popup closes unanswered (ADR-0148 §2). Each source is watched for a sheet that was not
       // there before: a card of the live chat, a native card, the exit guard, a gate card.
@@ -1399,6 +1409,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       props.onSuspend?.();
       return;
     }
+    if (controller.openingActivity() && !isInterruptKey(input, key)) {
+      chatStore?.noteForeignInput(input, key);
+      return;
+    }
     if (controller.discard.getSnapshot()) {
       if (props.nativePrompt?.getSnapshot().active || props.popups?.getSnapshot().open)
         controller.discard.keep();
@@ -1462,7 +1476,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         chatStore?.noteQueueOverlayEscape();
       return;
     }
-    if (props.popups?.consumeActivityRepeat?.(key)) return;
+    if (props.popups?.consumeActivityRepeat?.(key, input)) return;
     if (consumeMouseReport(input)) return;
     cancelSelectionDrag();
     if (
@@ -1474,6 +1488,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       controller.disarmInterrupt();
       return;
     }
+    if (opensActivity(input, key) && controller.inspectActivity()) return;
     if (routeKeyThroughCards(controller, chatStore, input, key)) {
       // Closing a sheet returns Enter to a possibly nonempty composer.
       if (key.return && !Object.values(cardFlagsFrom(chatStore?.getSnapshot())).some(Boolean))
@@ -1541,7 +1556,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     controller.disarmInterrupt();
     if (controller.discard.paste()) return;
     const current = controller.getSnapshot();
-    if (props.inputEnabled?.() === false) {
+    if (props.inputEnabled?.() === false || controller.openingActivity()) {
       current.session?.store.noteForeignInput();
       return;
     }
@@ -1982,26 +1997,34 @@ function GateCardScreenView(
 export function homePopupRefusal(
   state: HomeControllerState,
   native: NativePromptSnapshot | undefined,
+  inspection?: 'activity',
 ): PopupRefusal | undefined {
-  const cards = cardFlagsFrom(state.session?.store.getSnapshot());
-  return popupRefusal({
-    starting: state.mode === 'loading',
-    cards: cards.review || dockedCardOpen(cards),
-    sheet:
-      native?.active === true ||
-      state.exitGuard !== undefined ||
-      state.screen?.kind === 'gate-card',
-    turn: homeTurnFacts(state),
-    armed: state.interruptArmed,
-    overlay: overlayOwnsKeyboard(homeOverlayFlags(state)),
-  });
+  const cards = inspectionOverlays(
+    homeOverlayFlags(state),
+    inspection,
+    state.session?.store.getSnapshot().review,
+  );
+  return popupRefusal(
+    {
+      starting: state.mode === 'loading',
+      cards: cards.review || dockedCardOpen(cards),
+      sheet:
+        native?.active === true ||
+        state.exitGuard !== undefined ||
+        state.screen?.kind === 'gate-card',
+      turn: homeTurnFacts(state),
+      armed: state.interruptArmed,
+      overlay: overlayOwnsKeyboard(cards),
+    },
+    inspection,
+  );
 }
 
 /**
  * The kinds of sheet the Home has and how to follow them, for {@link bindPopupHost}: a card of the live chat, a native card, the exit guard, a
  * gate card, followed through the controller, the live chat's store (across a new session) and the native prompt channel. One of them that
  * ARRIVES (it was not there a moment before) closes the open popup unanswered: the sheet wins and nothing is restored (ADR-0148 §2). A popup the
- * person opened over a card that was already there (a race the open gate refuses) is not closed by it: that card's custody is revoked and its
+ * person opened over a card that was already there (local inspection) is not closed by it: that card's custody is revoked and its
  * evidence reset instead.
  */
 export function homeSheetSources(

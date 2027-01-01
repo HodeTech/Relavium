@@ -73,7 +73,22 @@ it('upgrades saved sessions and commits active context only with a complete, cur
           "VALUES ('s', 'chat', '/workspace', 'project', '{}', 0, 0)",
       )
       .run();
-    createSessionStore(client.db).appendMessage(message(0, 'user'));
+    // Seed the pre-0026 shape directly. A current writer also addresses
+    // columns that only exist after upgrading the database.
+    const old = message(0, 'user');
+    client.sqlite
+      .prepare(
+        'INSERT INTO session_messages (id, session_id, sequence_number, role, content_parts, created_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        old.id,
+        old.sessionId,
+        old.sequenceNumber,
+        old.role,
+        JSON.stringify(old.content),
+        Date.parse(old.timestamp),
+      );
     migrate(client.db, { migrationsFolder });
 
     const transcript = createSessionStore(client.db);

@@ -10,7 +10,8 @@ interface FollowUp {
   readonly order: number;
   readonly text: string;
   readonly omitted?: true;
-  readonly status: 'queued' | 'sent' | 'discarded';
+  readonly sender?: 'operator' | 'agent';
+  readonly status: 'queued' | 'sent' | 'discarded' | 'expired' | 'withdrawn';
 }
 
 /** Sent means submitted to the child session, never proof of provider receipt. */
@@ -99,16 +100,28 @@ export class WorkerAssignments {
     });
   }
 
-  queue(id: string, message: string): void {
+  queue(id: string, message: string, sender: 'operator' | 'agent' = 'agent'): void {
     const value = this.get(id);
     if (!value) return;
     this.#settled.delete(id);
     const next: FollowUp = Object.freeze({
       order: value.omittedFollowUps + value.followUps.length + 1,
       status: 'queued',
+      sender,
       text: displayText(message.trim()),
     });
     this.#store(id, { ...value, followUps: [...value.followUps, next] });
+  }
+
+  retireOperator(id: string, status: 'expired' | 'withdrawn') {
+    const value = this.get(id);
+    if (!value) return;
+    const followUps = value.followUps.map((item) =>
+      item.status === 'queued' && item.sender === 'operator'
+        ? Object.freeze({ ...item, status })
+        : item,
+    );
+    this.#store(id, { ...value, followUps });
   }
 
   dispatch(id: string): void {

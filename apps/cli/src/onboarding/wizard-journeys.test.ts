@@ -113,7 +113,7 @@ async function journey(options: {
   readonly validate?: (id: BuiltInProviderId, key: string) => Promise<ProviderKeyValidation>;
   readonly keychain?: KeychainStore;
   readonly providerStore?: ReturnType<typeof createProviderStore>;
-  readonly writeDefaultModel?: ReturnType<typeof vi.fn>;
+  readonly writeDefaultModel?: Parameters<typeof runNativeSetup>[0]['writeDefaultModel'];
   readonly initialProvider?: BuiltInProviderId;
 }): Promise<Journey> {
   // An injected clock and a host that acknowledges every frame it is given, as the card's host does (`native-prompt-host.tsx`): a GUARDED
@@ -205,7 +205,7 @@ describe('what the setup stores (ported from the deleted clack path’s tests)',
     async (provider) => {
       const keychain = memKeychain();
       const s = store();
-      const writeDefaultModel = vi.fn(() => ({ kind: 'saved', durability: 'confirmed' }));
+      const writeDefaultModel = vi.fn(() => ({ kind: 'saved', durability: 'confirmed' }) as const);
       const { result, frames } = await journey({
         steps: [{ select: provider }, { key: '  sk-native-supersecret-1234  ' }],
         keychain,

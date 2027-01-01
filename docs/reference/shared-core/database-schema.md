@@ -165,6 +165,7 @@ erDiagram
         uuid run_id FK
         text step_execution_id "denormalized, no FK"
         int seq
+        int checked_previous_seq
         text event_type
     }
     run_costs {
@@ -175,6 +176,7 @@ erDiagram
     }
     run_admission_writes {
         uuid run_id PK
+        integer private_delivery
     }
     run_leases {
         uuid run_id PK, FK
@@ -268,6 +270,65 @@ erDiagram
         integer pending_invocations
         integer unknown_calls
     }
+    session_artifact_sets {
+        text operation PK
+        text session_id FK
+        integer expires_at
+    }
+    session_artifacts {
+        text operation PK,FK
+        integer position PK
+        text session_id FK
+        text child_run_id FK
+        integer revision
+        text state
+    }
+    session_review_owners {
+        text operation PK,FK
+        text session_id FK
+        text project
+        text recipient
+    }
+    session_review_positions {
+        text operation PK,FK
+        integer position PK
+        text session_id FK
+        text pending FK
+    }
+    session_review_links {
+        text child_run_id PK,FK
+        text session_id FK
+        text operation
+        integer position
+        integer revision
+        integer attempt
+    }
+    session_child_continuations {
+        text session_id FK
+        text previous_child_run_id PK,FK
+        text next_child_run_id UK,FK
+    }
+    session_children {
+        text session_id FK
+        text child_run_id PK
+        text worker_id
+        text parent_child_run_id FK
+        integer depth
+    }
+    session_child_usage {
+        text child_run_id PK,FK
+        integer assignment PK
+        integer cost_microcents
+        integer pending_invocations
+        integer unknown_calls
+    }
+    session_child_invocations {
+        text session_id FK
+        text producer_id FK
+        integer ordinal FK
+        text child_run_id FK
+        integer assignment FK
+    }
     session_usage_invocations {
         text session_id FK
         text producer_id
@@ -344,6 +405,19 @@ erDiagram
     agent_sessions ||--o{ session_activity : "session_id CASCADE"
     agent_sessions ||--o{ session_costs : "session_id CASCADE"
     agent_sessions ||--o{ session_usage_coverage : "session_id CASCADE"
+    agent_sessions ||--o{ session_artifact_sets : "session_id CASCADE"
+    session_artifact_sets ||--|{ session_artifacts : "session_id and operation"
+    session_artifact_sets ||--o| session_review_owners : "reader 2"
+    session_artifact_sets ||--o{ session_review_positions : "reader 2"
+    session_children |o--o{ session_review_positions : "pending"
+    session_children ||--o| session_review_links : "usage lifetime"
+    session_children ||--o| session_child_continuations : "session_id and previous_child_run_id"
+    session_children ||--o| session_child_continuations : "session_id and next_child_run_id"
+    session_children |o--o{ session_artifacts : "session_id and child_run_id"
+    agent_sessions ||--o{ session_children : "session_id CASCADE"
+    session_children ||--o{ session_child_usage : "child_run_id CASCADE"
+    session_child_usage ||--o{ session_child_invocations : "child and assignment"
+    session_usage_invocations ||--o| session_child_invocations : "receipt CASCADE"
     agent_sessions ||--o{ session_usage_invocations : "session_id CASCADE"
     media_objects ||--o{ media_references : "handle CASCADE"
 ```
@@ -630,7 +704,7 @@ nor normalized to evade its exact identity comparison.
 > gate or media job. `active_run_dispatch_holds` derives the active state
 > from block/release events. SQLite guards protect active v2 run writes
 > and event history even for an already-open incompatible writer. The
-> internal table `run_admission_writes(run_id TEXT PRIMARY KEY NOT NULL)`
+> internal table `run_admission_writes(run_id TEXT PRIMARY KEY NOT NULL, private_delivery INTEGER DEFAULT 0 NOT NULL)`
 > carries a current-writer witness only inside a history transaction and
 > is empty at commit; it is not an invocation grant or a replacement for
 > the exact lease and append checks. A release appends its verified event
@@ -648,7 +722,7 @@ nor normalized to evade its exact identity comparison.
 | `workflow_path` | TEXT | NULL — source `.relavium.yaml` path |
 | `project_root` | TEXT | NULL — workspace that owned the run |
 | `workflow_definition_snapshot` | TEXT (JSON) | NOT NULL |
-| `catalog_admission_version` | INTEGER | NULL — historical unmarked run; 1 = unqualified staging; 2 = initial text/data contract; other values are distinct, unsupported versions |
+| `catalog_admission_version` | INTEGER | NULL — historical unmarked run; 1 = unqualified staging; 2 = initial text/data contract, 3 = reviewed composition; other values are distinct, unsupported versions |
 | `private_authority_binding_json` | TEXT (JSON) | NULL — bounded host-owned source, workspace, effective definition and route identity; an authority ceiling, not a grant |
 | `status` | TEXT | NOT NULL DEFAULT `'pending'` — `CHECK (status IN ('pending','running','paused','completed','failed','cancelled'))` |
 | `execution_mode` | TEXT | NOT NULL DEFAULT `'local'` — `CHECK (execution_mode IN ('local','cloud','managed'))`; which mode the run used (cost/billing attribution + history) |
@@ -846,7 +920,8 @@ result; see the [event contract](../contracts/sse-event-schema.md#durable-budget
 | `run_id` | TEXT | NOT NULL REFERENCES `runs(id)` ON DELETE CASCADE |
 | `step_execution_id` | TEXT | NULL |
 | `seq` | INTEGER | NOT NULL — monotonic per run |
-| `event_type` | TEXT | NOT NULL — e.g. `node:started`, `agent:token`, `human_gate:paused` |
+| `checked_previous_seq` | INTEGER | NULL unless a guarded nonterminal append crossed a stream gap. The previous durable sequence verified in that transaction. |
+| `event_type` | TEXT | NOT NULL — e.g. `node:started`, `human_gate:paused` |
 | `level` | TEXT | NOT NULL DEFAULT `'info'` |
 | `node_id` | TEXT | NULL |
 | `payload_json` | TEXT (JSON) | NOT NULL DEFAULT `'{}'` |
@@ -858,7 +933,12 @@ CREATE INDEX idx_run_events_step        ON run_events (step_execution_id, ts ASC
 CREATE INDEX idx_run_events_run_type    ON run_events (run_id, event_type, ts ASC);
 ```
 
-> `token`-level events are high volume. The CLI retains them for replay with the rest of the recorded events.
+Live events such as `agent:token` consume stream numbers without becoming
+durable history. [Migration 0075](../../../packages/db/drizzle/0075_checked_event_predecessor.sql)
+adds the optional predecessor for [historical comparison](../contracts/workflow-cases.md#historical-comparison).
+[ADR-0296](../../decisions/0296-verify-durable-predecessors-in-workflow-comparisons.md)
+excludes terminal and unchecked writes. Leave existing rows untouched.
+The predecessor belongs only to this local projection.
 
 > **Timestamp unit at the persistence boundary.** The wire `RunEvent.timestamp` is an **ISO-8601 string** ([sse-event-schema.md](../contracts/sse-event-schema.md) envelope), but it is persisted here as `run_events.ts` = **epoch-milliseconds `INTEGER`** (the table convention, for reliable ordering). The conversion ISO ↔ epoch-ms happens at the `@relavium/db` write/read boundary; the logical `RunSchema` timestamps (`createdAt`/`startedAt`/…) are already epoch-ms and pass through unchanged.
 
@@ -1222,6 +1302,7 @@ pattern). Cascades from `agent_sessions`.
 | `compaction_dropped_through_sequence` | INTEGER | NULL — ADR-0062: set ONLY on a `role='system'` compaction/trim boundary marker; the durable `sequence_number` through which older messages are superseded (resume drops rows at/below it). Additive nullable column (migration 0006); NULL on every normal transcript row |
 | `interruption_reason` | TEXT | NULL — ADR-0119 (migration 0021): set ONLY on the empty-content `role='system'` terminal row of a retained interrupted turn; `CHECK` in (`aborted`, `failed`, `denied`, `turn_limit`) |
 | `interruption_code` | TEXT | NULL — ADR-0119 (migration 0021): the closed `ErrorCode` taxonomy; present **iff** `interruption_reason = 'failed'` |
+| `response_requested` / `response_allowed` | INTEGER | Nullable pair for a verified reply limit under ADR-0300 (migration 0076). See [the interruption contract](../contracts/agent-session-spec.md#interrupted-turns--adr-0119) |
 | `record_kind` | TEXT | NULL — ADR-0148 §6 (migration 0023): set ONLY on a content-free `role='system'` **record row**; `CHECK` in (`mode_change`, `cost_release`). See [Record rows](#record-rows--adr-0148-6) |
 | `record_from` | TEXT | NULL — migration 0023: the previous chat mode of a `mode_change` record; `CHECK` in (`ask`, `plan`, `accept-edits`, `auto`) |
 | `record_to` | TEXT | NULL — migration 0023: the new chat mode of a `mode_change` record; the same `CHECK`; never equal to `record_from` |
@@ -1588,6 +1669,118 @@ CREATE UNIQUE INDEX idx_session_usage_coverage_model
   ON session_usage_coverage (session_id, model);
 ```
 
+#### Child attribution
+
+Migration 0067 adds the following views of acknowledged root charges
+([ADR-0280](../../decisions/0280-correlate-delegated-costs-and-nested-workflow-runs.md)). The host registers a child
+before starting its session. A read of any of these tables grants no
+admission or settlement authority. No row contains the assignment text,
+a worker response, a provider key or a model prompt.
+
+- `session_children` has a text primary key `child_run_id`, an owning
+  `session_id` referencing `agent_sessions(id)` with cascading deletion,
+  a `worker_id` unique per session and a nullable `parent_child_run_id`.
+  The composite parent reference stays in that session. A direct child
+  has depth one and no child parent. A descendant adds one to its
+  registered parent's depth up to the three-worker limit. Activity
+  identifiers and child identifiers are nonempty and at most 256
+  characters. Only the live child owner may admit an attributed call.
+- `session_child_usage` has a composite primary key of `child_run_id`
+  referencing the child with cascading deletion and positive integer
+  `assignment`. The nonnegative safe integer counters `input_tokens`,
+  `output_tokens`, `cache_read_tokens`, `cache_write_tokens`,
+  `cost_microcents`, `calls`, `unpriced_calls`, `pending_invocations`
+  and `unknown_calls` default to zero. These are contributions already
+  included in the root. Never sum them into the total again.
+- `session_child_invocations` uses the root receipt identity
+  `(session_id, producer_id, ordinal)` as its primary key and cascading
+  reference. It joins that receipt to the exact child and assignment.
+  Pending, incomplete, released and late complete transitions update
+  both projections in one transaction. Retiring a receipt removes this
+  join and leaves any outstanding coverage on both projections.
+
+Hiding the session or its activity preserves this accounting. A worker
+reference is visible only for a matching current Activity row. After
+removal or eviction show its direct charge without the reference.
+Independently visible descendants keep their own labels. Historical charges
+without a child relationship stay unattributed.
+
+#### Private child evidence
+
+[Migration 0068](../../../packages/db/drizzle/0068_session_artifacts.sql)
+adds the store for the separately admitted inspection profile under
+[ADR-0282](../../decisions/0282-review-child-work-and-retain-eligible-results.md).
+Ordinary live delegation creates no evidence set. The local database
+is unencrypted. This profile excludes grants, processes, credentials,
+worker transcripts and arbitrary text. It cannot resume execution.
+
+- `session_artifact_sets` binds a random operation ID to its owning
+  session, reader version, reviewed scope digest, position count
+  (1–200), admission and exclusive expiry in epoch milliseconds.
+  Admit no later than the reviewed deadline. Expire at the earlier
+  of that deadline or 24 hours from admission. The parent reference
+  cascades on deletion. Inspecting a hidden session is refused.
+- `session_artifacts` keys each position by operation and ordinal.
+  Composite references to the operation and producing child enforce
+  the same session. Admission materializes every unstarted position.
+  For reader 1 a pending revision replaces any earlier capture before dispatch.
+  Commit the child identity, revision, payload and disposition together.
+  Record withdrawal without a payload or child reference. Deleting
+  evidence leaves the usage ledger intact.
+- Reader 1 accepts the [closed observation format](../../../packages/core/src/engine/child-artifacts.ts).
+  Each capture is at most 256 KiB of UTF-8. Charge the operation
+  2 KiB for the header and each index entry against its 8 MiB limit
+  before adding payloads. Header and slot SHA-256 digests detect
+  accidental damage. Authorization requires fresh local checks.
+  A lost or withheld premise also withholds its derivatives.
+  Explicit inspection reads at most 200 positions. An acknowledgement
+  failure fences new work under this admission. A reader may still
+  inspect eligible committed results. Expiry blocks access even before
+  cleanup, which can reclaim up to four operations per batch.
+
+[Migration 0074](../../../packages/db/drizzle/0074_review_inspection.sql)
+adds reader 2 under [ADR-0290](../../decisions/0290-reopen-a-local-review-without-resuming-work.md).
+The [recovery contract](../contracts/delegation-io.md#recoverable-review)
+governs consent and the inspection lifetime. Existing reader 1 operations
+keep their format. Each reader refuses the other's records. Ordinary
+chat and a live-only release create none of these records.
+
+- `session_review_owners` locates a review by session, project and
+  recipient. Use a bounded page of up to 20 candidates and verify
+  the original operation, scope, expiry and visible session. A digest
+  covers the owner and header. A match grants no access to the content.
+- `session_review_positions` has one sealed requirement per position
+  and an optional pending child. The [writer](../../../packages/db/src/session-review.ts)
+  keeps the committed slot in the original table. Promote a capture and
+  clear the pending child together. A pending replacement leaves the
+  earlier attempt identifiable. Recovery reports a pending gap.
+  Removal clears the requirement and capture together. Deleting the
+  evidence set cascades to the candidate index and positions.
+- `session_review_links` associates the original child with an opaque
+  operation, position, revision, assignment and attempt. Each child,
+  operation attempt and position revision can bind only once.
+  The usage owner keeps this link across evidence removal. The
+  session and child reference cascades when the child is deleted.
+  Inspect charges by child and assignment, independently of payloads.
+- Before admission reserve 4 KiB per operation, 1 KiB per possible
+  attempt, 4 KiB per position, the encoded requirements and two full
+  payload allowances per position against the 8 MiB logical limit.
+  The envelope accounts for both the current and staged slots. It
+  gives no guarantee about filesystem allocation. A failed write
+  fences the writer. Inspection [recomputes coverage](../../../packages/core/src/engine/review-recovery.ts)
+  without reconstructing a queue or granting continuation.
+
+[Migration 0069](../../../packages/db/drizzle/0069_child_continuation.sql)
+links the two assignments in the [two-read profile](../contracts/delegation-io.md#two-read-continuation).
+The previous child is the primary key. The new child is unique and
+must differ from the first. Both references include the session and
+cascade on child deletion. This association records a consumed
+attempt. Both workers remain direct children of the same root.
+Removing the private evidence preserves the link and charges.
+The writer rechecks the original record and acknowledged usage
+inside the transaction that binds the new owner. Only the winning
+writer can proceed to dispatch.
+
 #### `session_usage_invocations`
 
 Bounded correlation storage for unresolved or still-authorized invocations, not a session attempt
@@ -1691,21 +1884,22 @@ usage marker. This grants no resume or mutation authority.
 **Implemented in migration `0021` (MVP-3c).** An interrupted turn
 ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md);
 [contract](../contracts/agent-session-spec.md#interrupted-turns--adr-0119)) ends with a `role: 'system'` row
-whose `content` is empty and whose typed `interruption` field is stored in two nullable columns of
+whose `content` is empty and whose typed `interruption` field is stored in nullable columns of
 `session_messages`:
 
 | Column | Type | Rule |
 |---|---|---|
 | `interruption_reason` | text | `CHECK` in (`aborted`, `failed`, `denied`, `turn_limit`); only on a `role = 'system'` row; `NULL` on every other row and whenever `compaction_dropped_through_sequence` is set |
 | `interruption_code` | text | the closed `ErrorCode` taxonomy; present **iff** the reason is `failed` |
+| `response_requested` / `response_allowed` | integer | Migration 0076. Both absent or the [verified width](../contracts/agent-session-spec.md#interrupted-turns--adr-0119). The store validates the pair on read and write |
 | (shape) | — | an interruption row also has empty `content_parts` (`NULL` or `'[]'`): the database refuses text in the structured body, not only the schema (the denormalised `content` column is not constrained; the row loader refuses text there) |
 
 The row carries no text, tool name, argument or result. It is not a content part: the strict session-only
-content union below is unchanged. `SessionMessage.interruption` is `{ reason, code? }`, strict, and the store
-refuses a row that violates the column rules at its boundary as well as in the database. Existing rows are
+content union below is unchanged. `SessionMessage.interruption` is strict. Migration 0076 adds the pair without rebuilding the table.
+The row loader refuses incomplete counts or counts on another row kind. Existing rows are
 `NULL`; there is no backfill.
 
-**The migration is hand-written and additive.** Two `ALTER TABLE … ADD COLUMN` statements, each carrying its own
+**Migration 0021 is hand-written and additive.** Two `ALTER TABLE … ADD COLUMN` statements, each carrying its own
 column `CHECK`; the cross-column rules (a `failed` reason iff a code; a reason only on a `system` row without a
 compaction marker) are column constraints (the cross-column shape rule is attached to `interruption_code`, the later of the two added columns, because it names both), which SQLite accepts on `ADD COLUMN`. A
 generated table rebuild was rejected: it would drop the ADR-0104 triggers on `session_messages`, move the table's
@@ -2559,3 +2753,78 @@ registry still advertises a tool. Keychain cleanup follows durable revocation.
 No key value, cache descriptor, tool argument, tool result or process object
 enters the authority database. Migration, corruption and restore recovery
 require the same fail-closed registration and [attachment contract](mcp-integration.md#built-in-chat-agent-attachments).
+
+### Workflow composition
+
+[Migration 0070](../../../packages/db/drizzle/0070_composition_runs.sql)
+adds two tables for [ADR-0283](../../decisions/0283-compose-authored-workflows-under-the-root-run.md).
+The run admission version is independent of the authored schema. Every
+participant uses admission version 3, even a 1.0 leaf.
+
+- `composition_runs` has one row per participant. A depth-zero root
+  retains the admitted snapshot. Each child names the root and an
+  immediate parent run, node and attempt. The unique dispatch tuple
+  binds one child. Plan and invocation digests bind the reviewed
+  bytes and the effective definition, project and inputs.
+- `composition_writes` holds a transient witness for one run within the
+  same immediate transaction as a protected mutation. Triggers on
+  `runs`, `run_events` and `run_leases` refuse unqualified writes.
+  Rollback removes the witness and any partial start. There is no
+  backfill.
+
+Check all active ancestor leases, generations and owning step attempts
+for child work. Releasing a writer still checks its own fence. General
+startup reconciliation excludes the tree. A compatible host reopens it
+through the root and verifies the snapshot and event history. Test
+upgrade with [the previous writer](../../../tools/db-sync/verify-composition-predecessor.mjs)
+both before and after opening a new connection.
+
+Store held outcomes in `terminal-outbox.ndjson.composition` beside the
+ordinary outbox. Read both for history protection. Ordinary startup
+can acknowledge an exact already-committed duplicate. Only a bound
+reopen or [reviewed closure](../cli/commands.md#closing-a-retained-workflow-tree)
+may commit a pending tree outcome. Closure checks the project,
+membership, log heads, outstanding requests and leases, then settles
+leaves first under one immediate transaction. Cancellation of an aged
+starter never adds the missing admission event. Moving or restoring
+history requires a terminal tree without a live writer.
+
+## Temporary workflow custody
+
+[Migration 0071](../../../packages/db/drizzle/0071_private_run_custody.sql)
+adds `private_run_custody` for [private text runs](../../decisions/0284-review-generated-work-and-join-independent-children.md).
+An empty table preserves old runs. A receipt identifies the owning chat
+and a unique private artifact. It records a source digest and an
+invocation digest covering the encoded authority and admitted inputs.
+The existing run snapshot and input columns retain their data. The
+receipt supplies no permission to use a model.
+
+| State | Transition and recovery |
+|---|---|
+| Pending | Reserve the run id before publishing the source association. The run row does not yet exist. A cancellation and the first history append take the same write lock. |
+| Entered | The first run event binds `entered_run_id` to the identical run id in its transaction. Dispatch and resume check the receipt, frozen definition, version 2 binding and exact invocation. |
+| Retiring | Set `retiring` before removing checked temporary files. An unentered run cannot start. An entered run needs a terminal history, no live lease, settled usage and delivery or explicit discard. Resume interrupted retirement by identity. |
+
+Keep both history owners while the receipt exists. Delete only the
+matching retiring receipt after the file operation succeeds. The run,
+its charges and any separately kept definition have independent
+retention. A missing source, an expired lease and a lost confirmation
+are each insufficient to start another attempt. One-shot agents use
+the originating chat's usage ledger and have no workflow row.
+
+[Migration 0072](../../../packages/db/drizzle/0072_guard_private_history.sql)
+prevents an already open earlier reader from hiding, renaming or
+deleting either history owner while delivery is pending. Reservation
+requires the visible chat in the reviewed workspace. Retirement pins
+one database revision across charge and event inspection through the
+immediate write transaction. It checks the definition snapshot, source
+digest and admission barrier, allowing a failure or cancellation
+directly after the starter when no node could have run.
+
+[Migration 0073](../../../packages/db/drizzle/0073_private_admission_writer.sql)
+requires a transaction-local `private_delivery` witness while a private run
+is in custody. Earlier version 2 writers supply only the profile witness.
+The additional check covers the gap after a durable release and before
+the next dispatch, including startup reconciliation and terminal outbox
+replay. It remains active until retirement. See
+[ADR-0285](../../decisions/0285-resume-a-started-private-attempt-before-provider-entry.md).

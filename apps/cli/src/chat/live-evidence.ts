@@ -5,6 +5,9 @@ import { randomBytes } from 'node:crypto';
 
 import {
   type AbortSignalLike,
+  type LlmRequestEvidence,
+  LlmRequestEvidenceSchema,
+  type StopReason,
   type SessionDerivative,
   SessionEvidenceInputSchema,
   type SessionEvidenceFrame,
@@ -40,6 +43,72 @@ export class LiveEvidence implements SessionOriginBinding {
   readonly work = new WorkMandate();
   #route: import('../delegation/worker-choices.js').WorkerRoute | undefined;
   #invocations = 0;
+  #privateAgent: { readonly current: () => boolean; readonly effort?: string } | undefined;
+  /** A reviewed private use authorizes exactly one tool-free handoff. */
+  #privateInvoked: (() => void) | undefined;
+  #privateReserved = false;
+  get privateReserved() {
+    return this.#privateReserved;
+  }
+  confirmPrivateReservation() {
+    if (!this.#privateAgent || this.#privateReserved)
+      throw new Error('A temporary agent can reserve only one call.');
+    this.#privateReserved = true;
+  }
+  get requiresPrivateReservation() {
+    return this.#privateAgent !== undefined;
+  }
+  #dispatchHold: (() => Promise<void> | undefined) | undefined;
+  get dispatchHold() {
+    return this.#dispatchHold;
+  }
+  #releaseReader:
+    | { readonly current: () => boolean; readonly effort: string | undefined }
+    | undefined;
+  #onOutput: (() => void) | undefined;
+  outputObserved() {
+    this.#onOutput?.();
+  }
+  bindReleaseReader(
+    current: () => boolean,
+    effort: string | undefined,
+    hold: () => Promise<void> | undefined,
+    invoked?: () => void,
+    output?: () => void,
+  ) {
+    if (
+      this.#releaseReader ||
+      this.#privateAgent ||
+      this.#invocations ||
+      this.#route ||
+      this.#parent ||
+      this.#effort
+    )
+      throw new Error('This session already has an owner.');
+    this.#releaseReader = { current, effort };
+    this.#onOutput = output;
+    this.#privateInvoked = invoked;
+    this.#dispatchHold = hold;
+  }
+  bindPrivateAgent(
+    current: () => boolean,
+    effort?: string,
+    dispatchHold?: () => Promise<void> | undefined,
+    invoked?: () => void,
+  ) {
+    if (
+      this.#releaseReader ||
+      this.#privateAgent ||
+      this.#invocations ||
+      this.#route ||
+      this.#parent ||
+      this.#effort
+    )
+      throw new Error('This session already has an owner.');
+    this.#privateInvoked = invoked;
+    this.#dispatchHold = dispatchHold;
+    this.#privateAgent = { current, ...(effort ? { effort } : {}) };
+  }
   #revision: (() => number) | undefined;
   #effort: AssignmentEffort | undefined;
   bindAssignment(revision: () => number, effort: AssignmentEffort) {
@@ -62,8 +131,43 @@ export class LiveEvidence implements SessionOriginBinding {
     _purpose: 'turn' | 'summary',
     model: string,
     provider: string,
-    request?: { model: string; reasoningEffort?: string | undefined },
+    request?: {
+      model: string;
+      reasoningEffort?: string | undefined;
+      tools?: readonly unknown[] | undefined;
+    },
   ) {
+    if (this.#releaseReader) {
+      const offer = request?.tools?.[0];
+      return (
+        _purpose === 'turn' &&
+        this.#primary.model === model &&
+        this.#primary.provider === provider &&
+        this.#releaseReader.current() &&
+        (!request ||
+          (this.#invocations < 2 &&
+            request.model === model &&
+            request.reasoningEffort === this.#releaseReader.effort &&
+            request.tools?.length === 1 &&
+            !!offer &&
+            typeof offer === 'object' &&
+            'name' in offer &&
+            offer.name === 'read_file'))
+      );
+    }
+    if (this.#privateAgent) {
+      return (
+        _purpose === 'turn' &&
+        this.#privateAgent.current() &&
+        this.#primary.model === model &&
+        this.#primary.provider === provider &&
+        (!request ||
+          (this.#invocations === 0 &&
+            request.model === model &&
+            request.reasoningEffort === this.#privateAgent.effort &&
+            !request.tools?.length))
+      );
+    }
     const route = this.#route;
     if (this.#parent && !this.#parent()) return false;
     // An inherited session can predate a chat restriction. Recheck on
@@ -93,34 +197,58 @@ export class LiveEvidence implements SessionOriginBinding {
     effort: string | undefined,
     model?: string,
     provider?: string,
+    maxTokens?: number,
   ) {
     this.#used.push({
       ordinal: ++this.#invocations,
       purpose,
       effort: effort ?? 'default',
+      ...(maxTokens !== undefined && Number.isSafeInteger(maxTokens) && maxTokens > 0
+        ? { maxTokens }
+        : {}),
       ...(model && provider ? { model, provider } : {}),
       ...(this.#revision ? { revision: this.#revision() } : {}),
     });
     if (this.#used.length > 64) this.#used.shift();
+    this.#privateInvoked?.();
+  }
+  terminalObserver() {
+    const attempt = this.#used.at(-1);
+    if (!attempt) return;
+    return (stopReason: StopReason, controls?: LlmRequestEvidence) => {
+      attempt.stopReason = stopReason;
+      const parsed = LlmRequestEvidenceSchema.safeParse(controls);
+      if (parsed.success) attempt.controls = parsed.data;
+    };
   }
   get attempts() {
     return this.#used.map((row) => ({ ...row }));
   }
 
+  transferSourceCurrent(check: object = {}): boolean {
+    return (
+      this.grants.chatPlanCurrent() !== false &&
+      (this.#selected
+        ? this.allows(this.#selected, 'turn', this.#primary.model, this.#primary.provider, check)
+        : this.available())
+    );
+  }
   mayDelegate(key: string) {
+    const check = {};
     return (
       this.work.user &&
       !!this.#selected &&
-      this.available() &&
-      this.grants.allows(this.#selected, 'delegate', key)
+      this.transferSourceCurrent(check) &&
+      this.grants.allows(this.#selected, 'delegate', key, check)
     );
   }
   canContinue(id: string): boolean {
+    const check = {};
     return (
       (this.work.user || this.work.assigned) &&
       !!this.#selected &&
-      this.available() &&
-      this.grants.allows(this.#selected, 'continue', id)
+      this.transferSourceCurrent(check) &&
+      this.grants.allows(this.#selected, 'continue', id, check)
     );
   }
   readonly #assignments = new Map<string, Map<number, string>>();
@@ -128,10 +256,23 @@ export class LiveEvidence implements SessionOriginBinding {
   #notified = false;
   #pending: ((check: object) => boolean) | undefined;
   #sources: ((signal: AbortSignalLike) => Promise<boolean>) | undefined;
+  #interrupted: (() => void) | undefined;
+  questionCurrent(): boolean {
+    try {
+      return this.#pending?.({}) ?? true;
+    } catch {
+      return false;
+    }
+  }
+  questionInterrupted(): void {
+    this.#interrupted?.();
+  }
   bindRevision(
     verify: ((check: object) => boolean) | undefined,
     sources?: (signal: AbortSignalLike) => Promise<boolean>,
+    interrupted?: () => void,
   ): void {
+    this.#interrupted = interrupted;
     this.#pending = verify;
     this.#sources = sources;
   }
@@ -168,6 +309,21 @@ export class LiveEvidence implements SessionOriginBinding {
     );
     this.#selected = this.#selected ? this.intersect(this.#selected, scope) : scope;
     if (!this.#selected) throw new Error('Worker evidence unavailable.');
+  }
+  #directRead?: (id: string, revision: number) => boolean;
+  bindDirectReads(settled: (id: string, revision: number) => boolean) {
+    this.#directRead = settled;
+  }
+  separateDirectReads(scope: SessionEvidenceScope): boolean {
+    return (
+      !!this.#directRead &&
+      this.work.user &&
+      !this.work.targeted &&
+      !this.work.textOnly &&
+      !this.work.adaptive &&
+      !this.grants.chatOnly &&
+      this.grants.onlyDirectReads(scope, this.#directRead)
+    );
   }
   restricted(): boolean {
     return !!this.#selected && this.grants.restricted(this.#selected);
@@ -247,7 +403,7 @@ export class LiveEvidence implements SessionOriginBinding {
     if (this.#notified) return;
     this.#notified = true;
     this.#notify(
-      'Some earlier worker evidence is unavailable to this connection. Open /activity to inspect recorded results.',
+      'Some earlier worker evidence is unavailable to this connection. View recorded results in /activity. This notice requires no approval.',
     );
   }
   inert(text: string): string {
@@ -278,25 +434,32 @@ export class LiveEvidence implements SessionOriginBinding {
       version: 1,
       purpose: 'attachment',
       instruction,
-      frames: reports.map(({ id, revision, excerpt, clipped, intent, workflow, submission }) => ({
-        source: workflow ? 'workflow-report' : 'worker-result',
-        assignment: this.#identity(submission ?? id, revision),
-        revision,
-        excerpt,
-        clipped,
-        // Both selectors contain only fixed host instructions. The exact
-        // target is held outside the messages until a single reviewed send.
-        scope:
-          intent === 'independent' || intent === 'continue'
-            ? this.#scope
-            : this.grants.issue([
-                {
-                  id: submission ?? id,
-                  revision,
-                  source: workflow ? 'workflow-report' : 'worker-result',
-                },
-              ]),
-      })),
+      frames: reports.map(
+        ({ id, revision, excerpt, clipped, intent, workflow, privateResult, submission }) => ({
+          source:
+            workflow || privateResult?.kind === 'workflow' ? 'workflow-report' : 'worker-result',
+          assignment: this.#identity(submission ?? id, revision),
+          revision,
+          excerpt,
+          clipped,
+          // Both selectors contain only fixed host instructions. The exact
+          // target is held outside the messages until a single reviewed send.
+          scope:
+            intent === 'independent' || intent === 'continue'
+              ? this.#scope
+              : this.grants.issue([
+                  {
+                    id: submission ?? id,
+                    revision,
+                    source: privateResult
+                      ? 'private-result'
+                      : workflow
+                        ? 'workflow-report'
+                        : 'worker-result',
+                  },
+                ]),
+        }),
+      ),
     });
   }
 

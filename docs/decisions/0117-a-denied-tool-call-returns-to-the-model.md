@@ -207,3 +207,16 @@ The "Not yet returned" paragraph above is superseded for the protected-path clas
 ### MVP-5 Unit 9 implementation update
 
 **2026-12-04.** The chat returns a timed-out or unstartable command to the model. The third consecutive command timeout counts as a correction. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+
+## Amendment · 2026-12-31 · Protected evidence
+
+The [incident reviews](../roadmap/phases/phase-2.7/experiments/series-results.md)
+identified a distinct origin for recoverable denials. A host can refuse
+transfer of protected material before tool dispatch. Report a missing
+transfer review or a stale authorization with fixed guidance. Omit the
+arguments from the correction. A mode change cannot authorize transfer.
+Allow a correction under the existing budget. Recheck authority on each
+dispatch. If the same canonical call is refused again on this ground
+in the same turn, stop before purchasing another correction. Changes of
+recipient still require their own grant. This adds no approval surface
+or permission and preserves the user refusal rules above.

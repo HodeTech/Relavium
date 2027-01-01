@@ -97,7 +97,7 @@ const boundEntry = ModelPlanEntrySchema.extend({ deployment: deploymentSchema })
 const common = {
   version: z.literal(1),
   planRevision: digest,
-  entries: z.array(boundEntry).nonempty(),
+  entries: z.tuple([boundEntry]).rest(boundEntry),
 };
 
 /** Stored local intent. Reading a reference never grants admission or enables a protocol. */

@@ -15,6 +15,7 @@ import type {
   DurableMediaPart,
   EffectDispatchPort,
   EffectAttemptId,
+  PreparedSessionEffect,
   SessionTurnCompletedEvent,
   EffectSlot,
   EffectTier,
@@ -810,6 +811,8 @@ export type ToolApprovalDecision =
 
 /** The closed set of refusals an approval hook can report ([ADR-0117](../../../../docs/decisions/0117-a-denied-tool-call-returns-to-the-model.md)). */
 export type ToolDenialClass = ApprovalDenialClass;
+/** Host policy at dispatch, separate from a person's approval decision. */
+export type DispatchDenialClass = ToolDenialClass | 'transfer' | 'stale_transfer' | 'relay';
 
 /**
  * The host-injected interactive consent hook. MUST be secret-free and SHOULD honor the `AbortSignal` (an
@@ -959,6 +962,8 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   /** Engine delegate for `delegation_status` — inspect, and optionally wait for, delegated work. */
   /** Host admission over an entire proposed response, before its first effect. */
   readonly checkToolBatch?: (calls: readonly ToolCallPart[]) => string | undefined;
+  /** A restricted assignment requires a complete stream boundary for every call. */
+  readonly requireClosedCalls?: boolean;
   readonly delegationLookup?: (
     view: 'contexts' | 'models',
     page: number,
@@ -1043,8 +1048,26 @@ export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
    * Replayed results do not dispatch and do not invoke this hook. Must not perform asynchronous work.
    */
   readonly beforeDispatch?: (toolId: ToolId, target: PolicyTarget) => void;
+  /** An additional synchronous check for a reviewed local replacement or command.
+   * Requires the actual prepared session row and address. Receives
+   * the plain replacement bytes for a direct write, or the
+   * literal argv via the target for a command with no invocation overrides.
+   * Private to the editing host. Other operations fail closed. */
+  readonly beforeLocalDispatch?: (
+    toolId: ToolId,
+    target: PolicyTarget,
+    claim: PreparedSessionEffect & {
+      /** In-process result of this registry dispatch. Only an explicit
+       * refusal before execution or a committed exit is observable. */
+      readonly commandOutcome: () => number | 'denied' | undefined;
+    },
+    replacement?: string,
+  ) => void;
   /** Trusted interactive host only. Called once with the parsed arguments, before prompting. */
   readonly reviewNetwork?: (args: unknown, target: PolicyTarget) => ToolPreview;
+  /** Classify local MCP tool errors in chat. An observed capability
+   * already reports the specific incident before returning the envelope. */
+  readonly sessionMcp?: 'observed' | 'plain';
   /** Revalidate the model plan before reporting a local Web limit. */
   readonly networkRecipientsCurrent?: () => boolean;
   /** Content-free host receipt. Only explicit sent=false rules out a send. Display only, never journal authority. */
@@ -1271,6 +1294,8 @@ export interface ToolResultEventData {
 }
 
 export interface ToolDispatchOutcome {
+  /** Host observed a returned local MCP error. Never inferred from the tool name or prose. */
+  readonly mcpErrorObserved?: true;
   /** An existing effect was delivered without a new dispatch. */
   readonly replayed?: true;
   /**

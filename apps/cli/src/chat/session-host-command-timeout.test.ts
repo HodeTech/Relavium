@@ -56,7 +56,8 @@ async function limitOf(
   preferences: Record<string, number> | undefined,
   extra: Partial<BuildChatSessionOptions> = {},
 ): Promise<number | undefined> {
-  const spy = vi.spyOn(assemble, 'assembleToolEnv');
+  // Vitest 4 returns the existing spy when a case builds multiple sessions.
+  const spy = vi.spyOn(assemble, 'assembleToolEnv').mockClear();
   await buildChatSession(optionsWith(preferences, extra));
   const call = spy.mock.calls.find(([opts]) => opts.profile === 'chat-read-write');
   // A spy that matched nothing would answer `undefined` for every case, and a test of "no limit" would pass for the wrong reason.

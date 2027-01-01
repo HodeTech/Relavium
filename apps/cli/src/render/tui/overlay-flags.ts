@@ -218,6 +218,29 @@ function closes(flags: OverlayFlags, gate: Gate): boolean {
   return CLOSERS[gate].some((kind) => flags[kind]);
 }
 
+// ADR-0291. Only the docked decision yields for work inspection.
+// Keep details, full review, text entry and all other owners in place.
+// Rechecking the ordinary gate inside the popup still sees the card.
+export function inspectionOverlays(
+  flags: OverlayFlags,
+  inspection: 'activity' | undefined,
+  review?: Pick<import('./tool-review-model.js').ToolReviewState, 'kind' | 'screen' | 'denial'>,
+): OverlayFlags {
+  if (!inspection) return flags;
+  const pinned =
+    flags.approval &&
+    review?.kind === 'approval' &&
+    review.screen === 'card' &&
+    review.denial === undefined;
+  return {
+    ...flags,
+    approval: flags.approval && !pinned,
+    question: false,
+    checkpoint: false,
+    review: flags.review && !pinned,
+  };
+}
+
 /** Whether anything owns the keyboard: every flag does, and one added later is covered with no edit here. The Home's first-run offer asks (`homeIsClearForSetup`, `drive-home.tsx`). */
 export function overlayOwnsKeyboard(flags: OverlayFlags): boolean {
   return KINDS.some((kind) => flags[kind]);

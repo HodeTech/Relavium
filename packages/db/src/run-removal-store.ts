@@ -1,3 +1,4 @@
+import { changeCompositionVisibility } from './composition-store.js';
 import { isUtf8 } from 'node:buffer';
 import { RunStatusSchema } from '@relavium/shared';
 import { createHash } from 'node:crypto';
@@ -227,19 +228,25 @@ const changeRuns: SelectionSource['apply'] = (tx, project, action, ids, operatio
   )
     refuse();
   if (
-    tx
-      .update(runs)
-      .set({ deletedAt: action === 'move' ? now : null })
-      .where(
-        and(
-          inArray(runs.id, ids),
-          eq(sql<string>`+${runs.projectRoot}`, project),
-          isNull(runs.historyArchiveId),
-          inArray(runs.status, ARCHIVABLE_RUNS),
-          action === 'move' ? isNull(runs.deletedAt) : isNotNull(runs.deletedAt),
-        ),
-      )
-      .run().changes !== ids.length
+    changeCompositionVisibility(
+      tx,
+      ids,
+      now,
+      () =>
+        tx
+          .update(runs)
+          .set({ deletedAt: action === 'move' ? now : null })
+          .where(
+            and(
+              inArray(runs.id, ids),
+              eq(sql<string>`+${runs.projectRoot}`, project),
+              isNull(runs.historyArchiveId),
+              inArray(runs.status, ARCHIVABLE_RUNS),
+              action === 'move' ? isNull(runs.deletedAt) : isNotNull(runs.deletedAt),
+            ),
+          )
+          .run().changes,
+    ) !== ids.length
   )
     refuse();
 };

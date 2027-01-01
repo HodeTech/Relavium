@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  comparisonRoute,
+  pairFile,
+  pairSource,
+  pairCases,
+  pairReader,
+} from './coordination-pairs.test-support.js';
 import { assignmentPacket } from './adaptive-report.js';
 import { AdaptiveEvidence } from './adaptive-evidence.js';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
@@ -65,21 +72,21 @@ function setup(
   permission: 'task' | 'chat' | 'discover' = 'chat',
 ) {
   const live = new LiveEvidence(
-    root,
+    options.root ?? root,
     () => true,
     () => {},
   );
   const choices = new WorkerChoices({
-    parent: root,
+    parent: options.root ?? root,
     current: () => true,
     parentCurrent: () => true,
     mode: () => 'ask',
     capped: () => false,
     catalog: {
       load: () => ({
-        entries: ['parent', 'one', 'two'].map((modelId) => ({
+        entries: [options.root?.model ?? 'parent', 'one', 'two'].map((modelId) => ({
           modelId,
-          provider: 'openai',
+          provider: options.root?.provider ?? 'openai',
           alias: modelId,
           displayName: modelId,
           available: true,
@@ -859,7 +866,11 @@ it('checks retained evidence once per Activity projection and again on later use
   expect(current).toHaveBeenCalledOnce();
   current.mockReturnValue(false);
   expect(group?.select('', 'save')).toBe(false);
-  expect(memory.actions('project')?.results).toEqual([]);
+  expect(memory.actions('project')).toMatchObject({
+    results: [],
+    fixed: false,
+    fixedIssue: 'stale',
+  });
   expect(current).toHaveBeenCalledTimes(3);
   memory.close();
 });
@@ -934,6 +945,45 @@ it('shows amounts without explicit coverage as unverified in live and settled Ac
     await project.close();
   }
 });
+it('distinguishes a live project pause from completion in the workflow list and preview', async () => {
+  const { createInlineWorkflowActivity } = await import('./inline-activity.js');
+  const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
+  const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+  const store = createInlineWorkflowActivity({ now: Date.now });
+  const { project, admit } = setup({ update: () => store.project?.('live', project, false) });
+  const rig = reportRig({ turn: true });
+  const selected = () => {
+    const list = rig.content();
+    if (list.kind !== 'list') throw new Error('Missing workflows');
+    return { lead: list.lead, row: list.rows.find((item) => item.id === 'inline:live') };
+  };
+  try {
+    admit.mockReturnValue(false);
+    store.start({
+      id: 'live',
+      workflowId: 'Project review',
+      startedAt: Date.now(),
+      stop: () => project.stop(),
+    });
+    await project.run(start, undefined);
+    expect(project.pause(true)).toBe(true);
+    rig.open({ activity: createDelegationsActivityPort(undefined, store) }, { kind: 'activity' });
+    rig.show();
+    await settleWork();
+    expect(selected().lead).toContain('1 paused');
+    expect(selected().row?.tail).toMatchObject({ status: 'paused', words: 'paused' });
+    expect(selected().row?.effect).toContain('paused ·');
+    expect(selected().row?.effect).toContain('Cost pending');
+    expect(selected().row?.controls?.some((control) => control.key === 's')).toBe(true);
+    expect(project.pause(false)).toBe(true);
+    await settleWork();
+    expect(selected().row?.tail).toMatchObject({ status: 'running', words: 'running' });
+    expect(selected().lead).toContain('1 running');
+  } finally {
+    await project.close();
+  }
+});
+
 it('requires the complete guidance review on the live activity surface', async () => {
   const { reportLinesFit } = await import('../popups/frame-model.js');
   const { createInlineWorkflowActivity } = await import('./inline-activity.js');
@@ -1083,13 +1133,18 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   expect(release).toBeDefined();
   for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
   expect(await memory.fresh(id, 1)).toBe(true);
-  expect(memory.actions('entry')).toMatchObject({ brief: '', fixed: false });
+  expect(memory.actions('entry')).toMatchObject({ brief: '', fixed: false, fixedIssue: 'expired' });
+  expect(memory.actions('entry')?.select('', 'save')).toBe(false);
   release?.();
   expect(memory.result(id, 1)).toBeUndefined();
   expect(retention.usage.held).toBe(0);
 });
 
-function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurrency = 2) {
+function scheduling(
+  large?: 'question' | 'report' | 'kind' | 'linked',
+  concurrency = 2,
+  route?: typeof comparisonRoute,
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
@@ -1099,6 +1154,7 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurren
   const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
   const { project, choices } = setup({
     review,
+    ...(route ? { root: route } : {}),
     slots: tree,
     retain,
     execute: (job, signal) => execute(job, signal),
@@ -1150,7 +1206,7 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurren
           ],
           textTurn(JSON.stringify(result)),
         ],
-        'openai',
+        route?.provider ?? 'openai',
       ),
       homeDir: home,
       workspaceDir,
@@ -1187,7 +1243,8 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurren
     );
   };
   const begin = async (observe = true) => {
-    await project.run(start, undefined);
+    const opened = await project.run(start, undefined);
+    expect(opened.status, opened.reason).toBe('ok');
     await settled('scout');
     if (observe) await send({ action: 'observe', operation: 'discover', after: 0, waitMs: 0 });
   };
@@ -1532,6 +1589,7 @@ it('keeps the exact reviewer available in lookup and Activity when its continuat
   } finally {
     await close();
   }
+  expect(retain.mock.calls[0]?.[0].fixedIssue).toBe('session');
   expect(retain.mock.calls[0]?.[0].contexts[0]?.history[0]?.response).toContain(
     'Checked the listing',
   );
@@ -2201,3 +2259,64 @@ it.each(['unchanged', 'changed', 'held', 'edited-while-held', 'cancel-while-held
     }
   },
 );
+
+it.each(pairCases)('2.7.A adaptive review checks the supplied pairs ($scenario)', async (row) => {
+  const source = scheduling('kind', 1, comparisonRoute);
+  try {
+    writeFileSync(join(source.workspaceDir, pairFile), pairSource);
+    await source.begin();
+    const reader = pairReader(
+      JSON.stringify({
+        scope: 'reviewer',
+        examined: ['folder'],
+        conclusion: { kind: 'findings', items: [{ evidenceId: 'folder', detail: row.response }] },
+        uncertainty: [],
+        omissions: [],
+      }),
+    );
+    source.execute.mockImplementationOnce((job) =>
+      runInlineWorkflow({
+        ...job,
+        providers: reader.providers,
+        homeDir: join(source.workspaceDir, '..'),
+        workspaceDir: source.workspaceDir,
+        fsScopeTier: 'sandboxed',
+        parentSpentMicrocents: () => 0,
+        parentTools: ['read_file'],
+      }),
+    );
+    expect(
+      await source.revise('review', [
+        {
+          ...source.task('reviewer'),
+          instruction: 'Read docs/file and compare the pairs in seconds.',
+          inputs: [{ id: 'folder', kind: 'file', path: pairFile }],
+          tools: ['read_file'],
+        },
+      ]),
+    ).toMatchObject({ status: 'ok' });
+    await source.settled('reviewer');
+    const seen = await source.send({
+      action: 'observe',
+      operation: 'checked',
+      after: 0,
+      waitMs: 0,
+    });
+    const reports = z
+      .object({ reports: z.array(z.object({ id: z.string(), report: z.string() })) })
+      .parse(seen.information).reports;
+    const report = reports.find((item) => item.id === 'reviewer');
+    if (!report) throw new Error('No reviewer report');
+    const answer = z
+      .object({
+        conclusion: z.object({ items: z.array(z.object({ detail: z.string() })).length(1) }),
+      })
+      .parse(JSON.parse(report.report));
+    reader.check(answer.conclusion.items[0]?.detail, row);
+    const closed = await source.send({ action: 'join', operation: 'finish', omissions: [] });
+    expect(closed.observation?.status).toBe('complete');
+    expect(source.execute).toHaveBeenCalledTimes(2);
+  } finally {
+    await source.close();
+  }
+});

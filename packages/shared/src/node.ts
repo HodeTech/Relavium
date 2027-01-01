@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   jsonSchemaMetadataSchema,
   findDuplicates,
+  interpolationNameSchema,
   kebabIdSchema,
   nonEmptyString,
   positiveInt,
@@ -15,7 +16,7 @@ import { RetrySchema } from './agent.js';
 import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 
 /**
- * The eight authored workflow node types (workflow-yaml-spec.md v1.0), modeled as
+ * The authored workflow node types (workflow-yaml-spec.md), modeled as
  * a discriminated union on `type`. Each node carries a kebab-case `id` unique within
  * the workflow. The richer canvas/engine taxonomy is reconciled in node-types.md;
  * `NodeSchema` validates the user-authored YAML surface only.
@@ -132,6 +133,8 @@ export const AgentNodeSchema = z
     temperature: temperatureSchema.optional(), // provider-agnostic [0, 2] (common.ts)
     max_tokens: positiveInt.optional(),
     output_schema: OutputSchemaSchema.optional(),
+    /** ADR-0301. Require a confirmed, usable text or structured answer before settlement. */
+    require_answer: z.boolean().optional(),
     output_modalities: OutputModalitiesSchema.optional(), // non-text output request (1.AF, ADR-0031/0044)
     // Media-volume knobs for a `media_surface: 'generative'` model (1.AG Section C, ADR-0045 §1): the author's
     // requested output volume, mapped to `MediaGenRequest.count`/`durationSeconds` at dispatch. `count` =
@@ -271,6 +274,60 @@ export const OutputNodeSchema = z
   })
   .strict();
 
+/** Composition uses direct, complete values. Resolving the literal under
+ * the enclosing file's approved project root remains a host operation. */
+const childFile = nonEmptyString
+  .max(4096)
+  .refine(
+    (file) =>
+      file.endsWith('.relavium.yaml') &&
+      file
+        .split('/')
+        .every(
+          (part) =>
+            part.length > 0 && part.trim() === part && !/[\\:{}$?#%*|"<>\p{Cc}\p{Cf}]/u.test(part),
+        ),
+    'Use a literal relative .relavium.yaml file.',
+  );
+const inputBinding = z
+  .object({
+    input: interpolationNameSchema,
+    from: z.union([
+      z.object({ input: interpolationNameSchema }).strict(),
+      z.object({ node: kebabIdSchema }).strict(),
+    ]),
+  })
+  .strict();
+const outputBinding = z.object({ output: kebabIdSchema, as: kebabIdSchema }).strict();
+
+export const SubworkflowNodeSchema = z
+  .object({
+    id: kebabIdSchema,
+    type: z.literal('subworkflow'),
+    workflow_id: z.union([
+      z.object({ file: childFile }).strict(),
+      z.object({ catalog: kebabIdSchema }).strict(),
+    ]),
+    input_mapping: z
+      .array(inputBinding)
+      .max(256)
+      .refine(
+        (rows) => !findDuplicates(rows.map((row) => row.input)).length,
+        'Duplicate child input',
+      ),
+    output_mapping: z
+      .array(outputBinding)
+      .min(1)
+      .max(256)
+      .refine(
+        (rows) =>
+          !findDuplicates(rows.map((row) => row.output)).length &&
+          !findDuplicates(rows.map((row) => row.as)).length,
+        'Duplicate child output or alias',
+      ),
+  })
+  .strict();
+
 /**
  * Node fields for frozen workflow snapshots. Retains the prior full-workflow parallel
  * uniqueness rule; newly authored condition/gate checks are composed separately below.
@@ -284,6 +341,7 @@ export const NodeSnapshotSchema = z.discriminatedUnion('type', [
   ParallelNodeSchema,
   MergeNodeSchema,
   OutputNodeSchema,
+  SubworkflowNodeSchema,
 ]);
 
 /** The authored node union, with the same cross-field authorities as its exported leaves. */

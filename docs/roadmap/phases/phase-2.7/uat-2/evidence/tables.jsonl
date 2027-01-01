@@ -1,0 +1,88 @@
+{"id":"three","state":"computed","net":"0","sum":"119","issues":[],"differences":["a1","a2","a3"]}
+{"id":"wrong","state":"disputed","net":"0","sum":"119","issues":["a2 change","net total"],"differences":["a1","a2","a3"]}
+{"id":"big","state":"computed","net":"18014398509481982","sum":"18014398509481982","issues":[],"differences":["a1","a2"]}
+{"id":"patch-version-r2-2","state":"invalid","reason":"@totals line 3 · Use the same version."}
+{"id":"patch-unit-ms-2","state":"invalid","reason":"@totals line 3 · Use the same unit."}
+{"id":"patch-member-a1-2","state":"invalid","reason":"@totals line 3 · Duplicate member."}
+{"id":"patch-member-ther-5","state":"computed","net":"0","sum":"119","issues":[],"differences":["a1","other","a3"]}
+{"id":"patch-claimedChange--0-2","state":"invalid","reason":"@totals line 3 · Check signed change."}
+{"id":"patch-member-aaaa-32","state":"computed","net":"0","sum":"119","issues":[],"differences":["a1","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","a3"]}
+{"id":"patch-member-aaaa-33","state":"invalid","reason":"@totals line 3 · Check member."}
+{"id":"patch-member-aü-2","state":"invalid","reason":"@totals line 3 · Check member."}
+{"id":"patch-value-0992-16","state":"invalid","reason":"@totals line 3 · Check observed integer."}
+{"id":"patch-extra-5-1","state":"invalid","reason":"@totals line 3 · Check fields."}
+{"id":"partial","state":"invalid","reason":"@totals line 1 · Check expected total."}
+{"id":"wrong-count","state":"disputed","net":"0","sum":"119","issues":["Row count"],"differences":["a1","a2","a3"]}
+{"id":"empty","state":"invalid","reason":"Supply 1 to 200 rows."}
+{"id":"capacity-1","state":"computed","net":"0","sum":"1","issues":[],"differences":[]}
+{"id":"capacity-199","state":"computed","net":"0","sum":"19900","issues":[],"differences":[]}
+{"id":"capacity-200","state":"computed","net":"0","sum":"20100","issues":[],"differences":[]}
+{"id":"capacity-201","state":"invalid","reason":"Supply 1 to 200 rows."}
+{"id":"x03-equal-cyclic-4","shards":4,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-contiguous-4","shards":4,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-shuffle-4","shards":4,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-cyclic-20","shards":20,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-contiguous-20","shards":20,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-shuffle-20","shards":20,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-cyclic-100","shards":100,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-contiguous-100","shards":100,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-shuffle-100","shards":100,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-cyclic-200","shards":200,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-contiguous-200","shards":200,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-equal-shuffle-200","shards":200,"rows":200,"net":0,"differences":0,"exact":true}
+{"id":"x03-simple-cyclic-4","shards":4,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-contiguous-4","shards":4,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-shuffle-4","shards":4,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-cyclic-20","shards":20,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-contiguous-20","shards":20,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-shuffle-20","shards":20,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-cyclic-100","shards":100,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-contiguous-100","shards":100,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-shuffle-100","shards":100,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-cyclic-200","shards":200,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-contiguous-200","shards":200,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-simple-shuffle-200","shards":200,"rows":200,"net":0,"differences":40,"exact":true}
+{"id":"x03-dependent-cyclic-4","shards":4,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-contiguous-4","shards":4,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-shuffle-4","shards":4,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-cyclic-20","shards":20,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-contiguous-20","shards":20,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-shuffle-20","shards":20,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-cyclic-100","shards":100,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-contiguous-100","shards":100,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-shuffle-100","shards":100,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-cyclic-200","shards":200,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-contiguous-200","shards":200,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"x03-dependent-shuffle-200","shards":200,"rows":200,"net":-20,"differences":30,"exact":true}
+{"id":"moved","cases":200,"misses":[]}
+{"id":"queue-none","state":"computed","issues":[],"order":["e","a","b"],"selected":["e","a"],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-correct","state":"computed","issues":[],"order":["e","a","b"],"selected":["e","a"],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-swapped","state":"held","issues":["a rank","b rank"],"order":["e","a","b"],"selected":[],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-attributed","state":"held","issues":["d inspection lines"],"order":["e","a","b"],"selected":[],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-missing","state":"held","issues":["a missing stock","a eligibility","a rank","b rank"],"order":["e","b"],"selected":[],"states":["unknown","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-short","state":"held","issues":["Too few eligible tickets for the cutoff"],"order":["e","a","b"],"selected":[],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-reorder","state":"computed","issues":[],"order":["e","a","b"],"selected":["e","a"],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-duplicate","state":"invalid","reason":"@stock line 3 · Duplicate ID."}
+{"id":"queue-line","state":"held","issues":["d inspection lines"],"order":["e","a","b"],"selected":[],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"queue-restore","state":"computed","issues":[],"order":["e","a","b"],"selected":["e","a"],"states":["eligible","eligible","excluded","unknown","eligible","unknown"]}
+{"id":"x03-multi-equal-cyclic-4","state":"invalid","reason":"@totals line 5 · Use the same section."}
+{"id":"x03-multi-equal-contiguous-4","state":"invalid","reason":"@totals line 12 · Use the same section."}
+{"id":"x03-multi-equal-shuffle-4","state":"invalid","reason":"@totals line 4 · Use the same section."}
+{"id":"x03-multi-equal-cyclic-20","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-equal-shuffle-20","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-equal-cyclic-100","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-equal-shuffle-100","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-simple-cyclic-4","state":"invalid","reason":"@totals line 5 · Use the same section."}
+{"id":"x03-multi-simple-contiguous-4","state":"invalid","reason":"@totals line 12 · Use the same section."}
+{"id":"x03-multi-simple-shuffle-4","state":"invalid","reason":"@totals line 4 · Use the same section."}
+{"id":"x03-multi-simple-cyclic-20","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-simple-shuffle-20","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-simple-cyclic-100","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-simple-shuffle-100","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-dependent-cyclic-4","state":"invalid","reason":"@totals line 5 · Use the same section."}
+{"id":"x03-multi-dependent-contiguous-4","state":"invalid","reason":"@totals line 12 · Use the same section."}
+{"id":"x03-multi-dependent-shuffle-4","state":"invalid","reason":"@totals line 4 · Use the same section."}
+{"id":"x03-multi-dependent-cyclic-20","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-dependent-shuffle-20","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-dependent-cyclic-100","state":"invalid","reason":"@totals line 3 · Use the same section."}
+{"id":"x03-multi-dependent-shuffle-100","state":"invalid","reason":"@totals line 3 · Use the same section."}

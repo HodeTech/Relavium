@@ -24,6 +24,11 @@
  */
 
 import type { TurnFailureObserver } from './turn-failure.js';
+import {
+  executeRootCheck,
+  type RootComparisonCheck,
+  type RootComparisonResult,
+} from './root-comparison.js';
 import { HostWorkRegistry } from './host-work-registry.js';
 import { LedgerDurabilityError } from './money-durability.js';
 import {
@@ -446,6 +451,7 @@ export interface SessionDeps {
   readonly onTurnFailure?: TurnFailureObserver;
   /** Live parent binding shared with private persistence and delegated tools (ADR-0245). */
   readonly liveEvidence?: LiveEvidence;
+  readonly usageStop?: import('./money-durability.js').UsageStopPort;
   readonly money?: import('./money-durability.js').TurnMoneyPort;
   readonly retainWork?: import('@relavium/llm').FallbackChainOptions['retainWork'];
   /** Resolve an authored provider id to its concrete adapter instance; `undefined` ⇒ a host-wiring gap. */
@@ -556,6 +562,7 @@ export interface SessionDeps {
   readonly listAgents?: ToolDispatchContext['listAgents'];
   readonly delegateTask?: ToolDispatchContext['delegateTask'];
   readonly checkToolBatch?: ToolDispatchContext['checkToolBatch'];
+  readonly requireClosedCalls?: boolean;
   readonly delegationLookup?: ToolDispatchContext['delegationLookup'];
   readonly delegationStatus?: ToolDispatchContext['delegationStatus'];
   readonly delegationControl?: ToolDispatchContext['delegationControl'];
@@ -885,6 +892,7 @@ export class AgentSession {
          */
         readonly toolHistoryUncertain?: boolean;
         readonly toolStop?: SessionTurnCompletedEvent['toolStop'];
+        readonly responseLimit?: SessionInterruption['responseLimit'];
         /**
          * `true` once the provider returned any non-error chunk: it ACCEPTED the request. A turn that ended before that —
          * a refusal under any error code (overflow, a content filter, a validation error, a token-per-minute 429), a
@@ -923,6 +931,8 @@ export class AgentSession {
   #abortingTurn = false;
   /** Foreground auxiliary calls serialize with each other (ADR-0158 section 10). */
   #auxiliaryInFlight = false;
+  #comparisonAbort: AbortControllerLike | undefined;
+  readonly #comparisonClaims = new WeakSet<object>();
   /** The foreground catalog draft belongs to this session's lifetime as well as to its caller. */
   #catalogDraftAbort: AbortControllerLike | undefined;
   #titleAbort: AbortControllerLike | undefined;
@@ -1238,6 +1248,7 @@ export class AgentSession {
   /** A host controller factory cannot leave an operation running when initialization fails. */
   #armTurnController(): AbortControllerLike {
     this.#status = 'running';
+    this.#comparisonAbort?.abort();
     this.#titleAbort?.abort();
     try {
       const abort = this.#deps.newAbortController();
@@ -1357,6 +1368,7 @@ export class AgentSession {
     this.#lastEngagedUsage = undefined;
     let lifecycleObserverFailure: { readonly error: unknown } | undefined;
     let completedRequestContext: RequestContextCapture | undefined;
+    let completeReply = false;
     try {
       this.#reserveEffectTurnKey();
       this.#deps.networkTools?.begin(turnPolicy);
@@ -1446,6 +1458,7 @@ export class AgentSession {
         throw error;
       }
       this.#recordCompletedTurn(toolHistory);
+      completeReply = result.stopReason === 'stop' && !!result.text.trim();
       completedRequestContext = this.#requestContext;
     } catch (err) {
       const finishFailedTurn = () => {
@@ -1496,7 +1509,7 @@ export class AgentSession {
     }
     // ADR-0062. Only a successful turn reaches this point. The session
     // is idle again, and the caller still waits for compaction to finish.
-    await this.#maybeAutoCompact(completedRequestContext);
+    if (completeReply) await this.#maybeAutoCompact(completedRequestContext);
   }
 
   #recordCompletedTurn(toolHistory: readonly SessionToolHistoryEntry[]) {
@@ -1681,7 +1694,10 @@ export class AgentSession {
     if (code === 'context_overflow' && (this.#failedTurnAccounting?.toolHistory?.length ?? 0) === 0)
       return undefined;
     if (code === 'tool_denied') return { reason: 'denied' };
-    if (code === 'turn_limit') return { reason: 'turn_limit' };
+    if (code === 'turn_limit') {
+      const width = this.#failedTurnAccounting?.responseLimit;
+      return { reason: 'turn_limit', ...(width && { responseLimit: width }) };
+    }
     return { reason: 'failed', code };
   }
 
@@ -1709,6 +1725,7 @@ export class AgentSession {
       this.#emitTurnCompleted(stopReason, tokensUsed, error);
       return;
     }
+    if (parsed.data.responseLimit) Object.freeze(parsed.data.responseLimit);
     const kept: SessionInterruption = Object.freeze({ ...parsed.data });
     try {
       if (this.#foreground?.settle()) toolHistory = structuralHistory(toolHistory);
@@ -1751,6 +1768,7 @@ export class AgentSession {
     this.#nextInvocationData = undefined;
     this.#abort?.abort();
     this.#abort = undefined;
+    this.#comparisonAbort?.abort();
     this.#catalogDraftAbort?.abort();
     this.#titleAbort?.abort();
     this.#deps.emit({ type: 'session:cancelled' });
@@ -1832,6 +1850,7 @@ export class AgentSession {
       ...(this.#deps.listAgents === undefined ? {} : { listAgents: this.#deps.listAgents }),
       ...(this.#deps.delegateTask === undefined ? {} : { delegateTask: this.#deps.delegateTask }),
       ...(this.#deps.checkToolBatch ? { checkToolBatch: this.#deps.checkToolBatch } : {}),
+      ...(this.#deps.requireClosedCalls && { requireClosedCalls: true }),
       ...(this.#deps.delegationLookup === undefined
         ? {}
         : { delegationLookup: this.#deps.delegationLookup }),
@@ -2227,6 +2246,7 @@ export class AgentSession {
     if (this.#statusIs('cancelled')) return { kind: 'cancelled' };
     this.#assertSendable();
     if (!plan.ok) return { kind: 'failed', message: plan.message };
+    this.#comparisonAbort?.abort();
     const abort = this.#armTurnController();
     try {
       this.#captureRequestContext('idle', this.#turnPolicy);
@@ -2458,8 +2478,66 @@ export class AgentSession {
     }
   }
 
+  /** Pin the same effective limit for the review, reservation and send. */
+  get comparisonOutputLimit(): number {
+    return Math.min(this.#agent.max_tokens ?? 1024, 1024);
+  }
+
+  /** ADR-0287. A root check never adds a message, title or user turn. */
+  async checkComparison(input: RootComparisonCheck): Promise<RootComparisonResult> {
+    const check = Object.freeze({ ...input });
+    const { model, signal, reservation } = check;
+    if (
+      !this.#statusIs('idle') ||
+      this.#auxiliaryInFlight ||
+      this.#titleAbort ||
+      this.#deps.scopedParentSessionId !== undefined ||
+      this.#deps.scopedRootChatDeployment ||
+      signal.aborted ||
+      model !== this.#agent.model ||
+      check.reasoningEffort !== this.reasoningEffort ||
+      this.#comparisonClaims.has(reservation) ||
+      !Number.isSafeInteger(input.maxOutputTokens) ||
+      input.maxOutputTokens <= 0 ||
+      input.maxOutputTokens > this.comparisonOutputLimit ||
+      !check.user ||
+      check.user.length > 16384
+    )
+      return { kind: 'refused' };
+    this.#comparisonClaims.add(reservation);
+    const fixed = { ...check, prompt: 'comparison' as const };
+    const admission = this.#admitAuxiliaryRequest(fixed);
+    if (admission.kind !== 'admitted' || admission.provider.customEndpoint === true)
+      return { kind: 'refused' };
+    const controller = this.#deps.newAbortController();
+    const abort = () => controller.abort();
+    this.#comparisonAbort = controller;
+    this.#auxiliaryInFlight = true;
+    try {
+      signal.addEventListener('abort', abort);
+      const active = () =>
+        !signal.aborted &&
+        !controller.signal.aborted &&
+        this.#statusIs('idle') &&
+        this.#comparisonAbort === controller;
+      const current = () => active() && check.current() && active();
+      if (!current()) return { kind: 'refused' };
+      return await executeRootCheck(
+        this.sessionId,
+        this.#agent.provider,
+        { ...check, current },
+        this.#auxiliaryParams(fixed, admission.provider, controller.signal),
+        this.#deps.flushBudgetCommitments,
+      );
+    } finally {
+      signal.removeEventListener('abort', abort);
+      this.#auxiliaryInFlight = false;
+      this.#comparisonAbort = undefined;
+    }
+  }
+
   #admitAuxiliaryRequest(
-    input: AuxiliaryRequestInput,
+    input: AuxiliaryRequestInput | (RootComparisonCheck & { readonly prompt: 'comparison' }),
   ): AuxiliaryRequestResult | { readonly kind: 'admitted'; readonly provider: LlmProvider } {
     if (this.#statusIs('cancelled') || input.signal.aborted) return { kind: 'cancelled' };
     if (this.#auxiliaryInFlight) return { kind: 'busy' };
@@ -2520,7 +2598,9 @@ export class AgentSession {
   }
 
   #auxiliaryParams(
-    input: AuxiliaryRequestInput,
+    input:
+      | AuxiliaryRequestInput
+      | (RootComparisonCheck & { readonly prompt: 'comparison'; readonly temperature?: never }),
     provider: LlmProvider,
     signal: AbortSignalLike,
   ): AgentTurnParams {
@@ -2551,6 +2631,7 @@ export class AgentSession {
       messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
       planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
       chainCapabilities: capabilities,
+      ...(this.#deps.usageStop ? { usageStop: this.#deps.usageStop } : {}),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
@@ -2679,6 +2760,7 @@ export class AgentSession {
       planEntries: plan.entries,
       chainCapabilities: this.#chainCapabilities(),
       scopedSpendOwner: this.#scopedSpendOwner(),
+      ...(this.#deps.usageStop ? { usageStop: this.#deps.usageStop } : {}),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       nodeId: this.#agentRef,
@@ -2976,6 +3058,7 @@ export class AgentSession {
   /** The next exact construction drives after-turn compaction; billed/cache/tool-round usage does not. */
   async #maybeAutoCompact(context: RequestContextCapture | undefined): Promise<void> {
     if (
+      this.#deps.usageStop?.stopped() ||
       !this.automaticCompactionAllowed ||
       this.#deps.afterTurnCompaction === false ||
       this.#status !== 'idle'
@@ -3015,7 +3098,12 @@ export class AgentSession {
         });
       return;
     }
-    if (result.kind === 'failed' && this.#deps.maxMessages !== undefined && this.#status === 'idle')
+    if (
+      result.kind === 'failed' &&
+      !this.#deps.usageStop?.stopped() &&
+      this.#deps.maxMessages !== undefined &&
+      this.#status === 'idle'
+    )
       this.trimHistory(this.#deps.maxMessages, 'auto-fallback');
   }
 
@@ -3265,6 +3353,7 @@ export class AgentSession {
             ? { chatTurn: true as const }
             : {}),
       },
+      ...(this.#deps.usageStop ? { usageStop: this.#deps.usageStop } : {}),
       ...(this.#deps.money === undefined ? {} : { money: this.#deps.money }),
       ...(this.#deps.retainWork === undefined ? {} : { retainWork: this.#deps.retainWork }),
       ...(this.#agent.temperature === undefined ? {} : { temperature: this.#agent.temperature }),
@@ -3386,6 +3475,7 @@ export class AgentSession {
       usage: outcome.usage,
       // ADR-0119: a failure before the first tool round never created a history, which means "none dispatched".
       toolHistory: outcome.toolHistory ?? [],
+      responseLimit: outcome.responseLimit,
       toolStop: outcome.toolStop,
       ...(outcome.toolHistoryUncertain === true ? { toolHistoryUncertain: true } : {}),
       ...(outcome.contentReceived === true ? { contentReceived: true } : {}),
@@ -3429,6 +3519,7 @@ export class AgentSession {
             // retry restarts the engine's tool ordinals, so the two lists could not be merged by id if that ever
             // changed: should the first attempt ever have dispatched a call, the turn cannot vouch for its list.
             toolHistory: retry.toolHistory ?? [],
+            responseLimit: retry.responseLimit,
             toolStop: retry.toolStop,
             // Overflow recovery only runs when the first attempt returned no content, so the retry decides it.
             ...(outcome.contentReceived === true || retry.contentReceived === true

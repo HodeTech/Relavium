@@ -167,7 +167,7 @@ describe('NodeSchema', () => {
     // Each type's acceptance is proven by "accepts a minimal valid node of each type"
     // below (so a rename fails there); the count catches an extra/missing variant without
     // reading Zod internals.
-    expect(NodeSchema.innerType().options).toHaveLength(WORKFLOW_NODE_TYPES.length);
+    expect(NodeSchema.options).toHaveLength(WORKFLOW_NODE_TYPES.length);
   });
 
   it('accepts a minimal valid node of each authored type', () => {
@@ -497,6 +497,13 @@ describe('NodeSchema', () => {
     expect(NodeSchema.safeParse({ ...cond, expression_type: 'js' }).success).toBe(true);
   });
 
+  it('accepts only a boolean declaration for a required answer', () => {
+    const node = { id: 'review', type: 'agent', agent_ref: 'writer' };
+    for (const value of ['true', 0, 1, null, {}, []])
+      expect(NodeSchema.safeParse({ ...node, require_answer: value }).success).toBe(false);
+    for (const value of [true, false])
+      expect(NodeSchema.safeParse({ ...node, require_answer: value }).success).toBe(true);
+  });
   it('accepts system_prompt_append + output_schema on an agent node, and output_schema on transform', () => {
     expect(
       NodeSchema.safeParse({

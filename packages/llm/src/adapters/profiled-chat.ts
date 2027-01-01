@@ -103,7 +103,7 @@ const responseSchema = z.object({
       }),
     )
     .max(1),
-  usage: z.unknown(),
+  usage: z.unknown().optional(),
 });
 type Message = z.infer<typeof message>;
 type Reply = z.infer<typeof responseSchema>;
@@ -414,8 +414,8 @@ class ChatFold {
   }
 }
 
-const usageFrame = z.object({ usage: z.unknown() });
-const rejectedFrame = usageFrame.extend({ choices: z.unknown() });
+const usageFrame = z.object({ usage: z.unknown().optional() });
+const rejectedFrame = usageFrame.extend({ choices: z.unknown().optional() });
 
 function chatApplicability(req: LlmRequest): UsageApplicability {
   // Off can have several qualified wire spellings (e.g. no_think).

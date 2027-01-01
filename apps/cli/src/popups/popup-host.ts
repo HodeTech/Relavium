@@ -118,6 +118,7 @@
  * Not covered, and said: a first repeat that arrives only after 2 s (no operating system offers it) cannot be told from a press by time.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import { sanitizeInline } from '../render/sanitize.js';
 import {
   createChordGuard,
@@ -156,6 +157,7 @@ import { unrefTimer } from './notifications.js';
 import { createOpeningGuard, POPUP_SELECT_SETTLE_MS, type OpeningGuard } from './opening-guard.js';
 import {
   activityBoundary,
+  isInterrupt,
   answersALine,
   backOf,
   currentStep,
@@ -226,6 +228,8 @@ export type PopupRefusal =
   | 'depth'
   | 'closed';
 
+export type PopupGate = (inspection?: 'activity') => PopupRefusal | undefined;
+
 export type PopupOpenResult =
   /** It opened: its run, and the context through which the command starts its loads and lands their results (it is the handlers' context). */
   | { readonly opened: true; readonly runId: number; readonly context: PopupContext }
@@ -288,6 +292,8 @@ export interface PopupContext {
 
 /** What a command does with its popup's answers. Each runs inside the host's error boundary: one that throws closes the popup unanswered. */
 export interface PopupHandlers {
+  /** Recheck a live disclosure before navigation, including page movement. */
+  readonly stillVisible?: () => boolean;
   readonly previousWorkers?: (context: PopupContext) => void;
   readonly switchList?:
     | ((context: PopupContext, direction: -1 | 1, row: PopupListRow | undefined) => void)
@@ -343,8 +349,8 @@ export interface PopupHostSnapshot {
 export interface PopupHost {
   /** Deliver a handoff failure after the opening popup has closed. */
   readonly handoffFailed: (text: string) => void;
-  /** Swallow repeats of the closing Up or Attach Enter before the restored composer or queue can read them. */
-  readonly consumeActivityRepeat?: (key: PopupKey) => boolean;
+  /** Swallow repeats of the closing Up, interrupt, Escape or Enter before the restored composer or queue can read them. */
+  readonly consumeActivityRepeat?: (key: PopupKey, input?: string) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => PopupHostSnapshot;
   /**
@@ -373,7 +379,7 @@ export interface PopupHost {
    * The host's gate: why a popup may not open now (a turn, a card, a sheet, an armed two-step), or `undefined`. Read at each open. With no gate
    * bound every open is refused as `closed`.
    */
-  readonly bindOpenGate: (gate: (() => PopupRefusal | undefined) | undefined) => void;
+  readonly bindOpenGate: (gate: PopupGate | undefined) => void;
   /** The acknowledgement's check: whether this exact snapshot is measured and flushed on screen now. */
   readonly bindVisibility: (check: ((snapshot: PopupHostSnapshot) => boolean) | undefined) => void;
   /**
@@ -552,21 +558,52 @@ const ENTRY_OVERFLOW_NOTICE = 'Text is too long. The previous entry was kept.';
 
 export function createPopupHost(options: PopupHostOptions): PopupHost {
   const now = options.now ?? (() => performance.now());
-  let returnKey: 'upArrow' | 'return' = 'upArrow';
-  let returnedAt: number | undefined;
-  function consumeActivityRepeat(key: PopupKey): boolean {
-    if (returnedAt === undefined) return false;
-    const at = now();
+  type ClosingKey = 'upArrow' | 'return' | 'escape' | 'interrupt';
+  // An unrelated keystroke ends the short legacy debounce. Explicit
+  // autorepeat still belongs to the key that closed the view, even if
+  // another key moves the selection before its release.
+  // Approval and checkpoint chords plus the question skip chord.
+  // Keep only the key identity. Never retain text from a popup.
+  type DecisionKey = ClosingKey | 'n' | 'y' | 'g' | 'r' | 's';
+  const held = new Set<DecisionKey>();
+  function decisionKey(input: string, key: PopupKey): DecisionKey | undefined {
+    if (isInterrupt(input, key)) return 'interrupt';
+    if (key.escape) return 'escape';
+    if (key.return) return 'return';
+    if (key.upArrow) return 'upArrow';
     if (
-      !key[returnKey] ||
-      key.eventType === 'press' ||
-      (key.eventType === undefined && at - returnedAt >= APPROVAL_LOCKOUT_MS)
+      key.ctrl &&
+      !key.meta &&
+      (input === 'n' || input === 'y' || input === 'g' || input === 'r' || input === 's')
+    )
+      return input;
+    return undefined;
+  }
+  let legacy: { key: ClosingKey; at: number } | undefined;
+  function returning(key: ClosingKey) {
+    held.add(key);
+    legacy = { key, at: now() };
+  }
+  function consumeActivityRepeat(key: PopupKey, input = ''): boolean {
+    const code = decisionKey(input, key);
+    // Swallowing a labelled repeat of a different held key does
+    // not constitute fresh input for the unlabelled closing key.
+    if (code && held.has(code) && key.eventType === 'repeat' && legacy?.key !== code) return true;
+    const at = now();
+    const closing = legacy?.key;
+    const debounce = legacy && closing === code && at - legacy.at < APPROVAL_LOCKOUT_MS;
+    legacy = undefined;
+    if (!code || !held.has(code)) return false;
+    if (key.eventType === 'release') return held.delete(code);
+    if (
+      key.eventType === 'repeat' ||
+      (debounce && (key.eventType === undefined || code === 'return'))
     ) {
-      returnedAt = undefined;
-      return false;
+      if (closing === code) legacy = { key: closing, at };
+      return true;
     }
-    returnedAt = key.eventType === 'release' ? undefined : at;
-    return true;
+    held.delete(code);
+    return false;
   }
   const history = options.history ?? createChordHistory();
   const chord = createChordGuard({ now, history });
@@ -583,7 +620,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   const listeners = new Set<() => void>();
   const clockListeners = new Set<() => void>();
   let snapshot: PopupHostSnapshot = { ...CLOSED, placement };
-  let gate: (() => PopupRefusal | undefined) | undefined;
+  let gate: PopupGate | undefined;
   let visibility: ((snapshot: PopupHostSnapshot) => boolean) | undefined;
   let pageRows: (() => number) | undefined;
   let innerWidth: (() => number) | undefined;
@@ -1110,6 +1147,19 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         const live = recordOf(runId);
         if (live === undefined || stepIndex < 0 || stepIndex >= live.frame.steps.length)
           return false;
+        // Skip identical progress notifications. Never elide a change to the
+        // confirmation, its controls, its input buffer or its dwell guard.
+        const id = live.frame.spec.id;
+        if (
+          ((id === 'release-review' && stepIndex === 1) ||
+            (id === 'activity-comparison' && stepIndex === 5)) &&
+          controls === undefined &&
+          enter === undefined &&
+          entry === undefined &&
+          content.kind === 'list' &&
+          isDeepStrictEqual(content, live.frame.steps[stepIndex]?.content)
+        )
+          return true;
         live.frame = withContent(live.frame, stepIndex, content, controls, enter);
         if (
           entry !== undefined &&
@@ -1245,8 +1295,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     // A worker form that returns to a draft must never submit that draft
     // with the same Enter, even on a reader without key event labels.
     if (record.frame.spec.id.startsWith('activity-worker-') && stack.length === 0) {
-      returnKey = 'return';
-      returnedAt = now();
+      returning('return');
     }
   };
 
@@ -1282,7 +1331,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     const prior = privateDrafts.get(record) ?? '';
     const value =
       action.kind === 'append' ? prior + action.text : Array.from(prior).slice(0, -1).join('');
-    if (value.length > TEXT_ENTRY_LIMIT) {
+    if (value.length > (spec.privateTable ? 65536 : TEXT_ENTRY_LIMIT)) {
       privateDrafts.delete(record);
       const step = record.frame.stepIndex;
       record.frame = withEntry(
@@ -1301,7 +1350,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (currentStep(record.frame).state.content !== spec.content)
       record.frame = withContent(record.frame, record.frame.stepIndex, spec.content);
     record.frame = withEntry(record.frame, record.frame.stepIndex, {
-      value: '*'.repeat(Array.from(value).length),
+      value: spec.privateTable
+        ? value
+          ? String(value.length) + ' characters'
+          : ''
+        : '*'.repeat(Array.from(value).length),
     });
     publish();
     return true;
@@ -1448,6 +1501,16 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     disarm(record);
     if (offered) tellRefused(record, 'typed');
   };
+  const eligible = (record: FrameRecord) => {
+    try {
+      return !record.handlers.stillVisible || (record.handlers.stillVisible() && top() === record);
+    } catch {
+      return false;
+    }
+  };
+  // Never expose more of an expired page between the reader's timer
+  // and a render. Keep command ownership until the frame closes.
+  const hidden: PopupHostSnapshot = { ...CLOSED, open: true, placement };
   const host: PopupHost = {
     handoffFailed: (text) => {
       if (!disposed) notify(text);
@@ -1457,7 +1520,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       return () => listeners.delete(listener);
     },
     consumeActivityRepeat,
-    getSnapshot: () => snapshot,
+    getSnapshot: () => {
+      const record = top();
+      return record && !eligible(record) ? hidden : snapshot;
+    },
     openForUser: (spec, handlers = {}, options = {}) => {
       if (disposed) return { opened: false, reason: 'closed' };
       if (stack.length > 0) {
@@ -1465,9 +1531,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         return { opened: false, reason: 'popup-open' };
       }
       // No gate bound is no permission: a host that never said what may not open (or unbound it) opens nothing, as no visibility check sees nothing.
-      const refusal = gate === undefined ? 'closed' : gate();
+      const inspect = spec.id === 'activity' && options.allowTurn === true;
+      const refusal = gate === undefined ? 'closed' : inspect ? gate('activity') : gate();
       // The activity view is an inspection surface: a running turn must not hide it. Every other reason still refuses.
-      if (refusal !== undefined && (refusal !== 'turn-running' || options.allowTurn !== true)) {
+      if (refusal !== undefined && (refusal !== 'turn-running' || !inspect)) {
         notify(refusedOpenText(spec.title, refusal));
         return { opened: false, reason: refusal };
       }
@@ -1476,9 +1543,23 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     input: (input, key) => {
       const record = top();
       if (record === undefined || disposed) return false;
+      // A decision key can still be held when a different key closes
+      // Activity. A repeat must never answer the newly revealed card.
+      if (stack[0]?.frame.spec.id === 'activity' && key.eventType) {
+        const code = decisionKey(input, key);
+        if (code) {
+          if (key.eventType === 'release') held.delete(code);
+          else held.add(code);
+        }
+      }
       // Every key a popup takes is the person's hand at the keyboard: a card that opens next sees it (one key history per host).
       const stamp = chord.stamp();
       chord.foreign(stamp);
+      if (!eligible(record)) {
+        chord.resolved(stamp);
+        if (top() === record) closeTop(1, 'escape');
+        return true;
+      }
       if (modifiedWorkerEnter(record, input, key)) {
         chord.resolved(stamp);
         return true;
@@ -1487,8 +1568,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       const boundary = stack.length === 1 ? activityBoundary(record.frame, input, key) : undefined;
       if (boundary && !admitKey(record, action, stamp)) return true;
       if (boundary === 'chat') {
-        returnKey = 'upArrow';
-        returnedAt = now();
+        returning('upArrow');
         closeTop(1, 'escape');
         return true;
       }
@@ -1507,7 +1587,19 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (openingKeyOf(action) === 'answer') record.typed += 1;
       // Typing, or a person choosing a row, seen or not: what a control letter of a popup with a line answered by `Enter` is armed against.
       record.typing = typingOf(action) ?? record.typing;
-      if (admitKey(record, action, stamp)) dispatchKey(record, action, stamp, typedBefore);
+      if (admitKey(record, action, stamp)) {
+        const activity = stack[0]?.frame.spec.id === 'activity';
+        dispatchKey(record, action, stamp, typedBefore);
+        // Close can return directly to an answerable card. Some keyboards
+        // mark the first repeat as a press, even in enhanced input mode.
+        if (
+          activity &&
+          (key.return || key.escape || action.kind === 'close-all') &&
+          !stack.length
+        ) {
+          returning(action.kind === 'close-all' ? 'interrupt' : key.escape ? 'escape' : 'return');
+        }
+      }
       // An `Enter` that reaches a GUARDED form inside its lockout restarts it even when the key was not admitted (a frame nobody has seen yet,
       // the opening guard): a key held at a slow rate, one repeat of which lands in the moment before a new frame is acknowledged, must not
       // let the lockout run out under it. An admitted one restarts it in `applyForm`.
@@ -1523,6 +1615,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (record === undefined || disposed) return false;
       const stamp = chord.stamp();
       chord.foreign(stamp);
+      if (!eligible(record)) {
+        chord.resolved(stamp);
+        if (top() === record) closeTop(1, 'escape');
+        return true;
+      }
       // A paste is typing, wherever it lands.
       record.typing = true;
       // A paste answers nothing: on a confirmation line it disarms it, seen or not (so it never has to be counted against an answer).
@@ -1586,6 +1683,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       if (!fitsTerminal) formShownAt = undefined;
       const record = top();
       if (record === undefined) return;
+      if (!eligible(record)) {
+        if (top() === record) closeTop(1, 'escape');
+        return;
+      }
       // The frame is measured again: a confirmation line's dwell restarts at the acknowledgement of the frame drawn at the new size.
       beginLine(record);
       lock.sync();

@@ -1,3 +1,4 @@
+import { PrivateExitReport } from '../authoring/private-delivery.js';
 import { withDiagnosticStatus } from '../render/tui/diagnostic-status.js';
 import { diagnosticsAccess } from '../diagnostics/entry.js';
 import { chatHistoryTitlePolicy } from '../chat/session-title.js';
@@ -266,9 +267,9 @@ import {
   type ChangeToken,
 } from '../history/change-probe.js';
 import {
-  createFileTerminalOutbox,
+  listHistoryTerminals,
   readHeldTerminalRunIds,
-  terminalOutboxStamp,
+  historyTerminalStamp,
 } from '../engine/terminal-outbox.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { createRunViewFeed } from '../render/tui/run-view-feed.js';
@@ -282,6 +283,7 @@ import { createHostedActivityPort } from './hosted-activity.js';
 import { runMediaContinue } from './media-continue.js';
 import { reviewDispatchAbandon } from './dispatch-abandon.js';
 import { readRunGates } from './run-gates.js';
+import { homeComposition } from './composition-card.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import { resolveHomeChatAgent, type HomeAgentRequest, type HomeChatAgent } from './agent-start.js';
 import { reviewerFactsOf } from '../chat/reviewer-control.js';
@@ -313,6 +315,11 @@ import { defaultSubscribeSignals } from '../process/signals.js';
  *   block is bracketed literal text (no embedded newline submits early); the controller strips the markers.
  */
 export interface HomeDeps {
+  /** Explicit host capability for the attended comparison trial. Never read from the project. */
+  readonly comparisonPilot?: 6 | 20;
+  readonly integrationPilot?: import('../chat/integration-host.js').IntegrationPilot;
+  readonly releasePilot?: import('../chat/release-host.js').ReleasePilot;
+  readonly comparisonRootCheck?: true;
   readonly networkReview?: import('../mcp/network-review.js').NetworkReviewAccess;
   /** Open the `/permissions` popup as the run's whole job (a bare `relavium permissions` on a terminal, ADR-0137 §3,
    *  ADR-0140 §1): the Home ends with success when the popup is closed. Absent ⇒ the ordinary Home. */
@@ -532,6 +539,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // One chord history for every card the Home shows (ADR-0139 §4): the MCP consent card (this channel), the gate and budget cards and the
   // exit guard (the controller). What one answered, the next is locked against, so a key held through an answer cannot answer the next card.
   const chordHistory = createChordHistory();
+  const privateExits = new PrivateExitReport();
   let launchAuthored: ((draft: SavedDraft) => Promise<string>) | undefined;
   let launchWorkflowImpl: ((request: WorkflowRunRequest) => Promise<string>) | undefined;
   const nativePrompt = createNativePromptChannel({ history: chordHistory });
@@ -877,6 +885,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       homeDir,
       providers,
       mcpSecretResolver,
+      tree: homeComposition(promptFlow, nativePrompt.ui),
       consent: createNativeConsentPrompter(promptFlow),
       renderer: runFeed.renderer,
       // The runs it answers are this directory's, by the one root the lists use; its legs still work in the cwd as spelled.
@@ -1659,6 +1668,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           {
             ...deps,
             inlineTitleNotices: !altScreenActive,
+            privateExits,
+            hostedBusy: () => {
+              const snapshot = hostedRuns.snapshot();
+              return snapshot.launching || !!snapshot.active;
+            },
             surface: 'home-chat', // `/help` and the unknown-slash hint list this chat's own commands, as its palette does
             hatchPorts,
             // The `/mode` popup's `[s]` (ADR-0148 §3, §6; MVP-11 unit 8, OD-25): the startup-default writer's own flow on the Home's native
@@ -1676,7 +1690,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 ),
             ),
             saveStartupDefault: async (mode, inChat, acceptRisks) => {
-              const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
+              const { saveChatStartupDefault } = await import('../popups/mode-startup.js');
               return saveChatStartupDefault(
                 {
                   runtime: startingModes,
@@ -2651,7 +2665,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             messages: loaded.messages,
             memory: loaded.session.agentSnapshot.memory,
             transcriptBound: transcriptBoundFor(altScreenActive),
-            readDisplay: (sequences) => opened.store.loadUserDisplayTexts(sessionId, sequences),
+            readDisplay: (sequences, finish) =>
+              opened.store.loadUserDisplayTexts(sessionId, sequences, finish),
             assertAdmitting: assertHomeAdmitting,
             retry: () => retryRestoredHistory(flow),
           });
@@ -2749,7 +2764,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           try {
             // A hosted leg the host gave up on may still be writing to the shared database: as at the clean exit below, the handle is
             // left to the process's exit, which follows at once (ADR-0139 §6).
-            if (runHost?.abandoned !== true) closeDb();
+            if (runHost?.abandoned !== true && !privateExits.abandoned) closeDb();
           } finally {
             exitProcess(128 + signo); // conventional 128+signo: 130 (SIGINT) / 143 (SIGTERM)
           }
@@ -2956,6 +2971,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       const homeAuthoring = createAuthoringPort(
         {
           providers,
+          onInterruptedSave: (message) => notifications.notify(message, homeAnnouncements),
+          readOperator: () => startingModes.read(deps.global.cwd).globalConfig,
           cwd: deps.global.cwd,
           home: homeDir,
           configPath: deps.global.configPath,
@@ -3039,7 +3056,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         }),
         loadDetail: createRunDetailLoader({
           reader: runReader,
-          listHeld: () => createFileTerminalOutbox(terminalOutboxPath(homeDir)).list(),
+          listHeld: () => listHistoryTerminals(terminalOutboxPath(homeDir)),
           loadSnapshot: frozenSnapshot,
           // Where a run was started, against this directory: what `r` on the detail needs to run it again (the list's own `this project`).
           projectRoot: here,
@@ -3072,12 +3089,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // The Home's one open adapter for a popup the controller routed (ADR-0148 §2): on the Home's popup host, while the Home takes input. The
       // popup's code is loaded the first time it is asked for, never at start, and a load that fails is the Home's own fault (its work owner),
       // never swallowed.
-      const openOnHome = (open: (host: PopupHost) => Promise<void>): void => {
+      const loadOnHome = (open: (host: PopupHost) => Promise<void>) => {
         const host = popups;
         if (host === undefined || homeInputSealed) return;
-        void open(host).catch((cause: unknown) => {
+        return open(host).catch((cause: unknown) => {
           ownership?.surface.work.failure(cause);
         });
+      };
+      const openOnHome = (open: (host: PopupHost) => Promise<void>): void => {
+        void loadOnHome(open);
       };
       // `[x]` in the `/workflows` popup: the export card over the command's own prepare and commit, on the Home's native flow.
       const exportPort = createExportPort({ global: deps.global, homeDir });
@@ -3195,7 +3215,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           });
         },
         openReport: ({ line, chat, turnInFlight, submitApprovedSkill }) => {
-          openOnHome((host) =>
+          return loadOnHome((host) =>
             openReport({
               host,
               port: chat,
@@ -3343,8 +3363,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             canReadParkedMedia: (runId) => hostedRuns.canReadParkedMedia(runId),
             projectRoot: here,
             hostedRunId: () => hostedRuns.snapshot().active?.runId,
-            listHeld: () => createFileTerminalOutbox(terminalOutboxPath(homeDir)).list(),
-            outboxStamp: () => terminalOutboxStamp(terminalOutboxPath(homeDir)),
+            listHeld: () => listHistoryTerminals(terminalOutboxPath(homeDir)),
+            outboxStamp: () => historyTerminalStamp(terminalOutboxPath(homeDir)),
             isClosed: () => dbClosed,
             now,
             leaseTtlMs: RUN_LEASE_TTL_MS,
@@ -3534,7 +3554,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               ),
           ),
           save: async (mode, acceptRisks) => {
-            const { saveHomeStartupDefault } = await import('../popups/mode-home.js');
+            const { saveHomeStartupDefault } = await import('../popups/mode-startup.js');
             return saveHomeStartupDefault(
               {
                 runtime: startingModes,
@@ -3905,7 +3925,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       const closed = await Promise.allSettled(closing);
       // A leg the host gave up on may still be writing to the shared connection, which the surface's database tail would close under it:
       // keep the handle open for the process's exit, which the leg's armed finite-exit bound brings (ADR-0139 §6), as the unowned path does.
-      if (runHost?.abandoned === true) ownership.retainStore();
+      if (runHost?.abandoned === true || privateExits.abandoned) ownership.retainStore();
       // The invocation owns the database tail. Release parked claims after
       // the hosts drain, while we can still verify the final resume hint.
       finishHistory();
@@ -3945,7 +3965,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       if (unmounted && pasteDisabled && mouseDisabled) await flushEffectAttention();
       // Always close the shared db, except under a leg `close` gave up on: it may still be writing to it, so the handle is left to the
       // process's exit, which the leg's armed finite-exit bound brings (ADR-0139 §6).
-      if (runHost?.abandoned !== true) closeDb();
+      if (runHost?.abandoned !== true && !privateExits.abandoned) closeDb();
     }
     nativePrompt.ui.dispose();
     popups?.dispose();
@@ -3964,7 +3984,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     }
     // What the Home owes the person about a hosted run, once the screen is restored (ADR-0139 §6): one plain line for the leg that ended
     // with a safety fact (it also set the exit code) and one for a leg it had to abandon, each naming the run and the shell remedy.
-    for (const fact of runHost?.exitFacts() ?? []) {
+    for (const fact of [...(runHost?.exitFacts() ?? []), ...privateExits.facts()]) {
       const line = `${fact.line}\n`;
       if (ownership === undefined) deps.io.writeOut(line);
       else if (ownership.surface.invocation.registry.termination === undefined) {

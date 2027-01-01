@@ -1,6 +1,8 @@
 import type { FallbackPlanEntry, LlmMessage, LlmRequest } from '@relavium/llm';
 import {
   type AbortSignalLike,
+  type LlmRequestEvidence,
+  type StopReason,
   SessionEvidenceInputSchema,
   type SessionDerivative,
   type SessionEvidenceInput,
@@ -13,12 +15,15 @@ import { AgentTurnError, EVIDENCE_UNAVAILABLE } from './agent-turn.js';
 
 type Scope = SessionEvidenceScope;
 type Purpose = 'turn' | 'summary';
+export type TerminalObserver = (stop: StopReason, controls?: LlmRequestEvidence) => void;
 
 /** ADR-0245. The host owns live authority and samples this same binding in
  * the synchronous persistence sink. A tool may tighten it before returning
  * its result. Losing permission must not clear the scope of an active item. */
 export interface LiveEvidence {
   current(): Scope | undefined;
+  /** A live spending hold waits without transferring the reviewed attempt. */
+  readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
   /** Recheck source witnesses on each attempt, including retries after a budget wait. */
   verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
   /** A bound child must keep its receiver even before it has seen reports. */
@@ -26,14 +31,19 @@ export interface LiveEvidence {
     purpose: Purpose,
     model: string,
     provider: string,
-    request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>,
+    request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>,
   ): boolean | undefined;
   summaryEffort?(): LlmRequest['reasoningEffort'];
+  /** Bind only to the request just registered. No synthetic terminal on failure. */
+  terminalObserver?(): TerminalObserver | undefined;
+  /** Content-free output boundary for a controlled reader. */
+  outputObserved?(): void;
   invoked?(
     purpose: Purpose,
     effort: LlmRequest['reasoningEffort'],
     model: string,
     provider: string,
+    maxTokens?: number,
   ): void;
   /** The live host may intersect its own opaque restrictions. Missing
    * authority never falls back to a broader audience. */
@@ -51,9 +61,13 @@ export interface LiveEvidence {
     provider: string,
     historyRead?: object,
   ): boolean;
+  /** ADR-0304. Applies only to authorized historical items. */
+  separateDirectReads?(scope: Scope): boolean;
   withheld(): void;
 }
 
+const directGap =
+  '[Earlier single-read results set aside. Do not assume their contents. Use delegation_status only if needed. Reading reports restricts later transfers.]';
 const gap = '[Earlier evidence withheld. Do not assume its contents.]';
 
 function refuse(): never {
@@ -152,14 +166,16 @@ export class EvidenceProjection {
     );
   }
 
-  #include(scope: Scope, historyRead: object): boolean {
+  #history(scope: Scope, historyRead: object): 'missing' | 'separate' | 'include' {
     if (!this.#allows(scope, historyRead)) {
       if (!this.#missing) this.archive.host.withheld();
       this.#missing = true;
-      return false;
+      return 'missing';
     }
+    if (this.purpose === 'turn' && this.archive.host.separateDirectReads?.(scope))
+      return 'separate';
     this.#scope = combine(this.#scope, scope, this.archive.host);
-    return true;
+    return 'include';
   }
 
   get missing(): boolean {
@@ -168,7 +184,14 @@ export class EvidenceProjection {
 
   message(slot: LlmMessage, historyRead: object): LlmMessage {
     const part = this.archive.messages.get(slot);
-    if (!part || !this.#include(restriction(part, this.archive.host), historyRead)) return slot;
+    if (!part) return slot;
+    const selection = this.#history(restriction(part, this.archive.host), historyRead);
+    if (selection === 'missing') return slot;
+    if (selection === 'separate') {
+      if (part.type === 'session_derivative') return textMessage('assistant', directGap);
+      const instruction = part.purpose === 'attachment' ? part.instruction + '\n\n' : '';
+      return textMessage('user', instruction + directGap);
+    }
     if (part.type === 'session_derivative') return textMessage('assistant', part.body);
     const frames = part.frames.map((frame) => frame.excerpt);
     if (part.purpose === 'attachment') frames.unshift(part.instruction);
@@ -177,7 +200,10 @@ export class EvidenceProjection {
 
   summary(slot: Untrusted<string>, historyRead: object): Untrusted<string> {
     const part = this.archive.summaries.get(slot);
-    return part && this.#include(part.scope, historyRead) ? markUntrusted(part.body) : slot;
+    if (!part) return slot;
+    const selection = this.#history(part.scope, historyRead);
+    if (selection === 'missing') return slot;
+    return markUntrusted(selection === 'separate' ? directGap : part.body);
   }
 
   get protected(): boolean {
@@ -212,15 +238,30 @@ export class EvidenceProjection {
 
   /** Sample a newly protected tool result before measuring its round. Once
    * observed, the restriction cannot be relaxed by another callback. */
-  invoked(effort: LlmRequest['reasoningEffort'], model: string, provider: string) {
-    this.archive.host.invoked?.(this.purpose, effort, model, provider);
+  invoked(
+    effort: LlmRequest['reasoningEffort'],
+    model: string,
+    provider: string,
+    maxTokens?: number,
+  ) {
+    this.archive.host.invoked?.(this.purpose, effort, model, provider, maxTokens);
   }
 
+  outputObserved() {
+    this.archive.host.outputObserved?.();
+  }
+  terminalObserver(): TerminalObserver | undefined {
+    return this.archive.host.terminalObserver?.();
+  }
+
+  get dispatchHold() {
+    return this.archive.host.dispatchHold;
+  }
   verifySources(signal: AbortSignalLike) {
     return this.archive.host.verifySources?.(signal);
   }
 
-  check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean {
+  check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>): boolean {
     const bound = this.archive.host.boundRequest?.(
       this.purpose,
       this.primary.model,

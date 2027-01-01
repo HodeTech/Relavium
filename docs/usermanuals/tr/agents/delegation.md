@@ -18,6 +18,34 @@ Uzun bir sohbette eski bir raporun satırı hâlâ görünse bile içeriğine er
 
 Alt ajanlar izin verilen dosyaları ve Git’i inceleyebilir, yerel arama yapabilir ve ortak sınırlar içinde görev verebilir. Dosya düzenleyemez, komut çalıştıramaz, onay veremez, MCP veya Web kullanamazlar. Soruları sohbete gelebilir. İşin bitmesi ve sonucun iletilmesi ayrı aşamalardır. İletim durakladıysa veya belirsizse yeni iş istemeden önce Activity’yi ve sağlayıcıdaki kullanımı kontrol edin.
 
+## Doğrudan bir ajan başlatın ve izleyin
+
+Üst ajan boştayken ekleri kaldırın ve `/spawn <agent> <task>` komutunu kullanın. Katalogdaki ajan kimliğini yazın. Örneğin `/spawn reader Sürüm notlarını karşılaştır`. Onaylamadan önce alıcıyı, araçları, maliyeti ve görevi kontrol edin. Sonuç üst ajanın modeline iletilebilir.
+
+`/tell <worker> <message>` komutuna doğrudan görevlendirdiğiniz etkin ajanın tam kimliğini yazın. Sıradaki talimatın süresi beş dakika sonra dolabilir. İletimi Activity üzerinden kontrol edin. Bir soruyu yanıtlamak için soru kartını kullanın.
+
+Activity içinde **Agents** → **Actions** → **Wait for … direct workers** ile bu sayfadaki ajanları 30 saniyeye kadar izleyebilirsiniz. Çalışma sürerken sohbete dönebilirsiniz.
+
+## Çalışırken bir farkı inceleyin
+
+İki sohbet ekranında da taslağınız dururken Activity’yi açmak için Ctrl+Down tuşlarına basın. Bekleyen soruyu yanıtlamak için sohbete dönün. Başka bir pencere odaktaysa önce onu kapatın. Terminal kısayolu kendisi kullanıyorsa iki tur arasında `/activity` yazın.
+
+Çalışan denetimleri açıksa **Agents** → **Compare supplied values** yolunu izleyin. Aşağıdaki iki satırı yapıştırıp Enter’a basın.
+
+```text
+api latency v1 ms 40 43
+api retries v1 count 2 2
+```
+
+Gecikme değerleri farklı, yeniden deneme sayıları eşit. Bu yerel kontrol yalnızca verdiğiniz tabloyu kullanır. Projenizi okumaz ve satırları sohbete eklemez. Çalışan istemeden önce `/settings delegation` ayarlarını kontrol edin. Varsayılan ayar aynı görev ağacındaki etkin ajan sayısını 20 ile sınırlar. Proje bunu düşürebilir. Bu sınır 20 ajanın birlikte tamamlanacağını garanti etmez. Home üzerinde DeepSeek Flash ile yapılan 20 ajanlı bir denemede ilerleme durdu. Küçük bir grupla başlayın, ilerlemeyi ve maliyeti kontrol edip sonraki grubun büyüklüğünü sağlayıcıya göre seçin.
+
+Ek okuyucular, modelin son kontrolü ve **Release review** ayrı pilot erişimi gerektirir. Varsayılan olarak kapalıdır. Sürüm incelemesinde her karşılaştırma için beş değer okunur. Farkı ayrıca bağımsız bir okuyucu denetler. Kullanılabilir kapasiteyi, hedefi, harcama sınırını ve gerekli kararları başlamadan önce görebilirsiniz. Tüm sayfaları okuyun. Koşulları kabul ediyorsanız Enter’a, ardından Ctrl+Y’ye basın.
+
+- **Pause new readers** yeni görevleri bekletir. Etkin okuyucular harcama yapabilir. Harcamayı da duraklatırsanız henüz gönderilmeyen istekler bekler. Önceki istekler ücret doğurabilir. Duraklatmak süreyi uzatmaz.
+- Başlangıç ekranında isteğe bağlı testler varsa toplam tutara iki ek okuyucu için ayrılan pay da dahildir. Yerel kayıt olmadan **Release review** seçeneğini kullanın. Seçim bitmeden yeni okuyucuları duraklatın ve **Add tests and a blind review** seçeneğini açın. Etkin okuyucular işlerini tamamlayınca beş güncel değeri, maliyeti ve devam etmek için kalan süreyi inceleyin. Ek okumaları onaylayın veya kapsamı korumak için Esc’ye basın. Her iki okuyucu da aynı ölçümleri alır. Önceki görüşler paylaşılmaz. Hazır olduğunuzda **Resume starts** ile yeni okumaları başlatın.
+- Tek bölümü sürdürmeden veya durdurmadan önce bölüm numarasını kontrol edin. Pencereyi kapatınca iş devam eder. Kalan işi iptal etmek için durdurma seçeneğini onaylayın. Bu sırada iş bittiyse güncel sonucu inceleyin.
+- Yeniden okumaya onay vermeden önce eksik değeri ve maliyeti kontrol edin. Kısmi sonuçta listelenen eksikler açık kalır. Doğrulanan fark yalnızca incelenen sürüm için geçerlidir. [Sorun giderme](../reference/troubleshooting.md) adımlarına bakın.
+
 ## Görevi kimin alabileceğini seçin
 
 Geçici ajan normalde ana bağlantıyı kullanır. Kayıtlı ajanın kendi modeli olabilir. Sohbet boştayken Activity’de **Model permissions** veya `/settings delegation` açın. Kullanım amacınıza uygun **Review models** satırını seçin. Hesabı, görevi ve yetenekleri kontrol edin. `/` tuşuna basın, arama metnini yazın ve aramayı bitirmek için Enter’a basın. Boşluk ile seçim yapın ve Tab ile kapsamı belirleyin. **Names and capabilities only** kimlikleri, sınırları ve fiyatları paylaşabilir. Yeni görev izni vermez. Sunulduğunda `e` ile akıl yürütme düzeyini seçin. Enter’a basıp yön tuşlarıyla tüm sayfaları okuyun. Ctrl+Y izin verir, Ctrl+N iptal eder. Önceki izinleri ayrıca inceleyin. İzni geri çekmek işi durdurabilir veya sonucu alıkoyabilir. Gönderilen verileri veya oluşan ücretleri geri alamaz.

@@ -19,7 +19,7 @@ declared count and reports all mismatched groups. Keep the independent
 [workload checks](../causal-controls/provenance.test.mjs) in sync when a
 test changes the size of a complete file.
 
-The two live export controls each collect all 231 cases in
+The two live export controls each collect all 232 cases in
 [chat.test.ts](../../apps/cli/src/commands/chat.test.ts). A restored
 phase hit the 90-second process bound during concurrent local checks.
 The [phase limit](../causal-controls/README.md) allows 150 seconds for this
@@ -126,7 +126,7 @@ The eleven Step 4 controls remove separate production mechanisms:
 
 The Step 4 declarations require 52 additional named assertion witnesses. Every
 selected workload remains a complete test file: 33 input cases, 14 action-forwarding
-cases, 33 dispatch cases, 87 run-command cases, three run-consent cases, 79 gate cases,
+cases, 33 dispatch cases, 101 run-command cases, three run-consent cases, 91 gate cases,
 50 top-level parser cases, or 131 native integration cases, as declared per control.
 The coordinator independently enforces exact case counts, unique complete case
 identities and identical fixed/removal/restored inventories. It accepts only a
@@ -171,7 +171,7 @@ transliteration or uniqueness of generated IDs.
 
 Two independent CLI notice controls remove the successful standalone command and
 live `/export` notice sites. Each requires named human and JSON witnesses in
-the complete 20-case command-export or 231-case chat file. The live control also
+the complete 20-case command-export or 232-case chat file. The live control also
 requires its actual interactive transcript/Ink-frame witness. A third control
 restores raw stderr delivery only for the live notice: human/JSON positive cases
 still pass, while the interactive witness must fail with its named assertion marker.
@@ -183,7 +183,7 @@ permanent negative cases; no notice is produced before a successful export.
 
 Four snapshot controls remove the finite scrubber detection site and the actual
 `create`, `import`, and `run` warning calls. Each has a named value-free assertion in
-its complete 11-case detector, 13-case create, 13-case import or 87-case run file.
+its complete 11-case detector, 13-case create, 13-case import or 101-case run file.
 The adjacent tests check preserved authored files and admitted run snapshots, JSON
 stdout, and scan-budget/incomplete notices. These controls certify warning delivery
 for the planted supported shapes at these entry points, not universal secret
@@ -233,7 +233,7 @@ check, split scheme labels, split API-header labels and raw `?`/`#` password rec
 independently. Four LLM controls remove the before-masking LF/TAB probe, its original
 left-boundary check, split API-header recognition and raw-password recognition.
 Every core projection phase executes the complete 235-case bounding file (the journal-identity
-control's phases the complete 161-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
+control's phases the complete 165-case registry file); every new LLM phase executes the complete 224-case scrubber file. Independent ordinary tooling tests pin
 these inventories, the 278-case overlap cohort, 180-case CLI diagnostic cohort and
 18-case command-export cohort. Actual collection still has to match in every phase.
 

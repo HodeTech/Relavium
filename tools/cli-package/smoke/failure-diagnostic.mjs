@@ -78,6 +78,8 @@ export const WORKFLOW_STAGES = new Set([
   'start',
   'model-preferences',
   'sequential',
+  'clean-decisions',
+  'upgraded-decisions',
   'human-gate',
   'budget-pause',
   'budget-decisions',

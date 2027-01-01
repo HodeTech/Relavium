@@ -1,3 +1,17 @@
+import {
+  procedureOptions,
+  noProcedures,
+  unavailableProcedures,
+  type ProcedureOptions,
+} from './procedure-options.js';
+import { makeDifferenceDraft } from './review-differences.js';
+import { makeDiagnosisDraft } from './ci-diagnosis.js';
+import { procedureFlow } from './procedure-flow.js';
+import { privateActivity } from './private-activity.js';
+import { startPrivateFlow } from './private-work-flow.js';
+import { PrivateWork, type PrivateWorkOptions } from './private-work.js';
+import { previewRows } from './private-preview.js';
+export { previewRows } from './private-preview.js';
 import { randomUUID } from 'node:crypto';
 import {
   explicitProjectArtifact,
@@ -5,7 +19,7 @@ import {
   type DirectAuthoringRequest,
 } from './direct-request.js';
 import { framedFlow, type FramedChordFlow } from '../home/framed-flow.js';
-import { displayWidth, wrapLogicalLine, wrapWords } from '../render/tui/viewport.js';
+import { displayWidth, wrapLogicalLine } from '../render/tui/viewport.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { flowLine, flowText } from '../render/tui/flow-text.js';
 import type {
@@ -69,6 +83,7 @@ export interface AuthoringPort {
   readonly current: () => ArtifactDraft | undefined;
   readonly setCurrent: (draft: ArtifactDraft | undefined, keptId?: string) => void;
   readonly privateStore?: PrivateDraftStore;
+  readonly work?: PrivateWork;
   readonly personalLibrary: PersonalDraftLibrary;
   readonly currentReceipt: () => string | undefined;
   readonly currentIsKept: () => boolean;
@@ -79,6 +94,7 @@ export interface AuthoringPort {
 export function createAuthoringPort(
   options: DraftHostOptions,
   flow: AuthoringPort['flow'],
+  attended?: Omit<PrivateWorkOptions, 'currentDraft' | 'kept'>,
 ): AuthoringPort {
   let current: ArtifactDraft | undefined;
   let request: string | undefined;
@@ -96,6 +112,18 @@ export function createAuthoringPort(
         });
   return {
     ...(privateStore === undefined ? {} : { privateStore }),
+    ...(attended && privateStore
+      ? {
+          work: new PrivateWork({
+            ...attended,
+            kept: privateStore,
+            currentDraft: () => {
+              if (!current || !receipt) return undefined;
+              return { id: receipt, draft: current, digest: workflowSourceDigest(current.content) };
+            },
+          }),
+        }
+      : {}),
     personalLibrary: new PersonalDraftLibrary({
       home: options.home,
       assertAdmitting: () => options.assertAdmitting?.(),
@@ -128,6 +156,10 @@ export type AuthoringChoice =
   | 'describe'
   | 'preview-workflow'
   | 'preview-agent'
+  | 'private-work'
+  | 'procedure'
+  | 'review-differences'
+  | 'ci-diagnosis'
   | 'validate-yaml'
   | 'reopen-private'
   | 'browse-library'
@@ -147,8 +179,22 @@ export type AuthoringResult =
 export function authoringChoices(
   port: AuthoringPort,
   authorOnly = false,
+  controls = procedureOptions(port.options),
 ): readonly { value: AuthoringChoice; label: string; hint?: string }[] {
   return [
+    ...(port.work
+      ? [
+          {
+            value: 'private-work' as const,
+            label: 'Private work',
+            hint: port.work.active
+              ? 'Running · status and stop'
+              : port.work.result
+                ? 'Read live agent answer'
+                : 'Runs, decisions and answers',
+          },
+        ]
+      : []),
     ...(port.lastRequest() === undefined
       ? []
       : [
@@ -180,12 +226,16 @@ export function authoringChoices(
           {
             value: 'preview-workflow' as const,
             label: 'Prepare a private workflow',
-            hint: 'Review and keep a draft; private execution is not available yet',
+            hint: port.work
+              ? 'Review data and costs before a temporary run'
+              : 'Review and keep a private draft',
           },
           {
             value: 'preview-agent' as const,
             label: 'Prepare a private agent',
-            hint: 'Review and keep a draft; private execution is not available yet',
+            hint: port.work
+              ? 'Review task and costs before a one-time run'
+              : 'Review and keep a private draft',
           },
         ]),
     {
@@ -229,6 +279,33 @@ export function authoringChoices(
                 },
               ]),
         ]),
+    ...(controls.examples || controls.comparison
+      ? [
+          {
+            value: 'procedure' as const,
+            label: controls.examples
+              ? controls.rehearsal
+                ? 'Review and rehearse a workflow'
+                : 'Review a workflow'
+              : 'Compare workflow history',
+            hint: 'Local review · no model calls or live effects',
+          },
+        ]
+      : []),
+    ...(controls.examples
+      ? [
+          {
+            value: 'review-differences' as const,
+            label: 'Create a comparison with human review',
+            hint: 'Three supplied pairs. Any difference pauses for one decision.',
+          },
+          {
+            value: 'ci-diagnosis' as const,
+            label: 'Create a read-only CI check',
+            hint: 'Compare two public log codes without a model',
+          },
+        ]
+      : []),
   ];
 }
 /** Source-qualified rows shared by the explicit library entry points. */
@@ -267,6 +344,10 @@ function accepted(value: string | symbol): value is AuthoringChoice {
     value === 'describe' ||
     value === 'preview-workflow' ||
     value === 'preview-agent' ||
+    value === 'private-work' ||
+    value === 'procedure' ||
+    value === 'review-differences' ||
+    value === 'ci-diagnosis' ||
     value === 'validate-yaml' ||
     value === 'reopen-private' ||
     value === 'browse-library' ||
@@ -296,27 +377,6 @@ function hasLiveDraftOwner(options: DraftHostOptions): boolean {
 
 const overview = (text: string, width = 50): string => clipLine(flowText(text), width);
 const closed: AuthoringResult = { kind: 'closed' };
-
-export function previewRows(content: string): string[] {
-  return redactSourceExcerpt(content)
-    .split('\n')
-    .flatMap((line, index) => {
-      // Preserve every distinction lost by the terminal safety projection. Escaped lines
-      // show their precise Unicode code points, with explicit line and continuation markers.
-      const safe = flowLine(line);
-      const encoded = safe !== line || /[ \t]$/u.test(line);
-      const shown = encoded
-        ? Array.from(
-            line,
-            (char) => `U+${char.codePointAt(0)?.toString(16).toUpperCase() ?? '0'}`,
-          ).join(' ')
-        : line;
-      const parts = encoded ? wrapWords(shown, 44) : wrapLogicalLine(shown, 44);
-      const first = `L${index + 1}${encoded ? '~ ' : ' '}`;
-      const continuation = encoded ? '+~ ' : '+ ';
-      return parts.map((part, offset) => (offset === 0 ? first : continuation) + part);
-    });
-}
 
 async function wizardDraft(
   port: AuthoringPort,
@@ -405,7 +465,10 @@ async function validatePasted(
       if (value.trim().length === 0 || value.length > MAX_AUTHORING_REQUEST_CHARS)
         return 'Enter a definition in 1–4,096 characters.';
       try {
-        draft = preparePrivateDraft(kind, value, privateOptions(port)).draft;
+        draft = preparePrivateDraft(kind, value, {
+          ...privateOptions(port),
+          privateOrigin: 'pasted',
+        }).draft;
       } catch (cause) {
         const issue = pastedDraftIssue(kind, cause);
         if (issue !== undefined) return issue;
@@ -923,8 +986,9 @@ async function loadSelectedLibraryDraft(
   }
   // A library source is copied to a new live receipt. It never adopts
   // the personal record ID or the originating session's kept receipt.
-  port.setCurrent(draft);
-  return draft;
+  const copy = Object.freeze({ ...draft, privateOrigin: 'library' as const });
+  port.setCurrent(copy);
+  return copy;
 }
 
 async function reopenKeptDraft(
@@ -962,13 +1026,19 @@ async function reopenKeptDraft(
   // A different process may have discarded the selection while the popup awaited an answer.
   const fresh = port.privateStore
     ?.list()
-    .find((item) => item.id === draft.id && item.digest === draft.digest);
+    .find(
+      (item) =>
+        item.id === draft.id && item.digest === draft.digest && item.origin === draft.origin,
+    );
   if (signal.aborted) return undefined;
   if (fresh === undefined) {
     await flow.fail(1, 'Kept draft changed.', 'Reopen the list to see current definitions.');
     return undefined;
   }
-  const reopened = preparePrivateDraft(fresh.kind, fresh.content, privateOptions(port));
+  const reopened = preparePrivateDraft(fresh.kind, fresh.content, {
+    ...privateOptions(port),
+    privateOrigin: fresh.origin,
+  });
   if (signal.aborted) return undefined;
   if (reopened.digest !== fresh.digest) {
     await flow.fail(
@@ -987,8 +1057,19 @@ async function prepareDraft(
   flow: FramedChordFlow,
   signal: AbortSignal,
   choice: AuthoringChoice,
+  controls: ProcedureOptions,
 ): Promise<ArtifactDraft | undefined> {
   switch (choice) {
+    case 'review-differences':
+      return controls.examples ? makeDifferenceDraft(port.options) : undefined;
+    case 'ci-diagnosis':
+      return controls.examples ? makeDiagnosisDraft(port.options) : undefined;
+    case 'procedure':
+      await procedureFlow(port.options, flow, signal, controls);
+      return undefined;
+    case 'private-work':
+      if (port.work) await privateActivity(port.work, flow, signal);
+      return undefined;
     case 'browse-library': {
       const selected = await flow.at(0).select({
         message: 'Choose a library source.',
@@ -1000,7 +1081,7 @@ async function prepareDraft(
         selected === 'browse-project-library' ||
         selected === 'reopen-private'
       )
-        return prepareDraft(port, flow, signal, selected);
+        return prepareDraft(port, flow, signal, selected, controls);
       return undefined;
     }
     case 'browse-bundled-library':
@@ -1088,10 +1169,16 @@ function reviewDetails(
   destination: ReviewDestination,
   plan: boolean,
   needsReview: boolean,
+  temporary: boolean,
 ): string[] {
   const { draft } = state;
   const disclosures: string[] = [];
-  if (draft.reviewOnly === true) disclosures.push('Review only: cannot publish or execute.');
+  if (draft.reviewOnly === true)
+    disclosures.push(
+      temporary
+        ? 'Temporary only · separate launch review.'
+        : 'Review only: cannot publish or execute.',
+    );
   else if (draft.generated)
     disclosures.push('Model may receive project data; no commands or writes.');
   return [
@@ -1154,11 +1241,18 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
       !sameDraftDestination(destination.value, state.reviewedDestination));
   const plan = port.options.canSave?.() === false;
   const writable = destination.ok && !needsReview && !plan;
+  const temporary =
+    !!port.work &&
+    (state.draft.privateOrigin === 'generated' || state.draft.privateOrigin === 'pasted') &&
+    !plan &&
+    state.draft.reviewOnly === true &&
+    !state.draft.catalogBindings &&
+    state.draft.tools.length === 0;
   const sampleTestAvailable = !plan && canTestDraft(state.draft, port.options);
   const selected = await flow.at(2).select({
     message: `${state.draft.kind} · ${overview(state.draft.slug, 23)} · validated YAML`,
     details: [
-      ...reviewDetails(state, destination, plan, needsReview),
+      ...reviewDetails(state, destination, plan, needsReview, temporary),
       ...(state.draft.reviewOnly === true && !hasLiveDraftOwner(port.options)
         ? ['For personal Keep or text tests, reselect in chat.']
         : []),
@@ -1169,6 +1263,23 @@ async function reviewPrompt(port: AuthoringPort, flow: FramedChordFlow, state: R
         label: 'Inspect YAML',
         hint: `${state.pages} page${state.pages === 1 ? '' : 's'}`,
       },
+      ...(temporary
+        ? !port.work?.canStart || (state.draft.kind === 'agent' && port.work?.result)
+          ? [
+              {
+                value: 'private-work',
+                label: 'Open private work',
+                hint: 'Check active work and the connection',
+              },
+            ]
+          : [
+              {
+                value: 'temporary',
+                label: 'Run temporarily',
+                hint: 'Review data, recipients and cost',
+              },
+            ]
+        : []),
       ...(sampleTestAvailable
         ? [{ value: 'test-sample', label: 'Test reviewed agent on text' }]
         : []),
@@ -1752,6 +1863,20 @@ async function reviewDraft(
     );
     if (typeof selected !== 'string' || selected === 'close' || signal.aborted) return undefined;
     switch (selected) {
+      case 'private-work':
+        if (port.work) await privateActivity(port.work, flow, signal);
+        return undefined;
+      case 'temporary':
+        if (
+          port.work &&
+          port.current() === state.draft &&
+          state.draft.reviewOnly &&
+          !state.draft.catalogBindings &&
+          port.options.canSave?.() !== false &&
+          (await startPrivateFlow(port.work, flow, signal, state.draft))
+        )
+          return undefined;
+        break;
       case 'test-sample':
         await promptReviewSample(port, flow, signal, state.draft);
         break;
@@ -1876,17 +2001,21 @@ async function selectAuthoringAction(
   signal: AbortSignal,
   authorOnly: boolean,
   choice: AuthoringChoice | undefined,
+  controls: ProcedureOptions,
 ): Promise<AuthoringChoice | 'open-author' | undefined> {
+  if (controls.unavailable && !choice) flow.note(unavailableProcedures);
   const value =
     choice ??
     (await flow.at(0).select({
       message: 'Choose an authoring action',
-      options: authoringChoices(port, authorOnly),
+      options: authoringChoices(port, authorOnly, controls),
     }));
   if (!accepted(value)) return undefined;
   if (value === 'describe' && port.options.generate === undefined) return 'open-author';
   if (
     value !== 'resume' &&
+    value !== 'private-work' &&
+    value !== 'procedure' &&
     value !== 'reopen-private' &&
     !isLibraryChoice(value) &&
     !(await confirmsReplacement(port, flow, signal))
@@ -1895,11 +2024,31 @@ async function selectAuthoringAction(
   return value;
 }
 
+function procedureAdvice(issue: AuthoringError['procedureIssue']) {
+  switch (issue) {
+    case 'join':
+      return 'Use an ordered join that keeps every result. Check the branch order and merge strategy.';
+    case 'external':
+      return 'Use a separate workflow with only local checks. External context, agents and tools are unsupported.';
+    case 'options':
+      return 'Use a separate workflow based on the example template. Check for extra workflow or step settings.';
+    case 'expectation':
+      return 'Check expected outcomes against the supplied numbers or approval decisions.';
+    case 'examples':
+      return 'Check the companion format, workflow ID and example inputs.';
+    case 'profile':
+      return 'Check the workflow version, required inputs and steps against the example template.';
+    default:
+      return undefined;
+  }
+}
+
 export async function runAuthoringFlow(
   port: AuthoringPort,
   origin: NativePopupDescriptor['origin'],
   authorOnly = false,
   choice?: AuthoringChoice,
+  opening?: ProcedureOptions,
 ): Promise<AuthoringResult> {
   const title = authorOnly ? '/author' : '/create';
   const flow = framedFlow(port.flow, {
@@ -1912,10 +2061,23 @@ export async function runAuthoringFlow(
   let saved: SavedDraft | undefined;
   let launch = false;
   try {
-    const value = await selectAuthoringAction(port, flow, signal, authorOnly, choice);
+    const controls =
+      opening ??
+      (choice === undefined ||
+      choice === 'procedure' ||
+      choice === 'review-differences' ||
+      choice === 'ci-diagnosis'
+        ? procedureOptions(port.options)
+        : noProcedures);
+    if (
+      controls.unavailable &&
+      (choice === 'procedure' || choice === 'review-differences' || choice === 'ci-diagnosis')
+    )
+      throw new CliError('invalid_invocation', unavailableProcedures);
+    const value = await selectAuthoringAction(port, flow, signal, authorOnly, choice, controls);
     if (value === undefined) return closed;
     if (value === 'open-author') return { kind: 'open-author' };
-    const draft = await prepareDraft(port, flow, signal, value);
+    const draft = await prepareDraft(port, flow, signal, value, controls);
     if (
       draft === undefined ||
       signal.aborted ||
@@ -1927,12 +2089,17 @@ export async function runAuthoringFlow(
     if (saved !== undefined) launch = await showSaved(port, flow, signal, saved);
   } catch (cause) {
     if (cause instanceof SampleInfrastructureFailure) throw cause.cause;
-    if (!signal.aborted)
-      await flow.fail(
-        2,
-        'Cannot save or prepare the draft.',
-        flowText(toUserFacing(cause).message),
-      );
+    if (!signal.aborted) {
+      const advice =
+        cause instanceof AuthoringError ? procedureAdvice(cause.procedureIssue) : undefined;
+      if (advice) await flow.fail(2, 'Cannot review this workflow with its examples.', advice);
+      else
+        await flow.fail(
+          2,
+          'Cannot save or prepare the draft.',
+          flowText(toUserFacing(cause).message),
+        );
+    }
   } finally {
     await flow.end();
   }

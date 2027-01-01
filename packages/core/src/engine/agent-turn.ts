@@ -248,6 +248,8 @@ export function withAgentTurnLimits(
  * there is deliberately no speculative loop-top reservation.
  */
 export interface TextPreEgressInfo extends PreAttemptInfo {
+  /** Opaque reservation presented only through the owning session's normal barrier. */
+  readonly reviewReservation?: object;
   readonly route: 'text';
   readonly inputTokensEstimate: number;
   readonly maxTokensEstimate: number | undefined;
@@ -301,6 +303,14 @@ export type ChainCapabilities = Pick<
 
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  readonly usageStop?: import('./money-durability.js').UsageStopPort;
+
+  /** Keep pre-send authorization separate from observing the exact invocation. */
+  readonly reviewedInput?: {
+    readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
+    allows(request: LlmRequest, provider: string): boolean;
+    invoked(request: LlmRequest, provider: string): void;
+  };
   /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
   readonly onTurnFailure?: TurnFailureObserver;
   readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
@@ -308,8 +318,16 @@ export interface AgentTurnParams {
   readonly evidence?: {
     readonly protected: boolean;
     verifySources?(signal: AbortSignalLike): Promise<boolean> | undefined;
-    check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort'>): boolean;
-    invoked?(effort: LlmRequest['reasoningEffort'], model: string, provider: string): void;
+    readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
+    check(request?: Pick<LlmRequest, 'model' | 'reasoningEffort' | 'tools'>): boolean;
+    terminalObserver?(): import('./session-evidence.js').TerminalObserver | undefined;
+    outputObserved?(): void;
+    invoked?(
+      effort: LlmRequest['reasoningEffort'],
+      model: string,
+      provider: string,
+      maxTokens?: number,
+    ): void;
   };
   readonly scopedSpendOwner?: NonNullable<FallbackChainOptions['scopedSpendOwner']>;
   /**
@@ -427,6 +445,7 @@ export interface AgentTurnParams {
   readonly limits: AgentTurnLimits;
   /** Pre-egress budget hook (default no-op; 1.AC fills it). */
   readonly preEgress?: PreEgressHook;
+  readonly admitProviderRequest?: (provider: ProviderId, model: string) => boolean;
   /**
    * Required accounting ACKs for persisted hosts, independent of budget presence. Workflows append
    * the realized ledger; sessions attach their sole transactional cost writer directly. Volatile
@@ -607,6 +626,15 @@ class BatchRefusal extends ToolDeniedByUserError {
   }
 }
 
+function transferRefusal(err: unknown): err is ToolDeniedByUserError {
+  return (
+    err instanceof ToolDeniedByUserError &&
+    (err.denialClass === 'transfer' ||
+      err.denialClass === 'stale_transfer' ||
+      err.denialClass === 'relay')
+  );
+}
+
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
 function deniedResultText(err: ToolDeniedByUserError): string {
   if (err.repeated) return REPEATED_DENIAL_TEXT;
@@ -667,8 +695,9 @@ function codeForToolError(err: ToolDispatchError): { code: ErrorCode; retryable:
 
 /** Accumulator for one assistant turn's streamed parts (text + tool calls + reasoning), by delta id. */
 interface TurnAccumulator {
+  ambiguousCalls?: true;
   text: string;
-  readonly toolArgs: Map<string, { name: string; json: string; signature?: string }>;
+  readonly toolArgs: Map<string, { name: string; json: string; signature?: string; ended?: true }>;
   readonly toolOrder: string[];
   readonly reasoning: Map<string, { text: string; signature?: string; redacted?: boolean }>;
   readonly reasoningOrder: string[];
@@ -678,12 +707,13 @@ function newAccumulator(): TurnAccumulator {
   return { text: '', toolArgs: new Map(), toolOrder: [], reasoning: new Map(), reasoningOrder: [] };
 }
 
-/** Parse accumulated tool-call argument JSON; a malformed/empty delta yields `{}` (the dispatcher validates). */
-function parseToolArgs(json: string): unknown {
+/** Empty arguments are valid. Never substitute a default action for malformed JSON. */
+function parseToolArgs(json: string, acc: TurnAccumulator): unknown {
   if (json.length === 0) return {};
   try {
     return JSON.parse(json) as unknown;
   } catch {
+    acc.ambiguousCalls = true;
     return {};
   }
 }
@@ -709,7 +739,7 @@ function accumulatorToContent(acc: TurnAccumulator): ContentPart[] {
       type: 'tool_call',
       id,
       name: call.name,
-      args: parseToolArgs(call.json),
+      args: parseToolArgs(call.json, acc),
       // The ephemeral continuation token the stream delivered on `tool_call_end` (ADR-0090). Carried onto
       // the assembled part exactly as the reasoning loop above carries its own — without this step the
       // streaming half of `CR-52` loses the token and the next turn's continuation can 400.
@@ -909,13 +939,33 @@ async function streamOneTurn(
     // an already-resolved promise costs one microtask — it does not yield to the event loop, so a fast
     // consumer sees no added latency per chunk.
     await params.whenReady?.();
+    if (
+      chunk.type === 'tool_call_start' ||
+      chunk.type === 'tool_call_end' ||
+      chunk.type === 'tool_call_delta' ||
+      (chunk.type === 'text_delta' && chunk.text.length)
+    )
+      params.evidence?.outputObserved?.();
     foldChunk(chunk, acc, params, getModel);
     if (chunk.type === 'error') {
       throwMappedChainError(chunk.error, turnCommitted, usage, params, getModel(), request);
     }
     if (chunk.type === 'stop') stopReason = chunk.stopReason;
   }
-  return { content: chain.orderedAssistantParts(accumulatorToContent(acc)), stopReason };
+  // Observe the entire response, including its receipt, before refusing an
+  // ambiguous proposal. Folding by id must never silently narrow a batch.
+  const content = chain.orderedAssistantParts(accumulatorToContent(acc));
+  if (
+    (stopReason === 'tool_use' &&
+      (acc.ambiguousCalls ||
+        (params.dispatchContext.requireClosedCalls &&
+          acc.toolOrder.some((id) => !acc.toolArgs.get(id)?.ended)))) ||
+    (stopReason === 'stop' && (acc.ambiguousCalls || acc.toolOrder.length > 0))
+  ) {
+    usage.response.delivery = 'malformed';
+    throw new AgentTurnError('validation', 'The model returned inconsistent tool calls.', false);
+  }
+  return { content, stopReason };
 }
 
 /** Only an observed terminal owns a stop reason and effective controls. Never infer
@@ -924,19 +974,25 @@ function observeTerminal(
   usage: TurnUsageAccumulator,
   terminal: {
     readonly stopReason: StopReason;
+    readonly unconfirmedStop?: true | undefined;
     readonly requestEvidence?: LlmRequestEvidence | undefined;
   },
 ): void {
   usage.response = {
     stage: 'generation',
     send: 'received',
-    ...(STOP_REASONS.includes(terminal.stopReason)
-      ? { stopReason: terminal.stopReason }
-      : { delivery: 'malformed' }),
+    ...(terminal.unconfirmedStop && terminal.stopReason === 'stop'
+      ? {}
+      : STOP_REASONS.includes(terminal.stopReason)
+        ? { stopReason: terminal.stopReason }
+        : { delivery: 'malformed' }),
     ...(terminal.requestEvidence === undefined
       ? {}
       : { requestEvidence: terminal.requestEvidence }),
   };
+  if (usage.response.stopReason)
+    usage.terminal?.(usage.response.stopReason, usage.response.requestEvidence);
+  usage.terminal = undefined;
 }
 
 function observeStreamChunk(chunk: StreamChunk, usage: TurnUsageAccumulator): void {
@@ -1397,20 +1453,25 @@ function foldToolCallChunk(chunk: StreamChunk, acc: TurnAccumulator): void {
     if (!acc.toolArgs.has(chunk.id)) {
       acc.toolArgs.set(chunk.id, { name: chunk.name, json: '' });
       acc.toolOrder.push(chunk.id);
-    }
+    } else acc.ambiguousCalls = true;
     return;
   }
   if (chunk.type === 'tool_call_delta') {
     const call = acc.toolArgs.get(chunk.id);
-    if (call !== undefined) call.json += chunk.argsJsonDelta;
+    if (call !== undefined && !call.ended) call.json += chunk.argsJsonDelta;
+    else acc.ambiguousCalls = true;
     return;
   }
-  if (chunk.type === 'tool_call_end' && chunk.signature !== undefined) {
+  if (chunk.type === 'tool_call_end') {
     // The terminating chunk carries the ephemeral continuation token (ADR-0090), exactly as `reasoning_end`
     // carries its own. Recorded on the accumulator, never emitted as an event — the same rule the reasoning
     // signature follows (ADR-0030): it is fed back only to the adapter that issued it.
     const call = acc.toolArgs.get(chunk.id);
-    if (call !== undefined) call.signature = chunk.signature;
+    if (call === undefined || call.ended) acc.ambiguousCalls = true;
+    else {
+      call.ended = true;
+      if (chunk.signature !== undefined) call.signature = chunk.signature;
+    }
   }
 }
 
@@ -1831,7 +1892,7 @@ function toolFailureMessage(
         role: 'tool',
         content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
       },
-      withholdArguments: paused || feedback !== undefined,
+      withholdArguments: paused || feedback !== undefined || transferRefusal(err),
       // Only a local Web stop or a rejected result count can supply this feedback.
       // An error receipt could also mean a server responded and restricts a resumed chat.
       outcome: err.code === 'tool_denied' || feedback !== undefined ? 'denied' : 'error',
@@ -2015,7 +2076,7 @@ async function dispatchToolCalls(
   slotBase: number,
   history: SessionToolHistoryEntry[],
   /** Invocations the user already declined this turn (ADR-0117 §3) — a repeat is refused without prompting. */
-  denied: Map<string, boolean>,
+  denied: Map<string, boolean | 'transfer'>,
   previouslyStopped: number,
   usage: ToolObservations,
 ): Promise<{
@@ -2039,6 +2100,10 @@ async function dispatchToolCalls(
   // sequential, one `await` per call, because each takes the next effect-journal slot.
   if (toolCalls.length > ADMISSION_CEILINGS.toolCallsPerResponse) {
     usage.response.cause = 'response_call_limit';
+    usage.responseLimit = {
+      requested: toolCalls.length,
+      allowed: ADMISSION_CEILINGS.toolCallsPerResponse,
+    };
     throw new AgentTurnError(
       'turn_limit',
       `the model requested ${toolCalls.length} tool calls in one response, its limit of ${ADMISSION_CEILINGS.toolCallsPerResponse}`,
@@ -2097,7 +2162,11 @@ async function dispatchToolCalls(
         throw new BatchRefusal(call.name, batchRefusal);
       }
       const repeatKey = invocationKey(call);
-      if (repeatKey !== undefined && denied.has(repeatKey)) {
+      if (
+        repeatKey !== undefined &&
+        denied.has(repeatKey) &&
+        denied.get(repeatKey) !== 'transfer'
+      ) {
         if (denied.get(repeatKey)) {
           refusal = 'declined';
           if (id !== undefined) observeRepeatedWriteDenial(params.dispatchContext, id, call.name);
@@ -2211,6 +2280,16 @@ async function dispatchToolCalls(
         recordDispatchedCallOrThrow(history, () =>
           sessionToolHistoryEntry(params, id, name, call, recordedPart, [], failure.outcome),
         );
+      }
+      // Recheck authority on dispatch. An identical transfer denied twice in one
+      // turn must not purchase another model round. Never cache an approval.
+      if (transferRefusal(err)) {
+        const key = invocationKey(call);
+        if (key !== undefined) {
+          if (denied.get(key) === 'transfer')
+            throw new AgentTurnError('tool_denied', deniedResultText(err), false);
+          denied.set(key, 'transfer');
+        }
       }
       results.push(failure.message);
       correctable = true;
@@ -2521,7 +2600,7 @@ async function dispatchToolUseTurn(
    */
   slotBase: number,
   history: SessionToolHistoryEntry[],
-  denied: Map<string, boolean>,
+  denied: Map<string, boolean | 'transfer'>,
   usage: ToolObservations,
 ): Promise<{ budget: CorrectionBudget; slotBase: number }> {
   const toolCalls = turnContent.filter((p): p is ToolCallPart => p.type === 'tool_call');
@@ -2634,6 +2713,7 @@ export type CapturedAgentTurnOutcome =
        * (ADR-0119). The session does not retain such a turn.
        */
       readonly toolHistoryUncertain?: true;
+      readonly responseLimit?: ResponseLimit;
       readonly toolStop?: ToolStop;
       /** `true` when the provider returned at least one non-error chunk: it accepted the request (ADR-0119). */
       readonly contentReceived?: true;
@@ -2860,6 +2940,7 @@ export async function captureAgentTurnOutcome(
       engaged: acc.engaged,
       ...(acc.deliveryUncertain === true ? { deliveryUncertain: true } : {}),
       usage: knownUsage,
+      ...(acc.responseLimit && { responseLimit: acc.responseLimit }),
       ...(acc.toolStop === undefined ? {} : { toolStop: acc.toolStop }),
       ...(acc.toolHistory === undefined ? {} : { toolHistory: [...acc.toolHistory] }),
       ...(acc.toolHistory !== undefined && uncertainHistories.has(acc.toolHistory)
@@ -2921,15 +3002,20 @@ function attachPublicTurnAccounting(
   }
 }
 
+type ResponseLimit = NonNullable<
+  NonNullable<SessionTurnCompletedEvent['interruption']>['responseLimit']
+>;
 type ToolStop = NonNullable<SessionTurnCompletedEvent['toolStop']>;
 type ToolObservations = Pick<
   TurnUsageAccumulator,
-  'completedNetworkRequest' | 'toolStop' | 'response'
+  'completedNetworkRequest' | 'toolStop' | 'response' | 'responseLimit'
 >;
 
 /** The one canonical per-turn accounting accumulator, independent of failure classification. */
 interface TurnUsageAccumulator {
+  terminal?: import('./session-evidence.js').TerminalObserver | undefined;
   response: WorkflowAttemptEvidence;
+  responseLimit?: ResponseLimit;
   toolStop?: ToolStop;
   deliveryUncertain?: true;
   unknownCalls?: number;
@@ -3202,6 +3288,9 @@ async function driveAgentTurn(
         }
         return;
       }
+    }
+    if (disposition?.kind === 'incomplete') params.usageStop?.hold();
+    if (invocation !== undefined) {
       if (disposition !== undefined)
         params.money?.usageDisposition?.({
           nodeId: params.nodeId,
@@ -3415,20 +3504,34 @@ async function driveAgentTurn(
     checkRecipient();
   };
   const attemptGuard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
-  const recheckHeldDispatch = async () => {
-    throwIfAborted(params.signal);
-    await attemptGuard?.ready?.();
+  const recheckHeldDispatch = async (pending: Promise<void>) => {
+    await pending;
     throwIfAborted(params.signal);
     const verification = params.evidence?.verifySources?.(params.signal);
     if (verification) await verifySources(verification);
+  };
+  const checkUsage = () => {
+    if (params.usageStop?.stopped())
+      refuseAdmission(
+        'Spending stopped because usage is unresolved. Review /cost and the provider account before continuing.',
+      );
   };
   const chainOptions: FallbackChainOptions = {
     interaction,
     ...(params.withholdPrimaryEffort === true ? { withholdPrimaryEffort: true } : {}),
     ...params.chainCapabilities,
-    ...(attemptGuard?.needsRecheck && attemptGuard.ready
+    ...(params.reviewedInput?.dispatchHold ||
+    params.evidence?.dispatchHold ||
+    (attemptGuard?.needsRecheck && attemptGuard.ready)
       ? {
-          dispatchHold: () => (attemptGuard.needsRecheck?.() ? recheckHeldDispatch() : undefined),
+          dispatchHold: () => {
+            throwIfAborted(params.signal);
+            const hold =
+              params.reviewedInput?.dispatchHold?.() ??
+              params.evidence?.dispatchHold?.() ??
+              (attemptGuard?.needsRecheck?.() ? attemptGuard.ready?.() : undefined);
+            return hold ? recheckHeldDispatch(hold) : undefined;
+          },
         }
       : {}),
     ...(params.networkRecipientsCurrent === undefined && !params.evidence
@@ -3449,6 +3552,9 @@ async function driveAgentTurn(
           },
         }),
     ...(catalogDraft === undefined &&
+    !params.reviewedInput &&
+    !params.usageStop &&
+    !params.admitProviderRequest &&
     !params.adaptiveAttempt &&
     !params.dispatchContext.adaptive &&
     params.captureToolAdvertisement === undefined &&
@@ -3456,7 +3562,8 @@ async function driveAgentTurn(
     !params.evidence
       ? {}
       : {
-          admitRequest: (request: LlmRequest) => {
+          admitRequest: (request: LlmRequest, provider: ProviderId) => {
+            checkUsage();
             const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
             if (guard && !guard.current()) refuseAdmission(WORKFLOW_UNAVAILABLE);
             if (catalogDraft !== undefined) {
@@ -3490,11 +3597,14 @@ async function driveAgentTurn(
               if (advertise && !request.tools.every(({ name }) => advertise(name))) return false;
             }
             if (params.evidence) checkRecipient(request);
-            return true;
+            if (params.reviewedInput && !params.reviewedInput.allows(request, provider))
+              return false;
+            return params.admitProviderRequest?.(provider, request.model) ?? true;
           },
         }),
     ...(params.scopedSpendOwner === undefined ? {} : { scopedSpendOwner: params.scopedSpendOwner }),
     ...(params.onRequestInvoked === undefined &&
+    !params.reviewedInput &&
     !params.evidence?.invoked &&
     !params.adaptiveAttempt?.invoked &&
     !params.dispatchContext.adaptive?.attempts.invoked
@@ -3502,7 +3612,14 @@ async function driveAgentTurn(
       : {
           onProviderInvoked: (info: PreAttemptInfo, request: LlmRequest) => {
             (params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts)?.invoked?.();
-            params.evidence?.invoked?.(request.reasoningEffort, request.model, info.provider);
+            params.evidence?.invoked?.(
+              request.reasoningEffort,
+              request.model,
+              info.provider,
+              request.maxTokens,
+            );
+            params.reviewedInput?.invoked(request, info.provider);
+            usage.terminal = params.evidence?.terminalObserver?.();
             params.onRequestInvoked?.({
               offered: request.tools?.map(({ name }) => name) ?? [],
               totalTokens:
@@ -3557,6 +3674,7 @@ async function driveAgentTurn(
     // re-dispatch) would have got no B1 at all while still spending real money.
     ...(preEgress === undefined &&
     params.money === undefined &&
+    !params.usageStop &&
     !params.evidence &&
     !params.adaptiveAttempt &&
     !params.dispatchContext.adaptive
@@ -3585,9 +3703,13 @@ async function driveAgentTurn(
               // call. Pending-write success/failure/cancellation controls pin B1 independently of B2/B3 in
               // agent-turn-money-admission.test.ts, including turns with no budget hook.
               await params.money?.join();
+              checkUsage();
               settleUnreportedAttemptAdmission();
               const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
-              if (guard?.ready) await guard.ready();
+              if (guard?.ready) {
+                await guard.ready();
+                checkUsage();
+              }
               const reserveAttempt = () => {
                 if (
                   guard &&
@@ -3757,7 +3879,7 @@ async function driveAgentTurn(
     usage.toolHistory = toolHistory; // a failed outcome reads the settled history from here (ADR-0119)
     /** Invocations the user declined this turn — an identical repeat is refused without prompting (ADR-0117 §3). */
     // The value records whether this invocation was a declined file publication.
-    const deniedInvocations = new Map<string, boolean>();
+    const deniedInvocations = new Map<string, boolean | 'transfer'>();
 
     // The tool rounds this turn may DISPATCH before the next one needs an answer (ADR-0136 §2). `toolTurn` below is the
     // number of rounds already dispatched; the check sits where the model asks for another, BEFORE it runs, so a limit

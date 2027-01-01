@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../workflow-remedy.js';
 import type { GateNotice as GateIdentity } from '../run-result.js';
 import {
   collectDurableMediaHandles,
@@ -39,6 +40,8 @@ import { glyph, plainFormInForce, wordOf } from './glyphs.js';
 export type NodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'retrying';
 
 export interface NodeView {
+  readonly deliveryLabel?: string | undefined;
+  readonly deliveryLines?: readonly string[] | undefined;
   readonly nodeId: string;
   readonly status: NodeStatus;
   /** The engine node type (`agent`, `condition`, …), when known from `node:started`. */
@@ -86,6 +89,7 @@ export interface RunSummary {
 }
 
 export interface RunViewState {
+  readonly childrenSummary?: readonly string[];
   readonly runId?: string;
   /** Node ids in first-seen order (stable list ordering for the render). */
   readonly nodeOrder: readonly string[];
@@ -321,6 +325,7 @@ function reduceAgentDelta(
  * walks the `unknown` output cycle-safe + deduped, so a text-only node yields none).
  */
 function reduceNodeCompleted(base: RunViewState, event: NodeCompletedEvent): RunViewState {
+  const receipt = deliveryReceipt(event.evidence);
   const produced = collectDurableMediaHandles(event.output).map(
     (meta): ProducedMediaView => ({
       nodeId: event.nodeId,
@@ -330,7 +335,12 @@ function reduceNodeCompleted(base: RunViewState, event: NodeCompletedEvent): Run
   );
   return {
     ...base,
-    ...withNode(base, event.nodeId, { status: 'completed', durationMs: event.durationMs }),
+    ...withNode(base, event.nodeId, {
+      status: 'completed',
+      durationMs: event.durationMs,
+      deliveryLines: receipt.deliveryLines,
+      deliveryLabel: receipt.deliveryLabel,
+    }),
     ...(produced.length === 0
       ? {}
       : { producedMedia: appendProducedMedia(base.producedMedia, produced) }),

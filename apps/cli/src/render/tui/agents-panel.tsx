@@ -1,8 +1,8 @@
 import { countWorkers, workerCountsText } from '../../delegation/worker-counts.js';
-import { Box } from 'ink';
+import { Box, useApp } from 'ink';
 import type { WorkerPage } from '../../delegation/worker-activity.js';
 import type { HostedActivityPort } from '../../home/hosted-activity.js';
-import { useEffect, useReducer, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useReducer, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';
 import type { DelegationSnapshot } from '@relavium/shared';
 
@@ -107,6 +107,39 @@ function visiblePage(page: WorkerPage, now: number): boolean {
   return page.counts.current > 0 && (expiry === undefined || now < expiry);
 }
 
+// Release and comparison owners do not publish ordinary worker rows.
+// Subscribe to presence only. Progress belongs to the local inspector.
+function liveReviews(port: HostedActivityPort | undefined) {
+  const operator = port?.delegations?.operator;
+  const release = operator?.release?.current;
+  const comparison = operator?.comparison?.current;
+  if (operator?.integration) {
+    const total = 1 + Number(!!release) + Number(!!comparison);
+    return total === 1 ? 'Integration review' : total + ' reviews';
+  }
+  if (release) {
+    if (comparison) return '2 reviews';
+    return 'Release review';
+  }
+  if (comparison) return 'Independent readings';
+  return undefined;
+}
+export function useReviewDock(port: HostedActivityPort | undefined) {
+  const op = port?.delegations?.operator;
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const release = op?.release?.subscribe(listener);
+      const comparison = op?.comparison?.subscribe(listener);
+      return () => {
+        release?.();
+        comparison?.();
+      };
+    },
+    [op],
+  );
+  return useSyncExternalStore(subscribe, () => liveReviews(port));
+}
+
 export function activityAvailable(
   port: HostedActivityPort | undefined,
   fallback: (() => readonly DelegationSnapshot[]) | undefined,
@@ -116,7 +149,8 @@ export function activityAvailable(
   const page = port.delegations?.operator?.snapshot();
   return (
     (page ? visiblePage(page, now) : visibleAgents(fallback?.() ?? [], now).length > 0) ||
-    workflowCount(port) > 0
+    workflowCount(port) > 0 ||
+    !!liveReviews(port)
   );
 }
 
@@ -219,6 +253,7 @@ export function AgentsPanel(
     page?: WorkerPage | undefined;
     /** Inline workflow runs and the hosted saved run this chat holds, for the one-line work status. */
     workflows?: number | undefined;
+    review?: ReturnType<typeof liveReviews>;
     state: AgentsPanelState;
     nowMs: number;
     columns?: number;
@@ -228,6 +263,12 @@ export function AgentsPanel(
   }>,
 ): ReactElement | undefined {
   const plain = usePlainGlyphs(props.color);
+  const app = useApp();
+  // A launch can otherwise wait another full frame behind the Home transition.
+  // Flush only a new label. This gives no authority to accept a decision.
+  useEffect(() => {
+    if (props.review) void app.waitUntilRenderFlush().catch(() => undefined);
+  }, [app, props.review]);
   const separator = legendSeparator(plain);
   const visibleWorkers = () => {
     if (props.page) {
@@ -238,47 +279,86 @@ export function AgentsPanel(
   };
   const visible = visibleWorkers();
   const workflows = props.workflows ?? 0;
-  if (visible.length === 0 && workflows === 0) return undefined;
+  if (visible.length === 0 && workflows === 0 && !props.review) return undefined;
   const counts = (visible.length ? props.page?.counts : undefined) ?? countWorkers(visible);
   const summary = workerCountsText(counts, separator);
   const selected = visible[Math.max(0, Math.min(props.state.selected, visible.length - 1))];
+  const shortcut = legendItems(
+    [
+      { keys: '↓', verb: 'open' },
+      { keys: 'Ctrl+↓', verb: 'with draft' },
+    ],
+    plain,
+  );
   const workerHeadings = () => {
     const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
     const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
     const unresolved = props.page?.unresolved ?? 0;
-    const detailed =
-      visible.length === 0
-        ? `Activity${separator}${workflowWords}`
-        : [
-            'Activity',
-            summary,
-            ...(unresolved ? [alerts(unresolved)] : []),
-            ...(workflows ? [workflowWords] : []),
-          ].join(separator);
+    const activityDetails = () => {
+      if (props.review)
+        return [
+          'Activity',
+          ...(unresolved ? [alerts(unresolved)] : []),
+          props.review,
+          ...(visible.length ? [summary] : []),
+          ...(workflows ? [workflowWords] : []),
+        ].join(separator);
+      if (visible.length === 0) return `Activity${separator}${workflowWords}`;
+      return [
+        'Activity',
+        summary,
+        ...(unresolved ? [alerts(unresolved)] : []),
+        ...(workflows ? [workflowWords] : []),
+      ].join(separator);
+    };
+    const detailed = activityDetails();
     const attention =
       props.page?.attention ?? counts.waiting + (props.page?.unresolved ?? counts.failed);
-    const compact = [
-      'Activity',
-      ...(attention ? [alerts(attention)] : []),
-      String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
-      ...(workflows ? [workflowWords] : []),
-    ].join(attention ? ' ' : separator);
+    const focus = ['Activity', ...(attention ? [alerts(attention)] : [])].join(separator);
+    const review = [focus, props.review].join(separator);
+    const compactActivity = () => {
+      if (props.review) {
+        if (review.length + (plain ? 12 : 9) <= (props.columns ?? 80)) return review;
+        return focus;
+      }
+      // Prefer a specific question count to a generic alert count. Keep
+      // distinct attention totals when a waiting worker also has an alert.
+      const room = (props.columns ?? 80) - (plain ? 12 : 9);
+      const progress = [
+        'Activity',
+        ...(counts.waiting ? [String(counts.waiting) + ' waiting'] : []),
+        ...(unresolved ? [alerts(unresolved)] : []),
+        ...(counts.running ? [String(counts.running) + ' running'] : []),
+        ...(workflows ? [workflowWords] : []),
+      ].join(separator);
+      if (counts.waiting && !counts.failed && progress.length <= room) return progress;
+      return [
+        'Activity',
+        ...(attention ? [alerts(attention)] : []),
+        String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
+        ...(workflows ? [workflowWords] : []),
+      ].join(attention ? ' ' : separator);
+    };
+    const compact = compactActivity();
     return { detailed, compact };
   };
   const { detailed, compact } = workerHeadings();
   // Counts and labels above are fixed single-cell text. Keep the opener on the same line.
+  const openerWidth = plain ? 12 : 9;
   const activityHeader = () => {
     if (
       visible.length &&
       !props.state.open &&
-      detailed.length + (plain ? 12 : 9) > (props.columns ?? 80)
+      detailed.length + (props.review ? shortcut.text.length + 3 : openerWidth) >
+        (props.columns ?? 80)
     )
       return compact;
     return detailed;
   };
   const header = activityHeader();
-  const hint = props.state.open
-    ? legendItems(
+  const panelHint = () => {
+    if (props.state.open)
+      return legendItems(
         [
           { keys: '↑/↓', verb: 'select' },
           { keys: 's', verb: 'stop' },
@@ -286,8 +366,11 @@ export function AgentsPanel(
           { keys: 'Esc', verb: props.running === true ? 'stops the turn' : 'close' },
         ],
         plain,
-      )
-    : legendItems([{ keys: '↓', verb: 'open' }], plain);
+      );
+    if (header.length + shortcut.text.length + 3 <= (props.columns ?? 80)) return shortcut;
+    return legendItems([{ keys: '↓', verb: 'open' }], plain);
+  };
+  const hint = panelHint();
   // Keep a long control legend separate from the label. Reserve the
   // two side cells and a gap before deciding whether counts will fit.
   const title =

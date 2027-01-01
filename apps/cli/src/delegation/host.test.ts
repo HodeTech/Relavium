@@ -1,4 +1,8 @@
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { forecastReviewCost } from './review-cost.js';
+import { createAskUserPort } from '../chat/ask-user-port.js';
+import { createChatStore } from '../render/tui/chat-store.js';
+import { INLINE_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { EvidenceTools } from '../chat/evidence-tools.js';
 import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
@@ -15,6 +19,7 @@ import {
   type AgentDefinition,
   type AskUserRequest,
   type AskUserDelegate,
+  ToolCancelledError,
   ToolDeniedByUserError,
   type SessionStreamHandleEvent,
   type SessionTurnPolicy,
@@ -31,6 +36,7 @@ import { ACTIVITY_PAGE_SIZE } from './worker-activity.js';
 import { createDelegationPort, delegationDispatch, type DelegationDelegates } from './port.js';
 import {
   DelegationHost,
+  DelegationTree,
   type DelegationHostOptions,
   type DelegatedChildSession,
   type DelegatedOutcome,
@@ -95,6 +101,7 @@ class FakeChild implements DelegatedChildSession {
     readonly sessionId: string,
     private readonly hang: boolean,
     private readonly hangOnSend?: number,
+    private readonly price = 34,
   ) {}
 
   readonly session = {
@@ -118,8 +125,8 @@ class FakeChild implements DelegatedChildSession {
           model: 'claude-test',
           inputTokens: 12,
           outputTokens: 5,
-          costMicrocents: 34,
-          cumulativeCostMicrocents: 34,
+          costMicrocents: this.price,
+          cumulativeCostMicrocents: this.price,
           usageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 0 },
         });
         this.emit({
@@ -177,6 +184,12 @@ class FakeChild implements DelegatedChildSession {
 }
 
 function rig(options?: {
+  readonly progress?: (notice: string) => void;
+  readonly usageStopped?: () => boolean;
+  readonly tree?: DelegationTree;
+  readonly operator?: () => boolean;
+  readonly workerDeployment?: import('@relavium/shared/provider-definition').ReviewedModelDeployment;
+  readonly parentModel?: string;
   readonly uuid?: () => string;
   readonly failStart?: boolean;
   readonly onBuild?: () => void;
@@ -187,11 +200,13 @@ function rig(options?: {
   readonly cwd?: string;
   readonly maxCostMicrocents?: number;
   readonly parentCost?: number;
+  readonly childPrice?: number;
   readonly warn?: boolean;
   readonly childMaxTotalTokens?: number;
   readonly choices?: import('./worker-choices.js').WorkerChoices;
   readonly childCostLimit?: number;
   readonly maxActive?: number;
+  readonly onNested?: DelegationHostOptions['onNested'];
   readonly maxDepth?: number;
   readonly endpoint?: 'official' | 'custom';
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
@@ -199,7 +214,9 @@ function rig(options?: {
   readonly questionTimeoutMs?: number;
   readonly hangFirstOnly?: boolean;
   readonly hangNestedOnly?: boolean;
+  readonly dropNestedTools?: boolean;
   readonly hangSecondTurnOnly?: boolean;
+  readonly parentCurrent?: () => boolean;
   readonly workerTimeoutMs?: number;
   readonly now?: () => number;
 }) {
@@ -213,6 +230,7 @@ function rig(options?: {
   let clock = 1_000;
   let id = 0;
   const host = new DelegationHost({
+    ...(options?.tree ? { tree: options.tree } : {}),
     ownerSessionId: 'owner-session',
     choices: options?.choices,
     onToolRead: reads,
@@ -228,6 +246,10 @@ function rig(options?: {
             keyFor: () => {
               throw new Error('No transport');
             },
+            ...(options.operator ? { captureConnection: () => options.operator } : {}),
+            ...(options.workerDeployment
+              ? { inspectModelDeployment: () => options.workerDeployment }
+              : {}),
             endpointKind: () => options.endpoint ?? 'official',
           },
         }
@@ -236,7 +258,9 @@ function rig(options?: {
       ? {}
       : { parentReasoningEffort: options.parentReasoningEffort }),
     parentDeployment: options?.parentDeployment,
+    ...(options?.parentCurrent ? { parentCurrent: options.parentCurrent } : {}),
     parentTools: [
+      ...(options?.operator ? ['invoke_agent', 'delegation_control'] : []),
       'read_file',
       'list_directory',
       'git_inspect',
@@ -258,9 +282,10 @@ function rig(options?: {
       ? {}
       : { questionTimeoutMs: options.questionTimeoutMs }),
     ...(options?.workerTimeoutMs === undefined ? {} : { workerTimeoutMs: options.workerTimeoutMs }),
+    ...(options?.usageStopped ? { usageStopped: options.usageStopped } : {}),
     parentCostMicrocents: () => options?.parentCost ?? 0,
     mode: () => 'ask',
-    route: () => ({ provider: 'anthropic', model: 'claude-test' }),
+    route: () => ({ provider: 'anthropic', model: options?.parentModel ?? 'claude-test' }),
     now:
       options?.now ??
       (() => {
@@ -287,7 +312,11 @@ function rig(options?: {
         `child-${String(built.length)}`,
         hangs,
         options?.hangSecondTurnOnly === true ? 2 : undefined,
+        options?.childPrice,
       );
+      if (options?.dropNestedTools && built.length > 1) child.wiredTools.length = 0;
+      if (childOptions.singleRead)
+        child.wiredTools.splice(0, child.wiredTools.length, childOptions.singleRead.tool);
       if (childOptions.modelDeployment)
         child.context = { modelDeployment: childOptions.modelDeployment };
       if (options?.failStart)
@@ -300,7 +329,8 @@ function rig(options?: {
     },
     onSettledActivity: (outcome) => journal.push(outcome),
     onSettled: options?.onSettled ?? ((outcome) => outcomes.push(outcome)),
-    onProgress: (notice) => notices.push(notice),
+    ...(options?.onNested ? { onNested: options.onNested } : {}),
+    onProgress: options?.progress ?? ((notice) => notices.push(notice)),
   });
   const port = createDelegationPort();
   port.bind(host);
@@ -310,6 +340,28 @@ function rig(options?: {
 describe('the delegation host (2.6.N)', () => {
   afterEach(() => {
     sequence = 0;
+  });
+
+  it('distinguishes a refused child from a start at the live ceiling without changing its receipt', async () => {
+    const observe = vi.fn<NonNullable<DelegationHostOptions['onNested']>>(() => true);
+    const { host, built, children } = rig({ hang: true, maxActive: 1, onNested: observe });
+    try {
+      await host.delegateTask({ name: 'Lead', task: 'Read the release notes' });
+      const nested = built[0]?.options.delegation;
+      if (!nested) throw new Error('Missing delegation');
+      expect(await nested.delegateTask({ name: 'Child', task: 'Verify changes' })).toEqual({
+        status: 'refused',
+        reason: 'This chat already has 1 live worker. This request did not start.',
+      });
+      expect(observe).toHaveBeenCalledExactlyOnceWith({
+        parent: 'Lead',
+        status: 'refused',
+        atCapacity: true,
+      });
+    } finally {
+      children[0]?.release();
+      await host.close();
+    }
   });
 
   it('hands the reviewed deployment to a specialist and its nested worker', async () => {
@@ -346,6 +398,10 @@ describe('the delegation host (2.6.N)', () => {
       const launch = await host.delegateTask({ name: 'Specialist', task: 'Inspect the workspace' });
       expect(launch.status).toBe('accepted');
       expect(built[0]?.agent.reasoning_effort).toBe('off');
+      if (launch.status !== 'accepted') throw new Error('missing worker');
+      expect(await host.status([launch.worker.id], 0)).toMatchObject([
+        { worker: { hostLaunchEffort: 'off', status: 'running', resultAvailable: false } },
+      ]);
       effort = 'high';
       const nested = built[0]?.options.delegation;
       if (nested === undefined)
@@ -358,6 +414,15 @@ describe('the delegation host (2.6.N)', () => {
       expect(built[1]?.agent.reasoning_effort).toBe('off');
       await host.delegateTask({ name: 'Next specialist', task: 'Inspect the workspace' });
       expect(built[2]?.agent.reasoning_effort).toBe('high');
+      const id = launch.worker.id;
+      const read = { recipientSessionId: 'owner-session', maxLines: 100, stage: () => {} };
+      expect(await host.status([id], 0, read)).toMatchObject([
+        { worker: { hostLaunchEffort: 'off' } },
+      ]);
+      await host.control({ id, action: 'stop' });
+      const [stopped] = await host.status([id], 0);
+      expect(stopped).toMatchObject({ worker: { status: 'stopped' } });
+      expect(stopped).not.toHaveProperty('worker.hostLaunchEffort');
     } finally {
       children[0]?.release();
       await host.close();
@@ -433,6 +498,33 @@ describe('the delegation host (2.6.N)', () => {
       await host.close();
     }
   });
+
+  it.each([0, 12])(
+    'reports the current live slots without reserving them · cap %i',
+    async (maxActive) => {
+      const tree = new DelegationTree(maxActive);
+      expect(tree.admit()).toBe(true);
+      const { host } = rig({ hang: true, tree, maxActive });
+      try {
+        for (let index = 0; index < 11; index++) {
+          const launch = DelegationLaunchSchema.parse(
+            await host.delegateTask({ name: 'Reader', task: 'Review' }),
+          );
+          if (launch.status !== 'accepted') throw new Error(launch.reason);
+          expect(launch.note).toContain(
+            maxActive === 0
+              ? 'No live worker cap.'
+              : 'Free live slots now ' + String(maxActive - index - 2) + ' (not reserved).',
+          );
+        }
+        const next = await host.delegateTask({ name: 'New', task: 'Review' });
+        expect(next.status).toBe(maxActive === 0 ? 'accepted' : 'refused');
+      } finally {
+        tree.release();
+        await host.close();
+      }
+    },
+  );
 
   it('preserves an incomplete worker total when a later call has a price', async () => {
     const { host, children } = rig({ hang: true });
@@ -516,7 +608,7 @@ describe('the delegation host (2.6.N)', () => {
     const sixth = await host.delegateTask({ name: 'sixth', task: 'hold' });
     expect(sixth).toEqual({
       status: 'refused',
-      reason: 'This chat already has 5 live workers. Wait for one to finish or stop one.',
+      reason: 'This chat already has 5 live workers. This request did not start.',
     });
     const secret = await host.delegateTask({
       name: 'leak',
@@ -539,6 +631,23 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it.each([
+    { cap: 1_000_000_000, spent: 899_999_999, expected: 'accepted' },
+    { cap: 1_000_000_000, spent: 900_000_000, expected: 'refused' },
+    { cap: 1_000_000_000, spent: 902_500_000, expected: 'refused' },
+    { cap: 1_050_000_000, spent: 945_250_000, expected: 'refused' },
+    { cap: 1_051_000_000, spent: 945_250_000, expected: 'accepted' },
+  ])('2.7.A root launch with $spent spent of $cap', async ({ cap, spent, expected }) => {
+    const { host, built } = rig({ maxCostMicrocents: cap, parentCost: spent });
+    try {
+      const launch = await host.delegateTask({ name: 'required', task: 'review' });
+      expect(launch.status).toBe(expected);
+      expect(built).toHaveLength(expected === 'accepted' ? 1 : 0);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('refuses a launch near the parent budget', async () => {
     const { host } = rig({ maxCostMicrocents: 1_000, parentCost: 950 });
     const launch = await host.delegateTask({ name: 'late', task: 'work' });
@@ -547,6 +656,91 @@ describe('the delegation host (2.6.N)', () => {
       reason: 'The chat budget is nearly spent; delegated work cannot start now.',
     });
     await host.close();
+  });
+
+  it.each([
+    { cap: 1_000_000_000, accepted: 190, spent: 902_500_000 },
+    { cap: 1_051_000_000, accepted: 200, spent: 950_000_000 },
+  ])(
+    'matches the serial direct launch forecast under a separate cap of $cap',
+    async ({ cap, accepted, spent }) => {
+      const price = 4_750_000;
+      const forecast = forecastReviewCost({
+        cap,
+        spent: 0,
+        outstanding: 0,
+        close: 0,
+        starts: Array.from({ length: 200 }, () => ({ direct: true, microcents: price })),
+      });
+      expect(forecast).toEqual(
+        accepted === 200
+          ? { state: 'fits', includingClose: spent }
+          : { state: 'launch', start: 191, committed: spent },
+      );
+      const { host, built, outcomes } = rig({
+        maxCostMicrocents: cap,
+        childPrice: price,
+        maxActive: 1,
+      });
+      let total = 0;
+      try {
+        for (let index = 0; index < 200; index++) {
+          const launch = await host.delegateTask({ name: 'reader ' + index, task: 'inspect' });
+          if (index === accepted) {
+            expect(launch).toMatchObject({
+              status: 'refused',
+              reason: 'The chat budget is nearly spent; delegated work cannot start now.',
+            });
+            break;
+          }
+          if (launch.status !== 'accepted')
+            throw Error('Unexpected refusal at ' + (index + 1) + ': ' + launch.reason);
+          const [result] = await host.status([launch.worker.id], 1000);
+          if (result?.status !== 'ok' || result.worker.status !== 'completed')
+            throw Error('Missing completed worker');
+          expect(result.worker.costMicrocents).toBe(price);
+          total += result.worker.costMicrocents;
+          const outcome = outcomes[index];
+          if (outcome?.worker.id !== launch.worker.id) throw Error('Missing return');
+          host.recordDelivery(outcome, { state: 'sent' });
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        expect(built).toHaveLength(accepted);
+        expect(total).toBe(spent);
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
+  it('counts both concurrent settlements at the next direct launch', async () => {
+    const { host, built, children } = rig({
+      maxCostMicrocents: 1_000_000_000,
+      childPrice: 450_000_000,
+      hang: true,
+    });
+    try {
+      const launches = await Promise.all(
+        ['first', 'second'].map((name) => host.delegateTask({ name, task: 'inspect' })),
+      );
+      const ids = launches.map((launch) => {
+        if (launch.status !== 'accepted') throw Error('Missing parallel worker');
+        return launch.worker.id;
+      });
+      await vi.waitFor(() => expect(children.map((child) => child.sent.length)).toEqual([1, 1]));
+      for (const child of children) child.release();
+      const results = await host.status(ids, 1000);
+      expect(
+        results.map((result) => result.status === 'ok' && result.worker.costMicrocents),
+      ).toEqual([450_000_000, 450_000_000]);
+      expect(await host.delegateTask({ name: 'third', task: 'inspect' })).toMatchObject({
+        status: 'refused',
+        reason: 'The chat budget is nearly spent; delegated work cannot start now.',
+      });
+      expect(built).toHaveLength(2);
+    } finally {
+      await host.close();
+    }
   });
 
   it('applies the 90% launch threshold only to the root chat', async () => {
@@ -793,6 +987,129 @@ describe('the delegation host (2.6.N)', () => {
     },
   );
 
+  it('releases worker capacity even when its progress observer throws', async () => {
+    const { host } = rig({
+      maxActive: 1,
+      progress: () => {
+        throw Error('notification failure');
+      },
+    });
+    try {
+      for (const name of ['first', 'next']) {
+        const worker = await host.delegateTask({ name, task: 'Inspect' });
+        if (worker.status !== 'accepted') throw Error(worker.reason);
+        await host.status([worker.worker.id], 1000);
+        expect(host.result(worker.worker.id)).toMatchObject({ result: 'found 3 issues' });
+      }
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('keeps an answer already informed by a status read when a sibling triggers a hold', async () => {
+    let held = false;
+    const { host, built, children } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      usageStopped: () => held,
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Wait' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      const child = await nested.delegateTask({ name: 'Child', task: 'Read' });
+      if (child.status !== 'accepted') throw Error('Missing leaf');
+      const id = child.worker.id;
+      await nested.delegationStatus([id], 1000);
+      await toolRead(nested, 'delegation_status', { ids: [id] }, 'child-1');
+      held = true;
+      children[0]?.release();
+      await host.status([lead.worker.id], 1000);
+      expect(host.result(lead.worker.id)).toMatchObject({ result: 'found 3 issues' });
+      expect(children[0]?.sent).toHaveLength(1);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('joins paid siblings but never publishes the provisional lead when delivery is held', async () => {
+    let held = false;
+    const { host, children, built } = rig({ hang: true, maxDepth: 2, usageStopped: () => held });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Wait' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      const first = await nested.delegateTask({ name: 'First', task: 'Check A' });
+      const second = await nested.delegateTask({ name: 'Second', task: 'Check B' });
+      if (first.status !== 'accepted' || second.status !== 'accepted')
+        throw Error('Missing leaves');
+      children[0]?.release();
+      held = true;
+      children[1]?.release();
+      await vi.waitFor(() =>
+        expect(host.operator.result(first.worker.id)).toMatchObject({ result: 'found 3 issues' }),
+      );
+      expect(host.list()[0]?.status).toBe('running');
+      expect(children[2]?.cancelled).toBe(false);
+      children[2]?.release();
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('failed'));
+      expect(host.result(lead.worker.id)).not.toHaveProperty('result', 'found 3 issues');
+      expect(children[0]?.sent).toHaveLength(1);
+      for (const id of [first.worker.id, second.worker.id]) {
+        expect(host.operator.history?.(id)).toMatchObject([
+          { result: 'found 3 issues', delivery: 'Delivery dropped' },
+        ]);
+      }
+    } finally {
+      await host.close();
+    }
+  });
+  it('retains settled work and declines both new and queued work after a sibling hold', async () => {
+    let held = false;
+    const { host, children } = rig({ hang: true, usageStopped: () => held });
+    try {
+      const launched = await host.delegateTask({ name: 'reader', task: 'check' });
+      if (launched.status !== 'accepted') throw new Error('no worker');
+      const id = launched.worker.id;
+      const follow = { id, action: 'send' as const, message: 'another' };
+      expect((await host.control(follow)).status).toBe('ok');
+      held = true;
+      children[0]?.release();
+      await vi.waitFor(() => expect(host.list()[0]?.status).toBe('completed'));
+      expect((await host.control(follow)).status).not.toBe('ok');
+      expect((await host.delegateTask({ name: 'new', task: 'inspect' })).status).not.toBe(
+        'accepted',
+      );
+      expect(children).toHaveLength(1);
+      expect(children[0]?.sent).toHaveLength(1);
+      expect(host.result(id)).toMatchObject({ result: 'found 3 issues' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('preserves returned evidence without buying another lead turn after a blank reply', async () => {
+    const { host, built, children, outcomes } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    try {
+      const launch = await host.delegateTask({ name: 'lead', task: 'coordinate' });
+      const nested = built[0]?.options.delegation;
+      const lead = children[0];
+      if (launch.status !== 'accepted' || !nested || !lead) throw new Error('missing lead');
+      const child = await nested.delegateTask({ name: 'child', task: 'inspect' });
+      if (child.status !== 'accepted') throw new Error(child.reason);
+      await vi.waitFor(() => expect(children[1]?.sent).toHaveLength(1));
+      lead.reply = '   ';
+      lead.release();
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      expect(lead.sent).toHaveLength(1);
+      expect(outcomes[0]?.worker).toMatchObject({ status: 'failed', resultAvailable: false });
+      expect(await nested.delegationStatus([child.worker.id], 0)).toMatchObject([
+        { worker: { status: 'completed' }, result: 'found 3 issues' },
+      ]);
+    } finally {
+      await host.close();
+    }
+  });
   it('checks the lead’s own receipts before consuming a descendant result', async () => {
     const { host, built, children, outcomes } = rig({
       hangFirstOnly: true,
@@ -1027,7 +1344,7 @@ describe('the delegation host (2.6.N)', () => {
     expect(sent.worker.status).toBe('running');
     await host.status([launch.worker.id], 1_000);
     expect(children[0]?.sent).toHaveLength(2);
-    expect(children[0]?.sent[1]).toContain('[Follow-up from the main chat agent or operator');
+    expect(children[0]?.sent[1]).toContain('[Follow-up from the parent agent');
     expect(outcomes).toHaveLength(2);
     await host.close();
   });
@@ -1741,6 +2058,42 @@ describe('the delegation host (2.6.N)', () => {
     },
   );
 
+  it.each(['timeout', 'stop'])(
+    'retains an incomplete listing across %s while awaiting a reply',
+    async (ending) => {
+      vi.useFakeTimers();
+      const { host, built, outcomes, journal } = rig({ hang: true, workerTimeoutMs: 100 });
+      try {
+        const launch = await host.delegateTask({
+          name: 'Reader',
+          task: 'List the directory',
+          single_read: true,
+          tools: ['list_directory'],
+        });
+        if (launch.status !== 'accepted') throw Error(launch.reason);
+        const read = built[0]?.options.singleRead;
+        if (!read) throw Error('Missing single-read assignment');
+        expect(read.check([{ name: 'list_directory' }])).toBeUndefined();
+        read.dispatch('list_directory');
+        read.result(true, false, { entries: [], truncated: true, incomplete: true });
+        const timeout = ending === 'timeout';
+        if (timeout) await vi.advanceTimersByTimeAsync(100);
+        else expect(host.stop(launch.worker.id)).toBe(true);
+        await vi.advanceTimersByTimeAsync(0);
+        const [snapshot] = host.list();
+        expect(snapshot?.status).toBe(timeout ? 'failed' : 'stopped');
+        expect(snapshot?.error?.match(/Directory listing cut short/gu)).toHaveLength(1);
+        expect(snapshot?.error?.includes('time limit')).toBe(timeout);
+        expect(snapshot?.resultAvailable).toBe(false);
+        expect(outcomes).toHaveLength(timeout ? 1 : 0);
+        expect(journal.at(-1)?.worker.error).toBe(snapshot?.error);
+      } finally {
+        await host.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it('holds the tree slot until a timed out provider returns and ignores its late success', async () => {
     vi.useFakeTimers();
     const { host, children, outcomes } = rig({ hang: true, maxActive: 1, workerTimeoutMs: 100 });
@@ -1852,6 +2205,89 @@ describe('the delegation host (2.6.N)', () => {
       );
     } finally {
       await host.close();
+    }
+  });
+
+  it('stops only one blocked lead at the shared return limit and reuses its pins', async () => {
+    const tree = new DelegationTree(4);
+    const { host, built, outcomes, deliveries, children } = rig({
+      tree,
+      maxDepth: 2,
+      hangFirstOnly: true,
+    });
+    let resumeClose!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      resumeClose = resolve;
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Coordinate' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      const leaves = [];
+      for (let n = 0; n < 8; n++) {
+        const child = await nested.delegateTask({ name: 'Leaf', task: 'Inspect' });
+        if (child.status !== 'accepted') throw Error('Missing leaf');
+        const id = child.worker.id;
+        leaves.push(id);
+        await vi.waitFor(
+          () => expect(host.operator.delivery?.(id, 1)).toBe('Ready for immediate parent'),
+          { interval: 1 },
+        );
+      }
+      const direct = async () => {
+        const worker = await host.delegateTask({ name: 'Sibling', task: 'Inspect' });
+        if (worker.status !== 'accepted') throw Error('Missing sibling');
+        await host.status([worker.worker.id], 1000);
+        const frame = outcomes.at(-1);
+        if (frame?.worker.id !== worker.worker.id) throw Error('Missing receipt');
+        expect(host.isDeliveryPending(frame)).toBe(true);
+        return frame;
+      };
+      const live = [];
+      for (let i = 0; i < 24; i++) live.push(await direct());
+      expect(tree.retention.usage.held).toBe(32);
+      expect(tree.retention.hold({}, 1, () => {})).toBe(false);
+      expect(host.stop(lead.worker.id)).toBe(true);
+      await vi.waitFor(() => expect(tree.retention.usage.held).toBe(24));
+      for (const id of leaves) {
+        expect(host.operator.delivery?.(id, 1)).toBe('Delivery dropped');
+        expect(
+          deliveries.mock.calls.flatMap(([entry]) =>
+            entry.id === id && entry.state !== 'ready' ? [entry.state] : [],
+          ),
+        ).toEqual(['dropped']);
+      }
+      for (let i = 0; i < 8; i++) live.push(await direct());
+      expect(tree.retention.usage.held).toBe(32);
+      for (const item of live) {
+        expect(host.isDeliveryPending(item)).toBe(true);
+        host.beginDelivery(item);
+        host.recordDelivery(item, { state: 'sent' });
+        expect(host.delivery(item.worker.id, 1)?.state).toBe('sent');
+      }
+      await vi.waitFor(() => expect(tree.retention.usage.heldBytes).toBe(0));
+      const last = children.at(-1);
+      if (!last) throw Error('No child for cleanup');
+      last.closeOutputStore.mockReturnValueOnce(blocked);
+      void host.close();
+      await vi.waitFor(() => {
+        expect(last.closeOutputStore).toHaveBeenCalledOnce();
+        expect(tree.retention.usage.held).toBe(1);
+      });
+      expect(tree.retention.usage.heldBytes).toBeGreaterThan(0);
+    } finally {
+      resumeClose();
+      await host.close();
+    }
+    expect(tree.active).toBe(0);
+    // Disposal stays charged until the detached child-resource joins settle.
+    await vi.waitFor(() =>
+      expect(tree.retention.usage).toEqual({ idle: 0, held: 0, idleBytes: 0, heldBytes: 0 }),
+    );
+    expect(tree.cleanupFull).toBe(false);
+    for (const child of children) {
+      expect(child.closeOutputStore).toHaveBeenCalledOnce();
+      expect(child.closeMcp).toHaveBeenCalledOnce();
     }
   });
 
@@ -2062,7 +2498,15 @@ describe('the delegation host (2.6.N)', () => {
   );
 
   it('delivers only the current result when the same child reopens before delivery', async () => {
-    const { host, children, built } = rig({ hangFirstOnly: true, maxDepth: 2 });
+    const events: string[] = [];
+    const { host, children, built } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      onNested: (event) => {
+        events.push(event.status);
+        return true;
+      },
+    });
     try {
       const lead = await host.delegateTask({ name: 'lead', task: 'coordinate' });
       const nested = built[0]?.options.delegation;
@@ -2077,6 +2521,7 @@ describe('the delegation host (2.6.N)', () => {
       await nested.delegationStatus([child.worker.id], 0);
       await nested.delegationControl({ action: 'send', id: child.worker.id, message: 'again' });
       await vi.waitFor(() => expect(posted()).toHaveLength(2));
+      expect(events).toEqual(['started', 'completed', 'followUp']);
       children[0]?.release();
       await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
       expect(children[0]?.sent[1]?.match(/Result from a worker/gu)).toHaveLength(1);
@@ -2501,6 +2946,60 @@ describe('the delegation host (2.6.N)', () => {
 });
 
 describe('operator Activity tree (ADR-0222)', () => {
+  it('stops a nested reader before inference when wiring drops its remaining read', async () => {
+    const { host, built, children } = rig({
+      hang: true,
+      dropNestedTools: true,
+      onQuestion: () => {},
+    });
+    try {
+      await host.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['delegate_task', 'read_file'],
+      });
+      const port = built[0]?.options.delegation;
+      if (!port) throw new Error('Missing lead');
+      const launch = await port.delegateTask({
+        name: 'Reader',
+        task: 'Check',
+        tools: ['read_file', 'list_directory'],
+      });
+      expect(launch.status).toBe('accepted');
+      await vi.waitFor(() => expect(host.operator.snapshot().workers[1]?.status).toBe('failed'));
+      expect(children[1]?.sent).toEqual([]);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('refuses nested reads lost at admission without billing a text-only reader', async () => {
+    const { host, children, built } = rig({ hang: true, onQuestion: () => {} });
+    try {
+      const launch = await host.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['delegate_task', 'delegation_status', 'git_inspect'],
+      });
+      const port = built[0]?.options.delegation;
+      if (!port || launch.status !== 'accepted') throw new Error('Missing lead');
+      const blocked = await port.delegateTask({
+        name: 'Reader',
+        task: 'Read twice',
+        tools: ['read_file', 'list_directory'],
+      });
+      if (blocked.status !== 'refused') throw new Error('Expected a refused read');
+      expect(blocked.reason).toContain('lead');
+      expect(built).toHaveLength(1);
+      expect(
+        await port.delegateTask({ name: 'Text', task: 'Summarize this.', tools: [] }),
+      ).toMatchObject({ status: 'accepted' });
+      expect(children[1]?.sent).toHaveLength(1);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('routes a grandchild through Activity without consuming or granting its result to the root', async () => {
     const { host, children, built, journal } = rig({
       hang: true,
@@ -2885,6 +3384,91 @@ it('keeps a settled summary when a late cancellation and a later usage receipt b
     await host.close();
   }
 });
+
+it.each([
+  ['rise', 'Q17,P2,4,3100,SETTLED', 'P2r4'],
+  ['stable', '', 'P2r4'],
+  ['stale', 'Q17,P2,2,3100,VOID', 'P2r4'],
+  ['missing', null, 'Payment missing. Hold.'],
+] as const)(
+  'checks payment refresh against protected and clean parent context (%s)',
+  async (_label, change, report) => {
+    for (const protectedStock of [true, false]) {
+      const { host, children } = rig({ hang: true });
+      const live = new LiveEvidence(
+        PARENT,
+        () => true,
+        () => {},
+      );
+      host.bindEvidence(live);
+      const end = live.work.begin('user');
+      try {
+        const stock = await host.delegateTask({ name: 'Stock', task: 'Count on hand' });
+        const reader = children[0];
+        if (stock.status !== 'accepted' || !reader) throw new Error('Missing stock worker');
+        reader.reply = 'S1r1 S2r3 6';
+        reader.release();
+        await host.status([stock.worker.id], 1000);
+        if (protectedStock)
+          live.protect([{ id: stock.worker.id, revision: 1, source: 'worker-result' }]);
+        const guard = new EvidenceTools(new Set(), host.delegates, 'owner-session');
+        const call = {
+          type: 'tool_call',
+          id: 'payment',
+          name: 'delegate_task',
+          args: {
+            name: 'Payment',
+            task: 'Check current records with update ' + JSON.stringify(change),
+            tools: [],
+          },
+        } as const;
+        const ctx: ToolDispatchContext = {
+          ...host.delegates,
+          nodeId: 'parent',
+          grantedToolIds: new Set([call.name]),
+          config: {},
+          toolPolicy: {},
+          fsScope: 'sandboxed',
+          gateApproved: false,
+          effects: unwiredEffectJournal(),
+          effectSlot: 0,
+        };
+        const send = () =>
+          createToolRegistry({ tools: BUILTIN_TOOLS, host: {} }).dispatch(
+            call,
+            guard.context(call, ctx, live),
+          );
+        if (protectedStock) {
+          expect(send).toThrow('Worker evidence cannot be shared');
+          expect(children).toHaveLength(1);
+        } else {
+          await send();
+          const payment = children[1];
+          if (!payment) throw new Error('Missing payment worker');
+          expect(payment.sent).toHaveLength(1);
+          expect(payment.sent[0]).not.toContain('S1r1');
+          payment.reply = report;
+          payment.release();
+          await host.status(undefined, 1000);
+          expect(children).toHaveLength(2);
+          const paid = host.list().find((row) => row.name === 'Payment');
+          if (!paid) throw new Error('missing launch');
+          expect(host.result(paid.id)).toMatchObject({ result: report });
+          expect(host.list().some((row) => row.name === 'Payment' && row.resultAvailable)).toBe(
+            true,
+          );
+        }
+        expect(host.result(stock.worker.id)).toMatchObject({ result: 'S1r1 S2r3 6' });
+        expect(host.list().reduce((sum, row) => sum + row.costMicrocents, 0)).toBe(
+          protectedStock ? 34 : 68,
+        );
+      } finally {
+        end();
+        await host.close();
+      }
+    }
+  },
+);
 
 async function toolRead(
   delegates: DelegationDelegates,
@@ -3329,6 +3913,212 @@ describe('bounded delegation tool reads', () => {
     }
   });
 
+  it.each([true, false])(
+    'yields the same observation to both question relays (already pending %s)',
+    async (preexisting) => {
+      let now = 1000;
+      const { host, built, children, reads } = rig({
+        hang: true,
+        onQuestion: () => {},
+        now: () => now,
+        maxActive: 3,
+      });
+      try {
+        const targets = [];
+        for (const name of ['first', 'second', 'third']) {
+          const launch = await host.delegateTask({ name, task: 'review' });
+          if (launch.status !== 'accepted') throw new Error('no launch');
+          targets.push({ id: launch.worker.id });
+        }
+        const [first, second, third] = targets;
+        const ask1 = built[0]?.options.askUser;
+        const ask2 = built[1]?.options.askUser;
+        if (!ask1 || !ask2 || !first || !second || !third)
+          throw new Error('missing question relay');
+        const request: AskUserRequest = {
+          questions: [
+            {
+              header: 'Path',
+              question: 'Which way?',
+              multiSelect: false,
+              options: [
+                { label: 'Left', description: 'Try left.' },
+                { label: 'Right', description: 'Try right.' },
+              ],
+            },
+          ],
+        };
+
+        const ask = () => [ask1(request), ask2(request)];
+        const pending = preexisting ? ask() : undefined;
+        const wait = host.waitFor(targets, 10000);
+        if (!wait) throw new Error('no wait');
+        const part = wait.untilYield();
+        const answers = pending ?? ask();
+        expect(await part).toBe('question');
+        expect(wait.read().members.map((m) => m.state)).toEqual([
+          'question',
+          'question',
+          'running',
+        ]);
+        expect(host.operator.wait?.current()).toMatchObject({ questions: 2, deadline: 11000 });
+        children[2]?.release();
+        await host.status([third.id], 500);
+        now = 9000;
+        const answer = (id: string, questionRevision: number) =>
+          host.control({ action: 'answer', id, questionRevision, message: 'left' });
+        expect((await answer(second.id, 2)).status).toBe('refused');
+        expect((await answer(first.id, 1)).status).toBe('ok');
+        expect(await wait.untilYield()).toBe('question');
+        expect((await answer(second.id, 1)).status).toBe('ok');
+        await Promise.all(answers);
+        expect(host.operator.wait?.current()?.deadline).toBe(11000);
+        children[0]?.release();
+        await host.status([first.id], 500);
+        now = 11001;
+        expect(await wait.untilYield()).toBe('timeout');
+        expect(wait.read().members.map((m) => m.state)).toEqual(['ready', 'timeout', 'ready']);
+        expect(wait.read().complete).toBe(false);
+        expect(host.result(second.id)).toMatchObject({ worker: { status: 'running' } });
+        children[1]?.release();
+        await host.status([second.id], 500);
+        expect(wait.read().members[1]?.state).toBe('timeout');
+        expect(reads).not.toHaveBeenCalled();
+      } finally {
+        await host.close();
+      }
+    },
+  );
+  it('leaves a dependency observation without consuming, retrying or stopping its workers', async () => {
+    let now = 100;
+    const { host, reads, children, outcomes } = rig({ hang: true, maxActive: 4, now: () => now });
+    try {
+      const targets = [];
+      for (const name of ['first', 'second', 'third', 'fourth']) {
+        const launch = await host.delegateTask({ name, task: 'review' });
+        if (launch.status !== 'accepted') throw new Error('no launch');
+        targets.push({ id: launch.worker.id });
+      }
+      const [first, second, third, fourth] = targets;
+      if (!first || !second || !third || !fourth) throw new Error('missing workers');
+      expect(
+        host.waitFor(
+          Array.from({ length: 257 }, () => first),
+          100,
+        ),
+      ).toBeUndefined();
+      expect(host.waitFor([first], 30001)).toBeUndefined();
+      const abort = new AbortController();
+      const left = host.waitFor(targets, 2500, abort.signal);
+      const ending = left?.untilYield();
+      abort.abort();
+      expect(await ending).toBe('left');
+      expect(left?.read()).toEqual({ members: [], complete: false });
+      const watch = host.waitFor([third, { id: 'gone' }, first, second, third, fourth], 3000);
+      if (!watch || !left) throw new Error('unavailable');
+      expect(host.operator.wait?.leave(left.token)).toBe(false);
+      expect(host.waitFor(targets, 50)).toBeUndefined();
+      const joined = watch.untilYield();
+      children[0]?.release();
+      children[1]?.release('failed');
+      host.stop(fourth.id);
+      await host.status([first.id, second.id], 500);
+      expect(host.operator.wait?.current()?.pending).toBe(1);
+      children[2]?.release();
+      expect(await joined).toBe('settled');
+      expect(watch.read().members.map((m) => m.state)).toEqual([
+        'ready',
+        'missing',
+        'ready',
+        'failed',
+        'stopped',
+      ]);
+      expect(watch.read().complete).toBe(false);
+      const valid = host.waitFor([third, first], 3000);
+      expect(valid?.read().complete).toBe(true);
+      expect(reads).not.toHaveBeenCalled();
+      const delivered = outcomes.find((row) => row.worker.id === first.id);
+      if (!delivered) throw new Error('missing outcome');
+      host.recordDelivery(delivered, { state: 'sent', frame: 'saved', response: 'finished' });
+      expect(valid?.read().members[1]).toMatchObject({ state: 'ready', result: 'found 3 issues' });
+      now += 300001;
+      expect(valid?.read().members[1]?.state).toBe('expired');
+      expect(valid?.read().complete).toBe(false);
+      expect(host.resultWasRead(first.id)).toBe(false);
+    } finally {
+      await host.close();
+    }
+  });
+  it('rejects changed assignments during a wait and observes closure without touching a result', async () => {
+    const { host, children } = rig({ hang: true });
+    try {
+      const a = await host.delegateTask({ name: 'one', task: 'review' });
+      const b = await host.delegateTask({ name: 'two', task: 'review' });
+      if (a.status !== 'accepted' || b.status !== 'accepted') throw new Error('no launch');
+      const id = a.worker.id;
+      const wait = host.waitFor([{ id }, { id: b.worker.id }], 5000);
+      children[0]?.release();
+      await host.status([id], 500);
+      await host.control({ action: 'send', id, message: 'another' });
+      expect(wait?.read().members[0]?.state).toBe('changed');
+      const end = wait?.untilYield();
+      await host.close();
+      expect(await end).toBe('left');
+      expect(wait?.read().members).toEqual([]);
+    } finally {
+      await host.close();
+    }
+  });
+  it('joins distinct selected assignments in request order and consumes only complete replies', async () => {
+    const { host, port, reads, children } = rig({ hang: true, maxActive: 6 });
+    try {
+      const start = async (name: string) => {
+        const launch = await host.delegateTask({ name, task: 'check queue' });
+        if (launch.status !== 'accepted') throw new Error('launch failed');
+        return launch.worker.id;
+      };
+      const fast = await start('fast');
+      const failed = await start('partial');
+      const stopped = await start('stopped');
+      const slow = await start('slow');
+      const unrelated = await start('separate');
+      const selected = vi.spyOn(port.delegates, 'delegationStatus');
+      const settled = vi.fn();
+      const waiting = toolRead(port.delegates, 'delegation_status', {
+        ids: [slow, 'missing', failed, stopped, fast, slow, 'missing'],
+        wait_ms: 3000,
+      }).then((response) => {
+        settled();
+        return response;
+      });
+      await vi.waitFor(() => expect(selected).toHaveBeenCalledOnce());
+      children[0]?.release();
+      children[1]?.emit({
+        ...base('agent:token', 'child-2'),
+        nodeId: 'worker',
+        model: 'claude-test',
+        token: 'partial observation',
+      });
+      children[1]?.release('failed');
+      await host.control({ action: 'stop', id: stopped });
+      await host.status([fast, failed, stopped], 1000);
+      expect(settled).not.toHaveBeenCalled();
+      expect(reads).not.toHaveBeenCalled();
+      children[3]?.release();
+      expect((await waiting).part.result).toMatchObject([
+        { worker: { id: slow, status: 'completed' }, result: 'found 3 issues' },
+        { status: 'refused' },
+        { worker: { id: failed, status: 'failed' }, result: 'partial observation' },
+        { worker: { id: stopped, status: 'stopped', resultAvailable: false } },
+        { worker: { id: fast, status: 'completed' }, result: 'found 3 issues' },
+      ]);
+      expect(reads.mock.calls.map(([item]) => item.workerId)).toEqual([slow, fast]);
+      expect(host.result(unrelated)).toMatchObject({ worker: { status: 'running' } });
+    } finally {
+      await host.close();
+    }
+  });
+
   it('does not retarget a waiting batch when an earlier assignment changes', async () => {
     const { host, port, children, reads } = rig({ hang: true });
     try {
@@ -3402,7 +4192,8 @@ describe('bounded delegation tool reads', () => {
 });
 
 it('preserves the leaf report when forgetting every level of an idle tree', async () => {
-  const { host, built, children, port } = rig({ hang: true, maxDepth: 3 });
+  const observe = vi.fn<NonNullable<DelegationHostOptions['onNested']>>(() => true);
+  const { host, built, children, port } = rig({ hang: true, maxDepth: 3, onNested: observe });
   try {
     const lead = await host.delegateTask({ name: 'Lead', task: 'Lead task' });
     const nested = built[0]?.options.delegation;
@@ -3413,6 +4204,11 @@ it('preserves the leaf report when forgetting every level of an idle tree', asyn
     const leaf = await deeper.delegateTask({ name: 'Leaf', task: 'Leaf task' });
     if (leaf.status !== 'accepted') throw new Error('no leaf');
     children[2]?.release();
+    expect(observe).toHaveBeenCalledWith({
+      status: 'started',
+      parent: 'Lead / Middle',
+      name: 'Leaf',
+    });
     await deeper.delegationStatus([leaf.worker.id], 1000);
     for (const index of [1, 0]) {
       children[index]?.release();
@@ -3620,9 +4416,14 @@ it.each([false, true])(
       await vi.waitFor(() => expect(child.sent).toHaveLength(2));
       child.reply = usable ? 'Second report' : '';
       child.release();
-      await vi.waitFor(() => expect(child.sent).toHaveLength(3));
-      child.reply = 'Third report';
-      child.release(usable ? 'failed' : undefined);
+      if (usable) {
+        await vi.waitFor(() => expect(child.sent).toHaveLength(3));
+        child.reply = 'Third report';
+        child.release('failed');
+      } else {
+        await vi.waitFor(() => expect(host.list()[0]?.status).toBe('failed'));
+        expect(child.sent).toHaveLength(2);
+      }
       await host.status([id], 1000);
       expect(host.operator.history?.(id)[0]?.delivery).toBe(
         usable ? 'Superseded' : 'Earlier report · Read explicitly',
@@ -4000,6 +4801,7 @@ it('shares one catalog read across 16 active workers and stops dependent work an
 
   const { host, children, built } = rig({
     choices,
+    parentReasoningEffort: () => 'off',
     hang: true,
     maxActive: 16,
     onQuestion: () => {},
@@ -4748,4 +5550,1412 @@ it.each(['pending', 'released'] as const)(
       rmSync(root, { recursive: true, force: true });
     }
   },
+);
+
+describe('operator worker reviews', () => {
+  it('binds an exact catalog entry, requires a live route and accepts a review at most once', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'relavium-worker-review-'));
+    const projectConfigDir = join(cwd, '.relavium');
+    const dir = join(projectConfigDir, 'agents');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'reader.agent.yaml');
+    const catalog = (task: string) =>
+      writeFileSync(
+        file,
+        [
+          'id: reader',
+          'provider: openai',
+          'model: o3',
+          'system_prompt: ' + task,
+          'max_tokens: 2048',
+          'limits: { max_turns: 6, max_tool_turns: 4 }',
+          'tools: [read_file, write_file]',
+        ].join('\n'),
+      );
+    let ready = true;
+    const { host, children, built } = rig({
+      cwd,
+      projectConfigDir,
+      endpoint: 'official',
+      operator: () => ready,
+      parentDeployment: {
+        provider: 'anthropic',
+        model: 'claude-test',
+        route: 'original-route',
+        routeKey: 'a'.repeat(64),
+      },
+      workerDeployment: {
+        provider: 'openai',
+        model: 'o3',
+        route: 'worker-route',
+        routeKey: 'b'.repeat(64),
+      },
+    });
+    const review = () => {
+      const value = host.reviewOperator(
+        { kind: 'spawn', target: 'reader', text: 'Compare the results' },
+        () => true,
+      );
+      if (typeof value === 'string') throw new Error(value);
+      return value;
+    };
+    try {
+      catalog('Check the results.');
+      const ambiguous = rig({
+        cwd,
+        projectConfigDir,
+        endpoint: 'official',
+        parentModel: 'model\u2028next',
+        operator: () => true,
+      });
+      try {
+        expect(
+          ambiguous.host.reviewOperator(
+            { kind: 'spawn', target: 'reader', text: 'Check' },
+            () => true,
+          ),
+        ).toContain('unavailable');
+        expect(ambiguous.children).toHaveLength(0);
+      } finally {
+        await ambiguous.host.close();
+      }
+      const previous = review();
+      catalog('A changed definition.');
+      expect(await previous.confirm()).toContain('changed');
+      const lost = review();
+      ready = false;
+      expect(await lost.confirm()).toContain('changed');
+      ready = true;
+      expect(children).toHaveLength(0);
+      const current = review();
+      expect(current.details.join(' ')).toContain('read_file');
+      expect(current.details.join(' ')).toContain('connection original-route');
+      expect(current.details.join(' ')).toContain('connection worker-route');
+      expect(current.details.join(' ')).not.toContain('a'.repeat(64));
+      expect(current.details.join(' ')).toContain('Turns 6 · Tool rounds per turn 4');
+      expect(current.details.join(' ')).toContain('Output tokens per request · 2048');
+      expect(current.details.join(' ')).not.toContain('write_file');
+      const reply = await current.confirm();
+      expect(reply).toContain('Starting work-');
+      const id = reply.split(' ')[1] ?? '';
+      await host.status([id], 1000);
+      const tell = host.reviewOperator({ kind: 'tell', target: id, text: 'Continue' }, () => true);
+      if (typeof tell === 'string') throw Error(tell);
+      expect(tell.details.join(' ')).toContain('Catalog agent · reader');
+      expect(tell.details.join(' ')).toContain('Turns 6 · Tool rounds per turn 4');
+      expect(await current.confirm()).toContain('changed');
+      expect(built).toHaveLength(1);
+      expect(built[0]?.agent.tools).toEqual(['read_file']);
+      expect(children[0]?.sent[0]).toContain('Compare the results');
+    } finally {
+      await host.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+  it('expires only the queued operator message and wakes the prior revision before a replacement settles', async () => {
+    vi.useFakeTimers();
+    const { host, children } = rig({
+      endpoint: 'official',
+      operator: () => true,
+      hang: true,
+      now: Date.now,
+      workerTimeoutMs: 600000,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'reader', task: 'Compare' });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const id = launch.worker.id;
+      await vi.advanceTimersByTimeAsync(1);
+      const tell = async (text: string) => {
+        const review = host.reviewOperator({ kind: 'tell', target: id, text }, () => true);
+        if (typeof review === 'string') throw Error(review);
+        expect(await review.confirm()).toContain('Queued');
+      };
+      await tell('Original');
+      await vi.advanceTimersByTimeAsync(299999);
+      expect(host.operator.inspect(id)?.followUps[0]?.status).toBe('queued');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(host.operator.inspect(id)?.followUps[0]).toMatchObject({
+        sender: 'operator',
+        status: 'expired',
+      });
+      await tell('Replacement');
+      const status = vi.fn();
+      void host.status([id], 10000).then(status);
+      children[0]?.release();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(children[0]?.sent[1]).toContain('[Follow-up from the operator');
+      expect(children[0]?.sent[1]).toContain('Replacement');
+      expect(status).toHaveBeenCalledWith([
+        expect.objectContaining({
+          status: 'refused',
+          reason: 'The assignment changed. Check the current worker status.',
+        }),
+      ]);
+      await host.control({ id, action: 'send', message: 'Agent follow-up' });
+      children[0]?.release();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(children[0]?.sent[2]).toContain('[Follow-up from the parent agent');
+      expect(
+        host.operator.inspect(id)?.followUps.map((item) => [item.sender, item.status]),
+      ).toEqual([
+        ['operator', 'expired'],
+        ['operator', 'sent'],
+        ['agent', 'sent'],
+      ]);
+      children[0]?.release();
+      await vi.advanceTimersByTimeAsync(1);
+    } finally {
+      vi.useRealTimers();
+      await host.close();
+    }
+  });
+  it.each(['send', 'expire', 'stop', 'withdraw', 'changed', 'budget', 'unavailable'] as const)(
+    'keeps queued steering on the reviewed assignment (%s)',
+    async (action) => {
+      let now = 1000;
+      let current = true;
+      const { host, children, notices } = rig({
+        endpoint: 'official',
+        operator: () => current,
+        hang: true,
+        now: () => now,
+        workerTimeoutMs: 600_000,
+      });
+      try {
+        const launch = await host.delegateTask({ name: 'reader', task: 'Read the results' });
+        if (launch.status !== 'accepted') throw new Error(launch.reason);
+        const id = launch.worker.id;
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(1));
+        const message = { kind: 'tell', target: id, text: 'Check one more line' } as const;
+        expect(typeof host.reviewOperator({ ...message, target: 'reader' }, () => true)).toBe(
+          'string',
+        );
+        let allowed = true;
+        const review = host.reviewOperator(message, () => {
+          if (!allowed && action === 'unavailable') throw new Error('closed');
+          return allowed;
+        });
+        if (typeof review === 'string') throw new Error(review);
+        if (action === 'changed') {
+          children[0]?.release();
+          await host.status([id], 1000);
+          expect(await review.confirm()).toContain('changed');
+          expect(children[0]?.sent).toHaveLength(1);
+          return;
+        }
+        expect(await review.confirm()).toContain('Queued');
+        expect(await review.confirm()).toContain('changed');
+        expect(children[0]?.sent).toHaveLength(1);
+        if (action === 'expire') now += 300_000;
+        if (action === 'withdraw') current = false;
+        if (action === 'budget' || action === 'unavailable') allowed = false;
+        if (action === 'stop') await host.control({ id, action: 'stop' });
+        children[0]?.release();
+        if (action === 'send') {
+          await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+          expect(children[0]?.sent[1]).toContain('Check one more line');
+          children[0]?.release();
+        }
+        await host.status([id], 1000);
+        if (action !== 'send') expect(children[0]?.sent).toHaveLength(1);
+        if (action === 'expire') expect(notices.join(' ')).toContain('expired');
+        if (action === 'withdraw' || !allowed) expect(notices.join(' ')).toContain('cancelled');
+      } finally {
+        await host.close();
+      }
+    },
+  );
+});
+
+it.each([
+  'paused',
+  'unknown',
+  'dropped',
+  'withdrawn',
+  'error',
+  'no frame',
+  'no response',
+  'no receipt',
+  'missing',
+] as const)('rechecks a %s delivery before a dependent read', async (state) => {
+  const { host, outcomes, children, reads } = rig({ hang: true });
+  try {
+    const worker = await host.delegateTask({ name: 'Checker', task: 'Inspect' });
+    if (worker.status !== 'accepted') throw new Error('missing worker');
+    const id = worker.worker.id;
+    const observer = host.waitFor([{ id }], 1000);
+    if (!observer) throw new Error('no observation');
+    children[0]?.release();
+    expect(await observer.untilYield()).toBe('settled');
+    const outcome = outcomes[0];
+    if (!outcome) throw new Error('missing report');
+    expect(observer.read().complete).toBe(true);
+    if (state === 'withdrawn') await host.close();
+    else if (state === 'error')
+      host.recordDelivery(outcome, { state: 'sent', frame: 'saved', response: 'unknown' });
+    else if (state === 'no receipt') host.recordDelivery(outcome, { state: 'sent' });
+    else if (state === 'no response')
+      host.recordDelivery(outcome, { state: 'sent', frame: 'saved' });
+    else if (state === 'no frame')
+      host.recordDelivery(outcome, { state: 'sent', response: 'finished' });
+    else if (state === 'missing')
+      host.recordDelivery(outcome, { state: 'sent', response: 'finished', frame: 'missing' });
+    else host.recordDelivery(outcome, { state });
+    expect(observer.read().complete).toBe(state === 'paused');
+    if (state !== 'paused') expect(JSON.stringify(observer.read())).not.toContain('found 3 issues');
+    expect(reads).not.toHaveBeenCalled();
+  } finally {
+    await host.close();
+  }
+});
+
+it.each(['sent', 'unknown', 'late'] as const)(
+  'retains siblings through a pending parent send (%s)',
+  async (receipt) => {
+    const { host, children, outcomes } = rig({ hang: true });
+    try {
+      const ids = [];
+      for (const name of ['A', 'B']) {
+        const run = await host.delegateTask({ name, task: 'Check the figures' });
+        if (run.status !== 'accepted') throw new Error(run.reason);
+        ids.push({ id: run.worker.id });
+      }
+      const watch = host.waitFor(ids, 5000);
+      if (!watch) throw new Error('missing observation');
+      children[0]?.release();
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      const first = outcomes[0];
+      if (!first) throw new Error('missing report');
+      if (receipt === 'late') {
+        children[1]?.release();
+        expect(await watch.untilYield()).toBe('settled');
+        expect(watch.read().complete).toBe(true);
+      }
+      host.beginDelivery(first);
+      if (receipt !== 'late') {
+        children[1]?.release();
+        await vi.waitFor(() => expect(outcomes).toHaveLength(2));
+        expect(host.operator.wait?.current()?.pending).toBe(1);
+      }
+      expect(watch.read().members.map((row) => row.state)).toEqual(['delivering', 'ready']);
+      expect(watch.read().complete).toBe(false);
+      host.recordDelivery(
+        first,
+        receipt === 'unknown'
+          ? { state: 'unknown' }
+          : { state: 'sent', frame: 'saved', response: 'finished' },
+      );
+      expect(await watch.untilYield()).toBe('settled');
+      expect(watch.read().complete).toBe(receipt !== 'unknown');
+      expect(watch.read().members[0]?.state).toBe(receipt === 'unknown' ? 'uncertain' : 'ready');
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it('uses the same root capacity and grant for attended readings and regular workers', async () => {
+  const denied = rig();
+  const { host, children } = rig({
+    onQuestion: () => {},
+    hang: true,
+    maxActive: 1,
+    maxCostMicrocents: 5000,
+    childCostLimit: 500,
+  });
+  try {
+    expect(denied.host.comparisonPolicy()).toBeUndefined();
+    const policy = host.comparisonPolicy();
+    if (!policy) throw new Error('no comparison policy');
+    expect(policy).toMatchObject({
+      sessionId: 'owner-session',
+      workers: 1,
+      rootCap: 5000,
+      workerCost: 500,
+    });
+    expect(policy.tree.admit()).toBe(true);
+    expect((await host.delegateTask({ name: 'reader', task: 'Check' })).status).toBe('refused');
+    expect(children).toHaveLength(0);
+    policy.tree.release();
+    expect((await host.delegateTask({ name: 'reader', task: 'Check' })).status).toBe('accepted');
+    expect(policy.tree.admit()).toBe(false);
+  } finally {
+    await host.close();
+    await denied.host.close();
+  }
+  expect(host.comparisonPolicy()).toBeUndefined();
+});
+
+it.each([true, false])(
+  'checks release tool availability (%s) separately from comparison and retains the original grant',
+  async (toolsQualified) => {
+    const { WorkerChoices } = await import('./worker-choices.js');
+    let mode: 'ask' | 'plan' = 'ask';
+    const choices = new WorkerChoices({
+      catalog: {
+        load: () => ({
+          refreshedAt: undefined,
+          entries: [
+            {
+              toolsQualified,
+              modelId: 'claude-test',
+              provider: 'anthropic',
+              displayName: 'Claude',
+              available: true,
+              priceKnown: false,
+              pricingSource: 'none',
+              deprecated: false,
+            },
+          ],
+        }),
+        captureConnection: () => () => true,
+      },
+      parent: { provider: 'anthropic', model: 'claude-test' },
+      review: () => Promise.resolve(false),
+      capped: () => false,
+      mode: () => mode,
+      current: () => true,
+      parentCurrent: () => true,
+    });
+    const { host } = rig({ choices, onQuestion: () => {} });
+    try {
+      const grant = host.releasePolicy()?.capture();
+      expect(!!grant?.()).toBe(toolsQualified);
+      const original = host.comparisonPolicy()?.capture();
+      expect(original?.()).toBe(true);
+      mode = 'plan';
+      choices.observeMode();
+      mode = 'ask';
+      expect(original?.()).toBe(false);
+      expect(host.comparisonPolicy()?.capture()?.()).toBe(true);
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it.each(['source', 'checked', 'pending'] as const)(
+  'retires the earlier automatic result on clock rollback at %s',
+  async (stage) => {
+    let now = 100000;
+    const { host, outcomes } = rig({ now: () => now, workerTimeoutMs: 600000 });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+      if (launch.status !== 'accepted') throw Error('Missing first launch');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      const first = outcomes[0];
+      if (!first) throw Error('Missing result');
+      if (stage !== 'source') {
+        now = 150000;
+        expect(host.isDeliveryPending(first)).toBe(true);
+      }
+      now -= 10000;
+      if (stage === 'pending') {
+        expect(host.isDeliveryPending(first)).toBe(false);
+        now += 10000;
+        expect(host.isDeliveryPending(first)).toBe(false);
+        return;
+      }
+      expect(
+        (
+          await host.control({
+            id,
+            action: 'send',
+            message: 'Review again',
+            assignmentRevision: 1,
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      await host.status([id], 1000);
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Return expired · Read explicitly' },
+      ]);
+      expect(outcomes).toHaveLength(2);
+      expect(outcomes.at(-1)?.worker.task).toBe('Review again');
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it.each(['withdraw', 'elapsed'] as const)(
+  'preserves original return limits in a transferred in-flight frame · %s',
+  async (stage) => {
+    let allowed = true;
+    let wall = 100000;
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { host, outcomes } = rig({
+      now: () => wall,
+      parentCurrent: () => allowed,
+      workerTimeoutMs: 600000,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'First' });
+      if (launch.status !== 'accepted') throw Error('Missing launch');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      wall += 1000;
+      monotonic.mockReturnValue(101000);
+      expect(
+        (
+          await host.control({
+            id,
+            action: 'send',
+            message: 'Other',
+            assignmentRevision: 1,
+            deliverable: 'additional',
+          })
+        ).status,
+      ).toBe('ok');
+      await host.status([id], 1000);
+      const prior = outcomes[1],
+        current = outcomes[2];
+      if (!prior || !current || prior.revision !== 1) throw Error('Missing earlier report');
+      expect(host.isDeliveryPending(prior)).toBe(true);
+      host.beginDelivery(prior);
+      if (stage === 'withdraw') allowed = false;
+      else monotonic.mockReturnValue(301000);
+      expect(host.isDeliveryPending(prior)).toBe(false);
+      allowed = true;
+      host.recordDelivery(prior, { state: 'sent' });
+      expect(host.operator.history?.(id)).toMatchObject([
+        { revision: 1, delivery: 'Delivery unknown' },
+      ]);
+      expect(host.isDeliveryPending(current)).toBe(true);
+    } finally {
+      monotonic.mockRestore();
+      await host.close();
+    }
+  },
+);
+
+it.each(['current', 'archived'] as const)(
+  'keeps a late acknowledgement unknown without a second pending check · %s',
+  async (kind) => {
+    let wall = 100000;
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { host, outcomes } = rig({ now: () => wall, workerTimeoutMs: 600000 });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'First' });
+      if (launch.status !== 'accepted') throw Error('Missing launch');
+      const id = launch.worker.id;
+      await host.status([id], 1000);
+      if (kind === 'archived') {
+        expect(
+          (
+            await host.control({
+              id,
+              action: 'send',
+              message: 'Other',
+              assignmentRevision: 1,
+              deliverable: 'additional',
+            })
+          ).status,
+        ).toBe('ok');
+        await host.status([id], 1000);
+      }
+      const frame = outcomes[kind === 'archived' ? 1 : 0];
+      if (!frame) throw Error('Missing frame');
+      wall += 299999;
+      monotonic.mockReturnValue(2000);
+      expect(host.isDeliveryPending(frame)).toBe(true);
+      host.beginDelivery(frame);
+      monotonic.mockReturnValue(2002);
+      host.recordDelivery(frame, { state: 'sent' });
+      if (kind === 'archived')
+        expect(host.operator.history?.(id)).toMatchObject([
+          { revision: 1, delivery: 'Delivery unknown' },
+        ]);
+      else expect(host.delivery(id, 1)?.state).toBe('unknown');
+    } finally {
+      monotonic.mockRestore();
+      await host.close();
+    }
+  },
+);
+
+it.each(['active', 'queued', 'pause', 'rollback'] as const)(
+  'preserves the earlier assignment limit at return · %s',
+  async (stage) => {
+    let wall = 100000;
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { host, outcomes, built, children } = rig({
+      now: () => wall,
+      workerTimeoutMs: 10000,
+      hangFirstOnly: true,
+      onQuestion: () => {},
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'Reader', task: 'First' });
+      if (launch.status !== 'accepted') throw Error('Missing launch');
+      const id = launch.worker.id;
+      if (stage === 'queued')
+        expect(
+          (
+            await host.control({
+              id,
+              action: 'send',
+              message: 'Other',
+              assignmentRevision: 1,
+              deliverable: 'additional',
+            })
+          ).status,
+        ).toBe('ok');
+      wall += stage === 'rollback' ? -1 : 1000;
+      monotonic.mockReturnValue(10000);
+      let expiry = 11000;
+      if (stage === 'pause') {
+        const ask = built[0]?.options.askUser;
+        if (!ask) throw Error('Missing relay');
+        const question = ask({
+          questions: [
+            {
+              header: 'Path',
+              question: 'Which way?',
+              multiSelect: false,
+              options: [
+                { label: 'Left', description: 'A' },
+                { label: 'Right', description: 'B' },
+              ],
+            },
+          ],
+        });
+        wall += 500;
+        monotonic.mockReturnValue(10500);
+        expect(
+          (await host.control({ id, action: 'answer', questionRevision: 1, message: 'Left' }))
+            .status,
+        ).toBe('ok');
+        await question;
+        expiry += 500;
+      }
+      children[0]?.release();
+      if (stage === 'queued') {
+        await vi.waitFor(() => expect(children[0]?.sent).toHaveLength(2));
+        children[0]?.release();
+      }
+      await host.status([id], 1000);
+      if (stage === 'rollback') {
+        expect(outcomes).toHaveLength(0);
+        return;
+      }
+      const first = outcomes[0];
+      if (!first) throw Error('Missing result');
+      if (stage === 'queued') expect(first.revision).toBe(1);
+      monotonic.mockReturnValue(expiry - 1);
+      expect(host.isDeliveryPending(first)).toBe(true);
+      monotonic.mockReturnValue(expiry);
+      expect(host.isDeliveryPending(first)).toBe(false);
+    } finally {
+      children[0]?.release();
+      monotonic.mockRestore();
+      await host.close();
+    }
+  },
+);
+
+const repeatedQuestion: AskUserRequest = {
+  questions: [
+    {
+      header: 'Path',
+      question: 'Which way?',
+      multiSelect: false,
+      options: [
+        { label: 'Left', description: 'Try left.' },
+        { label: 'Right', description: 'Try right.' },
+      ],
+    },
+  ],
+};
+
+it.each(['first', 'second', 'after-match'] as const)(
+  'requires a new parent card after an identical worker question disappears · %s',
+  async (order) => {
+    const { host, port, built, children } = rig({ hang: true, maxActive: 3, onQuestion: () => {} });
+    const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+    const delegates = port.delegates;
+    const sessionId = 'owner-session';
+    const guard = new EvidenceTools(new Set(), delegates, sessionId);
+    const evidence = new LiveEvidence(
+      PARENT,
+      () => true,
+      () => {},
+    );
+    evidence.protect();
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let cards = 0;
+    const ctx: ToolDispatchContext = {
+      ...delegates,
+      askUser: async () => {
+        cards++;
+        await pending;
+        return { kind: 'answered', answers: [{ selected: ['Left'] }] };
+      },
+      askUserTurn: { skipped: false },
+      nodeId: 'parent',
+      grantedToolIds: new Set(['ask_user', 'delegation_control']),
+      config: {},
+      toolPolicy: {},
+      fsScope: 'sandboxed',
+      gateApproved: false,
+      effects: unwiredEffectJournal(),
+      effectSlot: 0,
+    };
+    const ask = { type: 'tool_call', name: 'ask_user', id: 'ask', args: repeatedQuestion } as const;
+    const show = (context: ToolDispatchContext) =>
+      registry.dispatch(ask, guard.context(ask, context, evidence));
+    try {
+      const ids: string[] = [];
+      for (const name of ['first', 'second', 'independent']) {
+        const launch = await host.delegateTask({ name, task: 'review' });
+        if (launch.status !== 'accepted') throw Error('Missing launch');
+        ids.push(launch.worker.id);
+      }
+      const [first, second, third] = ids;
+      const one = built[0]?.options.askUser,
+        two = built[1]?.options.askUser;
+      if (!one || !two || !first || !second || !third) throw Error('Missing relay');
+      const a = one(repeatedQuestion);
+      const early = order === 'after-match' ? show(ctx) : undefined;
+      if (early) await vi.waitFor(() => expect(cards).toBe(1));
+      const b = two(structuredClone(repeatedQuestion));
+      expect(delegates.questionOwner?.(repeatedQuestion, sessionId)).toBeUndefined();
+      const showing = early ?? show(ctx);
+      await vi.waitFor(() => expect(cards).toBe(1));
+      const stopped = order === 'first' ? first : second;
+      const survivor = order === 'first' ? second : first;
+      expect(host.stop(stopped)).toBe(true);
+      await expect(order === 'first' ? a : b).resolves.toEqual({ kind: 'skipped' });
+      expect(delegates.questionOwner?.(repeatedQuestion, sessionId)?.id).toBe(survivor);
+      children[2]?.release();
+      await host.status([third], 1000);
+      expect(host.operator.worker(third)?.status).toBe('completed');
+      release();
+      await expect(showing).rejects.toBeInstanceOf(ToolCancelledError);
+      const control = {
+        type: 'tool_call',
+        name: 'delegation_control',
+        id: 'reply',
+        args: { id: survivor, action: 'answer', questionRevision: 1, message: 'Left' },
+      } as const;
+      expect(() => guard.context(control, ctx, evidence)).toThrow(ToolDeniedByUserError);
+      expect(host.operator.worker(survivor)?.question).toContain('Which way?');
+      const fresh = { ...ctx, askUserTurn: { skipped: false } };
+      expect((await show(fresh)).events.result.success).toBe(true);
+      expect(cards).toBe(2);
+      const reviewed = guard.context(control, fresh, evidence);
+      const dispatch = delegationDispatch(control, reviewed, delegates, sessionId);
+      const result = await registry.dispatch(control, { ...reviewed, ...dispatch?.context });
+      expect(unwrapUntrusted(result.toolResult).result).toMatchObject({ status: 'ok' });
+      await expect(order === 'first' ? b : a).resolves.toMatchObject({
+        kind: 'answered',
+        answers: [{ selected: ['Left'] }],
+      });
+      expect(() => guard.context(control, fresh, evidence)).toThrow(ToolDeniedByUserError);
+      expect(host.transcript(stopped).filter((row) => row.role === 'answer')).toEqual([]);
+      expect(host.transcript(survivor).filter((row) => row.role === 'answer')).toHaveLength(1);
+    } finally {
+      release();
+      await host.close();
+    }
+  },
+);
+
+it.each([
+  'answer',
+  'skip',
+  'delivery',
+  'match',
+  'before',
+  'status',
+  'contexts',
+  'wait',
+  'follow-up',
+] as const)(
+  'observes question expiry while the parent is busy before the timer callback · %s',
+  async (action) => {
+    const relays: import('./host.js').DelegatedQuestion[] = [];
+    const monotonic = vi.spyOn(performance, 'now').mockReturnValue(10);
+    const { host, built, port, children } = rig({
+      hang: true,
+      onQuestion: (q) => relays.push(q),
+      questionTimeoutMs: 10000,
+      maxActive: 2,
+    });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'review' });
+      const sibling = await host.delegateTask({ name: 'reader', task: 'inspect' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || sibling.status !== 'accepted' || !ask)
+        throw Error('Missing workers');
+      const id = launch.worker.id;
+      const first = ask(repeatedQuestion);
+      const frame = relays[0];
+      const match = () => port.delegates.questionOwner?.(repeatedQuestion, 'owner-session');
+      const card = match();
+      if (!card || !frame) throw Error('Missing relay');
+      children[1]?.release();
+      await host.status([sibling.worker.id], 1000);
+      expect(host.operator.worker(sibling.worker.id)?.status).toBe('completed');
+      monotonic.mockReturnValue(10009);
+      expect(card.current()).toBe(true);
+      expect(host.isDeliveryPending(frame)).toBe(true);
+      const answer = () =>
+        host.control({ id, action: 'answer', questionRevision: 1, message: 'Left' });
+      if (action === 'before') {
+        expect((await answer()).status).toBe('ok');
+        await expect(first).resolves.toMatchObject({ kind: 'answered' });
+        return;
+      }
+      const wait =
+        action === 'wait' ? host.waitFor([{ id }, { id: sibling.worker.id }], 1000) : undefined;
+      monotonic.mockReturnValue(10010);
+      if (action === 'status') {
+        const [row] = await host.status([id], undefined);
+        expect(row).toMatchObject({ status: 'ok', worker: { id } });
+        expect(row).not.toHaveProperty('worker.question');
+        expect(row).not.toHaveProperty('worker.questionRevision');
+      }
+      if (action === 'contexts') {
+        const result = await host.lookup('contexts', 1);
+        expect(result).toHaveProperty('contexts.0.id', id);
+        expect(result).not.toHaveProperty('contexts.0.questionRevision');
+      }
+      if (action === 'wait') expect(wait?.read().members[0]?.state).toBe('running');
+      if (action === 'follow-up')
+        expect((await host.control({ action: 'send', id, message: 'next' })).status).toBe('ok');
+      if (action === 'answer') expect((await answer()).status).toBe('refused');
+      if (action === 'delivery') expect(host.isDeliveryPending(frame)).toBe(false);
+      if (action === 'match') expect(match()).toBeUndefined();
+      if (action === 'skip') card.skip?.();
+      expect(card.current()).toBe(false);
+      expect(host.transcript(id).at(-1)?.text).toBe('The question timed out.');
+      await expect(first).resolves.toEqual({ kind: 'skipped' });
+      const next = ask(repeatedQuestion);
+      card.skip?.();
+      expect((await answer()).status).toBe('refused');
+      expect(match()?.revision).toBe(2);
+      host.stop(id);
+      await expect(next).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      monotonic.mockRestore();
+      await host.close();
+    }
+  },
+);
+
+it.each(['aborted', 'capacity', 'overflow', 'throw', 'withdrawn'] as const)(
+  'keeps a live match after a rejected duplicate · %s',
+  async (reason) => {
+    const tree = new DelegationTree(2);
+    const relay = vi.fn();
+    const { host, built, port, notices } = rig({
+      hang: true,
+      onQuestion: (question) => {
+        relay(question);
+        if (relay.mock.calls.length === 1) return;
+        if (reason === 'overflow') host.recordDelivery(question, { state: 'dropped' });
+        if (reason === 'throw') throw Error('Child queue full');
+        if (reason === 'withdrawn') host.stop(question.worker.id);
+      },
+      maxActive: 2,
+      tree,
+    });
+    try {
+      for (const name of ['first', 'second'])
+        expect((await host.delegateTask({ name, task: 'review' })).status).toBe('accepted');
+      const first = built[0]?.options.askUser,
+        second = built[1]?.options.askUser;
+      if (!first || !second) throw Error('Missing worker');
+      const a = first(repeatedQuestion);
+      const match = port.delegates.questionOwner?.(repeatedQuestion, 'owner-session');
+      expect(match?.current()).toBe(true);
+      const signal = new AbortController();
+      if (reason === 'aborted') signal.abort();
+      else if (reason === 'capacity')
+        while (tree.retention.hold({}, 0, () => {})) {
+          /* Fill the bounded frame ledger. */
+        }
+      const rejected = second(structuredClone(repeatedQuestion), signal.signal);
+      if (reason === 'aborted')
+        await expect(rejected).rejects.toMatchObject({ name: 'AbortError' });
+      else await expect(rejected).resolves.toEqual({ kind: 'skipped' });
+      expect(relay).toHaveBeenCalledTimes(reason === 'capacity' || reason === 'aborted' ? 1 : 2);
+      expect(match?.current()).toBe(reason !== 'withdrawn');
+      if (reason !== 'withdrawn') expect(notices.join(' ')).not.toContain('fresh card');
+      port.delegates.questionOwner?.(repeatedQuestion, 'owner-session')?.skip?.();
+      await expect(a).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      await host.close();
+    }
+  },
+);
+
+it.each([
+  'withdrawal',
+  'new duplicate',
+  'expiry',
+  'parent stop',
+  'expiry answer',
+  'expiry skip',
+  'ambiguous answer',
+  'ambiguous skip',
+  'late dispatch',
+] as const)('retires the actual worker question card with its delivery · %s', async (reason) => {
+  vi.useFakeTimers({ toFake: ['performance'] });
+  const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+  const ask = createAskUserPort();
+  ask.bind(store);
+  const { host, built, port, notices } = rig({
+    hang: true,
+    maxActive: 2,
+    onQuestion: (q) => inbox.enqueue(q),
+    questionTimeoutMs: 10000,
+  });
+  const inbox: WorkerInbox = new WorkerInbox(
+    (source, check) => host.isDeliveryPending(source, check),
+    () => {
+      throw Error('Unexpected drop');
+    },
+  );
+  const evidence = new LiveEvidence(
+    PARENT,
+    () => true,
+    () => {},
+  );
+  evidence.protect();
+  host.bindEvidence(evidence);
+  const session = 'owner-session';
+  const guard = new EvidenceTools(new Set(), port.delegates, session);
+  const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+  const parent = new AbortController();
+  const turn = { skipped: false };
+  const ctx: ToolDispatchContext = {
+    ...port.delegates,
+    askUser: ask.delegate,
+    askUserTurn: turn,
+    signal: parent.signal,
+    nodeId: 'parent',
+    grantedToolIds: new Set(['ask_user', 'delegation_control']),
+    config: {},
+    toolPolicy: {},
+    fsScope: 'sandboxed',
+    gateApproved: false,
+    effects: unwiredEffectJournal(),
+    effectSlot: 0,
+  };
+  const call = {
+    type: 'tool_call',
+    name: 'ask_user',
+    id: 'ask',
+    args: repeatedQuestion,
+  } as const;
+  const show = (context: ToolDispatchContext) =>
+    registry.dispatch(call, guard.context(call, context, evidence));
+  try {
+    const a = await host.delegateTask({ name: 'first', task: 'review' });
+    const b = await host.delegateTask({ name: 'second', task: 'review' });
+    const first = built[0]?.options.askUser,
+      second = built[1]?.options.askUser;
+    if (!first || !second || a.status !== 'accepted' || b.status !== 'accepted')
+      throw Error('Missing worker');
+    const one = first(repeatedQuestion);
+    const two =
+      reason === 'withdrawal' || reason.startsWith('ambiguous')
+        ? second(structuredClone(repeatedQuestion))
+        : undefined;
+    const { frames } = inbox.take();
+    expect(frames).toHaveLength(two ? 2 : 1);
+    const delivery = host.trackDeliveries(frames.map((f) => f.source));
+    evidence.bindRevision(delivery.current);
+    const input = evidence.automatic(frames, (source, check) =>
+      host.deliveryRevision(source, check),
+    );
+    const scope = input.frames[0]?.scope;
+    if (!scope) throw Error('Missing scope');
+    const allowed = () => evidence.allows(scope, 'turn', PARENT.model, PARENT.provider);
+    expect(allowed()).toBe(true);
+    if (reason === 'late dispatch') {
+      vi.advanceTimersByTime(10000);
+      const shown = vi.spyOn(store, 'requestQuestion');
+      const dispatch = show(ctx).catch((error: unknown) => error);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(shown).not.toHaveBeenCalled();
+      expect(await dispatch).toBeInstanceOf(ToolCancelledError);
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      delivery.end();
+      return;
+    }
+    const outcome = expect(show(ctx)).rejects.toBeInstanceOf(ToolCancelledError);
+    await vi.waitFor(() => expect(store.getSnapshot().questionFrame).toBeDefined());
+    const frame = store.getSnapshot().questionFrame;
+    let visible = frame;
+    store.bindQuestionVisibility(() => store.getSnapshot().questionFrame === visible);
+    vi.advanceTimersByTime(2000);
+    if (reason.endsWith('answer') || reason.endsWith('skip')) {
+      if (reason.startsWith('expiry')) vi.advanceTimersByTime(8000);
+      if (reason.endsWith('answer')) store.handleReviewInput('1', {});
+      else store.handleReviewInput('s', { ctrl: true });
+      await outcome;
+      expect(store.getSnapshot().state.transcript).toHaveLength(0);
+      expect(store.getSnapshot().question).toBeUndefined();
+      expect(turn.skipped).toBe(false);
+      delivery.end();
+      if (two) {
+        expect(host.stop(b.worker.id)).toBe(true);
+        expect(host.stop(a.worker.id)).toBe(true);
+        await expect(two).resolves.toEqual({ kind: 'skipped' });
+      }
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      return;
+    }
+    if (reason === 'parent stop') parent.abort();
+    else if (reason === 'expiry') {
+      vi.advanceTimersByTime(8000);
+      expect(delivery.current()).toBe(false);
+    } else {
+      const duplicate = two ?? second(structuredClone(repeatedQuestion));
+      if (two) expect(store.getSnapshot().questionFrame).toBe(frame);
+      expect(host.stop(b.worker.id)).toBe(true);
+      await expect(duplicate).resolves.toEqual({ kind: 'skipped' });
+      expect(notices.join(' ')).toContain('fresh card');
+      if (two) expect(allowed()).toBe(false);
+    }
+    await outcome;
+    expect(store.getSnapshot().question).toBeUndefined();
+    expect(turn.skipped).toBe(false);
+    expect(host.transcript(a.worker.id).some((row) => row.role === 'answer')).toBe(false);
+    expect(inbox.take().frames).toHaveLength(0);
+    delivery.end();
+    evidence.bindRevision(undefined);
+    if (reason === 'expiry') {
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      return;
+    }
+    if (reason === 'parent stop') {
+      expect(host.stop(a.worker.id)).toBe(true);
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      return;
+    }
+    const fresh = { ...ctx, askUserTurn: { skipped: false } };
+    const reopened = show(fresh);
+    await vi.waitFor(() => expect(store.getSnapshot().questionFrame).toBeDefined());
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('1', {});
+    expect(store.getSnapshot().questionFrame).toBeDefined();
+    visible = store.getSnapshot().questionFrame;
+    expect(visible).not.toBe(frame);
+    vi.advanceTimersByTime(2000);
+    store.handleReviewInput('2', {});
+    expect((await reopened).events.result.success).toBe(true);
+    const control = {
+      type: 'tool_call',
+      name: 'delegation_control',
+      id: 'reply',
+      args: { id: a.worker.id, action: 'answer', questionRevision: 1, message: 'Right' },
+    } as const;
+    const reviewed = guard.context(control, fresh, evidence);
+    const dispatch = delegationDispatch(control, reviewed, port.delegates, session);
+    await registry.dispatch(control, { ...reviewed, ...dispatch?.context });
+    await expect(one).resolves.toMatchObject({
+      kind: 'answered',
+      answers: [{ selected: ['Right'] }],
+    });
+  } finally {
+    parent.abort();
+    vi.useRealTimers();
+    await host.close();
+  }
+});
+
+it('uses the earliest worker question deadline through a later lead card', async () => {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(1);
+  const { host, built, port } = rig({
+    hang: true,
+    maxDepth: 2,
+    onQuestion: () => {},
+    questionTimeoutMs: 10000,
+  });
+  try {
+    const lead = await host.delegateTask({ name: 'Lead', task: 'Review' });
+    const delegates = built[0]?.options.delegation;
+    const relay = built[0]?.options.askUser;
+    if (lead.status !== 'accepted' || !delegates || !relay) throw Error('Missing lead');
+    const leaf = await delegates.delegateTask({ name: 'Leaf', task: 'Inspect' });
+    const ask = built[1]?.options.askUser;
+    if (leaf.status !== 'accepted' || !ask) throw Error('Missing leaf');
+    const lower = ask(repeatedQuestion);
+    clock.mockReturnValue(501);
+    const evidence = new LiveEvidence(
+      PARENT,
+      () => true,
+      () => {},
+    );
+    evidence.protect();
+    const guard = new EvidenceTools(new Set(), delegates, 'child-1');
+    const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+    const call = {
+      type: 'tool_call',
+      name: 'ask_user',
+      id: 'ask',
+      args: repeatedQuestion,
+    } as const;
+    const upper = registry.dispatch(
+      call,
+      guard.context(
+        call,
+        {
+          ...delegates,
+          askUser: relay,
+          askUserTurn: { skipped: false },
+          nodeId: 'lead',
+          grantedToolIds: new Set(['ask_user']),
+          config: {},
+          toolPolicy: {},
+          fsScope: 'sandboxed',
+          gateApproved: false,
+          effects: unwiredEffectJournal(),
+          effectSlot: 0,
+        },
+        evidence,
+      ),
+    );
+    const match = () => port.delegates.questionOwner?.(repeatedQuestion, 'owner-session');
+    await vi.waitFor(() => expect(match()?.current()).toBe(true));
+    clock.mockReturnValue(10000);
+    expect(match()?.current()).toBe(true);
+    clock.mockReturnValue(10001);
+    const stopped = expect(upper).rejects.toBeInstanceOf(ToolCancelledError);
+    expect(
+      (
+        await host.control({
+          id: lead.worker.id,
+          action: 'answer',
+          questionRevision: 1,
+          message: 'Left',
+        })
+      ).status,
+    ).toBe('refused');
+    await stopped;
+    await expect(lower).resolves.toEqual({ kind: 'skipped' });
+    expect(host.transcript(lead.worker.id).some((r) => r.role === 'answer')).toBe(false);
+    expect(host.transcript(leaf.worker.id).some((r) => r.role === 'answer')).toBe(false);
+  } finally {
+    clock.mockRestore();
+    await host.close();
+  }
+});
+
+it('keeps an overflow notice local when a retired relay has no remaining frames', async () => {
+  const { host, children, built } = rig({
+    hang: true,
+    maxDepth: 2,
+    maxActive: 12,
+    onQuestion: () => {},
+  });
+  try {
+    const launch = await host.delegateTask({ name: 'Lead', task: 'Review' });
+    const nested = built[0]?.options.delegation;
+    const lead = children[0];
+    if (launch.status !== 'accepted' || !nested || !lead) throw Error('Missing lead');
+    const start = async (index: number) => {
+      const worker = await nested.delegateTask({
+        name: 'Reader ' + String(index),
+        task: 'Inspect',
+      });
+      if (worker.status !== 'accepted') throw Error(worker.reason);
+      return worker.worker.id;
+    };
+    const first = await start(1);
+    const ask = (index: number) => {
+      const delegate = built[index]?.options.askUser;
+      if (!delegate) throw Error('Missing question relay');
+      return delegate;
+    };
+    const questions = [ask(1)(repeatedQuestion)];
+    const delivery = vi.spyOn(lead.session, 'sendMessage');
+    let interrupt = () => {};
+    delivery.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          interrupt = () => {
+            lead.liveEvidence.questionInterrupted();
+            lead.emit({
+              ...base('session:turn_completed', lead.sessionId),
+              stopReason: 'error',
+              error: { code: 'cancelled', message: 'Card retired', retryable: false },
+              tokensUsed: { input: 12, output: 3 },
+            });
+            resolve();
+          };
+        }),
+    );
+    lead.release();
+    await vi.waitFor(() => expect(delivery).toHaveBeenCalledOnce());
+    const queued: string[] = [];
+    for (let i = 2; i <= 9; i++) {
+      queued.push(await start(i));
+      questions.push(
+        ask(i)({
+          questions: repeatedQuestion.questions.map((q) => ({ ...q, header: 'Path ' + String(i) })),
+        }),
+      );
+    }
+    const last = await start(10);
+    children[10]?.release();
+    await vi.waitFor(() => expect(host.operator.worker(last)?.status).toBe('completed'));
+    for (const id of [...queued, first]) await nested.delegationControl({ id, action: 'stop' });
+    expect(await Promise.all(questions)).toEqual(
+      Array.from({ length: 9 }, () => ({ kind: 'skipped' })),
+    );
+    interrupt();
+    await host.status([launch.worker.id], 500);
+    expect(delivery).toHaveBeenCalledOnce();
+    expect(host.operator.worker(launch.worker.id)?.status).toBe('failed');
+    expect(host.transcript(launch.worker.id).at(-1)?.text).toContain('could not be delivered');
+  } finally {
+    await host.close();
+  }
+});
+
+it('does not retire a worker question for an unavailable catalog duplicate', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'relavium-catalog-question-'));
+  const projectConfigDir = join(root, '.relavium');
+  const { host, port, built, children } = rig({
+    projectConfigDir,
+    cwd: root,
+    hang: true,
+    maxActive: 2,
+    onQuestion: (frame) => inbox.enqueue(frame),
+  });
+  const inbox: WorkerInbox = new WorkerInbox(
+    (frame, check) => host.isDeliveryPending(frame, check),
+    (frame) => host.recordDelivery(frame, { state: 'dropped' }),
+  );
+  try {
+    mkdirSync(join(projectConfigDir, 'agents'), { recursive: true });
+    writeFileSync(
+      join(projectConfigDir, 'agents', 'reader.agent.yaml'),
+      [
+        'id: reader',
+        'model: gpt-5.4',
+        'provider: openai',
+        'system_prompt: Review the notes.',
+        'tools: [ask_user]',
+      ].join('\n'),
+    );
+    const a = await host.delegateTask({ name: 'First', task: 'Inspect' });
+    const b = await host.invokeCatalog('reader', { task: 'Read' });
+    if (a.status !== 'accepted' || b.status !== 'accepted') throw Error('Expected workers');
+    await vi.waitFor(() => expect(built[1]?.options.askUser).toBeDefined());
+    const child = children[1];
+    if (!child) throw Error('Missing worker');
+    const first = built[0]?.options.askUser?.(repeatedQuestion);
+    const match = port.delegates.questionOwner?.(repeatedQuestion, 'owner-session');
+    expect(match?.current()).toBe(true);
+    vi.spyOn(child.session, 'canContinueRecipient').mockReturnValue(false);
+    const duplicate = built[1]?.options.askUser?.(structuredClone(repeatedQuestion));
+    expect(inbox.size).toBe(1);
+    expect(match?.current()).toBe(true);
+    await expect(duplicate).resolves.toEqual({ kind: 'skipped' });
+    match?.skip?.();
+    await expect(first).resolves.toEqual({ kind: 'skipped' });
+  } finally {
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each(
+  (['home-chat', 'standalone-chat'] as const).flatMap((surface) =>
+    (['alt', 'inline'] as const).map((renderer) => ({ surface, renderer })),
+  ),
+)(
+  'keeps an edited draft across competing worker cards · $surface $renderer',
+  async ({ surface, renderer }) => {
+    const { mountHostedChat, mountStandaloneChat } =
+      await import('../render/tui/surface-matrix/chat-host.js');
+    const { KEYS } = await import('../render/tui/surface-matrix/home-host.js');
+    const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
+    const { host, port, built, children } = rig({ hang: true, maxActive: 3, onQuestion: () => {} });
+    const activity = createDelegationsActivityPort({
+      operator: host.operator,
+      list: () => host.list(),
+      result: (id) => host.result(id),
+      stop: (id) => host.stop(id),
+    });
+    const variant = { renderer, color: false, size: { cols: 80, rows: 24 } };
+    const options = { reports: { surface, activity } };
+    const m =
+      surface === 'home-chat'
+        ? await mountHostedChat(variant, options)
+        : mountStandaloneChat(variant, options);
+    const approve = new AbortController();
+    const ask = createAskUserPort();
+    ask.bind(m.store);
+    const press = async (bytes: string) => {
+      m.skip(2100);
+      m.key(bytes);
+      await m.settle();
+    };
+    const visible = (text: string) =>
+      vi.waitFor(() => expect(m.text()).toContain(text), { timeout: 3000 });
+    const reports = await import('../popups/report-port.js');
+    const open = reports.openReport;
+    let finishLoading = () => {};
+    const loading = new Promise<void>((resolve) => {
+      finishLoading = resolve;
+    });
+    const opening = vi.spyOn(reports, 'openReport').mockImplementationOnce(async (request) => {
+      await loading;
+      await open(request);
+    });
+    const shown = vi.spyOn(m.store, 'acknowledgeQuestionFrame');
+    const draft = 'Yarım kalan taslak';
+    const request: AskUserRequest = {
+      questions: repeatedQuestion.questions.map((q) => ({ ...q, question: 'Retiring choice?' })),
+    };
+    const approval = () =>
+      m.store.requestApproval(
+        { toolId: 'write_file', action: 'fs_write', preview: { path: 'pending.md' } },
+        false,
+        approve.signal,
+      );
+    try {
+      await m.settle();
+      m.store.apply({
+        ...base('session:turn_started', 'matrix-session'),
+        timestamp: new Date().toISOString(),
+      });
+      await press(draft);
+      await visible(draft);
+      const first = await host.delegateTask({ name: 'first', task: 'inspect' });
+      const second = await host.delegateTask({ name: 'second', task: 'inspect' });
+      const peer = await host.delegateTask({ name: 'peer', task: 'inspect' });
+      const left = built[0]?.options.askUser;
+      const right = built[1]?.options.askUser;
+      if (
+        !left ||
+        !right ||
+        first.status !== 'accepted' ||
+        second.status !== 'accepted' ||
+        peer.status !== 'accepted'
+      )
+        throw Error('Missing worker');
+      const one = left(request);
+      const two = right(repeatedQuestion);
+      const guard = new EvidenceTools(new Set(), port.delegates, 'owner-session');
+      const evidence = new LiveEvidence(
+        PARENT,
+        () => true,
+        () => {},
+      );
+      evidence.protect();
+      const call = { type: 'tool_call', name: 'ask_user', id: 'ask', args: request } as const;
+      const context: ToolDispatchContext = {
+        ...port.delegates,
+        askUser: ask.delegate,
+        askUserTurn: { skipped: false },
+        nodeId: 'parent',
+        grantedToolIds: new Set(['ask_user', 'delegation_control']),
+        config: {},
+        toolPolicy: {},
+        fsScope: 'sandboxed',
+        gateApproved: false,
+        effects: unwiredEffectJournal(),
+        effectSlot: 0,
+      };
+      const registry = createToolRegistry({ tools: BUILTIN_TOOLS, host: {} });
+      const retired = expect(
+        registry.dispatch(call, guard.context(call, context, evidence)),
+      ).rejects.toBeInstanceOf(ToolCancelledError);
+      await visible('Retiring choice?');
+      // A rendered string does not establish that the current card owns input.
+      await vi.waitFor(() => {
+        const frame = m.store.getSnapshot().questionFrame;
+        expect(frame).toBeDefined();
+        expect(shown.mock.calls.some(([seen]) => seen === frame)).toBe(true);
+      });
+      await expect(approval()).rejects.toMatchObject({ name: 'AbortError' });
+      await press('\u001b[1;5B');
+      const started = opening.mock.results[0];
+      if (started?.type !== 'return') throw Error('Expected an Activity open request');
+      const input = vi.spyOn(m.store, 'handleReviewInput');
+      await press('1');
+      expect(m.store.getSnapshot().question).toBeDefined();
+      expect(input).not.toHaveBeenCalled();
+      input.mockRestore();
+      finishLoading();
+      await started.value;
+      expect(m.popupFrame()?.spec.id).toBe('activity');
+      await visible('L1 first');
+      const { highlightedRow } = await import('../popups/popup-reducer.js');
+      const selected = m.popupFrame();
+      expect(selected && highlightedRow(selected)?.id).toBe('delegate:' + first.worker.id);
+      const sends = children.map((c) => c.sent.length);
+      expect(sends).toEqual([1, 1, 1]);
+      children[2]?.release();
+      expect(host.stop(first.worker.id)).toBe(true);
+      await retired;
+      await expect(one).resolves.toEqual({ kind: 'skipped' });
+      await host.status([peer.worker.id], 1000);
+      expect(host.operator.worker(peer.worker.id)?.status).toBe('completed');
+      expect(m.store.getSnapshot().question).toBeUndefined();
+      await m.settle();
+      await vi.waitFor(() => {
+        expect(m.popupFrame()?.spec.id).toBe('activity');
+        expect(m.text()).toContain('L1 second');
+        expect(m.text()).toContain('1 waiting');
+        expect(m.text()).not.toContain('Reti');
+      });
+      expect(host.operator.worker(first.worker.id)?.question).toBeUndefined();
+      const pending = expect(approval()).rejects.toMatchObject({ name: 'AbortError' });
+      const active = m.store.getSnapshot().approval;
+      expect(active).toBeDefined();
+      // A new approval takes priority. Reopen Activity deliberately.
+      await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+      await visible('Ctrl+Y');
+      await press('\u001b[1;5B');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      const routed = vi.spyOn(m.store, 'handleReviewInput');
+      await press('1');
+      await press(KEYS.ctrlY);
+      await press(KEYS.ctrlN);
+      expect(routed).not.toHaveBeenCalled();
+      expect(m.store.getSnapshot().approval).toBe(active);
+      expect(host.operator.worker(second.worker.id)?.question).toContain('Which way?');
+      expect(host.transcript(second.worker.id).some((row) => row.role === 'answer')).toBe(false);
+      approve.abort();
+      await pending;
+      await m.settle();
+      if (m.popupFrame()) await press(KEYS.escape);
+      await vi.waitFor(() => expect(m.popups.getSnapshot().open).toBe(false));
+      await visible(draft);
+      await press(' ');
+      await press('devam');
+      await press(KEYS.enter);
+      expect(m.store.getSnapshot().queue.items.map((x) => x.text)).toEqual([draft + ' devam']);
+      expect(m.text()).not.toContain('Retiring choice?');
+      expect(m.text()).not.toContain('pending.md');
+      expect(m.submitted).toEqual([]);
+      expect(children.map((c) => c.sent.length)).toEqual(sends);
+      expect(host.stop(second.worker.id)).toBe(true);
+      await expect(two).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      finishLoading();
+      opening.mockRestore();
+      shown.mockRestore();
+      approve.abort();
+      m.store.sealToolPreviews();
+      m.unmount();
+      await host.close();
+    }
+  },
+  15000,
 );

@@ -102,12 +102,20 @@ const HOSTILE: readonly TranscriptEntry[] = [
     text: '⇄ model changed claude-a → claude-b — the new model sees the text',
     hostLead: 'modelSwitch',
   },
+  { role: 'notice', text: 'Started 2', agentActivity: true },
   { role: 'user', text: 'USER-2 second turn\n› a pasted line after a newline\n▸ and another' },
   { role: 'assistant', text: `${'中'.repeat(40)}›x wide glyphs at the wrap boundary` },
 ];
 
 /** The roles in the order a cell is looked up: `notice` after `modelSwitch`, whose word (`note`) it shares, so a `note` cell reads as `notice`. */
-const ROLES: readonly MarginRole[] = ['yourTurn', 'toolCall', 'modelSwitch', 'agent', 'notice'];
+const ROLES: readonly MarginRole[] = [
+  'yourTurn',
+  'toolCall',
+  'modelSwitch',
+  'agent',
+  'agentActivity',
+  'notice',
+];
 
 /** What each mark may stand beside: the row's content (right of the margin, trailing blanks dropped). */
 const OWNERS: Readonly<Record<MarginRole, (content: string) => boolean>> = {
@@ -120,6 +128,7 @@ const OWNERS: Readonly<Record<MarginRole, (content: string) => boolean>> = {
     ['  forged turn', '  forged live turn', '  heading', '#   heading', '中'].some((head) =>
       content.startsWith(head),
     ) || startsWithMarginWord(content),
+  agentActivity: (content) => content === 'Started 2',
   // The notice header, the model switch in word form or a continuation starting with a role word.
   notice: (content) =>
     content.startsWith('! cat evil.txt') ||
@@ -140,6 +149,8 @@ function marginViolations(frame: readonly string[], grid: ChatGrid, form: Margin
     if (margin.trim() === '') return;
     const role = cells.get(margin);
     const content = row.slice(grid.margin).trimEnd();
+    // The inline speaker word of an activity event is also 'note'.
+    if (form === 'word' && role === 'notice' && OWNERS.agentActivity(content)) return;
     if (role === undefined || !OWNERS[role](content))
       out.push(`row ${index}: ${JSON.stringify(row)}`);
   });
@@ -217,7 +228,7 @@ describe.each([
       expect([...marks].sort()).toEqual(
         (form === 'word'
           ? ['agent', 'notice', 'toolCall', 'yourTurn']
-          : ['modelSwitch', 'notice', 'toolCall', 'yourTurn']
+          : ['modelSwitch', 'notice', 'toolCall', 'yourTurn', 'agentActivity']
         ).sort(),
       );
     },

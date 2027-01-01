@@ -35,6 +35,7 @@ import {
   glyph,
   plainFormInForce,
   statusCell,
+  toneOf,
   type GlyphRole,
   type StatusGlyphRole,
 } from '../render/tui/glyphs.js';
@@ -43,10 +44,12 @@ import {
   inertLegendText,
   legend,
   legendSeparator,
+  legendItems,
   renderedLegendRows,
   legendSpans,
   type LegendExit,
   type LegendItem,
+  type LegendRender,
 } from '../render/tui/legend.js';
 import {
   clampSpans,
@@ -146,6 +149,15 @@ export interface PopupListRow {
    * never the only carrier of the state, because the words always follow it.
    */
   readonly tail?: PopupRowTail | undefined;
+  /** Keep a short status at the right edge. Try whole, host-ordered summaries before cutting prose. */
+  readonly columns?: {
+    readonly strongLabel?: boolean;
+    readonly compact?: readonly string[];
+    readonly attention?: boolean;
+  };
+  /** A title in the existing gap above this row's preview. */
+  readonly previewTitle?: string;
+
   /** `false` ⇒ the row cannot act: it is drawn dim with `reason`, the arrows skip it and `Enter` on it answers nothing. */
   readonly enabled?: boolean | undefined;
   readonly reason?: string | undefined;
@@ -268,9 +280,15 @@ type PopupBodyContent =
             readonly selected: number;
             /** What `←/→` does, as the legend names it (`tabs` on a work sheet; `list` unless said). */
             readonly verb?: string | undefined;
+            /** Prefer a host navigation hint next to the tabs when it fits. */
+            readonly inlineKey?: '←/→';
+            /** Offer a selected row's navigation shortcut alongside the tab hint when both fit. */
+            readonly inlineControl?: string;
           }
         | undefined;
       readonly lead?: string | undefined;
+      /** Separate host-supplied facts following the heading. Each is scrubbed and wrapped independently. */
+      readonly leadDetails?: readonly string[];
       /**
        * The row the highlight goes to when these rows land on a step that showed none before (a list read in the popup's own work, `/workflows`
        * reopened on the workflow it was left on): by id, and only for a row that can act. Once a list is in place the highlight stays on the row it
@@ -439,8 +457,10 @@ function effectRows(row: PopupListRow | undefined, width: number): readonly stri
   if (row?.effect === undefined || row.section === true) return [];
   const cue = row.effectTone === 'warn' && plainFormInForce() ? `${glyph('warning')} ` : '';
   return [
-    ...wrapRows(`${cue}${popupText(row.effect)}`, width),
-    ...(row.effectDetails ?? []).flatMap((line) => wrapRows(popupText(line), width)),
+    ...wrapEstimate(`${cue}${popupText(row.effect)}`, width, (text) => wrapRows(text, width)),
+    ...(row.effectDetails ?? []).flatMap((line) =>
+      wrapEstimate(popupText(line), width, (text) => wrapRows(text, width)),
+    ),
   ];
 }
 
@@ -468,13 +488,18 @@ function effectBlock(
   rows: readonly PopupListRow[],
   highlighted: PopupListRow | undefined,
   width: number,
+  hint?: LegendRender,
 ): SheetLine[] {
   const room = effectRoom(rows, width);
   if (room === 0) return [];
   const tone = highlighted?.effectTone === 'warn' ? 'notice' : 'message';
   const shown = effectRows(highlighted, width).map((text) => bodyLine(tone, text, width));
   while (shown.length < room) shown.push(bodyLine('text', '', width));
-  return [bodyLine('text', '', width), ...shown];
+  const divider = highlighted?.previewTitle;
+  if (!divider) return [bodyLine('text', '', width), ...shown];
+  const at = width - (hint ? displayWidth(hint.text) : 0);
+  const rule = titleRule(popupText(divider), hint ? at - 1 : width);
+  return [hint ? appendHint(rule, hint, at) : rule, ...shown];
 }
 
 /** The index of `field`'s option `id`, else of its `initial` option, else the first: where a field opens and where it stays when it is rebuilt. */
@@ -527,6 +552,51 @@ function clippedLine(
 ): SheetLine {
   const clipped = clipPopupLine(text, width);
   return { kind, text: clipped, spans: [...clampSpans(spans, clipped.length)] };
+}
+
+type ListTabs = NonNullable<Extract<PopupContent, { kind: 'list' }>['tabs']>;
+
+// Share the fit decision with the footer. Never remove a tab or the
+// selected marker to make room for a hint.
+export function listTabHint(tabs: ListTabs, width: number, row?: PopupListRow) {
+  if (!tabs.inlineKey) return;
+  const plain = plainFormInForce();
+  const tab = { keys: tabs.inlineKey, verb: 'tabs' };
+  const used = tabs.labels.reduce((n, label) => n + 4 + displayWidth(popupText(label)), -1);
+  const extra = row?.controls?.find((control) => control.key === tabs.inlineControl);
+  if (extra) {
+    const combined = legendItems([{ keys: extra.key, verb: extra.verb }, tab], plain);
+    const at = width - displayWidth(combined.text);
+    if (used + 2 <= at) return { ...combined, at, control: extra.key, preview: undefined };
+  }
+  const hint = legendItems([tab], plain);
+  const at = width - displayWidth(hint.text);
+  if (used + 2 > at) return;
+  // Three tabs can fill the entire header. Reuse the preview divider in
+  // that case without consuming a worker slot or displacing the tab keys.
+  const preview =
+    extra && row?.previewTitle && row.effect !== undefined
+      ? legendItems([{ keys: extra.key, verb: extra.verb }], plain)
+      : undefined;
+  if (preview && displayWidth(preview.text) + 12 <= width)
+    return { ...hint, at, control: extra?.key, preview };
+  return { ...hint, at, control: undefined, preview: undefined };
+}
+
+function appendHint(row: SheetLine, hint: LegendRender, at: number): SheetLine {
+  const prefix = row.text + ' '.repeat(Math.max(0, at - displayWidth(row.text)));
+  return {
+    ...row,
+    text: prefix + hint.text,
+    spans: [
+      ...(row.spans ?? []),
+      ...hint.spans.map((span) => ({
+        ...span,
+        from: span.from + prefix.length,
+        to: span.to + prefix.length,
+      })),
+    ],
+  };
 }
 
 /**
@@ -698,10 +768,22 @@ export function wrapRows(text: string, width: number): readonly string[] {
   return rows.length === 0 ? [''] : rows;
 }
 
-function listLeadRows(lead: string | undefined, width: number): readonly string[] {
-  return lead === undefined
-    ? []
-    : wrapEstimate(popupText(lead), width, (grouped) => wrapRows(grouped, width));
+function listLeadRows(
+  content: Extract<PopupContent, { kind: 'list' }>,
+  width: number,
+): SheetLine[] {
+  const lines: SheetLine[] = [];
+  const add = (text: string) => {
+    const rows = wrapEstimate(popupText(text), width, (grouped) => wrapRows(grouped, width));
+    for (const row of rows) lines.push(bodyLine('message', row, width));
+  };
+  if (content.lead !== undefined) add(content.lead);
+  if (content.heading)
+    lines.push(
+      bodyLine(content.leadDetails ? 'heading' : 'message', headingText(content.heading), width),
+    );
+  for (const fact of content.leadDetails ?? []) add(fact);
+  return lines;
 }
 
 /**
@@ -782,9 +864,8 @@ export function naturalBodyRows(
       const cap = content.page === true ? Number.POSITIVE_INFINITY : maxListRows;
       return (
         filterRows +
-        (content.heading === undefined ? 0 : 1) +
         (content.tabs === undefined ? 0 : 1) +
-        listLeadRows(content.lead, innerWidth ?? FLOOR_INNER_WIDTH).length +
+        listLeadRows(content, innerWidth ?? FLOOR_INNER_WIDTH).length +
         Math.min(cap, Math.max(1, content.rows.length)) +
         (room === 0 ? 0 : 1 + room)
       );
@@ -832,9 +913,8 @@ export function bodyPageRows(
       const room = effectRoom(content.rows, geometry.innerWidth);
       const above =
         filterRows +
-        Number(content.heading !== undefined) +
         Number(content.tabs !== undefined) +
-        listLeadRows(content.lead, geometry.innerWidth).length;
+        listLeadRows(content, geometry.innerWidth).length;
       const free = Math.max(1, geometry.bodyRows - above - (room === 0 ? 0 : 1 + room));
       return content.page === true ? free : Math.min(geometry.listRows, free);
     }
@@ -849,6 +929,48 @@ export function bodyPageRows(
 /** A row of the body: `text` clipped to the inner width (the frame pads it), in a kind the painter styles. */
 function bodyLine(kind: SheetLine['kind'], text: string, width: number): SheetLine {
   return { kind, text: clipPopupLine(text, width) };
+}
+
+const statusRoles = {
+  green: 'ok',
+  red: 'danger',
+  yellow: 'warn',
+  cyan: 'accent',
+  gray: 'dim',
+  magenta: 'code',
+} as const;
+
+/** Match the terminal's cell widths for layout and UTF-16 offsets for styling. */
+function columnLine(
+  row: PopupListRow,
+  tail: PopupRowTail,
+  selected: boolean,
+  width: number,
+): SheetLine {
+  const state = tailText(row).trimStart();
+  const room = width - displayWidth(state) - TAG_GAP;
+  if (room < 3) return bodyLine(rowKind(row, selected), state, width);
+  const name = marker(selected) + ' ' + popupText(row.label);
+  const detailRoom = room - displayWidth(name) - 2;
+  const options = [row.detail ?? '', ...(row.columns?.compact ?? [])];
+  const detail = options.map(popupText).find((item) => displayWidth(item) <= detailRoom);
+  // An omitted metric is available in the selected preview. Never imply
+  // a smaller count by slicing its digits or its unit.
+  const fallback = row.columns?.compact?.length ? '' : popupText(row.detail ?? '');
+  const left = clipPopupLine(name + '  ' + (detail ?? fallback), room).trimEnd();
+  const text = left + ' '.repeat(room - displayWidth(left) + TAG_GAP) + state;
+  if (selected) return bodyLine('selected', text, width);
+  const spans: SheetSpan[] = [];
+  if (row.columns?.strongLabel && left.length > 2)
+    spans.push({ from: 2, to: Math.min(name.trimEnd().length, left.length), role: 'strong' });
+  if (row.columns?.attention && left.length > name.length + 2)
+    spans.push({ from: name.length + 2, to: left.length, role: 'warn' });
+  spans.push({
+    from: text.length - state.length,
+    to: text.length,
+    role: statusRoles[toneOf(tail.status)],
+  });
+  return clippedLine('row', text, spans, width);
 }
 
 /** The marker column of a list row: the selection glyph when selected, a space otherwise. */
@@ -983,6 +1105,16 @@ function listLines(
       if (row === undefined) continue;
       if (row.section === true && row.sectionStyle === 'divider' && !caret) {
         out.push(titleRule(popupText(row.label), width));
+        continue;
+      }
+      if (
+        row.columns &&
+        row.tail &&
+        row.enabled !== false &&
+        row.estimate === undefined &&
+        row.tag === undefined
+      ) {
+        out.push(columnLine(row, row.tail, index === selected, width));
         continue;
       }
       out.push(
@@ -1171,14 +1303,14 @@ export function popupBody(
       break;
     }
     case 'list': {
-      if (content.tabs !== undefined)
-        lines.push(tabsLine(content.tabs.labels, content.tabs.selected, width));
-      for (const line of listLeadRows(content.lead, width))
-        lines.push(bodyLine('message', line, width));
-      if (content.heading !== undefined)
-        lines.push(bodyLine('message', headingText(content.heading), width));
-      // The rows the filter leaves (the highlighted row is an index into them), and under them the highlighted row's effect.
       const shown = filterListRows(content.rows, state.filter);
+      const tabs = content.tabs;
+      const hint = tabs && listTabHint(tabs, width, shown[state.selected]);
+      if (tabs) {
+        const line = tabsLine(tabs.labels, tabs.selected, width);
+        lines.push(hint ? appendHint(line, hint, hint.at) : line);
+      }
+      lines.push(...listLeadRows(content, width));
       lines.push(
         ...listLines(
           shown,
@@ -1187,7 +1319,7 @@ export function popupBody(
           width,
           content.page === true,
         ),
-        ...effectBlock(content.rows, shown[state.selected], width),
+        ...effectBlock(content.rows, shown[state.selected], width, hint?.preview),
       );
       break;
     }

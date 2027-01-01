@@ -26,6 +26,28 @@ describe('shared authoring', () => {
     expect(() => buildAuthored({ ...spec, name: '...' })).toThrow(AuthoringError);
   });
 
+  it('validates context in evaluation order and preserves an explicit default', () => {
+    const document = buildAuthored(spec);
+    if (document.kind !== 'workflow') throw new Error('Expected workflow');
+    const validate = (value: string) =>
+      validateAuthoredWorkflow({
+        ...document.definition,
+        workflow: {
+          ...document.definition.workflow,
+          context: [
+            { key: 'first', value },
+            { key: 'next', value: '{{ctx.first}}' },
+          ],
+        },
+      });
+    for (const value of [
+      '{{inputs.missing}}',
+      '{{ctx.next}}',
+      '{{inputs.missing | default("x") | unknown}}',
+    ])
+      expect(() => validate(value)).toThrow();
+    expect(validate('{{inputs.missing | default("x")}}')).toEqual([]);
+  });
   it('requires resolved bindings and a structurally valid plan', () => {
     const document = buildAuthored(spec);
     if (document.kind !== 'workflow') throw new Error('Expected workflow');

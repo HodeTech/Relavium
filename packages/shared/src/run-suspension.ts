@@ -11,6 +11,14 @@ import type {
 } from './run-event.js';
 import { deepStructuralEquals } from './deep-equal.js';
 
+import { CATALOG_ADMISSION_VERSIONS } from './constants.js';
+
+function supportsHolds(version: number | undefined) {
+  return (
+    version === CATALOG_ADMISSION_VERSIONS.textData ||
+    version === CATALOG_ADMISSION_VERSIONS.composition
+  );
+}
 type Identity = Pick<HumanGatePausedEvent, 'runId' | 'nodeId' | 'gateId'>;
 type Deadline = Pick<HumanGatePausedEvent, 'timeoutMs' | 'timeoutAction' | 'expiresAt'>;
 type PausedAuthority = Extract<BudgetAuthorizationState, { state: 'paused' }>;
@@ -66,11 +74,64 @@ interface GateHistory extends Identity {
   budgetPause?: BudgetPause;
   humanDecision?: HumanGateResumedEvent;
 }
+/**
+ * Only an acknowledged start and exact, final non-invocation receipts
+ * can support a private continuation. One text node calls serially.
+ * Additional or contradictory evidence closes this attempt permanently.
+ * Keep one pending identity, independently of historical retry count.
+ */
+export class PrivateAttemptEvidence {
+  #pending: string | undefined;
+  #unsafe = false;
+  #lastOrdinal = 0;
+  constructor(readonly startedSequenceNumber: number) {}
+  get unsent() {
+    return !this.#unsafe && this.#pending === undefined;
+  }
+  observe(event: RunEvent): void {
+    if (this.#unsafe) return;
+    if (
+      event.type === 'cost:attempt_settled' ||
+      event.type === 'cost:updated' ||
+      event.type === 'node:retrying' ||
+      event.type === 'budget:paused' ||
+      (event.type === 'budget:authorization' && event.authorization.state === 'paused')
+    ) {
+      this.#unsafe = true;
+      return;
+    }
+    if (event.type !== 'cost:usage_pending' && event.type !== 'cost:usage_disposition') return;
+    const { producerId, ordinal, dispatchId, round, chainAttempt } = event.invocation;
+    const key = JSON.stringify([
+      event.runId,
+      event.nodeId,
+      event.model,
+      producerId,
+      ordinal,
+      dispatchId,
+      round,
+      chainAttempt,
+    ]);
+    if (event.type === 'cost:usage_pending') {
+      if (this.#pending !== undefined || ordinal <= this.#lastOrdinal) this.#unsafe = true;
+      this.#lastOrdinal = ordinal;
+      this.#pending = key;
+    } else if (
+      this.#pending === key &&
+      event.disposition.kind === 'not_invoked' &&
+      !event.receiptPending
+    ) {
+      this.#pending = undefined;
+    } else this.#unsafe = true;
+  }
+}
+
 /** V2's actual entered node life; a retry announcement is not another start. */
 interface DispatchAttemptHistory {
   readonly nodeType: Extract<RunEvent, { type: 'node:started' }>['nodeType'];
   readonly startedAtMs: number;
   attempt: number;
+  entry?: PrivateAttemptEvidence;
   nextRetry?: number;
   /** Once witnessed, subsequent holds during the same life must keep this exact deadline. */
   deadlineEvidence?: { readonly deadlineAt: string | undefined };
@@ -154,6 +215,7 @@ export class RunSuspensionReducer {
   // dispatched. This only prevents startup cleanup. It grants no right to send.
   readonly #unfinished = new Map<string, Map<string, Set<string> | 'sent'>>();
   readonly #recovered = new Set<string>();
+  readonly #treeReceipts = new Set<string>();
   readonly #terminalRuns = new Set<string>();
   readonly #lastEvent = new Map<string, Pick<RunEvent, 'type' | 'sequenceNumber'>>();
   readonly #contractVersions = new Map<string, number>();
@@ -247,6 +309,19 @@ export class RunSuspensionReducer {
     }
     const alreadyResolved = isResolved(history);
     if (!alreadyResolved && !history.active) corrupt();
+    // ADR-0100 makes the acknowledged authority decisive even if the process
+    // exits before publishing its companion. Consume the old attempt once.
+    // A repeated authority or companion must never erase a later start.
+    if (
+      supportsHolds(this.#contractVersions.get(event.runId)) &&
+      state.decision === 'approved' &&
+      state.approvedAmountMicrocents !== undefined
+    ) {
+      const attempts = this.#dispatchAttempts.get(event.runId);
+      const life = attempts?.get(event.nodeId);
+      if (life?.nodeType !== 'agent' || life.nextRetry !== undefined) corruptDispatch();
+      attempts?.delete(event.nodeId);
+    }
     history.authorityDecision = state;
     history.active = false;
     if (state.decision === 'rejected') this.#retireNode(history);
@@ -358,7 +433,7 @@ export class RunSuspensionReducer {
     if (event.type === 'run:admission_contract') {
       const previousVersion = this.#contractVersions.get(runId);
       if (
-        (event.version === 2 || previousVersion === 2) &&
+        (supportsHolds(event.version) || supportsHolds(previousVersion)) &&
         (previousVersion !== undefined ||
           !this.#firstStarts.has(runId) ||
           prior?.type !== 'run:started' ||
@@ -369,22 +444,60 @@ export class RunSuspensionReducer {
       this.#contractVersions.set(runId, event.version);
     }
     const version = this.#contractVersions.get(runId);
+    // A cancelled text request can finish reporting after its terminal.
+    // Only the exact outstanding invocation can retire its pending receipt.
+    let lateDisposition = false;
+    if (
+      supportsHolds(version) &&
+      (event.type === 'cost:usage_pending' ||
+        event.type === 'cost:attempt_settled' ||
+        event.type === 'cost:usage_disposition') &&
+      event.invocation
+    ) {
+      const { producerId, ordinal, dispatchId, round, chainAttempt } = event.invocation;
+      const key = JSON.stringify([
+        runId,
+        event.nodeId,
+        event.model,
+        producerId,
+        ordinal,
+        dispatchId,
+        round,
+        chainAttempt,
+      ]);
+      if (event.type === 'cost:usage_pending') this.#treeReceipts.add(key);
+      else if (event.type === 'cost:attempt_settled' || !event.receiptPending) {
+        lateDisposition = this.#treeReceipts.delete(key) && event.type === 'cost:usage_disposition';
+      }
+    }
     const hold = this.#dispatchHolds.get(runId);
     const abandonment = this.#abandoning.get(runId);
     const released = this.#releasedDispatchBases.get(runId);
+    if (supportsHolds(version) && 'nodeId' in event && event.nodeId) {
+      const entry = this.#dispatchAttempts.get(runId)?.get(event.nodeId)?.entry;
+      entry?.observe(event);
+      if (
+        event.type === 'node:retrying' ||
+        event.type === 'budget:paused' ||
+        (event.type === 'budget:authorization' && event.authorization.state === 'paused')
+      )
+        released?.delete(event.nodeId);
+    }
     if (abandonment !== undefined) {
       if (event.type !== 'run:cancelled' || event.sequenceNumber <= abandonment) corruptDispatch();
       this.#abandoning.delete(runId);
     }
     if (
-      version === 2 &&
-      ((this.#terminalRuns.has(runId) && event.type !== 'cost:attempt_settled') ||
+      supportsHolds(version) &&
+      ((this.#terminalRuns.has(runId) &&
+        event.type !== 'cost:attempt_settled' &&
+        !lateDisposition) ||
         (prior !== undefined && event.sequenceNumber <= prior.sequenceNumber) ||
         (event.type === 'run:started' && prior !== undefined))
     )
       corruptDispatch();
     if (event.type === 'run:dispatch_blocked') {
-      if (version !== 2 || hold !== undefined) corruptDispatch();
+      if (!supportsHolds(version) || hold !== undefined) corruptDispatch();
       const unique = new Set<string>();
       const gates = this.#gates.get(runId);
       const unavailable = new Set(
@@ -405,17 +518,28 @@ export class RunSuspensionReducer {
           this.#terminalNodes.get(runId)?.has(node.nodeId) === true ||
           this.#media.get(runId)?.has(node.nodeId) === true ||
           unavailable.has(node.nodeId) ||
-          (node.nextAttemptNumber === 1
-            ? life !== undefined || node.deadlineAt !== undefined
-            : life?.nodeType !== 'agent' ||
-              life.attempt !== node.nextAttemptNumber - 1 ||
-              life.nextRetry !== node.nextAttemptNumber ||
+          (node.startedSequenceNumber !== undefined
+            ? life?.nodeType !== 'agent' ||
+              life.attempt !== node.nextAttemptNumber ||
+              life.nextRetry !== undefined ||
+              life.entry?.startedSequenceNumber !== node.startedSequenceNumber ||
+              !life.entry.unsent ||
               (node.deadlineAt !== undefined &&
                 !(Date.parse(node.deadlineAt) > life.startedAtMs)) ||
               (life.deadlineEvidence !== undefined &&
-                life.deadlineEvidence.deadlineAt !== node.deadlineAt)) ||
+                life.deadlineEvidence.deadlineAt !== node.deadlineAt)
+            : node.nextAttemptNumber === 1
+              ? life !== undefined || node.deadlineAt !== undefined
+              : life?.nodeType !== 'agent' ||
+                life.attempt !== node.nextAttemptNumber - 1 ||
+                life.nextRetry !== node.nextAttemptNumber ||
+                (node.deadlineAt !== undefined &&
+                  !(Date.parse(node.deadlineAt) > life.startedAtMs)) ||
+                (life.deadlineEvidence !== undefined &&
+                  life.deadlineEvidence.deadlineAt !== node.deadlineAt)) ||
           (basis !== undefined &&
-            (basis.nextAttemptNumber !== node.nextAttemptNumber ||
+            (basis.startedSequenceNumber !== node.startedSequenceNumber ||
+              basis.nextAttemptNumber !== node.nextAttemptNumber ||
               basis.deadlineAt !== node.deadlineAt))
         )
           corruptDispatch();
@@ -425,7 +549,7 @@ export class RunSuspensionReducer {
       this.#dispatchHolds.set(runId, copyHold(event));
     } else if (event.type === 'run:dispatch_released') {
       if (
-        version !== 2 ||
+        !supportsHolds(version) ||
         hold === undefined ||
         event.blockedSequenceNumber !== hold.sequenceNumber ||
         event.sequenceNumber <= hold.sequenceNumber
@@ -454,10 +578,14 @@ export class RunSuspensionReducer {
     } else if (event.type === 'node:started') {
       const basis = released?.get(event.nodeId);
       if (basis !== undefined) {
-        if ((event.attemptNumber ?? 1) !== basis.nextAttemptNumber) corruptDispatch();
+        if (
+          basis.startedSequenceNumber !== undefined ||
+          (event.attemptNumber ?? 1) !== basis.nextAttemptNumber
+        )
+          corruptDispatch();
         released?.delete(event.nodeId);
       }
-      if (version === 2) {
+      if (supportsHolds(version)) {
         const attempts =
           this.#dispatchAttempts.get(runId) ?? new Map<string, DispatchAttemptHistory>();
         this.#dispatchAttempts.set(runId, attempts);
@@ -467,7 +595,14 @@ export class RunSuspensionReducer {
         if (this.#terminalNodes.get(runId)?.has(event.nodeId) === true) corruptDispatch();
         if (life === undefined) {
           if (attempt !== 1 || !Number.isFinite(startedAtMs)) corruptDispatch();
-          attempts.set(event.nodeId, { nodeType: event.nodeType, startedAtMs, attempt });
+          attempts.set(event.nodeId, {
+            nodeType: event.nodeType,
+            startedAtMs,
+            attempt,
+            ...(event.nodeType === 'agent'
+              ? { entry: new PrivateAttemptEvidence(event.sequenceNumber) }
+              : {}),
+          });
         } else {
           if (
             life.nodeType !== event.nodeType ||
@@ -477,10 +612,12 @@ export class RunSuspensionReducer {
           )
             corruptDispatch();
           life.attempt = attempt;
+          if (event.nodeType === 'agent')
+            life.entry = new PrivateAttemptEvidence(event.sequenceNumber);
           delete life.nextRetry;
         }
       }
-    } else if (event.type === 'node:retrying' && version === 2) {
+    } else if (event.type === 'node:retrying' && supportsHolds(version)) {
       const life = this.#dispatchAttempts.get(runId)?.get(event.nodeId);
       if (
         life === undefined ||
@@ -623,17 +760,62 @@ export class RunSuspensionReducer {
   releasedDispatchBasis(runId: string): readonly DispatchContinuationBasis[] {
     return Object.freeze([...(this.#releasedDispatchBases.get(runId)?.values() ?? [])]);
   }
+  /** A release is insufficient if a later send may have entered, including an official refusal. */
+  unsafeReleasedDispatch(runId: string): boolean {
+    const version = this.#contractVersions.get(runId);
+    if (!supportsHolds(version)) return false;
+    // A sibling may have consumed its release or started independently before
+    // the interruption. A pending question cannot authorize restarting it.
+    const bases = this.#releasedDispatchBases.get(runId);
+    const held = new Set(this.#dispatchHolds.get(runId)?.nodes.map((node) => node.nodeId));
+    const pending = new Set(this.pendingGates(runId).map((gate) => gate.nodeId));
+    const answered = new Set(
+      [...(this.#gates.get(runId)?.values() ?? [])]
+        .filter((gate) => !gate.budget && isResolved(gate))
+        .map((gate) => gate.nodeId),
+    );
+    for (const [id, life] of this.#dispatchAttempts.get(runId) ?? []) {
+      if (
+        // Only the tree host can rejoin this exact bound child attempt.
+        (version === CATALOG_ADMISSION_VERSIONS.composition && life.nodeType === 'subworkflow') ||
+        held.has(id) ||
+        pending.has(id) ||
+        answered.has(id) ||
+        this.#terminalNodes.get(runId)?.has(id)
+      )
+        continue;
+      const basis = bases?.get(id);
+      if (!basis) return true;
+      if (basis.startedSequenceNumber !== undefined) {
+        if (life.entry?.startedSequenceNumber !== basis.startedSequenceNumber || !life.entry.unsent)
+          return true;
+      } else if (life.nextRetry !== basis.nextAttemptNumber) return true;
+    }
+    return false;
+  }
   assertReplayComplete(runId: string): void {
     if (this.#abandoning.has(runId)) corruptDispatch();
   }
   isResumable(runId: string): boolean {
     this.assertReplayComplete(runId);
+    // The recorded rejection already decided this private run. Allow the
+    // existing fenced terminal repair even when another question survives.
+    if (
+      this.#contractVersions.get(runId) === CATALOG_ADMISSION_VERSIONS.textData &&
+      !this.#dispatchHolds.has(runId) &&
+      this.budgetRejections(runId).length
+    )
+      return false;
     return (
       !this.#terminalRuns.has(runId) &&
       (this.pendingDispatchHold(runId) !== undefined ||
         this.releasedDispatchBasis(runId).length > 0 ||
         this.pendingGates(runId).length > 0 ||
         this.pendingMediaJobs(runId).length > 0 ||
+        (this.#contractVersions.get(runId) === CATALOG_ADMISSION_VERSIONS.composition &&
+          [...(this.#dispatchAttempts.get(runId)?.values() ?? [])].some(
+            (life) => life.nodeType === 'subworkflow',
+          )) ||
         (this.#recovered.has(runId) && (this.#unfinished.get(runId)?.size ?? 0) > 0))
     );
   }

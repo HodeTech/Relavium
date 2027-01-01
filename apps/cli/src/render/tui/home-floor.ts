@@ -1,8 +1,7 @@
 /**
  * The Home's terminal floor (ADR-0054 / §2.5.B): the smallest terminal it renders in, and the one line it shows below it. A leaf: it imports
- * nothing, so the run cards (`run-card-model.ts`, which the full text scrub `flow-text.ts` reads its author-text floor from) and the strip's
- * labels (`home-projection.ts`, which scrubs with `flow-text.ts`) can both read it without a cycle between them. `home-projection.ts`
- * re-exports it, where its callers have always found it.
+ * nothing, so the chat transcript, run cards and Home can use the same dimensions and resize instruction.
+ * `home-projection.ts` re-exports it for existing callers.
  */
 
 /** The minimum terminal the Home renders in; below it, degrade to a resize prompt (ADR-0054 / §2.5.B). */

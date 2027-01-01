@@ -1793,10 +1793,15 @@ severity, the trigger and the product claim each narrows, per exit criterion 2.
   [ADR correction](../decisions/0087-consumed-streams-size-bounds-and-run-retention.md#w8-preflight-correction--2026-10-10)
   preserves the original claim and its correction. *(packages/core/src/engine/event-stream.ts)*
 
-- [~] **Dispatch headroom is computed but not reserved.** *Medium.* Retry timers can dispatch from the same
+- [x] **Dispatch headroom was computed without reservations.** *Medium.* Retry timers can dispatch from the same
   headroom during a batch's durable `node:started` awaits, so a pre-selected batch still starts.
   **The claim it narrows:** ADR-0086 §4's 500-dispatch cap as an exact bound. **Trigger:** a retrying node
   concurrent with a wide ready batch near the cap. *(packages/core/src/engine/engine.ts)*
+  Resolved on 2026-12-30 in the [private recovery work](phases/phase-2.7/implementation-log.md#eh--generated-text-work-and-sibling-waits).
+  Reserve each fresh start before a batch yields and each retry before
+  publishing its promise. A refusal or interrupted claim frees its slot.
+  Cover simultaneous retries, a wide batch and a restored existing start
+  at the ceiling in `packages/core/src/engine/engine.test.ts`.
 
 - [~] **A redundant `conditionId:handle` edge counts toward fan-out.** *Medium.* The handle is stripped and the
   edge counted as ordinary width, so the same semantic workflow is admitted written one documented way and

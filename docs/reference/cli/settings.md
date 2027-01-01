@@ -160,6 +160,27 @@ Other chat limits, request reviews and service limits still apply.
 
 ## Agents & budgets
 
+**Stop on unknown usage** is off by default. Turn it on for subsequent
+chats to block new model requests by the chat and its workers after an
+uncertain usage receipt. Active requests can finish and incur charges.
+Inspect `/cost --receipts` and the provider account. A released estimate
+does not settle usage. See [chat spending](chat-session.md)
+and the [rollback procedure](commands.md#compatibility-and-rollback).
+
+The three [local workflow controls](../contracts/config-spec.md#local-workflow-review)
+start off. Enable **Workflow examples** to design a comparison or
+two approvals in `/author`, or prepare a separate human review of
+differences. Enable **Rehearse workflow examples**
+to test a selected procedure without launching it. Enable **Compare
+workflow runs** to inspect two finished runs in the current project.
+Reopen the authoring action after changing a setting. These preferences
+give no approval to read a project file, write one or launch a run.
+Before using an older CLI, press `f` to verify the file. Press `d` on
+each saved workflow switch and on **Stop on unknown usage**, including
+a saved off value. Verify removal in the selected operator file,
+including one selected by `--config`. Keep a compatible reader for
+history that an older version cannot safely open.
+
 Open `/settings delegation`. The first four rows are independent and
 start Off. You can set a token budget even when the model price is unknown.
 A USD limit can still require a verified price.
@@ -205,8 +226,14 @@ again before you send. For the other budgets, compare **This chat** with
 A model switch that rebuilds the chat also reloads them.
 
 **Live workers** limits concurrent workers across the whole chat tree.
-The default is 20. Enter `0` to remove your ceiling or set it from 1 to
-256. A lower repository limit still applies. **Delegation depth** starts at 3. Set it to 1 for direct workers,
+The default of 20 also applies if the project requests 100 or unlimited.
+Enter `0` to remove your ceiling or set it from 1 to 256. A lower repository
+limit still applies. A project value takes precedence over the workspace,
+even when the project specifies zero. Compare **This chat** with **On reload**
+before you change the preference. **Reset** restores your ceiling of 20.
+Reopen the chat to apply the new limit.
+
+**Delegation depth** starts at 3. Set it to 1 for direct workers,
 2 to let them start workers or 3 for one further level. See
 [config precedence and budgets](../contracts/config-spec.md#delegation-and-budgets--phase-26n) and
 [delegation limits](../contracts/delegation-io.md#limits).

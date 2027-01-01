@@ -432,8 +432,7 @@ function chordLayout(
   const rows = aboveRows(snapshot, geometry.innerWidth);
   // A single grapheme can be wider than the body. Hard wrapping preserves
   // it intact, but the final frame would replace it with an ellipsis.
-  if (snapshot.chatNameField && rows.some((line) => displayWidth(line.text) > geometry.innerWidth))
-    return OFF_PAGE;
+  if (rows.some((line) => displayWidth(line.text) > geometry.innerWidth)) return OFF_PAGE;
   const layout = whole(rows, geometry);
   return layout.fits && chordAnswerNamed(snapshot, geometry.innerWidth) ? layout : OFF_PAGE;
 }

@@ -28,6 +28,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResolvedChatConfig } from '../config/resolve.js';
 import { createDelegationPort } from '../delegation/port.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
+import { admitRecovery, recoveryHistory } from './review-recovery.js';
+import { checkDerivedAudience } from './review-origin.test-support.js';
 import { createSessionPersister } from './persister.js';
 import { restoreSessionTranscript } from './restored-transcript.js';
 import {
@@ -474,6 +476,151 @@ describe('session structure through the real CLI host and SQLite', () => {
     },
   );
 
+  it.each(['independent', 'ok', 'error'] as const)(
+    'preserves the audience of a compacted %s reading through SQLite and worker requests',
+    async (outcome) => {
+      const share = outcome === 'independent';
+      const summary = 'Reviewed threshold 42 ms';
+      const body = 'Private result 42 ms';
+      const requests: LlmRequest[] = [];
+      writeFileSync(join(root, 'mcp.agent.yaml'), 'tools: [delegate_task, delegation_control]\n', {
+        flag: 'a',
+      });
+      const refused = vi.fn(() =>
+        Promise.resolve({ status: 'refused' as const, reason: 'Local control' }),
+      );
+      const delegation = {
+        ...createDelegationPort().delegates,
+        delegateTask: refused,
+        delegationControl: refused,
+        observe: () => () => 1,
+      };
+      const query = vi.fn(() =>
+        Promise.resolve({
+          content: [{ type: 'text' as const, text: body }],
+          isError: outcome === 'error',
+        }),
+      );
+      const open = () =>
+        startMcpClient([
+          { id: 'fs', open: () => Promise.resolve({ ...connection, callTool: query }) },
+        ]);
+      const scripts = [
+        ...(share ? [] : [call('origin')]),
+        textTurn('Threshold 42 ms'),
+        textTurn('Continue locally'),
+        textTurn(summary),
+      ];
+      const original = await fresh([], {
+        delegation,
+        startMcpClient: open,
+        providers: capturingResolver(scripts, requests),
+      });
+      const writer = attach(original);
+      const live = original.liveEvidence;
+      if (!live) throw Error('Missing origin');
+      for (const text of [
+        share ? 'Review my independent input 42 ms' : 'Read the ticket',
+        'Continue',
+      ]) {
+        const finish = live.work.begin('user');
+        try {
+          writer.beginUserTurn(text, text, live);
+          await original.session.sendMessage(text);
+        } finally {
+          finish();
+        }
+      }
+      expect(query).toHaveBeenCalledTimes(Number(!share));
+      expect(JSON.stringify(requests[1]?.messages).includes(body)).toBe(!share);
+      if (!share) {
+        const received = requests[1]?.messages.at(-1)?.content[0];
+        if (received?.type !== 'tool_result') throw Error('Missing MCP result');
+        expect(received.isError === true).toBe(outcome === 'error');
+      }
+      expect((await original.session.compact()).kind).toBe('compacted');
+      expect(requests).toHaveLength(share ? 3 : 4);
+      const projection = JSON.stringify(requests.at(-1)?.messages);
+      expect(projection).toContain('Threshold 42 ms');
+      expect(projection).not.toContain(body);
+      expect(projection.match(/\d+\. other_tool — \w+/gu) ?? []).toEqual(
+        share ? [] : ['1. other_tool — ' + outcome],
+      );
+      checkDerivedAudience(live, summary, share);
+      writer.close();
+      original.session.cancel();
+      const full = store.loadFull('session');
+      if (!full) throw Error('Missing persisted session');
+      expect(JSON.stringify(full.messages)).not.toContain(body);
+      expect(full.messages.at(-1)?.compaction).toBeDefined();
+      const receipts = full.messages
+        .flatMap((m) => m.content)
+        .flatMap((part) => (part.type === 'tool_result' ? [part.outcome] : []));
+      expect(receipts).toEqual(share ? [] : [outcome]);
+      const after: LlmRequest[] = [];
+      const action = (id: string, name: string, args: unknown): StreamChunk[] => [
+        { type: 'tool_call_start', id, name },
+        { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify(args) },
+        { type: 'tool_call_end', id },
+        stop('tool_use'),
+      ];
+      const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
+        chat,
+        record: full.session,
+        messages: full.messages,
+        now,
+        providers: capturingResolver(
+          [
+            action('brief', 'delegate_task', { name: 'Review', task: summary, tools: [] }),
+            action('selected', 'delegate_task', {
+              name: 'Review',
+              task: summary,
+              tools: [],
+              choice: { key: 'choice-' + 'a'.repeat(32) },
+            }),
+            action('send', 'delegation_control', {
+              id: 'worker',
+              action: 'send',
+              message: summary,
+            }),
+            textTurn('Done'),
+          ],
+          after,
+        ),
+        delegation,
+        onListenerError: () => undefined,
+        startMcpClient: open,
+        consentGate: () => Promise.resolve(new Map()),
+      });
+      const adopted = attach(resumed, resumed.nextSequenceNumber);
+      const restored = resumed.liveEvidence;
+      if (!restored) throw Error('Missing restored origin');
+      const done = restored.work.begin('user');
+      try {
+        expect(restored.networkResult()).toBe(!share);
+        checkDerivedAudience(restored, summary, share);
+        adopted.beginUserTurn('Review', 'Review', restored);
+        await resumed.session.sendMessage('Review');
+      } finally {
+        done();
+      }
+      expect(after).toHaveLength(4);
+      expect(JSON.stringify(after[0]?.messages)).toContain(summary);
+      expect(after[0]?.tools?.map((t) => t.name)).toEqual(
+        expect.arrayContaining(['delegate_task', 'delegation_control']),
+      );
+      expect(refused).toHaveBeenCalledTimes(share ? 3 : 0);
+      expect(query).toHaveBeenCalledTimes(Number(!share));
+      if (!share)
+        for (const request of after.slice(1))
+          expect(JSON.stringify(request.messages.at(-1))).toContain(
+            'Nothing was sent or changed by this action. Do not retry or suggest switching modes.',
+          );
+    },
+  );
+
   it('keeps ordinary MCP answers and questions in history without granting worker transfer on resume', async () => {
     const path = join(root, 'mcp.agent.yaml');
     writeFileSync(path, 'tools: [ask_user, delegate_task]\n', { flag: 'a' });
@@ -575,7 +722,9 @@ describe('session structure through the real CLI host and SQLite', () => {
     expect(JSON.stringify(requests[0]?.messages)).toContain('First ordinary reply');
     expect(requests[0]?.tools?.some((tool) => tool.name === 'delegate_task')).toBe(true);
     expect(blocked).not.toHaveBeenCalled();
-    expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).toContain('Nothing was run');
+    expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).toContain(
+      'Nothing was sent or changed by this action. Do not retry or suggest switching modes.',
+    );
   });
 
   it('persists resolved MCP structure with exact per-call attempt joins and no raw strings', async () => {
@@ -790,6 +939,108 @@ describe('session structure through the real CLI host and SQLite', () => {
     for (const sentinel of ['unresolved-name-sentinel', 'provider-sentinel', 'argument-sentinel'])
       expect(serializeWorkflow(exported)).not.toContain(sentinel);
   });
+
+  it.each(['withheld', 'purged'])(
+    'keeps withdrawn private observations out of export, compaction and resumed requests · %s',
+    async (state) => {
+      const requests: LlmRequest[] = [];
+      const built = await fresh([], {
+        providers: capturingResolver(
+          [textTurn('first'), textTurn('second'), textTurn('summary')],
+          requests,
+        ),
+      });
+      const persister = attach(built);
+      const marker = 'private-observation';
+      let allowed = true;
+      let generation = 0;
+      const access = {
+        sessionId: built.sessionId,
+        project: 'a'.repeat(64),
+        recipient: 'b'.repeat(64),
+        current: () => true,
+        policyRevision: () => generation,
+        permits: () => allowed,
+        now,
+      };
+      const originals = [{ member: marker, version: 'v1', unit: 'ms', value: 7 }];
+      const writer = admitRecovery(
+        client.db,
+        access,
+        [{ position: 1, role: 'fixed', section: 'checks', subject: 'entry', originals, after: [] }],
+        now() + 50000,
+        () => true,
+      );
+      const child = createSessionUsageStore(client.db).registerChild({
+        sessionId: built.sessionId,
+        childRunId: 'private-child',
+        workerId: 'private-worker',
+      });
+      const identity = writer.begin(1, 0, 1, child);
+      writer.capture(child, {
+        ...identity,
+        reader: 2,
+        procedure: 'exact',
+        target: 1,
+        observations: originals,
+        depends: [],
+        verdict: 'equal',
+      });
+      writer.close();
+      const history = recoveryHistory(client.db, access);
+      const view = history.inspect(writer.key);
+      expect(view.evidence(1)?.observations).toEqual(originals);
+      generation++;
+      allowed = false;
+      expect(view.evidence(1)).toBeUndefined();
+      for (const text of ['one', 'two']) {
+        persister.beginUserTurn(text);
+        await built.session.sendMessage(text);
+      }
+      expect((await built.session.compact()).kind).toBe('compacted');
+      expect(requests).toHaveLength(3);
+      expect(JSON.stringify(requests[2])).toContain('first');
+      const ordinary = () => {
+        const full = store.loadFull(built.sessionId);
+        if (!full) throw Error('Missing chat');
+        expect(JSON.stringify(full)).not.toContain(marker);
+        expect(serializeWorkflow(sessionToWorkflow(full.session, full.messages))).not.toContain(
+          marker,
+        );
+        expect(JSON.stringify(requests)).not.toContain(marker);
+        return full;
+      };
+      ordinary();
+      persister.close();
+      if (state === 'purged') {
+        expect(history.remove(writer.key, view.revision, undefined, () => true)).toBe(true);
+        generation++;
+        allowed = true;
+        expect(history.list()).toEqual([]);
+      } else {
+        expect(history.inspect(writer.key).report.results[0]?.state).toBe('withheld');
+      }
+      const full = ordinary();
+      const resumed = await buildResumedChatSession({
+        requestContext: 'none',
+        instructions: noInstructions,
+        chat,
+        now,
+        record: full.session,
+        messages: full.messages,
+        providers: capturingResolver([textTurn('continued')], requests),
+        onListenerError: () => undefined,
+        startMcpClient: connect,
+        consentGate: () => Promise.resolve(new Map()),
+      });
+      const again = attach(resumed, resumed.nextSequenceNumber);
+      again.beginUserTurn('three');
+      await resumed.session.sendMessage('three');
+      expect(requests).toHaveLength(4);
+      expect(JSON.stringify(requests[3])).toContain('summary');
+      ordinary();
+    },
+  );
 
   it('maps compact and trim boundaries by complete turn, including empty finals, across resume/reseat', async () => {
     const built = await fresh([textTurn('first'), call('provider'), [stop()], textTurn('summary')]);

@@ -10,6 +10,29 @@ describe('generated artifact policy', () => {
     ).not.toThrow();
   });
   const example = () => detectAndParse(AUTHORING_EXAMPLE, 'guide', '.relavium.yaml');
+  it('refuses composition before resolving a generated reference', () => {
+    const parsed = detectAndParse(
+      JSON.stringify({
+        schema_version: '1.1',
+        workflow: {
+          id: 'daily',
+          nodes: [
+            {
+              id: 'work',
+              type: 'subworkflow',
+              workflow_id: { file: 'missing.relavium.yaml' },
+              input_mapping: [],
+              output_mapping: [{ output: 'out', as: 'first' }],
+            },
+          ],
+          edges: [],
+        },
+      }),
+      'daily',
+      '.relavium.yaml',
+    );
+    expect(() => validateGeneratedArtifact(parsed)).toThrow(/cannot invoke other workflows/u);
+  });
   it('permits only explicit read-only tool grants', () => {
     const agent = buildAuthored({
       kind: 'agent',

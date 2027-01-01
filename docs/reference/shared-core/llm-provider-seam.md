@@ -229,6 +229,7 @@ interface LlmRequestEvidence {
 interface LlmResult {
   content: ContentPart[];        // text + any tool_call parts
   stopReason: StopReason;
+  unconfirmedStop?: true;
   requestEvidence?: LlmRequestEvidence;
   usage: UsageEvidence;
   raw: unknown;                  // provider response, for debugging/escape hatch
@@ -272,7 +273,7 @@ type StreamChunk =
   | { type: 'media_end'; id: string; media: DurableMediaPart }       // closes the media block — the finished media as a handle-only durable part
   | { type: 'tool_result'; id: string; name: string; result: unknown; isError?: boolean; providerExecuted: true;
       media?: DurableMediaPart[] }  // ADR-0030 provider-run tool (engine records, never runs); media: ADR-0031 #7
-  | { type: 'stop'; stopReason: StopReason; requestEvidence?: LlmRequestEvidence; usage: UsageEvidence }
+  | { type: 'stop'; stopReason: StopReason; unconfirmedStop?: true; requestEvidence?: LlmRequestEvidence; usage: UsageEvidence }
   | { type: 'error'; error: LlmError };
 
 interface LlmInvocationOptions {
@@ -337,6 +338,13 @@ OpenAI-compatible adapter skips parameter-recovery retries and ignores learned
 parameter rejections for this request. A malformed or incomplete termination
 retains any reported usage for session accounting and cannot approve. The
 reviewer validates the normalized response and its frame independently.
+
+For a [root comparison check](../contracts/agent-session-spec.md#optional-root-comparison-check)
+use `generate()` with `exactOneShot`, one named engine instruction, one
+reviewed user text part and the explicit reviewed output limit. Preserve
+the adapter's native call identity. Reject any additional physical
+attempt including parameter repair. Require one complete text part
+and an explicit normal stop. Report usage even on a rejected reply.
 
 For [chat titles](../contracts/agent-session-spec.md#optional-chat-title-requests),
 require an independently scoped, keyless Chat Completions adapter on
@@ -1443,6 +1451,14 @@ triad is part of the frozen union but **emitted by no adapter** — non-streamin
 media output landed at **1.AG** (inline via `generate()` + the generative
 endpoint, [ADR-0046](../../decisions/0046-inline-media-out-via-generate-streaming-triad-deferred.md)); the
 **streaming triad is deferred to 1.AH** (ADR-0046 §4).
+
+A native pause or unknown finish can map to `stop` for compatibility.
+Mark that result or terminal chunk with `unconfirmedStop: true`.
+Carry the marker through request ownership and fallback. In that case
+withhold a positive stop from the attempt record. This cannot satisfy
+a [required workflow answer](../contracts/workflow-yaml-spec.md#agent-node).
+Keep native reason strings private. A provider returning `stop` without
+the marker asserts an ordinary terminal as before.
 
 A generated result and a stream's confirmed `stop` can also carry
 `requestEvidence` ([ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md)).

@@ -1,0 +1,5 @@
+{"costMicrocents":993300,"cumulativeCostMicrocents":993300,"event":"cost:attempt_settled","inputTokens":342,"nodeId":"final","outputTokens":8192,"sequence":8199}
+{"cumulativeCostMicrocents":993300,"event":"node:completed","nodeId":"final","output":"","sequence":8200,"usageCoverage":{"pendingInvocations":0,"unknownCalls":0,"unverified":false}}
+{"cumulativeCostMicrocents":993300,"event":"node:started","nodeId":"answer","sequence":8201,"usageCoverage":{"pendingInvocations":0,"unknownCalls":0,"unverified":false}}
+{"cumulativeCostMicrocents":993300,"event":"node:completed","nodeId":"answer","output":"","sequence":8202,"usageCoverage":{"pendingInvocations":0,"unknownCalls":0,"unverified":false}}
+{"cumulativeCostMicrocents":993300,"event":"run:completed","outputs":{"answer":""},"sequence":8203,"usageCoverage":{"pendingInvocations":0,"unknownCalls":0,"unverified":false}}

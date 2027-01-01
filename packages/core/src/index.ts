@@ -94,7 +94,9 @@ export {
   DEFAULT_MAX_PARALLEL,
   collectAgentCeilingIssues,
 } from './limits.js';
-export { buildRunPlan } from './dag.js';
+export { ReviewAdmissionError } from './engine/review-error.js';
+export { validateLaunchBindings } from './interpolation/bindings.js';
+export { buildRunPlan, engineType as engineNodeType } from './dag.js';
 export type { BuildRunPlanOptions } from './dag.js';
 export type {
   RunPlan,
@@ -114,12 +116,58 @@ export type {
 
 export {
   AdaptiveRun,
+  validAdaptiveInputs,
   type AdaptiveAdmission,
   type AdaptiveAssignment,
   type AdaptiveAttempt,
   type AdaptiveDecision,
   type AdaptiveSettlement,
 } from './engine/adaptive-run.js';
+export { ReviewGrouping } from './engine/review-grouping.js';
+export {
+  assessReview,
+  type ReviewInventory,
+  type ReviewCapacity,
+  type ReviewEstimate,
+  type ReviewAllowance,
+} from './engine/review-admission.js';
+export {
+  ReleaseBook,
+  type ReleaseLimit,
+  type ReleaseRepair,
+  type ReleasePartial,
+  type ReleaseLease,
+  type ReleaseReceipt,
+} from './engine/release-review.js';
+export { ReviewPool, type ReviewLease } from './engine/review-pool.js';
+export {
+  ReviewDelivery,
+  type ReviewOrigin,
+  type ReviewReference,
+} from './engine/review-delivery.js';
+export { comparisonInstruction } from './engine/root-comparison.js';
+export type { RootComparisonCheck, RootComparisonResult } from './engine/root-comparison.js';
+export { ReviewWindow, type ReviewSend } from './engine/review-window.js';
+export type { ReviewQuote, ReleaseQuote } from './engine/review-funds.js';
+export {
+  chooseReviewRoute,
+  type ReviewRequirements,
+  type ReviewRoute,
+} from './engine/review-route.js';
+export {
+  verifyAssignedRecords,
+  verifyDeclaredTotals,
+  verifyRankedQueue,
+  type QueueSources,
+} from './engine/declared-tables.js';
+export { ReviewRecord, type ReviewRecordOwner, type ReviewFact } from './engine/review-record.js';
+export {
+  checkReviewPairs,
+  checkReviewLimit,
+  compareReviewLimits,
+  type LimitPremise,
+  type ExpectedPair,
+} from './engine/review-verification.js';
 export type {
   AdaptiveReply,
   AdaptiveWorkflowHost,
@@ -152,6 +200,25 @@ export type {
 // the injected NodeExecutor seam (1.O/1.P fill it), and emits the canonical RunEvent stream with the
 // exactly-one-terminal-event guarantee (ADR-0036; sse-event-schema.md). Platform-free: host concerns
 // (clock / ids / persistence / abort) are injected via ExecutionHost.
+export {
+  CompositionRefusal,
+  freshCompositionIssue,
+  admitComposition,
+  compositionAgents,
+  COMPOSITION_LIMITS,
+} from './engine/composition.js';
+export type {
+  CompositionBinding,
+  CompositionPlan,
+  CompositionSource,
+  CompositionReader,
+  CompositionRoute,
+} from './engine/composition.js';
+export type {
+  CompositionHost,
+  ChildInvocation,
+  ChildOutcome,
+} from './engine/node-handlers/subworkflow.js';
 export { WorkflowEngine } from './engine/engine.js';
 export type { StartInput, ResumeFromCheckpointInput, WorkflowEngineDeps } from './engine/engine.js';
 export { RunEventBus } from './engine/event-bus.js';
@@ -163,6 +230,7 @@ export type {
   SessionEventDraft,
   BusEventDraft,
 } from './engine/event-bus.js';
+export { createClosedRunHandle } from './engine/run-handle.js';
 export type { RunHandle, RunDeparture } from './engine/run-handle.js';
 export type { EventConsumption } from './engine/event-stream.js';
 export {
@@ -569,6 +637,7 @@ export {
   // because it is the one fault that propagates (ADR-0074, ADR-0158 section 7).
   isLedgerDurabilityError,
   type TurnMoneyPort,
+  type UsageStopPort,
   type SettledAttemptDraft,
   type PendingUsageDraft,
   type UsageDispositionDraft,
@@ -678,3 +747,33 @@ export {
 } from './reviewer/index.js';
 
 export { AUTHORING_EXAMPLE } from './engine/authoring-guide.js';
+
+export {
+  ChildArtifactSchema,
+  inspectArtifacts,
+  type ArtifactAccess,
+  type ArtifactReader,
+  type ArtifactIndex,
+  type ArtifactView,
+  type ArtifactEntry,
+  type ArtifactStore,
+  type ChildArtifact,
+} from './engine/child-artifacts.js';
+export { ReviewExchange, type ExchangeOwner } from './engine/review-exchange.js';
+export { ReviewRule, checkReviewPremise, type PremiseReading } from './engine/review-premise.js';
+export {
+  ReviewRequirementSchema,
+  ReviewCaptureSchema,
+  verifyManifest,
+  recoverReview,
+  type RecoveryItem,
+  type ReviewCapture,
+  type ReviewRequirement,
+} from './engine/review-recovery.js';
+export { inspectRunPlan, reviewConcatSize } from './inspect-plan.js';
+export {
+  IntegrationReview,
+  type IntegrationPlan,
+  type IntegrationFinding,
+  type IntegrationObservation,
+} from './engine/integration-review.js';

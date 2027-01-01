@@ -474,7 +474,7 @@ describe('parseWorkflow — diagnostic field naming (issue-mapper coverage)', ()
     );
     expect(err.issues.some((i) => i.field === 'schema_version')).toBe(true);
     expect(err.issues.find((i) => i.field === 'schema_version')?.message).toBe(
-      'expected literal "1.0"',
+      'invalid value — expected one of: 1.0, 1.1',
     );
     expect(err.message).not.toContain('2.0');
   });

@@ -1,0 +1,13 @@
+first,last,block,planned,disposition,first_key,last_key
+1,16,B0,16,instrumented,B0-S1-SOLO-E1-standalone-1-4-en-F,B0-C1-SOLO-E1-standalone-1-4-en-F
+17,28,B0,12,instrumented,B0-S1-TEAM-2-E1-standalone-1-4-en-F,B0-C2-TEAM-2-E3-standalone-1-4-en-F
+29,29,B0,1,interrupted,B0-C1-TEAM-2-E3-standalone-1-4-en-F,B0-C1-TEAM-2-E3-standalone-1-4-en-F
+30,32,B0,3,account-hold,B0-C1-TEAM-2-E3-home-1-4-en-F,B0-C1-TEAM-2-E1-standalone-1-4-en-F
+33,48,B0,16,account-hold,B0-S1-TEAM-4-E1-standalone-1-4-en-F,B0-C1-TEAM-4-E1-standalone-1-4-en-F
+49,1248,B1,1200,unopened,B1-S1-SOLO-E0-standalone-1-4-en-F,B1-C2-FREE-E4-home-5-4-en-F
+1249,1428,B2,180,unopened,B2-F200-SOLO-E3-standalone-1-4-en-F,B2-K200-FIX-local-home-5-4-en-D
+1429,1468,B3,40,unopened,B3-REL-10-release-E3-standalone-1-4-en-D,B3-REL-20-release-E3-home-5-4-en-F
+1469,1628,B4,160,unopened,B4-S2-TEAM-4-E2E2-standalone-1-4-en-F,B4-C2-TEAM-20-E4E4-home-5-4-en-F
+1629,1748,B5,120,unopened,B5-S2-TEAM-4-E3-standalone-1-1-en-F,B5-C2-TEAM-20-E3-home-5-4-en-F
+1749,1848,B6,100,unopened,B6-L2-SOLO-E0-standalone-1-4-en-F,B6-L2-GRAPH-E4-home-5-4-en-F
+1849,1968,B7,120,unopened,B7-C1-SOLO-E3-standalone-1-4-en-F,B7-C2-FREE-E3-home-5-4-tr-F

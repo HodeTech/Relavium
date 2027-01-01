@@ -15,6 +15,24 @@ const BOUNDS: SchemaBounds = {
 const strict = (schema: unknown) => compileJsonSchemaToZod(schema, BOUNDS, 'strict');
 const lenient = (schema: unknown) => compileJsonSchemaToZod(schema, BOUNDS, 'lenient');
 
+it.each(['uri', 'url'])('checks %s constraints on the authored spelling', (format) => {
+  const value = 'https://example.com ';
+  const schema = { type: 'string', format };
+  const exact = strict({ ...schema, const: value });
+  if (!exact.ok) throw new Error(exact.reason);
+  expect(exact.schema.safeParse(value)).toEqual({ success: true, data: value });
+  expect(accepts({ ...schema, maxLength: value.length - 1 }, value)).toBe(false);
+  expect(accepts({ ...schema, pattern: ' $' }, value)).toBe(true);
+});
+
+it.each([strict, lenient])('retains the JSON integer domain in compiler mode %#', (compile) => {
+  const result = compile({ type: 'integer' });
+  if (!result.ok) throw new Error(result.reason);
+  expect(result.schema.parse(2 ** 53)).toBe(2 ** 53);
+  for (const value of [0.5, Infinity, NaN])
+    expect(result.schema.safeParse(value).success).toBe(false);
+});
+
 /** Compile in strict mode and run a value through it; throws if the schema itself was refused. */
 const accepts = (schema: unknown, value: unknown): boolean => {
   const compiled = strict(schema);
@@ -315,6 +333,8 @@ describe('strict mode — what it now genuinely ENFORCES', () => {
       ['date', '2026-09-04', '2026-13-99'],
       ['time', '12:34:56Z', '12:34:56'],
       ['duration', 'P1DT2H', 'not-a-duration'],
+      ['duration', 'PT1.5H', 'PT1.5H10M'],
+      ['uuid', '00000000-0000-0000-0000-000000000001', 'not-a-uuid'],
       ['ipv4', '192.168.0.1', '999.1.1.1'],
       ['ipv6', '::1', 'not::an::address::at::all'],
     ];

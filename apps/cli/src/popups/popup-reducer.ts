@@ -33,6 +33,7 @@ import {
   filterListRows,
   formFits,
   formOptionIndex,
+  listTabHint,
   naturalBodyRows,
   reportLinesFit,
   reportMaxOffset,
@@ -91,6 +92,8 @@ export interface PopupStep {
   /** A bounded text entry uses the text line and discards its draft on Esc. */
   readonly textEntry?: true | undefined;
   readonly exactPaste?: true | undefined;
+  /** Only for a local, masked table. Never retain its text in a frame. */
+  readonly privateTable?: true;
   /** A visible label for an input serving as a field. */
   readonly entryLabel?: string | undefined;
   /** A text-entry display projection. The edit value remains available to validation. */
@@ -117,7 +120,9 @@ export interface PopupStep {
    * The step `Esc` returns to, and the rail's node before this one. Absent ⇒ the step before it. A popup whose later steps are alternatives
    * reached from its first step, not a sequence (`/doctor`: a row's detail, the deep tier's confirmation line), names it on each of them.
    */
-  readonly back?: number | undefined;
+  // A branch can also start an independent view that closes on Esc
+  // while Enter still selects a row. It has no earlier rail nodes.
+  readonly back?: number | 'close' | undefined;
   /**
    * The step is the END of a flow: a persistent result the person reads and closes. `Esc` and `Enter` close the popup from it, whatever it
    * shows (there is nothing to go back to: a step back would re-arm what the flow just did), and its legend says `Enter / Esc close`. The rail
@@ -462,6 +467,7 @@ export function lineFitsPage(content: PopupContent, pageRows: number, innerWidth
 function chainBackOf(spec: PopupSpec, index: number): number {
   if (index <= 0) return -1;
   const back = spec.steps[index]?.back;
+  if (back === 'close') return -1;
   return back !== undefined && Number.isSafeInteger(back) && back >= 0 && back < index
     ? back
     : index - 1;
@@ -582,7 +588,7 @@ function enterOverride(enter: string | false | undefined): { readonly enter?: st
 }
 
 /** `Ctrl+C`, as a key and as the byte a terminal sends for it: the interrupt that closes a popup (and only disarms a confirmation line). */
-function isInterrupt(input: string, key: PopupKey): boolean {
+export function isInterrupt(input: string, key: PopupKey): boolean {
   return (
     (key.ctrl === true && key.meta !== true && input.toLowerCase() === 'c') || input === '\u0003'
   );
@@ -1375,9 +1381,14 @@ function stepItems(
   locked: boolean,
 ): LegendItem[] {
   const items: LegendItem[] = [];
+  let byTabs: string | undefined;
   if (state.content.kind === 'list') {
-    if (state.content.tabs !== undefined)
-      items.push({ keys: POPUP_KEYS.adjust, verb: state.content.tabs.verb ?? 'list' });
+    const { tabs } = state.content;
+    if (tabs) {
+      const hint = listTabHint(tabs, width(), visibleRows(state)[state.selected]);
+      if (!hint) items.push({ keys: POPUP_KEYS.adjust, verb: tabs.verb ?? 'list' });
+      byTabs = hint?.control;
+    }
     items.push(...listItems(state, page()));
   }
   if (spec.integerEntry === true) {
@@ -1400,7 +1411,8 @@ function stepItems(
       verb: spec.enter,
       ...enterWaits(locked, spec, state),
     });
-  for (const control of spec.controls ?? [])
+  for (const control of spec.controls ?? []) {
+    if (control.key === byTabs) continue;
     items.push({
       keys:
         control.deleteKey === true
@@ -1410,6 +1422,7 @@ function stepItems(
             : control.key,
       verb: control.verb,
     });
+  }
   return items;
 }
 
@@ -1496,9 +1509,12 @@ export function withContent(
       };
       // A form keeps the options the person chose, by id, when its content is replaced (a step that becomes a form opens on its initial options).
       if (content.kind === 'form') return { ...next, ...formChoices(content, state), offset: 0 };
-      // An inline node can settle while its operator reads a later page.
+      // A reader can settle during inspection. Only a live report
+      // keeps its place. A new confirmation starts at the top.
       const offset =
-        frame.spec.id.startsWith('activity-inline-') &&
+        (frame.spec.id.startsWith('activity-inline-') ||
+          (frame.spec.id === 'activity-comparison' && index === 6) ||
+          (frame.spec.id === 'release-review' && index === 2)) &&
         state.content.kind === 'report' &&
         content.kind === 'report'
           ? Math.min(state.offset, Math.max(0, content.lines.length - 1))

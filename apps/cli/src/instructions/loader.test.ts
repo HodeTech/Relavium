@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { unwrapUntrusted } from '@relavium/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { reviewSources } from '../chat/review-method.js';
 import { createInstructionSession } from '../chat/instruction-session.js';
 import { createChatRequestContext } from '../chat/request-context-port.js';
 import { resolveConfig } from '../config/resolve.js';
@@ -56,6 +57,32 @@ describe('instruction build and reload decisions', () => {
   function loader(): InstructionLoader {
     return new InstructionLoader(project, home, getNow);
   }
+
+  it('keeps review sources in loader order and loses the old version on reload', async () => {
+    writeFileSync(file, 'Check the duration.\n@include guide.md\n');
+    writeFileSync(join(project, 'guide.md'), 'Check the exception.\n');
+    writeFileSync(join(project, 'AGENT.md'), 'Use seconds.\n');
+    const load = loader();
+    const config = { ...CONFIG, extraFiles: ['AGENT.md'] };
+    const ask = vi.fn<InstructionConsentDelegate>().mockResolvedValue('approve');
+    const options = instructionsOptionFor(config, {}, ask, SKILLS);
+    await load.load(options, signal);
+    const sources = reviewSources(load, { projection: () => [] });
+    const first = sources.projection();
+    expect(first.map((body) => body.path)).toEqual(['AGENTS.md', 'AGENT.md']);
+    expect(first[0]?.included[0]?.text).toContain('exception');
+    expect(sources.projection()[0]).toBe(first[0]);
+    writeFileSync(join(project, 'guide.md'), 'Changed exception.\n');
+    expect(sources.projection()[0]).toBe(first[0]);
+    ask.mockResolvedValue('skip');
+    await load.load(options, signal, true);
+    expect(sources.projection()).not.toContain(first[0]);
+    expect(sources.projection()[0]?.included[0]?.text).toContain('Changed exception');
+    writeFileSync(join(project, 'guide.md'), 'See https://example.org/changed for the rule.\n');
+    await load.load(options, signal, true);
+    expect(ask.mock.lastCall?.[0].questions[0]?.source.path).toBe('guide.md');
+    expect(sources.projection().map((body) => body.path)).toEqual(['AGENT.md']);
+  });
 
   it('keeps the renewal decision and discloses changes since the expired approval', async () => {
     writeFileSync(file, 'Check the calendar for the next release.\n');

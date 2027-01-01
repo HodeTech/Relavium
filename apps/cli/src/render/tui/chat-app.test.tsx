@@ -364,17 +364,43 @@ describe('ChatApp bracketed paste — ink-7 usePaste channel (ADR-0068)', () => 
       await settleFrames();
     }
   });
-  it('hides a credential-shaped name before opening the editor', async () => {
-    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-    const { lastFrame, stdin } = mountChat(store);
-    await waitFor(() => !!lastFrame());
-    const credential = 'sk-proj-' + 'aB93'.repeat(13);
-    stdin.write(bracketed('/rename ' + credential));
-    await settleFrames();
-    expect(lastFrame()).not.toContain('aB93');
-    expect(lastFrame()).toContain('[name hidden]');
-  });
+  it.each(['/spawn reader ', '/tell work-1 ', '/rename '])(
+    'hides sensitive input while editing %s',
+    async (command) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const { lastFrame, stdin } = mountChat(store);
+      await waitFor(() => !!lastFrame());
+      const credential = 'sk-proj-' + 'aB93'.repeat(13);
+      stdin.write(bracketed(command + credential));
+      await settleFrames();
+      expect(lastFrame()).not.toContain('aB93');
+      expect(lastFrame()).toContain(command === '/rename ' ? '[name hidden]' : '[request hidden]');
+    },
+  );
 
+  it.each(['/spawn reader Compare reports', '/tell work-1 Inspect again'])(
+    'routes %s to a review at 80 by 24 without recall or chat send',
+    async (line) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      const received: string[] = [];
+      store.bindWorkerCommand((raw) => received.push(raw));
+      const submit = vi.fn(() => Promise.resolve());
+      const h = mountChat(store, { onSubmit: submit });
+      Object.defineProperty(h.stdout, 'columns', { value: 80, configurable: true });
+      Object.defineProperty(h.stdout, 'rows', { value: 24, configurable: true });
+      h.stdout.emit('resize');
+      await settleFrames();
+      h.stdin.write(bracketed(line));
+      await settleFrames();
+      h.stdin.write('\r');
+      await settleFrames();
+      expect(received).toEqual([line]);
+      expect(submit).not.toHaveBeenCalled();
+      h.stdin.write('\x1b[A');
+      await settleFrames();
+      expect(h.lastFrame()).not.toContain(line);
+    },
+  );
   it('inserts an idle paste into the compose buffer', async () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     const { lastFrame, stdin } = mountChat(store);

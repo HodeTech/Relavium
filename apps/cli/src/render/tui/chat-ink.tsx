@@ -1,6 +1,6 @@
 import { withRowKeys } from './row-keys.js';
 import { withDiagnosticStatus, useDiagnosticStatus } from './diagnostic-status.js';
-import { opensPreferences } from './chat-input.js';
+import { opensActivity, opensPreferences } from './chat-input.js';
 import { launchText } from './launch-summary.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { sanitizeInline, sanitizeUntrustedInline } from '../sanitize.js';
@@ -65,7 +65,7 @@ import {
 } from './transcript-acknowledgement.js';
 import type { ChatDriveContext, ChatDriveOutcome, ReseatTarget } from '../../commands/chat.js';
 import { unavailableNotice } from '../../commands/repl-commands.js';
-import { isSlashCommandLine, renameArgument } from '../../commands/slash-line.js';
+import { isSlashCommandLine, renameArgument, workerCommand } from '../../commands/slash-line.js';
 import { EXIT_CODES } from '../../process/exit-codes.js';
 import { detectOutputMode, isCiEnv } from '../../process/output-mode.js';
 import { resolveRenderMode } from '../render-mode.js';
@@ -140,6 +140,7 @@ import {
   interruptContextFrom,
   occupiesRows,
   overlayOwnsKeyboard,
+  inspectionOverlays,
   pasteFlagsFrom,
   pointerBlocked,
   promptHidden,
@@ -352,6 +353,7 @@ import {
   agentsPanelHeight,
   activityAvailable,
   useWorkerDock,
+  useReviewDock,
   visibleWorkerCount,
   workflowCount as countWorkflows,
   type AgentsPanelState,
@@ -397,14 +399,24 @@ function TranscriptLine(
 ): ReactElement {
   const { entry, color } = props;
   const grid = chatGrid(props.columns ?? 80);
-  const lines = transcriptRows(
-    [entry],
-    grid,
-    color,
-    props.displays,
-    props.previous,
-    usePlainGlyphs(color),
-  );
+  const plain = usePlainGlyphs(color);
+  const separator = legendSeparator(plain);
+  // Static scrollback cannot repaint a growing receipt. Point to the live
+  // list without printing a stale count. Keep the speaker word for replies.
+  const printed: TranscriptEntry =
+    entry.role === 'notice' && entry.agentActivity
+      ? {
+          role: 'notice',
+          agentActivity: true,
+          text:
+            'Agent activity' +
+            separator +
+            (entry.nested
+              ? '/activity' + separator + '/details when idle'
+              : entry.text.replaceAll(' · ', separator)),
+        }
+      : entry;
+  const lines = transcriptRows([printed], grid, color, props.displays, props.previous, plain);
   useLayoutEffect(() => {
     if (entry.role === 'notice' && lines.length > 0) props.acknowledgement?.inlineNotice(entry);
   }, [entry, props.acknowledgement, lines.length]);
@@ -1474,7 +1486,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     reasoningVisible,
     paletteOpen,
   } = props;
-  const editor = useMemo(() => nameDraftDisplay(props.editor), [props.editor]);
+  const editor = useMemo(() => localCommandDisplay(props.editor), [props.editor]);
   const attachments = props.attachments ?? [];
   const workers = props.workers ?? [];
   const agentsPanel = props.agentsPanel ?? { open: false, selected: 0 };
@@ -1482,13 +1494,15 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const page = useWorkerDock(activityPort);
   const dockTime = page ? Date.now() : props.nowMs;
   const workflowCount = countWorkflows(activityPort);
+  const reviewLabel = useReviewDock(activityPort);
+  const workersVisible = visibleWorkerCount(page, workers, dockTime);
   const agentPanelRows =
     props.cardDocked === true ||
     props.hidden === true ||
     props.displaySuspended === true ||
     props.paletteOpen === true
       ? 0
-      : agentsPanelHeight(agentsPanel, visibleWorkerCount(page, workers, dockTime), workflowCount);
+      : agentsPanelHeight(agentsPanel, workersVisible, workflowCount + Number(!!reviewLabel));
   // The chat's grid (unit 9, `chat-grid.ts`): a margin the host owns and a content column that holds every word a person or a model wrote. Computed
   // ONCE here and read by every part of the frame, so the transcript, the live region and the prompt block cannot disagree about where the content is.
   // `grid` is the width as the host reports it (a suspended terminal, whose width is not a number, has no grid and so no transcript rows); `chromeGrid`
@@ -1881,10 +1895,18 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // appended (immutable session-view-model), so the memo hits across ticks and busts on a real append or a resize.
   // The rows are the grid's (`transcriptRows`, at the content column's width): the scroll, the copy and the acknowledgement read the same rows.
   const fullScreen = viewport !== undefined;
-  const lastSeen = useRef(state.transcript.length);
+  // Appending a child event replaces the tail group without growing
+  // the transcript. Its immutable counters change only on an arrival.
+  const length = state.transcript.length;
+  const tail = state.transcript.at(-1);
+  const nested = tail?.role === 'notice' ? tail.nested : undefined;
+  const lastSeen = useRef({ length, nested });
+  const newContent =
+    length > lastSeen.current.length ||
+    (nested !== undefined && nested !== lastSeen.current.nested);
   useLayoutEffect(() => {
-    if (viewport?.scroll.following !== false) lastSeen.current = state.transcript.length;
-  }, [viewport?.scroll.following, state.transcript.length]);
+    if (viewport?.scroll.following !== false) lastSeen.current = { length, nested };
+  }, [viewport?.scroll.following, length, nested]);
   const mouse = useMouseHints();
   const presentedTranscript =
     viewport?.expandedToolGroups === undefined
@@ -1984,7 +2006,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const scrollHint = () => {
     if (!viewport || viewport.scroll.following) return undefined;
     if (props.cardDocked === true) return props.readingKey;
-    if (state.transcript.length > lastSeen.current) return 'Ctrl+End';
+    if (newContent) return 'Ctrl+End';
     return undefined;
   };
   return (
@@ -2001,7 +2023,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           columns={viewport.cols}
           color={color}
           reading={scrollHint()}
-          newContent={state.transcript.length > lastSeen.current}
+          newContent={newContent}
           accent
         />
       )}
@@ -2087,7 +2109,11 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       )}
 
       {viewport === undefined && state.inlineLaunches && (
-        <Text wrap="truncate-end">
+        <Text
+          {...colorProps(color, ROLE_COLOUR.secondary)}
+          {...dimProps(color)}
+          wrap="truncate-end"
+        >
           {launchText(state.inlineLaunches, hostColumns, plain ? ' | ' : ' · ')}
         </Text>
       )}
@@ -2103,6 +2129,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
             columns={hostColumns}
             workers={workers}
             workflows={workflowCount}
+            review={reviewLabel}
             state={agentsPanel}
             page={page}
             nowMs={dockTime}
@@ -2116,6 +2143,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           (ADR-0147 §1): the prompt, its rule, the status line and the hint are not drawn, and the in-flight turn stays above the sheet. */}
       {props.cardDocked === true ? (
         <DockedTurn
+          activity={!!reviewLabel || workersVisible > 0 || workflowCount > 0}
           state={state}
           color={color}
           running={running}
@@ -2374,6 +2402,7 @@ function dockedTone(tone: DockedTurnRow['tone'], color: boolean): Partial<TextPr
  */
 function DockedTurn(
   props: Readonly<{
+    activity: boolean;
     state: SessionViewState;
     color: boolean;
     running: boolean;
@@ -2397,7 +2426,8 @@ function DockedTurn(
     ? state.liveToolCalls.filter((call) => state.liveObserver !== true || !call.resolved)
     : [];
   const plain = usePlainGlyphs(props.color);
-  const rows = withGlyphForm(plain, () =>
+  const maxRows = sheetTranscriptRows(terminalRows ?? DOCKED_FALLBACK_ROWS);
+  const content = withGlyphForm(plain, () =>
     dockedTurnRows({
       warnings: state.warnings,
       toolLines: calls.map((call) => describeCall(call, props.toolDisplays?.get(call.id))),
@@ -2407,9 +2437,17 @@ function DockedTurn(
           ? legend([{ text: 'Interrupting' }], leavesAgain(props.host), plain)
           : undefined,
       columns: props.grid.content,
-      maxRows: sheetTranscriptRows(terminalRows ?? DOCKED_FALLBACK_ROWS),
+      maxRows,
     }),
   );
+  // Use spare space only. An interrupt or warning always has priority.
+  const rows =
+    props.activity && content.length < maxRows && props.grid.content >= 26
+      ? [
+          ...content,
+          { tone: 'note' as const, text: plain ? 'Ctrl+Down · Activity' : 'Ctrl+↓ · Activity' },
+        ]
+      : content;
   if (rows.length === 0) return null;
   return (
     <Box flexDirection="column" flexShrink={0}>
@@ -2508,23 +2546,24 @@ const noNotificationSnapshot = (): NotificationSnapshot => NO_NOTIFICATION;
  * before the text places it on none. The Home's body takes its composer this way; the chat says the same thing with `ChatView`'s `composerCursor`.
  */
 export function composerEditor(editor: EditorState, drawing: SlotDrawing | undefined): EditorState {
-  const display = nameDraftDisplay(editor);
+  const display = localCommandDisplay(editor);
   return drawing === undefined ? display : { text: display.text, cursor: -1 };
 }
 
 // The live input may include a pasted credential. Project the whole
 // bounded suffix before wrapping, clipping or splitting at the cursor.
-function nameDraftDisplay(editor: EditorState): EditorState {
-  const name = renameArgument(editor.text);
+function localCommandDisplay(editor: EditorState): EditorState {
+  const worker = workerCommand(editor.text);
+  const name = worker?.raw ?? renameArgument(editor.text);
   if (
     name === undefined ||
-    (name.length <= 256 &&
+    (name.length <= (worker ? 1130 : 256) &&
       !looksLikeProviderKey(name) &&
       sanitizeUntrustedInline(name) === name &&
       sanitizeUntrustedInline(name.normalize('NFKC')) === name.normalize('NFKC'))
   )
     return editor;
-  const text = '/rename [name hidden]';
+  const text = worker ? '/' + worker.kind + ' [request hidden]' : '/rename [name hidden]';
   return { text, cursor: editor.cursor < 0 ? -1 : text.length };
 }
 
@@ -2590,19 +2629,26 @@ export function chatSheetSources(
  * A card is open (an approval or its review, a question, a checkpoint), a native card is, a turn, a submit or a `!` command runs, the interrupt
  * keymap is armed, or another overlay owns the keyboard. A stand-alone chat is never starting and has no native action.
  */
-export function chatPopupRefusal(facts: {
-  readonly overlays: OverlayFlags;
-  readonly turn: TurnFacts;
-  readonly interruptArmed: boolean;
-}): PopupRefusal | undefined {
-  const { overlays } = facts;
-  return popupRefusal({
-    cards: overlays.review || dockedCardOpen(overlays),
-    sheet: overlays.nativePrompt,
-    turn: facts.turn,
-    armed: facts.interruptArmed,
-    overlay: overlayOwnsKeyboard(overlays),
-  });
+export function chatPopupRefusal(
+  facts: {
+    readonly overlays: OverlayFlags;
+    readonly turn: TurnFacts;
+    readonly interruptArmed: boolean;
+    readonly review?: Parameters<typeof inspectionOverlays>[2];
+  },
+  inspection?: 'activity',
+): PopupRefusal | undefined {
+  const overlays = inspectionOverlays(facts.overlays, inspection, facts.review);
+  return popupRefusal(
+    {
+      cards: overlays.review || dockedCardOpen(overlays),
+      sheet: overlays.nativePrompt,
+      turn: facts.turn,
+      armed: facts.interruptArmed,
+      overlay: overlayOwnsKeyboard(overlays),
+    },
+    inspection,
+  );
 }
 export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const clipboardFeedbackMounted = useRef(true);
@@ -2661,6 +2707,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     notifications?.getSnapshot ?? noNotificationSnapshot,
   );
   /** A popup is open and no native prompt is over it: this root's reader routes its keys (the native prompt has its own reader). */
+  const openingActivity = useRef(false);
   const popupReads = (): boolean =>
     props.inputEnabled?.() !== false &&
     popups?.getSnapshot().open === true &&
@@ -2943,15 +2990,19 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       popups,
       acknowledgement: popupAcknowledgement,
       // The opening rules (ADR-0148 §2), read now: no card, no native card, no turn or submit, nothing armed, no other overlay.
-      gate: () =>
-        chatPopupRefusal({
-          // The popup host checks its own stack before opening. Activity
-          // rechecks this gate from inside its popup for other owners.
-          overlays: overlaysWith(closedPopupsSnapshot()),
-          turn: liveTurnFacts(),
-          interruptArmed: interruptRef.current.armedAt !== undefined,
-        }),
-      // A popup that opens over a card (a race) resets the card's acknowledgement and dwell origin, synchronously.
+      gate: (inspection) =>
+        chatPopupRefusal(
+          {
+            review: storeRef.current.getSnapshot().review,
+            // The popup host checks its own stack before opening. Activity
+            // rechecks this gate from inside its popup for other owners.
+            overlays: overlaysWith(closedPopupsSnapshot()),
+            turn: liveTurnFacts(),
+            interruptArmed: interruptRef.current.armedAt !== undefined,
+          },
+          inspection,
+        ),
+      // A popup that opens over a card (inspection or a race) resets the card's acknowledgement and dwell origin, synchronously.
       // A file selected before the popup can arrive after its closing Enter.
       onReturn: () => {
         if (
@@ -2964,7 +3015,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           discard.restored();
       },
       onRevoke: () => {
-        props.store.invalidateToolReview();
+        props.store.invalidateToolReview('overlay');
         nativeAcknowledgement?.invalidate();
       },
       // A sheet that ARRIVES over a popup wins: the popup closes unanswered.
@@ -3304,9 +3355,17 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           submit(line, undefined, undefined, undefined, false, restore),
       });
     }
-    void opening?.catch((cause: unknown) => {
-      props.onError(cause);
-    });
+    // The report chunk can load after the next input batch. Do not let a
+    // key meant for Activity choose an answer on the underlying card.
+    const inspecting = route.kind === 'report' && route.line.kind === 'activity';
+    if (inspecting && opening) openingActivity.current = true;
+    void opening
+      ?.finally(() => {
+        if (inspecting) openingActivity.current = false;
+      })
+      .catch((cause: unknown) => {
+        props.onError(cause);
+      });
   };
 
   const readUnsent = (): UnsentWork | undefined => {
@@ -3670,6 +3729,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   usePaste((text) => {
     doubleSpace.reset();
     disarmInterrupt();
+    if (openingActivity.current) return;
     if (discard.paste()) return;
     // A paste goes into a popup's text field or nowhere: never to the composer behind it.
     if (popupReads()) {
@@ -4081,7 +4141,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       routePopupKey(char, key);
       return;
     }
-    if (popups?.consumeActivityRepeat?.(key)) return;
+    if (openingActivity.current && !interrupt && char !== '\x1a' && !(key.ctrl && char === 'z')) {
+      props.store.noteForeignInput(char, key);
+      return;
+    }
+    if (popups?.consumeActivityRepeat?.(key, char)) return;
     if (!acceptsInput()) {
       cancelSelectionDrag();
       if (props.inputEnabled?.() === false || props.modePrompt?.ui.getSnapshot().active !== true)
@@ -4157,6 +4221,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     cancelSelectionDrag();
 
     if (props.alternateScreen === true && decisionScroll.key(key)) return;
+    if (opensActivity(char, key) && popups && props.reports?.activity) {
+      props.store.noteForeignInput(char, key);
+      openPopupRoute(popups, { kind: 'report', line: { kind: 'activity' } });
+      return;
+    }
     const reviewAction = props.store.handleReviewInput(char, key);
     if (reviewAction === 'handled') {
       // Closing a sheet returns Enter to a possibly nonempty composer.
@@ -4281,6 +4350,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       }
       if (step.kind === 'run') {
         applyPalette(undefined);
+        if (step.command?.name === 'spawn' || step.command?.name === 'tell') {
+          pickEnter.chosen(performance.now());
+          if (
+            !activationReady.current ||
+            turnInFlight(liveTurnFacts()) ||
+            !props.store.workerCommand('/' + step.command.name)
+          )
+            props.store.note('Worker requests need an idle interactive chat.');
+          return;
+        }
         if (
           step.command?.name === 'rename' ||
           (step.command === undefined && renameArgument('/' + paletteNow.state.query) !== undefined)
@@ -4397,6 +4476,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       key.ctrl !== true &&
       key.meta !== true &&
       props.mentionReader !== undefined &&
+      !workerCommand(editorRef.current.text) &&
       renameArgument(editorRef.current.text) === undefined &&
       mentionOpensAt(editorRef.current.text, editorRef.current.cursor)
     ) {
@@ -4531,6 +4611,26 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         // before its first repeat, leaving a paused group on an empty prompt.
         if (pickEnter.holds(performance.now())) return;
         pickEnter.chosen(performance.now());
+        if (workerCommand(action.line)) {
+          if (attachmentsRef.current.length)
+            props.store.note('Remove attachments before sending a worker command.');
+          else if (props.store.getSnapshot().resultChips)
+            props.store.note('Remove attached results before sending a worker command.');
+          else if (literalEvidenceIneligible.current)
+            props.store.note('Type a fresh worker command without pasted evidence.');
+          else if (
+            !activationReady.current ||
+            turnInFlight(liveTurnFacts()) ||
+            !props.store.workerCommand(action.line)
+          )
+            props.store.note('Wait for this chat to be idle, then review the worker request.');
+          else {
+            submitGenRef.current++;
+            historyRef.current = resetHistoryNav(historyRef.current);
+            applyEditor(() => emptyEditor());
+          }
+          return;
+        }
         if (renameArgument(action.line) !== undefined) {
           rename(action.line, true);
           return;
@@ -4831,6 +4931,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   // predicate takes the cursor out of the composer and the notification off the hint row while a popup is drawn.
   const drawing = slotDrawing(slotProps, popupSnapshot);
   const dimmed = dimsBackdrop(drawing, color);
+  const hiddenCards = !!discardPrompt || occupiesRows(renderedOverlays);
   const inspectionOverlay = drawing?.source === 'inspection';
   useLayoutEffect(() => {
     if (inspectionOverlay) acknowledgement.clearViewport();
@@ -4864,7 +4965,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           />
         )}
         <Box
-          display={discardPrompt || occupiesRows(renderedOverlays) ? 'none' : 'flex'}
+          display={hiddenCards ? 'none' : 'flex'}
           flexDirection="column"
           width={layoutColumns(windowSize.columns)}
           {...(viewport === undefined ? {} : { height: viewport.rows })}
@@ -4933,9 +5034,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             terminalRows={windowSize.rows}
           />
           {/* Approval remains docked or in-flow; read-only inspection is drawn only by the slot in the alternate screen. */}
-          {!inspectionOverlay && <ToolReviewHost {...reviewHost} />}
+          {!inspectionOverlay && <ToolReviewHost {...reviewHost} hidden={hiddenCards} />}
           {/* The docked `ask_user` question card (ADR-0132): where the approval card sits, and never both at once. */}
           <QuestionCardHost
+            hidden={hiddenCards}
             store={props.store}
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
@@ -4944,6 +5046,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           />
           {/* The docked continue checkpoint (ADR-0136 §4): the same place, and never together with another card. */}
           <CheckpointCardHost
+            hidden={hiddenCards}
             store={props.store}
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}
@@ -4951,6 +5054,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             waitClock={waitClock}
           />
           <InstructionConsentHost
+            hidden={hiddenCards}
             store={props.store}
             size={{ cols: windowSize.columns, rows: windowSize.rows }}
             hasCustody={() => acceptsInput() && props.suspendPort?.isSuspended() !== true}

@@ -52,6 +52,7 @@ describe('the interruption value (ADR-0119 §2)', () => {
   it.each([
     [{ reason: 'aborted' }],
     [{ reason: 'denied' }],
+    [{ reason: 'turn_limit', responseLimit: { requested: 17, allowed: 16 } }],
     [{ reason: 'turn_limit' }],
     [{ reason: 'failed', code: 'tool_failed' }],
     [{ reason: 'failed', code: 'provider_unavailable' }],
@@ -60,6 +61,14 @@ describe('the interruption value (ADR-0119 §2)', () => {
   });
 
   const forged: [unknown, string][] = [
+    [{ reason: 'denied', responseLimit: { requested: 17, allowed: 16 } }, 'wrong interruption'],
+    [{ reason: 'turn_limit', responseLimit: { requested: 16, allowed: 16 } }, 'within limit'],
+    [{ reason: 'turn_limit', responseLimit: { requested: 20, allowed: 0 } }, 'zero cap'],
+    [{ reason: 'turn_limit', responseLimit: { requested: 20.5, allowed: 16 } }, 'fractional count'],
+    [
+      { reason: 'turn_limit', responseLimit: { requested: 20, allowed: 16, raw: 'x' } },
+      'extra content',
+    ],
     [{ reason: 'failed' }, 'a failed interruption must carry its code'],
     [{ reason: 'aborted', code: 'tool_failed' }, 'only failed carries a code'],
     [{ reason: 'denied', code: 'tool_denied' }, 'only failed carries a code'],

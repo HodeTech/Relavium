@@ -711,6 +711,41 @@ describe('what the body draws, row for row (MVP-11 step 4, review round 2, mutat
     lines: Array.from({ length: 30 }, (_, index) => `line ${String(index)}`),
   });
 
+  it.each([true, false])(
+    'reserves the complete status after wide labels and ignores in-band markup (plain %s)',
+    (plain) => {
+      const item: PopupListRow = {
+        id: 'item',
+        label: '東京 🔎 control',
+        detail: 'Long summary '.repeat(6),
+        tail: { status: 'completed', words: 'completed' },
+        columns: { strongLabel: true, compact: ['2 calls · 5s'] },
+        previewTitle: 'Agent · 東京\r\n\u001b[0m✓',
+        effect: 'Usage',
+      };
+      const content: PopupContent = { kind: 'list', rows: [item, { id: 'other', label: 'Other' }] };
+      withGlyphForm(plain, () => {
+        const body = (selected: number) => popupBody(content, at({ selected }), GEOMETRY).lines;
+        const first = body(1)[0];
+        if (!first) throw new Error('Missing status row');
+        const status = first.spans?.find((span) => span.role === 'ok');
+        expect(first.text.slice(status?.from, status?.to)).toBe(
+          plain ? 'ok completed' : '✓ completed',
+        );
+        expect(first.text).toContain('2 calls · 5s');
+        expect(displayWidth(first.text)).toBe(GEOMETRY.innerWidth);
+        expect(first.spans?.[0]?.role).toBe('strong');
+        const selected = body(0);
+        expect(selected[0]?.kind).toBe('selected');
+        expect(selected[0]?.spans).toBeUndefined();
+        expect(selected[2]?.text).toContain('Agent · 東京');
+        expect(selected[2]?.text).not.toMatch(/[\r\n✓]/u);
+        expect(selected[2]?.text).not.toContain('\u001b');
+        expect(selected).toHaveLength(body(1).length);
+      });
+    },
+  );
+
   it('B41: scrolled to the end, a report draws its last line, and no marker where nothing is below', () => {
     const drawn = textOf(longReport(), at({ offset: 22 }));
     expect(drawn.at(-1)).toContain('line 29');

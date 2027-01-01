@@ -470,6 +470,8 @@ export type EffectState = (typeof EFFECT_STATES)[number];
 
 /** A journal row as the engine reads it back on resume. */
 export interface EffectRecord {
+  /** Session journal row identity for a live local receipt. Never exported with the tool result. */
+  readonly recordId?: string;
   readonly identity: EffectIdentity;
   readonly state: EffectState;
   readonly tier: EffectTier;
@@ -614,6 +616,13 @@ export function effectScope(correlation: EffectCorrelation): string {
     : `session:${encodeURIComponent(correlation.sessionId)}:${String(correlation.turn)}`;
 }
 
+/** Identity of the physical row and its session address, for the
+ * local owner to bind one live dispatch to one settlement. */
+export interface PreparedSessionEffect {
+  readonly id: string;
+  readonly identity: EffectIdentity;
+}
+
 /**
  * What a `prepare` decided — [effect-journal.md](../../../docs/reference/shared-core/effect-journal.md) §4.
  *
@@ -628,7 +637,7 @@ export function effectScope(correlation: EffectCorrelation): string {
  * cannot reproduce its result" is exactly what a human has to look at.
  */
 export type EffectPrepareVerdict =
-  | { readonly outcome: 'proceed' }
+  | { readonly outcome: 'proceed'; readonly sessionClaim?: PreparedSessionEffect }
   | { readonly outcome: 'replay'; readonly result: unknown };
 
 export type EffectInspectReplayVerdict =

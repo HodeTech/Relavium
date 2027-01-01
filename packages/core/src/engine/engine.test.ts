@@ -443,7 +443,7 @@ describe('WorkflowEngine — host admission barrier (ADR-0195)', () => {
       engine.start({
         workflow: workflow(SEQUENTIAL),
         // @ts-expect-error - exercise the runtime guard for an untyped host caller.
-        catalogAdmissionVersion: 3,
+        catalogAdmissionVersion: 4,
       }),
     ).toThrow(EngineStateError);
     expect(await store.listInterruptedRuns()).toEqual([]);
@@ -588,6 +588,165 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
     },
   );
 
+  it.each(['gate', 'run', 'during final authority proof'] as const)(
+    'settles an expired private checkpoint at the original %s deadline',
+    async (kind) => {
+      const definition = workflow(
+        AGENT.replace('  agents:', kind === 'run' ? '  timeout_ms: 1000\n  agents:' : '  agents:')
+          .replace(
+            '    - { id: work,',
+            '    - { id: approval, type: human_gate, gate_type: approval }\n    - { id: work,',
+          )
+          .replace(
+            'from: start, to: work',
+            'from: start, to: approval }\n    - { from: approval, to: work',
+          ),
+      );
+      let now = Date.parse('2026-01-01T00:00:00Z');
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const host = {
+        ...createInMemoryHost({ store }),
+        clock: { now: () => new Date(now).toISOString() },
+      };
+      const sent = vi.fn();
+      let proofs = 0;
+      const build = () =>
+        engineWith(
+          {
+            approval: () => ({
+              kind: 'paused',
+              gate: {
+                gateType: 'approval',
+                message: 'review',
+                timeoutMs: kind === 'run' ? 5000 : 1000,
+                timeoutAction: 'reject',
+              },
+            }),
+            work: () => {
+              sent();
+              return { kind: 'completed', output: 'unexpected' };
+            },
+          },
+          host,
+          {
+            checkDispatchAdmission: () => true,
+            checkPrivateContinuation: () => {
+              if (kind === 'during final authority proof' && ++proofs === 3) now += 1000;
+              return true;
+            },
+          },
+        );
+      const handle = build().start({ workflow: definition, catalogAdmissionVersion: 2 });
+      const { runId } = handle;
+      let gateId: string | undefined;
+      for await (const event of handle.events) {
+        if (event.type === 'run:paused') {
+          gateId = event.gateIds?.[0];
+          await handle.depart();
+          break;
+        }
+      }
+      if (!gateId) throw new Error('No gate');
+      proofs = 0;
+      if (kind !== 'during final authority proof') now += 1000;
+      const resumed = await build().resumeFromCheckpoint({
+        runId,
+        workflow: definition,
+        gateId,
+        decision: { decision: 'approved', decidedBy: 'operator' },
+      });
+      await drain(resumed);
+      expect(store.eventsFor(runId).at(-1)).toMatchObject({
+        type: 'run:failed',
+        error: { code: 'run_timeout' },
+      });
+      expect(store.eventsFor(runId).filter((e) => e.type === 'human_gate:resumed')).toHaveLength(0);
+      expect(sent).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['live', 'restart'] as const)(
+    'only commits an attended private decision with current authority (%s)',
+    async (mode) => {
+      const definition = workflow(
+        AGENT.replace(
+          '    - { id: work,',
+          '    - { id: approval, type: human_gate, gate_type: approval }\n    - { id: work,',
+        ).replace(
+          'from: start, to: work',
+          'from: start, to: approval }\n    - { from: approval, to: work',
+        ),
+      );
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const host = createInMemoryHost({ store });
+      let authorized = false;
+      let approvedChecks = 0;
+      let allowance = 0;
+      const sent = vi.fn();
+      const build = () =>
+        engineWith(
+          {
+            approval: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+            work: () => {
+              sent();
+              return { kind: 'completed', output: 'done' };
+            },
+          },
+          host,
+          {
+            checkDispatchAdmission: () => (authorized ? true : 'authority_changed'),
+            checkPrivateContinuation: () => authorized && ++approvedChecks <= allowance,
+          },
+        );
+      const first = build();
+      const handle = first.start({ workflow: definition, catalogAdmissionVersion: 2 });
+      const runId = handle.runId;
+      const reader = handle.events[Symbol.asyncIterator]();
+      const gate = async () => {
+        for (;;) {
+          const step = await reader.next();
+          if (step.done) break;
+          const event = step.value;
+          if (event.type === 'run:paused') {
+            const id = event.gateIds?.[0];
+            if (id) return id;
+          }
+          if (TERMINALS.has(event.type)) break;
+        }
+        throw new Error('missing private gate');
+      };
+      const gateId = await gate();
+      const decision = { decision: 'approved', decidedBy: 'operator' } as const;
+      if (mode === 'restart') await handle.depart();
+      const resume = async () => {
+        if (mode === 'restart')
+          return build().resumeFromCheckpoint({ runId, workflow: definition, gateId, decision });
+        await first.resume(runId, gateId, decision);
+        return handle;
+      };
+      await expect(resume()).rejects.toMatchObject({
+        code: mode === 'restart' ? 'admission_record_unreadable' : 'invalid_decision',
+      });
+      authorized = true;
+      allowance = mode === 'restart' ? 2 : 1;
+      await expect(resume()).rejects.toMatchObject({ code: 'invalid_decision' });
+      expect(sent).not.toHaveBeenCalled();
+      expect(store.eventsFor(runId).filter((e) => e.type === 'human_gate:resumed')).toHaveLength(0);
+      allowance = 100;
+      const next = await resume();
+      if (next === handle) {
+        while (!(await reader.next()).done) {
+          /* keep the primary reader through settlement */
+        }
+      } else {
+        await drain(next);
+      }
+      expect(store.eventsFor(runId).at(-1)?.type).toBe('run:completed');
+      expect(sent).toHaveBeenCalledOnce();
+      expect(store.eventsFor(runId).filter((e) => e.type === 'human_gate:resumed')).toHaveLength(1);
+    },
+  );
+
   it('retains non-dispatching budget rejection for a strictly replayed unfamiliar marker', async () => {
     const definition = workflow(
       AGENT + '\n  budget:\n    max_cost_microcents: 1000\n    on_exceed: pause_for_approval',
@@ -607,7 +766,7 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
         inputs: {},
         executionMode: 'local',
       },
-      { type: 'run:admission_contract', runId, timestamp, sequenceNumber: 1, version: 3 },
+      { type: 'run:admission_contract', runId, timestamp, sequenceNumber: 1, version: 4 },
       {
         type: 'budget:paused',
         runId,
@@ -1010,7 +1169,7 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
         checkDispatchAdmission: () => (++checks <= 2 ? true : 'authority_changed'),
       },
     );
-    const events = await drain(
+    const events = await untilHold(
       engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 }),
     );
     expect(checks).toBe(3);
@@ -1018,8 +1177,132 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
     expect(events.some((event) => event.type === 'node:started' && event.nodeId === 'work')).toBe(
       true,
     );
-    expect(events.some((event) => event.type === 'run:dispatch_blocked')).toBe(false);
-    expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+    expect(events.at(-1)).toMatchObject({
+      type: 'run:dispatch_blocked',
+      nodes: [
+        {
+          nodeId: 'work',
+          nextAttemptNumber: 1,
+          startedSequenceNumber: events.find(
+            (event) => event.type === 'node:started' && event.nodeId === 'work',
+          )?.sequenceNumber,
+        },
+      ],
+    });
+    expect(terminalsIn(events)).toEqual([]);
+    expect(
+      reconstructCheckpointState(events)?.pendingDispatchHold?.nodes[0]?.startedSequenceNumber,
+    ).toBeGreaterThan(1);
+  });
+
+  it('allows the last concurrent siblings to finish at the exact dispatch ceiling', async () => {
+    const limit = ADMISSION_CEILINGS.nodeDispatchesPerRun;
+    const ids = Array.from({ length: limit - 4 }, (_, i) => 'n' + i);
+    const nodes = ids.map((id) => '    - { id: ' + id + ", type: transform, transform: 'g' }");
+    const edges = [...ids, 'fan'].map(
+      (id, i) => '    - { from: ' + (ids[i - 1] ?? 'start') + ', to: ' + id + ' }',
+    );
+    const definition = workflow(
+      AGENT.slice(0, AGENT.indexOf('    - { id: work,')) +
+        [
+          ...nodes,
+          '    - { id: fan, type: parallel, parallel_of: [left, right] }',
+          ...['left', 'right'].map(
+            (id) => '    - { id: ' + id + ", type: agent, agent_ref: ag, prompt_template: 'go' }",
+          ),
+          '  edges:',
+          ...edges,
+        ].join('\n'),
+    );
+    const events = await drain(
+      engineWith({
+        left: () => ({ kind: 'completed', output: 'left' }),
+        right: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return { kind: 'completed', output: 'right' };
+        },
+      }).start({ workflow: definition }),
+    );
+    expect(events.filter((e) => e.type === 'node:started')).toHaveLength(limit);
+    expect(events.at(-1)?.type).toBe('run:completed');
+  });
+
+  it('reuses a proven unsent start at the dispatch ceiling and refuses the next fresh vertex', async () => {
+    const limit = ADMISSION_CEILINGS.nodeDispatchesPerRun;
+    const ids = Array.from({ length: limit - 3 }, (_, i) => 'n' + i);
+    const definition = workflow(
+      AGENT.replace(
+        "prompt_template: 'go'",
+        "prompt_template: 'go', retry: { max: 2, backoff: linear, backoff_ms: 100 }",
+      )
+        .replace(
+          '  edges:',
+          [
+            ...ids.map((id) => '    - { id: ' + id + ", type: transform, transform: 'g' }"),
+            '  edges:',
+          ].join('\n'),
+        )
+        .replace(
+          '    - { from: start, to: work }',
+          [...ids, 'work']
+            .map((id, i) => '    - { from: ' + (ids[i - 1] ?? 'start') + ', to: ' + id + ' }')
+            .join('\n'),
+        ),
+    );
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const attempts: number[] = [];
+    let retry = false;
+    let checks = 0;
+    const first = engineWith(
+      {
+        work: (ctx) => {
+          attempts.push(ctx.attemptNumber);
+          retry = true;
+          return {
+            kind: 'failed',
+            error: { code: 'provider_unavailable', message: 'fixture', retryable: true },
+          };
+        },
+      },
+      host,
+      { checkDispatchAdmission: () => (retry && ++checks > 1 ? 'authority_changed' : true) },
+    ).start({ workflow: definition, catalogAdmissionVersion: 2 });
+    let hold: Extract<RunEvent, { type: 'run:dispatch_blocked' }> | undefined;
+    for await (const event of first.events) {
+      if (event.type === 'node:retrying') await fireBackoff(host);
+      if (event.type === 'run:dispatch_blocked') {
+        hold = event;
+        await first.depart();
+        break;
+      }
+    }
+    if (!hold) throw new Error('missing hold');
+    expect(hold.nodes[0]?.startedSequenceNumber).toBeGreaterThan(1);
+    expect(reconstructCheckpointState(store.eventsFor(first.runId))?.nodeDispatches).toBe(limit);
+    const resumed = await engineWith(
+      {
+        work: (ctx) => {
+          attempts.push(ctx.attemptNumber);
+          return { kind: 'completed', output: 'done' };
+        },
+      },
+      host,
+      { checkDispatchAdmission: () => true, checkPrivateContinuation: () => true },
+    ).resumeFromCheckpoint({
+      runId: first.runId,
+      workflow: definition,
+      dispatchHoldSequenceNumber: hold.sequenceNumber,
+    });
+    const events = await drain(resumed);
+    expect(attempts).toEqual([1, 2]);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'node:completed', nodeId: 'work', attemptNumber: 2 }),
+    );
+    expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'turn_limit' } });
+    expect(store.eventsFor(first.runId).filter((e) => e.type === 'node:started')).toHaveLength(
+      limit,
+    );
   });
 
   it('rechecks the actual text route at the attempt-boundary hook even without a budget', async () => {
@@ -1057,7 +1340,7 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
         },
       },
     );
-    const events = await drain(
+    const events = await untilHold(
       engine.start({ workflow: workflow(AGENT), catalogAdmissionVersion: 2 }),
     );
     expect(observedCandidate).toEqual({
@@ -1067,7 +1350,10 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
       route: 'text',
     });
     expect(sends).toBe(0);
-    expect(terminalsIn(events)[0]?.type).toBe('run:failed');
+    expect(terminalsIn(events)).toEqual([]);
+    expect(
+      reconstructCheckpointState(events)?.pendingDispatchHold?.nodes[0]?.startedSequenceNumber,
+    ).toBeGreaterThan(1);
   });
 
   it('waits for entered siblings and retained receipt scopes before publishing a clean dispatch hold', async () => {
@@ -1207,6 +1493,125 @@ describe('WorkflowEngine — staged local text/data dispatch admission (ADR-0196
           ),
         ).toMatchObject({ attemptNumber: 2, evidence: last });
       }
+    },
+  );
+
+  it.each([false, true])(
+    'recovers an unentered second dispatch after a release interruption (sibling gate %s)',
+    async (sibling) => {
+      const retry = AGENT.replace(
+        "prompt_template: 'go'",
+        "prompt_template: 'go', timeout_ms: 5000, retry: { max: 3, backoff: linear, backoff_ms: 100 }",
+      );
+      const definition = workflow(
+        sibling
+          ? retry
+              .replace(
+                '    - { id: work,',
+                '    - { id: review, type: human_gate, gate_type: approval }\n    - { id: work,',
+              )
+              .replace(
+                '  edges:',
+                '  edges:\n    - { from: start, to: review }\n    - { from: review, to: done }',
+              )
+          : retry,
+      );
+      let now = Date.parse('2026-01-01T00:00:00.000Z');
+      const store = new InMemoryRunStore(JSON.stringify(definition));
+      const timers = createInMemoryHost({ store });
+      const host = { ...timers, clock: { now: () => new Date(now).toISOString() } };
+      let ready = true;
+      const first = engineWith(
+        {
+          review: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+          work: () => ({
+            kind: 'failed',
+            error: { code: 'provider_unavailable', message: 'fixture', retryable: true },
+          }),
+        },
+        host,
+        { checkDispatchAdmission: () => (ready ? true : 'authority_changed') },
+      ).start({ workflow: definition, catalogAdmissionVersion: 2 });
+      const runId = first.runId;
+      let gateId: string | undefined;
+      let released = -1;
+      for await (const event of first.events) {
+        if (event.type === 'human_gate:paused') gateId = event.gateId;
+        if (event.type === 'node:retrying') {
+          ready = false;
+          now += 100;
+          await fireBackoff(host);
+        }
+        if (event.type === 'run:dispatch_blocked') {
+          await first.depart();
+          released = event.sequenceNumber + 1;
+          await store.persistEvent({
+            type: 'run:dispatch_released',
+            runId,
+            sequenceNumber: released,
+            blockedSequenceNumber: event.sequenceNumber,
+            disposition: 'continue',
+            timestamp: host.clock.now(),
+          });
+          break;
+        }
+      }
+      expect(released).toBeGreaterThan(0);
+      expect(Boolean(gateId)).toBe(sibling);
+      now += 1500;
+      const delays: number[] = [];
+      const attempts: number[] = [];
+      const restore = () =>
+        engineWith(
+          {
+            work: (ctx) => {
+              attempts.push(ctx.attemptNumber);
+              return { kind: 'completed', output: 'done' };
+            },
+          },
+          {
+            ...host,
+            setTimer: (...args: Parameters<ExecutionHost['setTimer']>) => {
+              if (args[2] === 'deadline') delays.push(args[0]);
+              return host.setTimer(...args);
+            },
+          },
+          { checkDispatchAdmission: () => true, checkPrivateContinuation: () => true },
+        );
+      await expect(
+        restore().resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          releasedDispatchSequenceNumber: released - 1,
+        }),
+      ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+      now -= 1550;
+      await expect(
+        restore().resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          ...(gateId
+            ? { gateId, decision: { decision: 'approved', decidedBy: 'operator' } as const }
+            : { releasedDispatchSequenceNumber: released }),
+        }),
+      ).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+      expect(attempts).toEqual([]);
+      now += 1550;
+      const resumed = await restore().resumeFromCheckpoint({
+        runId,
+        workflow: definition,
+        ...(gateId
+          ? { gateId, decision: { decision: 'approved', decidedBy: 'operator' } as const }
+          : { releasedDispatchSequenceNumber: released }),
+      });
+      const events = await drain(resumed);
+      expect(events.at(-1)?.type).toBe('run:completed');
+      expect(attempts).toEqual([2]);
+      expect(delays).toEqual([3400]);
+      expect(store.eventsFor(runId).filter((e) => e.type === 'run:dispatch_released')).toHaveLength(
+        1,
+      );
+      expect(reconstructCheckpointState(store.eventsFor(runId))?.runStatus).toBe('completed');
     },
   );
 
@@ -6740,6 +7145,55 @@ ${edges}
     // Never a sleep the consumer was not told about.
     expect(backoffArms).toBe(retrying.length);
   }, 60_000);
+
+  it('reserves the final dispatch before two simultaneous retries can claim it', async () => {
+    const max = ADMISSION_CEILINGS.nodeDispatchesPerRun;
+    const ids = Array.from({ length: max - 3 }, (_, i) => 'n' + String(i));
+    const nodes = ids.map(
+      (id, i) =>
+        '    - { id: ' + id + (i ? ", type: transform, transform: 'x' }" : ', type: input }'),
+    );
+    const edges = ids.slice(1).map((id, i) => '    - { from: ' + ids[i] + ', to: ' + id + ' }');
+    for (const id of ['left', 'right']) {
+      nodes.push(
+        '    - { id: ' +
+          id +
+          ", type: agent, agent_ref: ag, prompt_template: 'go', retry: { max: 2, backoff: linear, backoff_ms: 100 } }",
+      );
+      edges.push('    - { from: ' + ids.at(-1) + ', to: ' + id + ' }');
+    }
+    const plan = workflow(
+      [
+        '  id: two-retries',
+        '  agents:',
+        '    - { id: ag, provider: anthropic, model: claude-opus-4-8, system_prompt: test }',
+        '  nodes:',
+        ...nodes,
+        '  edges:',
+        ...edges,
+      ].join('\n'),
+    );
+    let ready = 0;
+    let release!: () => void;
+    const both = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fail: Handler = async () => {
+      if (++ready === 2) release();
+      await both;
+      return {
+        kind: 'failed',
+        error: { code: 'provider_unavailable', message: 'retry', retryable: true },
+      };
+    };
+    const host = createInMemoryHost();
+    const handle = engineWith({ left: fail, right: fail }, host).start({ workflow: plan });
+    // The second refusal aborts the first backoff before a timer need be armed.
+    const events = await drain(handle);
+    expect(events.filter((e) => e.type === 'node:retrying')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'node:started').length).toBeLessThanOrEqual(max);
+    expect(events.at(-1)).toMatchObject({ type: 'run:failed', error: { code: 'turn_limit' } });
+  });
 
   it('a WIDE ready batch cannot straddle the dispatch cap (ADR-0086 §4)', async () => {
     // **The overshoot both earlier cap tests were blind to.** Each of them uses a linear chain, so

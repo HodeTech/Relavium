@@ -17,6 +17,11 @@ import {
   sessionUsageCoverage,
   sessionUsageInvocations,
 } from './schema.js';
+import {
+  bindChildInvocation,
+  settleChildInvocation,
+  type ChildAssignment,
+} from './session-child-usage.js';
 import { reserveOneShotSessionEffectTurnKey } from './session-effect-turns.js';
 import { SessionUsageError, withSessionUsageWrite } from './session-usage-write.js';
 
@@ -27,6 +32,7 @@ export interface SessionUsageReceipt {
   readonly invocation: UsageInvocation;
 }
 export interface SessionUsageInvocationInput {
+  readonly child?: ChildAssignment;
   readonly chatTitle?: TitleClaim;
   /** Present only for a producer admitted against a versioned session selection. */
   readonly selection?: { readonly revision: number; readonly slot: number };
@@ -54,6 +60,7 @@ export function createFreshOneShotUsageOwner(
 }
 
 interface ReceiptAuthority {
+  readonly child?: ChildAssignment;
   readonly title?: TitleClaim;
   readonly db: Db;
   readonly selected: boolean;
@@ -165,6 +172,12 @@ export function beginSessionUsageInvocation(
     (oneShotOwners.get(ownerAuthority) !== db || ownerAuthority.sessionId !== input.sessionId)
   )
     throw new SessionUsageError('receipt_invalid');
+  const child =
+    input.child === undefined
+      ? undefined
+      : Object.freeze({ owner: input.child.owner, assignment: input.child.assignment });
+  if (child && (input.chatTitle || input.selection || ownerAuthority))
+    throw new SessionUsageError('receipt_invalid');
   const title = input.chatTitle
     ? Object.freeze({ ...input.chatTitle, limits: Object.freeze({ ...input.chatTitle.limits }) })
     : undefined;
@@ -238,6 +251,7 @@ export function beginSessionUsageInvocation(
           revision,
           slot,
         );
+      if (child) bindChildInvocation(db, tx, result, child);
       changeCoverage(tx, result, 1, 0);
       return result;
     },
@@ -247,6 +261,7 @@ export function beginSessionUsageInvocation(
   );
   authorities.set(receipt, {
     db,
+    ...(child ? { child } : {}),
     ...(title ? { title } : {}),
     retired: false,
     selected: revision !== undefined,
@@ -263,8 +278,12 @@ export function disposeSessionUsageInvocation(
   if (!parsed.success) throw new SessionUsageError('receipt_invalid');
   const disposition = parsed.data;
   const held = authority(db, receipt);
-  const summary = held.selected || held.title ? canonicalJson(disposition) : undefined;
-  if ((held.selected || held.title) && (held.retired || held.disposition !== undefined)) {
+  const summary =
+    held.selected || held.title || held.child ? canonicalJson(disposition) : undefined;
+  if (
+    (held.selected || held.title || held.child) &&
+    (held.retired || held.disposition !== undefined)
+  ) {
     // A timeout/cancellation may publish a provisional missing receipt and
     // later report different incomplete evidence. Coverage stays unknown
     // once. Only the still-live owner can refine it before final retirement.
@@ -291,6 +310,15 @@ export function disposeSessionUsageInvocation(
           disposition.kind === 'incomplete' ? 'incomplete' : 'closed',
         );
       if (held.selected) setDisposition(tx, receipt, disposition.kind);
+      if (held.child)
+        settleChildInvocation(
+          db,
+          tx,
+          receipt,
+          held.child,
+          -1,
+          disposition.kind === 'incomplete' ? 1 : 0,
+        );
       changeCoverage(tx, receipt, -1, disposition.kind === 'incomplete' ? 1 : 0);
       if (disposition.kind === 'incomplete') {
         const changed = tx
@@ -343,7 +371,7 @@ export function completeSessionUsageInvocation(
   if (receipt.sessionId !== sessionId || receipt.model !== model)
     throw new SessionUsageError('receipt_invalid');
   if (held.retired) {
-    if ((held.selected || held.title) && held.completed !== totalsSummary(totals))
+    if ((held.selected || held.title || held.child) && held.completed !== totalsSummary(totals))
       throw new SessionUsageError('receipt_invalid');
     return false;
   }
@@ -356,9 +384,19 @@ export function completeSessionUsageInvocation(
       costMicrocents: totals.costMicrocents,
       priced: totals.priced,
     });
+  if (held.child)
+    settleChildInvocation(
+      db,
+      tx,
+      receipt,
+      held.child,
+      current === 'pending' ? -1 : 0,
+      current === 'incomplete' ? -1 : 0,
+      totals,
+    );
   changeCoverage(tx, receipt, current === 'pending' ? -1 : 0, current === 'incomplete' ? -1 : 0);
   removeInvocation(tx, receipt);
-  const summary = held.selected || held.title ? totalsSummary(totals) : undefined;
+  const summary = held.selected || held.title || held.child ? totalsSummary(totals) : undefined;
   // The caller invokes this only after both cost writes have committed.
   return () => {
     held.retired = true;

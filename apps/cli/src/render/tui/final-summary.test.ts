@@ -12,6 +12,56 @@ function reduceAll(events: readonly RunEvent[]): RunViewState {
 }
 
 describe('renderFinalSummary', () => {
+  it('distinguishes three completed readers with identical downstream results', () => {
+    const events: RunEvent[] = [];
+    for (const delivery of ['missing', 'truncated', 'visible'] as const) {
+      events.push({
+        type: 'node:started',
+        runId: RUN,
+        nodeId: delivery,
+        nodeType: 'agent',
+        timestamp: TS,
+        sequenceNumber: events.length + 1,
+      });
+      events.push({
+        type: 'node:completed',
+        runId: RUN,
+        nodeId: delivery,
+        output: 'private text',
+        durationMs: 1,
+        tokensUsed: { input: 1, output: 1 },
+        timestamp: TS,
+        sequenceNumber: events.length + 1,
+        evidence: {
+          stage: 'generation',
+          send: 'received',
+          delivery,
+          stopReason: delivery === 'truncated' ? 'length' : 'stop',
+          ...(delivery === 'visible'
+            ? { requestEvidence: { effort: 'medium', outputTokens: 512 } }
+            : {}),
+        },
+      });
+    }
+    events.push({
+      type: 'run:completed',
+      runId: RUN,
+      timestamp: TS,
+      sequenceNumber: events.length + 1,
+      outputs: {},
+      totalTokensUsed: { input: 3, output: 3 },
+      totalCostMicrocents: 0,
+      durationMs: 3,
+    });
+    const shown = renderFinalSummary(reduceAll(events));
+    expect(shown).toContain('output missing / finish stop');
+    expect(shown).toContain('output truncated / finish length');
+    expect(shown).toContain('output visible / finish stop');
+    expect(shown).toContain('Adapter effort medium / output limit 512');
+    expect(shown).toContain('Adapter settings unknown');
+    expect(shown).not.toContain('private text');
+  });
+
   it('does not offer a resumption or takeover for a missing terminal', () => {
     expect(renderFinalSummary(initialRunViewState(), 'missing-terminal')).toBe(
       'Run ended without a confirmed result. Check the run log and any external changes before retrying.\n',
@@ -49,6 +99,15 @@ describe('renderFinalSummary', () => {
       pendingGateCount: count,
     });
     const paused = renderFinalSummary(reduceAll(events));
+    const tree = renderFinalSummary({
+      ...reduceAll(events),
+      runId: RUN,
+      childrenSummary: ['child waiting'],
+    });
+    expect(tree).toContain('run id ' + RUN);
+    expect(tree).toContain('relavium status');
+    expect(tree).toContain('Open the same workflow');
+    expect(tree).not.toContain('relavium gate');
     expect(paused).not.toContain('running');
     expect(paused.match(/paused +gate-\d/gu)).toHaveLength(count);
     events.push({

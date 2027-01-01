@@ -1,3 +1,8 @@
+import {
+  assertPrivateTerminalClear,
+  verifyPrivateOwner,
+  type PrivateResumeReview,
+} from './private-resume.js';
 import { randomUUID } from 'node:crypto';
 import { createRunHistoryStore, loadRunSnapshot, type Db } from '@relavium/db';
 import {
@@ -14,6 +19,7 @@ import { verifyResumeCatalogContract } from './resume-catalog-contract.js';
 export interface AbandonDispatchRequest {
   readonly runId: string;
   readonly reviewedBlockedSequence: number;
+  readonly privateReview?: PrivateResumeReview;
 }
 
 /**
@@ -23,7 +29,9 @@ export interface AbandonDispatchRequest {
  */
 export async function abandonProtectedDispatch(
   db: Db,
-  request: AbandonDispatchRequest,
+  request:
+    | AbandonDispatchRequest
+    | { readonly runId: string; readonly released: PrivateResumeReview },
   signal: AbortSignal,
 ): Promise<void> {
   signal.throwIfAborted();
@@ -63,6 +71,44 @@ export async function abandonProtectedDispatch(
       throw new CliError('invalid_invocation', 'The frozen run changed. Review it again.');
     verifyResumeCatalogContract(current, checkpoint, false);
     const hold = checkpoint.pendingDispatchHold;
+    if ('released' in request) {
+      verifyPrivateOwner(db, request.released, request.runId, checkpoint.lastSequenceNumber);
+      assertPrivateTerminalClear(request.released, request.runId);
+      if (
+        hold ||
+        (!checkpoint.releasedDispatchBasis?.length && !checkpoint.pendingGates.length) ||
+        checkpoint.budgetRejections.length ||
+        (checkpoint.runStatus !== 'paused' && checkpoint.runStatus !== 'running') ||
+        checkpoint.executionMode !== 'local' ||
+        checkpoint.pendingMediaJobs.length
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'The interrupted dispatch changed. Review it again.',
+        );
+      signal.throwIfAborted();
+      if (!store.leases.heartbeat(request.runId, lease.ownerId, lease.generation, RUN_LEASE_TTL_MS))
+        throw new CliError('run_owned_elsewhere', 'Run ownership changed. Review it again.');
+      // No hold remains. Cancel the exact pending decision or interrupted work
+      // under its lease. No second release, source read or authority lookup.
+      await store.persistEvent(
+        {
+          type: 'run:cancelled',
+          runId: request.runId,
+          sequenceNumber: checkpoint.lastSequenceNumber + 1,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          fence: { ownerId: lease.ownerId, generation: lease.generation },
+          expectedLastSequenceNumber: checkpoint.lastSequenceNumber,
+        },
+      );
+      return;
+    }
+    if (request.privateReview) {
+      verifyPrivateOwner(db, request.privateReview, request.runId, checkpoint.lastSequenceNumber);
+      assertPrivateTerminalClear(request.privateReview, request.runId);
+    }
     if (
       hold === undefined ||
       checkpoint.runStatus !== 'paused' ||

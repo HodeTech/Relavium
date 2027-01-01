@@ -353,6 +353,8 @@ export const LlmResultSchema = z
   .object({
     content: z.array(ContentPartSchema), // text + any tool_call/media parts
     stopReason: StopReasonSchema,
+    // ADR-0301. The compatibility stop is not a confirmed normal terminal.
+    unconfirmedStop: z.literal(true).optional(),
     requestEvidence: LlmRequestEvidenceSchema.optional(),
     usage: UsageEvidenceSchema,
     // INTERNAL diagnostic only — the raw provider response, for debugging / the escape hatch.
@@ -360,7 +362,7 @@ export const LlmResultSchema = z
     // (the same rule as LlmError.cause). From 1.AE/1.AG on it is the highest-volume media-bytes
     // carrier (vendor b64_json / inlineData), and VENDOR shapes inside it are invisible to the
     // canonical-shape backstop scans — stripping at the sink is the only guarantee.
-    raw: z.unknown(),
+    raw: z.unknown().optional(),
   })
   // Raw media bytes are forbidden inside the opaque tool_result.result on the way OUT too — a
   // provider-executed image-gen result must be normalized into a typed media part, never smuggled
@@ -382,7 +384,7 @@ export type LlmResult = z.infer<typeof LlmResultSchema>;
 /**
  * The single discriminated chunk union every provider's stream is folded into. A union-level
  * superRefine backs the `tool_result` arm's no-raw-bytes rule, so the member list is read via
- * `.innerType().options` (the same pattern as `RunEventSchema`).
+ * `.options` (the same pattern as `RunEventSchema`).
  */
 export const StreamChunkSchema = z
   .discriminatedUnion('type', [
@@ -444,6 +446,8 @@ export const StreamChunkSchema = z
     z.object({
       type: z.literal('stop'),
       stopReason: StopReasonSchema,
+      // ADR-0301. The compatibility stop is not a confirmed normal terminal.
+      unconfirmedStop: z.literal(true).optional(),
       requestEvidence: LlmRequestEvidenceSchema.optional(),
       usage: UsageEvidenceSchema,
     }),
@@ -494,7 +498,7 @@ export const MediaGenResultSchema = z
     jobId: nonEmptyString.optional(),
     // INTERNAL diagnostic only — never log/serialize/persist; sinks strip it first (see
     // LlmResult.raw / LlmError.cause for the same binding rule).
-    raw: z.unknown(),
+    raw: z.unknown().optional(),
   })
   .refine((result) => (result.media === undefined) !== (result.jobId === undefined), {
     message: 'exactly one of media (sync) or jobId (async) must be present',

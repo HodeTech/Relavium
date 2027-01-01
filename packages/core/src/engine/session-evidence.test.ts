@@ -89,6 +89,7 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false, bo
     turn: true,
     summary: true,
     missing: 0,
+    separate: false,
     reads: new Map<object, ('summary' | 'turn')[]>(),
     freshChecks: 0,
     active: undefined as SessionEvidenceScope | undefined,
@@ -136,6 +137,7 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false, bo
       boundRequest: () => state.bound,
       verifySources: () => state.verify(),
       summaryEffort: () => 'off',
+      separateDirectReads: () => state.separate,
       select: (value) => {
         state.active = value;
       },
@@ -234,6 +236,31 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false, bo
 }
 
 describe('live session evidence (ADR-0245)', () => {
+  it('separates completed direct history without hiding current input or changing compaction', async () => {
+    const h = fixture([
+      answer('private reply'),
+      answer('ordinary'),
+      answer('private summary'),
+      answer('fresh'),
+      answer('review'),
+    ]);
+    h.state.separate = true;
+    await h.session.sendMessage('initial live-id', undefined, source());
+    expect(h.wire(0)).toContain('initial live-id');
+    await h.session.sendMessage('new task');
+    expect(h.wire(1)).toContain('Earlier single-read');
+    expect(h.wire(1)).not.toContain('private reply');
+    expect(h.state.missing).toBe(0);
+    expect((await h.session.compact()).kind).toBe('compacted');
+    expect(h.wire(2)).toContain('private reply');
+    await h.session.sendMessage('other task');
+    expect(h.wire(3)).not.toContain('private summary');
+    expect(h.wire(3)).toContain('Earlier single-read');
+    h.state.separate = false;
+    await h.session.sendMessage('continue');
+    expect(h.wire(4)).toContain('private summary');
+  });
+
   it('keeps the initial route transient, combines scope, and withholds the entire chain of derived answers', async () => {
     const h = fixture([answer('reply live-id'), answer('derived'), answer('fresh')]);
     const input = source(true);

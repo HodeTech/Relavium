@@ -34,6 +34,7 @@ export interface RunStore {
 
 /** The store plus the control surface the renderer's frame loop drives. */
 export interface RunStoreController extends RunStore {
+  children: (rows: readonly string[]) => void;
   /** Reduce an event; flush immediately for a lifecycle/terminal event, else mark dirty (coalesced). */
   apply: (event: RunEvent) => void;
   /** Advance the spinner tick; repaint if there is pending (dirty) state or a node is animating. */
@@ -173,6 +174,10 @@ export function createRunStore(
       } else {
         flush(); // status / terminal transitions repaint immediately
       }
+    },
+    children: (rows) => {
+      state = { ...state, childrenSummary: rows };
+      dirty = true;
     },
     tick: () => {
       const next = mayAnimate();

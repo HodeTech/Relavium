@@ -86,6 +86,7 @@ import {
 } from './paths.js';
 import {
   describeBudget,
+  describeLiveWorkers,
   describeChatLimit,
   isBudgetKey,
   describeCompactionPreference,
@@ -540,7 +541,19 @@ export function prepareChatHttpDomains(
   return { ...edit, domains: Object.freeze([...domains]) };
 }
 
+type WorkerLimit = ReturnType<typeof describeLiveWorkers>;
+
+function sameWorkerLimit(a: WorkerLimit | undefined, b: WorkerLimit | undefined) {
+  return (
+    a?.ceiling === b?.ceiling &&
+    a?.operatorSource === b?.operatorSource &&
+    a?.repository === b?.repository &&
+    a?.repositorySource === b?.repositorySource
+  );
+}
+
 export interface PreparedOperatorSetting extends PreparedConfigWrite {
+  readonly workers?: WorkerLimit;
   /** The effective operator value before this edit, read from the prepared revision. */
   readonly previous: SettingValue | undefined;
   readonly previousConfigured: SettingValue | undefined;
@@ -548,6 +561,7 @@ export interface PreparedOperatorSetting extends PreparedConfigWrite {
 }
 
 interface PreferenceRemoval {
+  readonly workers?: WorkerLimit;
   readonly warnOnly?: true;
   readonly row: OperatorSetting;
   readonly previous: SettingValue;
@@ -587,11 +601,18 @@ export function preparePreferenceRestore(
         existing,
         candidate,
         [],
-        fields.some(({ row }) => isBudgetKey(row.name)) ? 'verify-budget' : undefined,
+        fields.some(({ row }) => isBudgetKey(row.name) || row.name === 'delegation_max_active')
+          ? 'verify-budget'
+          : undefined,
       );
       const next = fields.map(({ row, previous }): PreferenceRemoval => {
+        const workers =
+          row.name === 'delegation_max_active'
+            ? describeLiveWorkers(project?.chat, workspace?.chat, candidate)
+            : undefined;
         let policy;
-        if (isBudgetKey(row.name))
+        if (workers) policy = workers;
+        else if (isBudgetKey(row.name))
           policy = describeBudget(row.name, project?.chat, workspace?.chat, candidate);
         else if (row.kind === 'count' && row.chatLimit !== undefined)
           policy = describeChatLimit(row.chatLimit, project?.chat, workspace?.chat, candidate);
@@ -605,6 +626,7 @@ export function preparePreferenceRestore(
         return {
           row,
           previous,
+          ...(workers ? { workers } : {}),
           effective: policy?.value ?? row.default,
           ...(policy && 'warnOnly' in policy && policy.warnOnly ? { warnOnly: true } : {}),
           source:
@@ -617,6 +639,7 @@ export function preparePreferenceRestore(
       else if (
         removals.some(
           (row, index) =>
+            !sameWorkerLimit(row.workers, next[index]?.workers) ||
             row.effective !== next[index]?.effective ||
             row.source !== next[index]?.source ||
             row.warnOnly !== next[index]?.warnOnly,
@@ -645,6 +668,7 @@ export function prepareOperatorSetting(
   let previous: SettingValue | undefined;
   let previousConfigured: SettingValue | undefined;
   let budget: ReturnType<typeof describeBudget> | undefined;
+  let workers: WorkerLimit | undefined;
   const prepared = prepareWrite(
     (existing) => {
       const configured = configuredSetting(existing, row);
@@ -665,8 +689,18 @@ export function prepareOperatorSetting(
         existing,
         candidate,
         row.kind === 'count' && row.chatLimit !== undefined ? [row.chatLimit] : [],
-        isBudgetKey(row.name) ? 'verify-budget' : undefined,
+        isBudgetKey(row.name) || row.name === 'delegation_max_active' ? 'verify-budget' : undefined,
       );
+      if (row.name === 'delegation_max_active') {
+        const next = describeLiveWorkers(project?.chat, workspace?.chat, candidate);
+        if (workers && !sameWorkerLimit(workers, next))
+          throw new CliError(
+            'invalid_invocation',
+            'Repository worker limit changed. Review and retry.',
+          );
+        workers = next;
+        return;
+      }
       if (!isBudgetKey(row.name)) return;
       const next = describeBudget(row.name, project?.chat, workspace?.chat, candidate);
       if (
@@ -679,7 +713,13 @@ export function prepareOperatorSetting(
       budget = next;
     },
   );
-  return { ...prepared, previous, previousConfigured, ...(budget ? { budget } : {}) };
+  return {
+    ...prepared,
+    previous,
+    previousConfigured,
+    ...(workers ? { workers } : {}),
+    ...(budget ? { budget } : {}),
+  };
 }
 
 /** Prepare one atomic save for the changed rows in the operator's turn-limit settings. */

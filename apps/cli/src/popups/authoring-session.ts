@@ -1,4 +1,9 @@
 import {
+  procedureOptions,
+  noProcedures,
+  unavailableProcedures,
+} from '../authoring/procedure-options.js';
+import {
   authoringChoices,
   libraryChoices,
   runAuthoringFlow,
@@ -15,10 +20,16 @@ export function openAuthoringPopup(
   authorOnly: boolean,
   libraryOnly = false,
 ): PopupOpenResult {
-  const choices = libraryOnly ? libraryChoices(port) : authoringChoices(port, authorOnly);
+  const controls = libraryOnly ? noProcedures : procedureOptions(port.options);
+  const choices = libraryOnly ? libraryChoices(port) : authoringChoices(port, authorOnly, controls);
   let id: 'library' | 'author' | 'create' = 'create';
   if (libraryOnly) id = 'library';
   else if (authorOnly) id = 'author';
+  const creationHint = () => {
+    if (libraryOnly) return 'Choose a source. Templates are definitions, not runs.';
+    if (controls.unavailable) return unavailableProcedures;
+    return 'Choose an authoring action.';
+  };
   return request.host.openForUser(
     {
       id,
@@ -29,9 +40,7 @@ export function openAuthoringPopup(
           name: 'Choose',
           content: {
             kind: 'list',
-            lead: libraryOnly
-              ? 'Choose a source. Templates are definitions, not runs.'
-              : 'Choose an authoring action.',
+            lead: creationHint(),
             rows: choices.map((choice) => ({
               id: choice.value,
               label: choice.label,
@@ -50,7 +59,7 @@ export function openAuthoringPopup(
         startPopupWork(
           request.port.workOwner,
           async () => {
-            await runAuthoringFlow(port, request.origin, authorOnly, choice.value);
+            await runAuthoringFlow(port, request.origin, authorOnly, choice.value, controls);
           },
           (cause) => request.port.workOwner?.failure(cause),
         );

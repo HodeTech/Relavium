@@ -1147,7 +1147,7 @@ it.each([
   [
     'malformed',
     'private-marker\nlog-line',
-    /^another process owns this run — retry once it finishes or check again in [0-9]+s\.$/u,
+    /^another process owns this run — check again in [0-9]+s or when it finishes\./u,
   ],
 ] as const)(
   'refuses a sibling before asking for a secret, even before dispatch (%s owner)',
@@ -1163,6 +1163,10 @@ it.each([
       const expectRefusal = async (command: Promise<unknown>) => {
         await expect(command).rejects.toMatchObject({ code: 'run_owned_elsewhere', exitCode: 6 });
         await expect(command).rejects.toThrow(expectedMessage);
+        await expect(command).rejects.toThrow(humanGateId);
+        await expect(command).rejects.toThrow(first.gateId);
+        await expect(command).rejects.toThrow('relavium status ' + runId);
+        await expect(command).rejects.not.toThrow(/private-marker|log-line/u);
       };
       const options = deps(captureIo().io);
       await expectRefusal(gateCommand({ runId, gate: humanGateId, approve: true }, options));

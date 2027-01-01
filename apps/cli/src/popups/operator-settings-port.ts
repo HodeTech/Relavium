@@ -212,6 +212,7 @@ export interface OperatorSettingsPort {
   readonly activeCostWarn?: boolean;
   readonly activeSources?: import('../delegation/driver-limits.js').DriverSources;
   readonly workerAvailable?: boolean;
+  readonly activeMaxWorkers?: number | undefined;
   readonly activeBudgets?: Readonly<
     Record<Exclude<BudgetKey, 'chat_max_total_tokens'>, number | undefined>
   >;

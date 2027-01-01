@@ -43,7 +43,11 @@ const wire = z.object({
   max_tokens: z.number().int().positive(),
   tools: z.array(z.object({ function: z.object({ name: z.string() }) })),
   messages: z.array(
-    z.object({ role: z.string(), content: z.unknown(), tool_call_id: z.string().optional() }),
+    z.object({
+      role: z.string(),
+      content: z.unknown().optional(),
+      tool_call_id: z.string().optional(),
+    }),
   ),
 });
 

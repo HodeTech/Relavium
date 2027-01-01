@@ -1,3 +1,5 @@
+import { checkReviewLimit } from './review-verification.js';
+import { ReviewRecord } from './review-record.js';
 import { noRequestContext } from './request-context.js';
 import { describe, expect, it } from 'vitest';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
@@ -194,6 +196,143 @@ function fixture(
     counts: () => ({ summaryCalls, mainCalls, passes }),
   };
 }
+
+it('2.7.D keeps a refutation outside the compaction request and reopens only on changed evidence', async () => {
+  const reader = {};
+  let version = 'v1';
+  let remaining = 4;
+  let checked: string | undefined;
+  const revised = {
+    member: 'rule',
+    version: 'v2',
+    profile: 'local',
+    subject: 'duration',
+    unit: 's',
+  };
+  const clause = 'local duration <= 10 s';
+  const record = new ReviewRecord({
+    reader,
+    objective: 'Test 10',
+    remaining: () => remaining,
+    current: () => true,
+    supported: (entry) => entry.sources.every((source) => source.version === version),
+    rechecked: (before, after) =>
+      before.kind === 'refuted' && after.kind === 'observation' && after.text === checked,
+    resolve: () => false,
+  });
+  const premise = {
+    id: 'inclusive',
+    kind: 'refuted',
+    text: 'PRIVATE_REFUTATION',
+    sources: [{ member: 'rule', version: 'v1' }],
+  };
+  expect(
+    record.apply(reader, { base: 0, put: [premise], resolved: [], next: 'Read the override' }),
+  ).toBe('applied');
+  const h = fixture({
+    window: 12000,
+    threshold: 0.7,
+    get mainText() {
+      return version === 'v2'
+        ? JSON.stringify({ ...revised, operator: '<=', threshold: 10, span: clause, passes: true })
+        : '10 fails';
+    },
+    onRequest(request) {
+      if (request.maxTokens === 64) remaining--;
+    },
+    deps: {
+      requestContext: () => {
+        const current = record.view(reader);
+        if (!current) throw new Error('Expired review');
+        return {
+          sections: [markUntrusted(JSON.stringify(current))],
+          sectionTokens: [120],
+          stableCount: 0,
+          tokens: 120,
+          privateContext: true,
+          requiredContext: true,
+        };
+      },
+    },
+  });
+  try {
+    await h.session.sendMessage('local duration < 10 s. Does 10 pass?');
+    const summaries = h.requests.filter((request) => request.maxTokens === 4096);
+    expect(summaries.length).toBeGreaterThan(0);
+    expect(JSON.stringify(summaries)).not.toContain('PRIVATE_REFUTATION');
+    const turns = h.requests.filter((request) => request.maxTokens === 64);
+    expect(turns).toHaveLength(1);
+    expect(JSON.stringify(turns)).toContain('PRIVATE_REFUTATION');
+    expect(JSON.stringify(h.events)).not.toContain('PRIVATE_REFUTATION');
+    expect(record.view({})).toBeUndefined();
+    expect(record.view(reader)?.facts).toEqual([premise]);
+    expect(record.apply(reader, { base: 1, put: [premise], resolved: [], next: 'Try again' })).toBe(
+      'unresolved',
+    );
+    if (!turns[0]) throw Error('Missing initial request');
+    expect(body(turns[0])).toContain('"remaining":4');
+    const retryRule = async (rule: string) => {
+      const pending = record.view(reader);
+      if (!pending?.outstanding.includes(premise.id) || !pending.remaining) return false;
+      await h.session.sendMessage('Updated rule ' + version + ': ' + rule + '. Does 10 pass?');
+      return true;
+    };
+    const previous = h.requests.length;
+    record.changed('rule', version);
+    expect(await retryRule('local duration < 10 s')).toBe(false);
+    expect(h.requests).toHaveLength(previous);
+    expect(remaining).toBe(3);
+    version = 'v2';
+    record.changed('rule', version);
+    const observation = {
+      ...premise,
+      kind: 'observation',
+      text: '10 is included in the revised rule',
+      sources: [{ member: 'rule', version }],
+    };
+    const proposal = {
+      base: 2,
+      put: [observation],
+      resolved: [],
+      next: 'Compare the two versions',
+    };
+    expect(record.apply(reader, proposal)).toBe('unresolved');
+    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 3 });
+    const start = h.events.length;
+    expect(await retryRule(clause)).toBe(true);
+    const checks = h.requests.filter((request) => request.maxTokens === 64);
+    expect(checks).toHaveLength(2);
+    expect(JSON.stringify(checks[1])).not.toContain('PRIVATE_REFUTATION');
+    const retry = checks[1];
+    if (!retry) throw Error('Missing revised request');
+    expect(body(retry)).toContain('inclusive');
+    expect(body(retry)).toContain(clause);
+    expect(body(retry)).toContain('"remaining":3');
+    expect(record.view(reader)).toMatchObject({ outstanding: ['inclusive'], remaining: 2 });
+    const answer: unknown = JSON.parse(
+      h.events
+        .slice(start)
+        .filter((event) => event.type === 'agent:token')
+        .map((event) => event.token)
+        .join(''),
+    );
+    const check = checkReviewLimit({ ...revised, clause }, 10, answer);
+    if (check.state === 'verified' && check.passes) checked = '10 is included in the revised rule';
+    expect(record.apply(reader, proposal)).toBe('applied');
+    expect(record.view(reader)).toMatchObject({
+      facts: [observation],
+      outstanding: [],
+      remaining: 2,
+    });
+    expect(await retryRule(clause)).toBe(false);
+    expect(h.counts().mainCalls).toBe(2);
+    expect(remaining).toBe(2);
+    expect(record.view({})).toBeUndefined();
+  } finally {
+    h.session.cancel();
+    record.close();
+  }
+});
 
 describe('W7 measured atomic compaction and active-entry budget outcomes', () => {
   it.each(['pre-send', 'overflow'] as const)(

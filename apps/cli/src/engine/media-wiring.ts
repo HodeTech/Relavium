@@ -61,7 +61,8 @@ export interface MediaEngineWiring {
  *
  * A `safeParse` defer is silent fail-open (the runtime FallbackChain pre-skip is the backstop), but it is
  * indistinguishable from "model absent" to an operator. When a `warn` sink is supplied, the schema-mismatch defer
- * emits a secret-free, per-model-deduped line (model id + Zod issue messages — capability flags carry no secret),
+ * emits a bounded fixed diagnostic once per model and provider. Empty chat
+ * metadata is the store's absence marker. It grants no media capability,
  * so a future `CapabilityFlagsSchema` evolution that silently invalidates previously-valid rows is observable.
  */
 export function createWorkflowModelCatalog(
@@ -77,11 +78,20 @@ export function createWorkflowModelCatalog(
   return (modelId, provider) => {
     const providerId = provider === undefined ? undefined : ids?.get(provider);
     if (provider !== undefined && ids !== undefined && providerId === undefined) return undefined;
+    const invalid = (owner = providerId ?? provider) => {
+      const key = JSON.stringify([owner, modelId]);
+      if (!warn || warnedModels.has(key)) return;
+      warnedModels.add(key);
+      warn(
+        'media: Invalid model capability metadata. The media check was deferred. Choose a model with verified media support.',
+      );
+    };
     let record: ModelCatalogRecord | undefined;
     try {
       record = catalog.getByModelId(modelId, providerId);
     } catch (err) {
       if (err instanceof ModelCatalogCapabilitiesError) {
+        invalid();
         return undefined; // a corrupt-capabilities row — defer this one model
       }
       throw err; // a real store/DB fault is not a defer verdict — surface it
@@ -94,14 +104,11 @@ export function createWorkflowModelCatalog(
     ) {
       return undefined;
     }
+    if (record.mediaSurface === 'chat' && Object.keys(record.capabilities).length === 0)
+      return undefined;
     const parsed = CapabilityFlagsSchema.safeParse(record.capabilities);
     if (!parsed.success) {
-      if (warn !== undefined && !warnedModels.has(modelId)) {
-        warnedModels.add(modelId); // one line per model — a model referenced by N nodes warns once
-        warn(
-          `media: model '${modelId}' has a capabilities row that failed validation — the D15 load-check defers it (treated as unresolvable). Issues: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`,
-        );
-      }
+      invalid(record.providerId);
       return undefined;
     }
     return { ...parsed.data, media: { ...parsed.data.media, surface: record.mediaSurface } };

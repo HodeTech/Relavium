@@ -108,9 +108,12 @@ export {
 export {
   RunAdmissionContractError,
   type RunCatalogAdmission,
+  privateInvocationDigest,
+  type PrivateRunOwner,
   type RunPrivateAuthorityBinding,
   type RunAuthorityPathIdentity,
 } from './run-admission.js';
+export { createPrivateRunCustody, type PrivateRunReceipt } from './private-run-custody.js';
 
 // Session persistence (1.X) — the directly-stored, append-only transcript layer over the
 // agent_sessions + session_messages tables. The domain ↔ row mappers double as the validation
@@ -142,6 +145,12 @@ export {
   type SessionUsageSnapshot,
   type SessionUsageStore,
 } from './session-usage-store.js';
+export type {
+  ChildAssignment,
+  ChildCostQuery,
+  SessionChildInput,
+  SessionChildOwner,
+} from './session-child-usage.js';
 export { SessionUsageError } from './session-usage-write.js';
 export type { SessionSummary } from './session-summaries.js';
 
@@ -151,9 +160,20 @@ export { SessionEffectTurnError } from './session-effect-turns.js';
 // ADR-0036) plus the list/logs/status read API (2.I) and the cross-process resume substrate (2.G). The
 // platform-free engine never imports this — a host wires it over history.db (unencrypted on the CLI, ADR-0050).
 export {
+  compositionDescendants,
+  matchingCompositionRoots,
+  compositionInvocationDigest,
+  loadCompositionSnapshot,
+  findCompositionChild,
+  type CompositionClosure,
+  type CompositionOwner,
+} from './composition-store.js';
+export {
   createRunHistoryStore,
   createRunLeasePort,
   createRunHistoryReader,
+  loadComparisonDefinition,
+  comparisonContinuity,
   loadRunSnapshot,
   CorruptRunEventError,
   isCorruptRunEventError,
@@ -414,3 +434,17 @@ export {
   type McpAuthorityDecision,
   type McpDecisionSubject,
 } from './mcp-authority-store.js';
+
+export {
+  createSessionArtifactStore,
+  maintainSessionArtifacts,
+  SessionArtifactError,
+  type SessionArtifactKey,
+  type SessionArtifactSlot,
+} from './session-artifacts.js';
+export {
+  createSessionReviewStore,
+  reviewRetentionBytes,
+  type ReviewAudience,
+  type ReviewKey,
+} from './session-review.js';

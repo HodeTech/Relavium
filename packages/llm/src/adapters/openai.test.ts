@@ -137,6 +137,40 @@ describe('per-model request-capability gating (ADR-0071 amendment)', () => {
     return { oai, sent: () => sent };
   };
 
+  it.each(['stop', 'future_pause'])('keeps native stream certainty for %s', async (reason) => {
+    const adapter = createOpenAiAdapter({
+      baseURL: 'https://custom.example/v1',
+      fetch: () => Promise.resolve(sse([dchunk({ content: 'partial' }, reason)])),
+    });
+    const terminal = (await collect(adapter.stream({ model: 'gpt-5.5', messages }, 'fixture'))).at(
+      -1,
+    );
+    if (terminal?.type !== 'stop') throw Error('Missing terminal');
+    expect(terminal.unconfirmedStop).toBe(reason === 'stop' ? undefined : true);
+  });
+  it('retains a future finish as unconfirmed on a compatible service', async () => {
+    const oai = createOpenAiAdapter({
+      baseURL: 'https://custom.example/v1',
+      fetch: () =>
+        Promise.resolve(
+          Response.json({
+            model: 'gpt-5.5',
+            choices: [
+              {
+                index: 0,
+                finish_reason: 'future_pause',
+                message: { role: 'assistant', content: 'partial' },
+              },
+            ],
+          }),
+        ),
+    });
+    await expect(oai.generate({ model: 'gpt-5.5', messages }, 'fixture')).resolves.toMatchObject({
+      stopReason: 'stop',
+      unconfirmedStop: true,
+    });
+  });
+
   it.each([
     ['other-model', 'assistant', 'error'],
     [undefined, 'assistant', 'error'],

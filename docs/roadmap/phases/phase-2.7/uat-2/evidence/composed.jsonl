@@ -1,0 +1,10 @@
+{"accepted":true,"changed":false,"children":2,"code":0,"cost":0,"mapped":true,"matches":true,"mode":"file","opened":true,"ordered":true,"outputs":{"answer":[{"east-count":{"available":2}},{"west-count":{"available":0}}]},"reviewed":true,"runs":3,"statuses":["completed","completed","completed"]}
+{"accepted":false,"changed":false,"code":2,"mode":"json","opened":false,"reviewed":false,"runs":0}
+{"accepted":false,"changed":false,"code":2,"mode":"old","opened":false,"reviewed":false,"runs":0}
+{"accepted":false,"changed":false,"code":2,"mode":"unknown","opened":false,"reviewed":false,"runs":0}
+{"accepted":false,"changed":false,"code":2,"mode":"cycle","opened":false,"reviewed":false,"runs":0}
+{"accepted":false,"changed":false,"code":2,"mode":"cancel","opened":true,"reviewed":true,"runs":0}
+{"accepted":true,"changed":false,"children":2,"code":0,"cost":0,"mapped":true,"matches":true,"mode":"catalog","opened":true,"ordered":true,"outputs":{"answer":[{"east-count":{"available":2}},{"west-count":{"available":0}}]},"reviewed":true,"runs":3,"statuses":["completed","completed","completed"]}
+{"accepted":false,"changed":false,"code":2,"mode":"wrong-type","opened":false,"reviewed":false,"runs":0}
+{"accepted":true,"changed":true,"code":2,"mode":"change","opened":true,"reviewed":true,"runs":0}
+{"accepted":true,"changed":false,"children":2,"code":0,"cost":0,"mapped":true,"matches":true,"mode":"restore","opened":true,"ordered":true,"outputs":{"answer":[{"east-count":{"available":2}},{"west-count":{"available":0}}]},"reviewed":true,"runs":3,"statuses":["completed","completed","completed"]}

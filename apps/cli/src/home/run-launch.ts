@@ -561,11 +561,12 @@ export function createProjectCatalog(options: {
         homeDir,
       });
       try {
-        const prepared = prepareAuthoredWorkflow(
-          parseWorkflow(source.yaml, { source: sourceLabel(cwd, source.path) }),
-          source.path,
-          homeDir,
-        );
+        const parsed = parseWorkflow(source.yaml, { source: sourceLabel(cwd, source.path) });
+        // A composed launch reads only the root during field entry. The
+        // interactive tree review owns all transitive resolution.
+        const prepared = parsed.workflow.nodes.some((node) => node.type === 'subworkflow')
+          ? { definition: parsed, advisories: [], referenceDigest: undefined }
+          : prepareAuthoredWorkflow(parsed, source.path, homeDir);
         const definition = prepared.definition;
         // The digest is of the very string the parse was given. The host digests the string IT reads the same way, before it parses.
         return {
@@ -1496,6 +1497,17 @@ function runSession(options: {
   }
 
   function assertPickedWorkflow(fresh: LoadedWorkflow, choice: LaunchChoice): void {
+    if (
+      fresh.definition.workflow.nodes.some((node) => node.type === 'subworkflow') &&
+      (options.requireSandboxed ||
+        options.reviewedReferences !== undefined ||
+        options.expectedArtifactIdentity ||
+        options.expectedSourceDigest !== undefined)
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'Open the project workflow directly to review the full tree.',
+      );
     if (options.expectedArtifactIdentity !== undefined) {
       // The catalog's load owns the canonical source identity for the reviewed path.
       if (fresh.sourcePath === undefined || fresh.workspace === undefined)
@@ -1685,19 +1697,23 @@ function runSession(options: {
     }
     // What the run can do is the HOST's own passage, the chord card's facts: the workflow's name, which the question carries, is in another
     // row and cannot continue it. A chord card clears any note above it (the picker's line about the files it did not offer is put back after).
+    const tree = def.workflow.nodes.some((node) => node.type === 'subworkflow');
     const authority = launchAuthorityNote(def, effect.form.fsScope);
     let answer: string | symbol;
     try {
       // `Ctrl+Y` alone starts (ADR-0148 §3), past the chord card's guards: an `Enter` typed ahead, or held, answers nothing.
       answer = await flow.at(STEP.confirm).chord({
-        message: confirmationQuestion(effect.form, hold.names()),
+        message: tree
+          ? 'Review the full tree before starting? ' +
+            confirmationQuestion(effect.form, hold.names())
+          : confirmationQuestion(effect.form, hold.names()),
         // The file the confirmation was built from, by its real path (its project directory in it), then what the run can do.
         details: [
           ...(loadedPlace === undefined ? [] : [loadedPlace]),
           ...(authority === undefined ? [] : [authority]),
           ...(loadedAdvisory === undefined ? [] : [flowLine(loadedAdvisory)]),
         ],
-        allow: RUN_CONFIRM_ALLOW,
+        allow: tree ? 'Review workflow tree' : RUN_CONFIRM_ALLOW,
         deny: RUN_CONFIRM_DENY,
         escape: FIELD_PROMPT_ESCAPE,
       });
@@ -1732,6 +1748,9 @@ function runSession(options: {
         // The wait is drawn as the card it is too: no frame of the popup is ever shown around the start.
         flow.busy('Starting the run…');
         return host.start({
+          ...(loaded?.workflow.nodes.some((node) => node.type === 'subworkflow')
+            ? { reviewProjectTree: true }
+            : {}),
           workflow: choice.path,
           rawInputs: values,
           secrets: hold.port,

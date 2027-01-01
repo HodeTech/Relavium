@@ -94,64 +94,128 @@ stores read as empty without provisioning. Plan does not create a claim or
 settle a pending publication; it reports unresolved recovery instead. The
 existing owner-only storage assumptions apply. The store is not an execution
 workspace, global fallback catalog, or model-accessible tool path.
-Managed publication, private launch and library launch qualification remain
-open.
+Managed publication and direct library launch still require separate
+qualification.
 
-## Temporary source custody (internal)
+## Attended private execution
 
-The private source preparation path now stores the canonical reviewed YAML
-and immutable owner, source, workspace and model-route receipts under
-`artifacts-v1/temporary-runs/` using opaque artifact IDs. The host associates
-the exact receipt with a single run ID before starting a marked workflow.
-Reviewing a source does not resolve credentials or start it. Reopening
+The [Phase 2.7 pilot](../../roadmap/phases/phase-2.7/implementation-log.md#eh--generated-text-work-and-sibling-waits)
+covers one tool-free text agent or a private text/data workflow in an
+interactive Home or standalone chat. Use the [qualifying build](../../roadmap/phases/mvp-6/implementation-log.md#attended-private-text-pilot).
+Older released CLIs cannot start or continue this work. Project publication,
+installed definitions, media and delegated workers have separate contracts.
+
+1. In the originating chat prepare a private draft. Open **Review draft**
+   or use `/author`. Choose **Run temporarily**. No project catalog is
+   required. Plan allows inspection. Leave Plan before starting or saving.
+2. Enter the task or named inputs and a positive USD ceiling. Multiline
+   paste accepts up to 4,096 characters per field. Supply only ordinary
+   text or data you intend to send. The workflow retains its inputs in
+   history. Review the workspace, every model and limit, the actual
+   values and the full effective YAML. A changed draft needs fresh review.
+3. Confirm **Start once** with Ctrl+Y. Auto also requires confirmation.
+   The composer remains available. Use `/activity` to inspect a running
+   operation or request its stop during a turn. In the same chat open
+   `/author` → **Private work** for decisions, delivery and cleanup.
+   A chat can have one such operation or hosted workflow in flight.
+   Starting another chat does not transfer its answers or permissions.
+4. Check the actual outcome and cost. A length stop can leave partial
+   text even after a successful workflow. A cancellation can still incur
+   charges. Check `/cost` and run history before trying again.
+
+A private agent runs once with the reviewed definition, task and inputs.
+The host omits the parent's conversation, files, extra roots, tools,
+instructions and MCP servers. It requires an eligible official route,
+a bounded price and a reservation on the original chat ledger.
+Named inputs are plaintext. The response is free text, even when
+the definition includes [schemas](../contracts/agent-yaml-spec.md).
+An explicit effort must be supported at the reviewed output limit.
+Workflow checks include each effective node model and fallback. Closing
+the session releases a live answer. **Keep answer privately** preserves
+a bounded display with that session until explicit discard. Keep the
+definition separately if needed. The checked `kept-results.json` snapshot
+shares the artifact quota and permits up to 128 results across owners,
+each up to 48,000 characters and 192,000 UTF-8 bytes. Closing or discarding
+a result leaves usage records intact. No child transcript can be resumed.
+
+### Sharing a result
+
+Inspection alone supplies no chat context. **Attach result** requires
+a completed answer, settled usage, a current source and a live recipient.
+Review the exact bounded excerpt, recipient and mode. Shortened excerpts
+are marked. Masked, incomplete or unavailable sources cannot authorize
+delivery. The host screens for recognized credentials and literal named
+input values. Review output for sensitive paraphrases before confirming.
+
+Confirmation places a removable item in the composer. Write a fresh
+instruction of up to 8,000 characters without expansions or other
+attachments. Sending uses Plan in Plan and Ask otherwise. Each send
+checks the original source, destination, mode and chat. The recipient can
+quote an answer. The [origin contract](../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md)
+keeps the user's instruction separate from untrusted data in local chat
+history. The permission expires with the exchange. No automatic reuse,
+Notes evidence, approval evidence, delegation or direct workflow export
+of that data. Withhold dependent material when a later reader cannot
+prove permission. A local history record grants no future access.
+
+## Temporary source custody
+
+The source store records canonical reviewed YAML and immutable owner,
+source, workspace and model-route receipts under
+`artifacts-v1/temporary-runs/` using opaque artifact IDs. The host
+associates the exact receipt with one run before dispatch. Reopening
 checks the original directory and file identity, definition digest and
-current verified routes; the association is not a new authorization.
-Incomplete publication stages retain their existing bytes and count against
-the shared quota. Association capacity is reserved from the first source
-publication. In the internal store, an explicitly discarded, never-associated complete source can
-be removed without deleting unrelated incomplete stages. Its durable retirement
-intent permits finishing the same removal after an interruption; incomplete
-source publications without such an intent remain unavailable for discard.
-An unresolved retirement intent must be settled before new allocations. There is
-no production CLI recovery action for this operation yet. Associated sources
-remain retained until durable settlement and dependency-aware retirement
-are qualified.
+current verified routes. Every dispatch needs current authorization.
 
-This is an internal custody mechanism, not a model-accessible directory or
-a presently available chat or library launch action. Production activation must
-include the custody recovery path.
+Incomplete stages count against quota. The first publication reserves
+association capacity. **Unstarted private definitions** can discard a
+complete unassociated definition. **Cancel pending start** applies before
+a durable start. After settlement use **Close result delivery**. Run
+history remains. An interrupted retirement can be finished in **Private
+work**. Unverified incomplete stages stay protected. Preserve the operator
+home and investigate the original failure. Never manually delete an
+ambiguous receipt to free space.
 
 ## Text/data profile and recovery
 
-The first profile is version 2 and strictly tool-free. Its static
-classifier and keyless route checks require positive official text capability
-for every effective model candidate. No custom endpoint, media, external
-reference, secret/file input, authored executable expression or effectful
-grant qualifies. Current configuration and the reviewed receipt must agree
-before an eventual launch. A definition passing static inspection does not
-authorize launch.
+Version 2 accepts a self-contained workflow with empty tool grants,
+ordinary inputs and verified official text capability for every
+candidate, including fallbacks. Preview alone can rely on sparser model
+metadata. The execution check excludes custom endpoints, media, external
+references, secret or file inputs, authored executable expressions,
+automatic approval on expiry and effectful grants. A fresh launch uses
+a strict cost cap within both current chat and authored limits. If the
+workflow allows extra budget, review the exact additional amount.
+Realized charges, outstanding estimates and concurrent reservations
+count when enforcing the current ceiling.
 
-Production private launches and dispatching continuation are **not available
-yet**. Ordinary project workflows and legacy resumes keep their existing
-behavior. The v1 record is unqualified staging, and a future profile cannot
-reuse v2 as its marker. The storage and event contracts are in
-[database-schema.md](../shared-core/database-schema.md) and
-[sse-event-schema.md](../contracts/sse-event-schema.md).
+Reopen the original chat and choose **Workflows and decisions**. Review
+the original question and deadline. Rejecting a budget request ends the
+run without another model call. For a dispatch hold, restore the same
+workspace, routes and definition before choosing **Review continuation**.
+Use **Resume interrupted dispatch** only for the offered original
+attempt. A durable start alone cannot prove that a request was unsent.
+An uncertain sibling can prevent continuation. A pending terminal
+receipt must be reconciled first. For changed inputs, routes or a new
+attempt, review a fresh run and consider the risk of duplicate charges.
 
-For a durable v2 admission hold, the run remains paused. The Home shows
-model admission review separately from a human gate or media job. Selecting
-the hold offers an independently confirmed permanent close; default No and
-Escape preserve the run. Closing makes no provider call, preserves prior
-history and commits cancellation only under the exact reviewed suspension
-and current lease. Restoration of a supported original route/workspace will
-be required for dispatching continuation once that path qualifies. A lost
-source or workspace is not a reason to confer fresh execution authority.
+**Abandon blocked run** requires separate confirmation. It preserves
+paid work, history and partial outputs and needs no provider request.
+Cancellation of paused or interrupted work also rechecks ownership,
+the lease and the exact suspension. Keep unresolved scratch until
+settlement. If the chat cannot reopen, use
+[private closure](commands.md#private-workflow-recovery).
+A stopped agent may still receive a late charge. An unconfirmed shutdown
+keeps its slot reserved and prevents reuse of the affected session.
+See [rollback and reader compatibility](commands.md#compatibility-and-rollback),
+[storage](../shared-core/database-schema.md) and
+[events](../contracts/sse-event-schema.md).
 
 ## Outstanding custody
 
-User-facing private execution, interrupted-stage recovery, terminal source
-retirement and full result provenance,
-independent result attachment and explicit installed/personal library
-publication and launch remain acceptance gates. No implicit adoption of old
-global artifact files, model-initiated launches or widening of a reviewed
-grant is introduced by the preview or protected-history increments.
+Version 1 remains staging. Legacy unmarked sessions and workflows keep
+their existing recovery behavior. This qualification does not extend to
+marked media, general tools, installed or personal library launch,
+automatic adoption of old global files, or unattended model-driven
+execution. See the [follow-up](../../roadmap/phases/mvp-6/authoring-from-chat-follow-up.md)
+for each producer's outstanding obligations.

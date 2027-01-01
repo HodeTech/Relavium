@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { utf8ByteLength } from './bytes.js';
+import { hasUrlSyntax } from './common.js';
 import { canonicalJson, NonCanonicalValueError } from './canonical.js';
 
 /**
@@ -652,7 +653,7 @@ function typelessConstrained(
     const result = applicable.safeParse(value);
     if (!result.success) {
       for (const issue of result.error.issues) {
-        ctx.addIssue(issue);
+        ctx.addIssue({ ...issue });
       }
     }
   });
@@ -705,7 +706,7 @@ function stringSchema(node: Record<string, unknown>, budget: Budget): z.ZodTypeA
   // **The order here is three separate obligations, and getting it wrong crashed on an ordinary schema.**
   //
   //   1. `format` first, while the object is still a `ZodString` — `.email()`/`.uuid()`/… exist only there.
-  //   2. THEN the code-point length check, which produces a `ZodEffects`.
+  //   2. THEN the code-point length check, before the pattern stage.
   //   3. THEN `.pipe()` for `pattern`, so an over-long input never reaches the backtracking engine.
   //
   // A first version applied the length check first and cast the result back with
@@ -772,7 +773,7 @@ function applyDeclaredFormat(schema: z.ZodString, node: Record<string, unknown>)
 
 /** `minLength`/`maxLength` measured in code points, as a refinement over whatever came before. */
 function withCodePointLength(
-  schema: z.ZodTypeAny,
+  schema: z.ZodString,
   min: number | undefined,
   max: number | undefined,
 ): z.ZodTypeAny {
@@ -787,7 +788,7 @@ function withCodePointLength(
       ctx.addIssue({
         code: z.ZodIssueCode.too_small,
         minimum: min,
-        type: 'string',
+        origin: 'string',
         inclusive: true,
         message: `string has ${length} characters, below the minimum of ${min}`,
       });
@@ -796,7 +797,7 @@ function withCodePointLength(
       ctx.addIssue({
         code: z.ZodIssueCode.too_big,
         maximum: max,
-        type: 'string',
+        origin: 'string',
         inclusive: true,
         message: `string has ${length} characters, above the maximum of ${max}`,
       });
@@ -854,10 +855,10 @@ function applyFormat(schema: z.ZodString, format: string): z.ZodString {
     case 'email':
       return schema.email();
     case 'uuid':
-      return schema.uuid();
+      return schema.regex(z.regexes.guid);
     case 'uri':
     case 'url':
-      return schema.url();
+      return schema.refine(hasUrlSyntax, 'expected a URL');
     case 'date-time':
       // RFC 3339 `date-time`, not Zod's `.datetime()`: that one rejected the legal lowercase `t`/`z`
       // separators and a leap second (`…T23:59:60Z`), and accepted an out-of-range `+24:00` offset.
@@ -869,11 +870,11 @@ function applyFormat(schema: z.ZodString, format: string): z.ZodString {
       // is the opposite: it accepts a bare `12:34:56` and rejects `12:34:56Z` and `12:34:56+03:00`.
       return schema.regex(RFC_3339_FULL_TIME);
     case 'duration':
-      return schema.duration();
+      return schema.regex(z.regexes.extendedDuration);
     case 'ipv4':
-      return schema.ip({ version: 'v4' });
+      return schema.ipv4();
     case 'ipv6':
-      return schema.ip({ version: 'v6' });
+      return schema.ipv6();
     default:
       throw new UnsupportedSchemaError(
         `unsupported \`format\` — must be one of ${[...STRICT_FORMATS].join(', ')}`,
@@ -900,7 +901,7 @@ function withMultipleOf(schema: z.ZodNumber, divisor: number): z.ZodTypeAny {
     if (Math.round(value * factor) % Math.round(divisor * factor) !== 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.not_multiple_of,
-        multipleOf: divisor,
+        divisor,
         message: `number is not a multiple of ${divisor}`,
       });
     }
@@ -955,7 +956,8 @@ function numberSchema(
   // to the durable log and the wire. That is not a rounding residual; it is the gate approving one value
   // and the system storing another. `Infinity` and `NaN` are not JSON numbers, so nothing legitimate is
   // lost, and the MCP boundary needs it for the same reason its arguments are gated at all.
-  let schema = (integer ? z.number().int() : z.number()).finite();
+  // JSON Schema accepts integer-valued numbers beyond the safe-integer range.
+  let schema = integer ? z.number().refine(Number.isInteger, 'expected an integer') : z.number();
   const min = readBound(node, 'minimum', budget);
   const max = readBound(node, 'maximum', budget);
   if (min !== undefined) schema = schema.min(min);
@@ -1047,7 +1049,7 @@ function objectSchema(node: Record<string, unknown>, budget: Budget, depth: numb
   addUntypedRequired(shape, required, additional, budget);
   // Honor `additionalProperties`: `false` ⇒ reject unknown keys (`.strict()`); otherwise pass them through
   // (default JSON-Schema semantics) so the model may include extra keys the server's own schema permits.
-  let built: z.ZodTypeAny;
+  let built: z.ZodType<Record<string, unknown>>;
   if (additional.kind === 'strict') {
     built = z.object(shape).strict();
   } else if (additional.kind === 'schema') {

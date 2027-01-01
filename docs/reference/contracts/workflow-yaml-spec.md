@@ -1,8 +1,8 @@
-# Workflow YAML Specification (v1.0)
+# Workflow YAML Specification (v1.0 / v1.1)
 
 - **Status**: Stable
 - **File extension**: `.relavium.yaml` (or any `*.yaml` inside a project's `.relavium/` directory)
-- **Schema version field**: `schema_version: '1.0'`
+- **Schema version field**: `schema_version: '1.0'` (default for new files) or `'1.1'`
 - **Validated by**: the `WorkflowSchema` Zod definition in `@relavium/shared`
 - **Related**: [agent-yaml-spec.md](agent-yaml-spec.md), [config-spec.md](config-spec.md), [../shared-core/node-types.md](../shared-core/node-types.md), [../shared-core/built-in-tools.md](../shared-core/built-in-tools.md), [../shared-core/mcp-integration.md](../shared-core/mcp-integration.md)
 
@@ -46,7 +46,7 @@ workflow:
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `schema_version` | yes | Top-level, outside `workflow:`. Currently `'1.0'`. |
+| `schema_version` | yes | Top-level, outside `workflow:`. Use `'1.0'` or opt into [1.1](#calling-another-workflow). |
 | `workflow.id` | yes | Unique, kebab-case. |
 | `workflow.version` | no | Optional string for human change tracking; Semver is recommended, not format-validated. |
 | `workflow.name` / `description` / `tags` | no | Display + filtering metadata. |
@@ -285,7 +285,7 @@ Each node has an `id` (kebab-case, unique within the workflow) and a `type`. The
 | `type` | Purpose | Key fields |
 | --- | --- | --- |
 | `input` | Workflow entry point; emits the resolved inputs. | — |
-| `agent` | Invoke an agent (LLM call with tools). | `agent_ref`, `prompt_template`, `tools`, `model`, `temperature`, `max_tokens`, `output_modalities`, `timeout_ms` (absolute across attempts and re-dispatches — a `retry` budget does not multiply it; exceeding it fails the node `run_timeout`, non-retryable), `retry` |
+| `agent` | Invoke an agent (LLM call with tools). | `agent_ref`, `prompt_template`, `tools`, `model`, `temperature`, `max_tokens`, `require_answer`, `output_schema`, `output_modalities`, `timeout_ms` (absolute across attempts and re-dispatches — a `retry` budget does not multiply it; exceeding it fails the node `run_timeout`, non-retryable), `retry` |
 | `human_gate` | Pause for human approval / input / review. | `gate_type`, `assignee`, `message_template`, `timeout_ms`, `timeout_action` |
 | `condition` | Branch on a JS expression over run outputs. | `expression`, `branches[]` (`when`, `target_node`), `default`, `retry` |
 | `transform` | Reshape state without an LLM (JS expression). | `transform`, `retry` |
@@ -293,7 +293,53 @@ Each node has an `id` (kebab-case, unique within the workflow) and a `type`. The
 | `merge` | Fan in / combine parallel results. | `merge_strategy`, `merge_fn`, `retry` |
 | `output` | Terminal node capturing the final result. | `output_format`, `save_to` |
 
-> **Canvas vs. engine node taxonomy.** The desktop canvas renders a richer set of node *components* (e.g. `FanOutNode`, `AggregatorNode`, `LoopNode`, `ToolNode`), and the engine's internal node-type enum additionally recognizes `tool`, `loop`, and `subworkflow`. The v1.0 YAML above is the user-authored surface; the full catalog and how the two map is in [../shared-core/node-types.md](../shared-core/node-types.md).
+The [node catalog](../shared-core/node-types.md) maps each version to its engine and canvas types.
+
+### Calling another workflow
+
+Version 1.1 adds `subworkflow`. To migrate a caller, change the quoted
+`schema_version` to `'1.1'` and add the call with its ordinary graph edges.
+Existing 1.0 graphs, including eligible child definitions, need no edit.
+New exports still default to 1.0. Older readers cannot run a 1.1 graph.
+Keep a copy of the 1.0 definition for those readers. Removing the version
+bump alone leaves an invalid call. Both versions reserve `loop`.
+
+In this example the calling workflow declares a numeric input named
+`quantity`. The child declares a numeric input named `count` and an
+output node named `report`. A downstream node receives a record with
+one key, `summary`.
+
+```yaml
+- id: summarize
+  type: subworkflow
+  workflow_id: { file: reports/daily.relavium.yaml }
+  input_mapping:
+    - input: count
+      from: { input: quantity }
+  output_mapping:
+    - output: report
+      as: summary
+```
+
+- Choose exactly one `workflow_id` form. `file` is a literal relative
+  `.relavium.yaml` path with slash separators, resolved from the calling
+  file within the approved project. `catalog` names one unambiguous
+  workflow id in that project's catalog, for example `{ catalog: daily }`.
+- Supply `input_mapping` even when empty. Map up to 256 distinct child
+  inputs. Each `from` takes one declared parent input or one completed
+  visible ancestor output, for example `{ node: compute-quantity }`.
+  The whole value must satisfy the child's input contract. Child defaults
+  apply to omitted inputs. Neither map accepts interpolation or expressions.
+- List 1–256 named child output nodes in `output_mapping`. Each output and
+  each alias appears once. Use kebab-case ids. A skipped or missing mapped
+  result fails the call. The caller sees only the explicit aliases.
+- The [first profile](../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+  covers operator-authored manual project graphs with ordinary data,
+  human gates and tool-free text routes. Review every dependency before
+  launch. No dynamic target selection, secret or file inputs, project
+  context, MCP, media or output file writes. See the
+  [execution limits](../shared-core/run-plan.md#nested-workflow-calls).
+  A parser accepting the file does not establish launch eligibility.
 
 > **`retry` on non-agent nodes.** `condition`, `transform`, and `merge` accept the same optional `retry`
 > budget as `agent` — the engine's above-chain node-retry ([ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md)): on a retryable failure the whole node is re-dispatched up to `max` total attempts with `backoff`/`backoff_ms`, optionally filtered by `retry_on`. The field shape is owned by [agent-yaml-spec.md](agent-yaml-spec.md#retry-vs-fallback). `input`, `output`, `parallel`, and `human_gate` carry no `retry` (they cannot produce a transient failure; a gate timeout is fatal).
@@ -317,16 +363,20 @@ Each node has an `id` (kebab-case, unique within the workflow) and a `type`. The
   temperature: 0.1                   # optional override
   max_tokens: 1024                   # optional override
   tools: [read_file]                 # NARROWS the agent's tools for this node (never widens — see note)
+  require_answer: true               # optional: stop before consuming incomplete text
   output_schema:                     # optional: validate the node's output (JSON-Schema subset)
     type: object
     required: [score]
     properties: { score: { type: number } }
-  output_modalities: [text, image]   # optional (1.AF): non-text output to request; OUTPUT_MODALITIES vocab
-  count: 1                            # optional (1.AG Section C): images per call — generative model only
-  duration_seconds: 8                # optional (1.AG Section C): audio/video length — generative model only
   timeout_ms: 60000
   retry: { max: 3, backoff: linear } # linear | exponential
 ```
+
+For a media node, omit `require_answer` and the text schema.
+Request non-text output with `output_modalities` on a compatible
+route. Generative models can accept `count` for images or
+`duration_seconds` for audio or video. Keep these settings off
+a required text node.
 
 > **Node overrides narrow, they never escalate.** A node may override `model` / `temperature` /
 > `max_tokens` / `system_prompt_append`, and its `tools:` list may only **narrow** the agent's granted
@@ -338,6 +388,37 @@ Each node has an `id` (kebab-case, unique within the workflow) and a `type`. The
 > `transform`) validates the node's output and powers type-safe downstream interpolation
 > and VS Code completion ([ADR-0023](../../decisions/0023-strict-authored-yaml-validation.md)). A
 > `condition` node selects a branch rather than producing shaped data, so it carries no `output_schema`.
+
+**Required answer.** Under [ADR-0301](../../decisions/0301-require-a-usable-text-answer-before-workflow-consumption.md)
+set `require_answer: true` on a text agent node to require a confirmed
+normal stop and a nonblank answer before committing the node. Missing
+terminal evidence, a length stop even with valid JSON, filtered content,
+null and whitespace fail without retry. Recorded usage remains chargeable.
+For a required answer, an explicit provider policy block keeps its
+fatal `content_filter` code even if the remaining text is invalid JSON.
+Structured false and zero are values. For collections set minimum sizes in
+the effective schema if needed. Omit the flag for intentionally empty
+answers. Older strict readers reject a file containing the flag. Keep the
+original and use a compatible reader for launch and recovery.
+
+This checks delivery. To check coverage, bind every reader's output to
+its producing node. In a validating `transform` require a one-to-one
+match on the assigned IDs, versions and decisions, including exclusions.
+Only then start synthesis. Check the reported count and ordered list
+against the independent source again before a consumer. Keep a review
+gate if the chosen authoring profile cannot enforce the check.
+
+Fresh execution checks static references in resolved agent prompt
+templates and human gates before dispatch. Use `{{inputs.name}}` and
+`{{run.outputs["step"]}}`. A leading `default` filter can handle
+an absent value. Malformed paths and unsupported filters still fail.
+A required property or an array index covered by `minItems` is
+present when the containing value is guaranteed. Ordinary nullable
+values can still use a fallback. Fixed merge inputs retain their
+declared order and types. Conditional survivors, optional data and
+custom expressions still need runtime checks. System
+text and its appended text remain literal. Output destinations have
+their own run ID grammar.
 
 > **`output_modalities` (1.AF, [ADR-0031](../../decisions/0031-llm-seam-shape-amendment-multimodal-io.md)/[ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md)).** An optional **non-empty** array of the non-text output a turn requests, lowered to `LlmRequest.outputModalities`. The member vocabulary is `OUTPUT_MODALITIES` = `text` | `image` | `audio` | `video`; `document` is **rejected** (PDF is input-only, never a chat-turn output), and an **empty array is rejected** (omit the field for the default, text-only). Beyond the vocabulary check at parse, the requested set is validated at **load time** against the resolved model's `media.outputCombinations` **membership** — an incapable model or a wire-invalid combination is a load-time error, never a silent runtime drop (the catalog-aware engine-loader pass, since the YAML schema has no model catalog). Generated bytes ride the seam as a **handle**; the surface writes them only via an output node's `save_to` (below). **Inline delivery (1.AG Section B, [ADR-0046](../../decisions/0046-inline-media-out-via-generate-streaming-triad-deferred.md) §1).** When `output_modalities` requests media for a `media_surface: 'chat'` model, the turn is a single-shot `generate()` with **no tool access** — see [ADR-0046 §1](../../decisions/0046-inline-media-out-via-generate-streaming-triad-deferred.md) for the de-inlining of the in-turn media to handles. `output_schema` is **not applied** (the media is the artifact, not JSON-validated text), and a turn that requests media but **produces none** fails `validation` (never a silent text completion). **Generative routing (1.AG Section C, [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §1).** The inline path above is for a `media_surface: 'chat'` model. A model the catalog marks **`media_surface: 'generative'`** (gpt-image-1, Imagen, OpenAI TTS) routes the agent node to the separate-endpoint **`generateMedia`** instead — `output_modalities` must then declare **exactly one** media modality (no text), and the optional **`count`** (images per call) / **`duration_seconds`** (audio/video length) knobs (inline on the agent node) set the requested volume → priced pre-egress + folded once at the realized cost. The node output is pure media (`{ media: [...] }`, no chat text); the engine de-inlines it to a handle exactly as the inline path.
 

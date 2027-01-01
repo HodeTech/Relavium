@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { utcTime } from './iso-time.js';
 
 export const NOTE_DEFAULTS = Object.freeze({
   capture: 'mode',
@@ -69,8 +70,8 @@ export const NoteFrontmatterSchema = z
     status: z.enum(['inbox', 'active', 'pinned']),
     origin: z.enum(['user', 'model']),
     source: NoteSourceSchema.optional(),
-    created: z.string().datetime(),
-    updated: z.string().datetime(),
+    created: utcTime,
+    updated: utcTime,
     touched: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/u)
@@ -109,8 +110,8 @@ export const GlobalNotesMetaSchema = z.object({ version: z.literal(1), dismissed
 export const ProjectNotesMetaSchema = GlobalNotesMetaSchema.extend({
   root: z.string().min(1).max(8_192),
   rootKind: z.enum(['git', 'relavium', 'cwd']),
-  firstSeen: z.string().datetime(),
-  lastSeen: z.string().datetime(),
+  firstSeen: utcTime,
+  lastSeen: utcTime,
 }).strict();
 export const NoteStateSchema = z
   .object({

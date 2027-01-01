@@ -10,7 +10,7 @@ import {
   positiveInt,
 } from './common.js';
 import { preservingUnknownRecord } from './owned-record.js';
-import { ON_EXCEED_ACTIONS, SCHEMA_VERSION } from './constants.js';
+import { ON_EXCEED_ACTIONS, SCHEMA_VERSION, WORKFLOW_SCHEMA_VERSIONS } from './constants.js';
 import { AgentSchema, AgentSnapshotSchema } from './agent.js';
 import { NodeSchema, NodeSnapshotSchema } from './node.js';
 import { EdgeSchema } from './edge.js';
@@ -682,7 +682,7 @@ export type WorkflowSpec = z.infer<typeof WorkflowSpecSchema>;
 /** The complete workflow document: `schema_version` + `workflow`. */
 const WorkflowDocumentFields = z
   .object({
-    schema_version: z.literal(SCHEMA_VERSION),
+    schema_version: z.enum(WORKFLOW_SCHEMA_VERSIONS),
     workflow: WorkflowSpecSchema,
   })
   .strict();
@@ -693,6 +693,13 @@ function validateWorkflow(doc: z.infer<typeof WorkflowDocumentFields>, ctx: z.Re
 
   // `merge_fn` is required when `merge_strategy` is `custom`.
   nodes.forEach((node, i) => {
+    if (doc.schema_version === SCHEMA_VERSION && node.type === 'subworkflow') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "subworkflow requires schema_version '1.1'",
+        path: ['workflow', 'nodes', i, 'type'],
+      });
+    }
     if (node.type === 'merge' && node.merge_strategy === 'custom' && !node.merge_fn) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

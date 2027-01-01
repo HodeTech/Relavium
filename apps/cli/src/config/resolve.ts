@@ -141,6 +141,7 @@ export interface ResolvedChatConfig {
   readonly onExceed: ChatConfig['on_exceed'];
   /** `[chat] strict_cost_cap` (ADR-0071 §K7) — refuse a turn on a model we cannot price. Default false. */
   readonly strictCostCap: boolean;
+  readonly stopOnUnknownUsage?: boolean;
   /** `[chat].allowed_commands` — the `!`-shell exact-match allowlist (→ engine `allowedCommands`; ADR-0061).
    *  Absent/empty ⇒ nothing is pre-approved (ADR-0118 §1: a command then asks, or is refused where no one can answer). */
   readonly allowedCommands: ChatConfig['allowed_commands'];
@@ -387,13 +388,36 @@ function resolveCapped(
   absentDefault?: number,
 ): number | undefined {
   const repository = projectValue ?? workspaceValue;
-  // An ABSENT operator value means "no ceiling". A PRESENT `0` means the operator chose "unlimited"; it must stay
-  // unlimited when no repository sets a smaller ceiling, or `/settings` would show Unlimited while the resolver
-  // silently imposed the default 20.
+  // Callers with a mandatory operator default supply it before applying the repository layer.
   if (operatorValue === undefined) return repository ?? absentDefault;
   if (operatorValue === 0) return repository ?? 0;
   if (repository === undefined || repository === 0) return operatorValue;
   return Math.min(repository, operatorValue);
+}
+
+/** ADR-0202. Project replaces workspace even at zero. Only an explicit
+ * operator zero removes the maintained ceiling. Keep both sides for review. */
+export function describeLiveWorkers(
+  project: ProjectConfig['chat'],
+  workspace: ProjectConfig['chat'],
+  global: GlobalConfig | undefined,
+) {
+  const local = project?.delegation_max_active;
+  const shared = workspace?.delegation_max_active;
+  const repository = local ?? shared;
+  const saved = global?.preferences?.delegation_max_active;
+  const ceiling = saved ?? DELEGATION_DEFAULT_MAX_ACTIVE;
+  const value = resolveCapped(local, shared, ceiling) ?? ceiling;
+  const operatorSource = saved === undefined ? ('Default' as const) : ('Operator' as const);
+  const repositorySource = local !== undefined ? ('Project' as const) : ('Workspace' as const);
+  return {
+    value,
+    source: repository === value && repository > 0 ? repositorySource : operatorSource,
+    ceiling,
+    operatorSource,
+    repository,
+    repositorySource: repository === undefined ? undefined : repositorySource,
+  } as const;
 }
 
 const BUDGET_KEYS = {
@@ -476,6 +500,7 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection =
     defaultProvider: selection.defaultProvider,
     defaultDeployment: selection.defaultDeployment,
     defaultModelSource: selection.defaultModelSource,
+    stopOnUnknownUsage: chat.stopOnUnknownUsage === true,
     maxCostMicrocents: chat.maxCostMicrocents,
     maxTotalTokens: chat.maxTotalTokens,
     delegationMaxActive: chat.delegationMaxActive,
@@ -603,13 +628,7 @@ function resolveChat(
     compactThreshold: describeCompactionPreference('compact_threshold', p, w, global).value,
     maxCostMicrocents: describeBudget('chat_max_cost_microcents', p, w, global).value,
     maxTotalTokens: describeBudget('chat_max_total_tokens', p, w, global).value,
-    delegationMaxActive:
-      resolveCapped(
-        p?.delegation_max_active,
-        w?.delegation_max_active,
-        global?.preferences?.delegation_max_active,
-        DELEGATION_DEFAULT_MAX_ACTIVE,
-      ) ?? DELEGATION_DEFAULT_MAX_ACTIVE,
+    delegationMaxActive: describeLiveWorkers(p, w, global).value,
     delegationMaxDepth:
       resolveCapped(
         p?.delegation_max_depth,
@@ -627,6 +646,7 @@ function resolveChat(
       .value,
     maxTokens: p?.max_tokens ?? w?.max_tokens,
     onExceed: p?.on_exceed ?? w?.on_exceed,
+    ...(global?.preferences?.stop_on_unknown_usage ? { stopOnUnknownUsage: true } : {}),
     strictCostCap: (p?.strict_cost_cap ?? w?.strict_cost_cap) === true,
     allowedCommands: projectSetsAllowlist ? p?.allowed_commands : w?.allowed_commands,
     allowedCommandGlobs: projectSetsAllowlist ? p?.allowed_command_globs : w?.allowed_command_globs,

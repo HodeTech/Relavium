@@ -19,17 +19,21 @@ import {
   attachmentReview,
 } from './attachment-review.js';
 import {
+  branchProgress,
+  callCount,
+  recordedParent,
   liveWorkerElapsed,
   refreshControl,
   stopControl,
   workerParent,
   workerStatus,
+  workerRole,
 } from './activity-tree.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupContext } from './popup-host.js';
 import { POPUP_TEXT_COLUMNS } from './popup-text.js';
-import { formatElapsed, formatTimestamp } from '../render/notation.js';
+import { formatElapsed, formatTimestamp, formatWorkerCost } from '../render/notation.js';
 import { intentLabels } from '../delegation/report-selection.js';
 import type { ReportOpenRequest } from './report-port.js';
 
@@ -68,7 +72,11 @@ export function assignmentLines(assignment: WorkerAssignment): string[] {
       : []),
     ...assignment.followUps.flatMap((item) =>
       block(
-        'Follow-up ' + String(item.order) + ' · ' + item.status,
+        'Follow-up ' +
+          String(item.order) +
+          ' · ' +
+          item.status +
+          (item.sender ? ' · ' + (item.sender === 'operator' ? 'Operator' : 'Parent agent') : ''),
         item.omitted ? 'Text omitted' : item.text,
       ),
     ),
@@ -112,6 +120,7 @@ function facts(
       String(row.errors) +
       ' errors',
     'Refusal count unknown. A successful call can return a refusal.',
+    'Provider effort unverified.',
     'Worker usage only. Root totals already include this work.',
   ];
 }
@@ -171,13 +180,15 @@ export function inspectWorker(
     const parentName = () => {
       if (evidence === undefined) return 'Parent unavailable';
       if (historical && evidence.parentId !== undefined)
-        return (
-          port.history?.workerEvidence?.get(evidence.parentId)?.activity?.name ??
-          'Parent unavailable'
-        );
+        return recordedParent(port, evidence)?.name ?? 'Parent unavailable';
       return workerParent(op, evidence);
     };
     const parent = parentName();
+    // Keep the complete reference in Result. Do not spend the summary on an opaque id.
+    const parentLabel = live?.parentId
+      ? (op?.worker(live.parentId)?.name ?? 'Parent unavailable')
+      : parent;
+    const owner = clipLine(flowLine(parentLabel), 21);
     const delivery = live ? op?.delivery?.(id, live.revision) : saved?.delivery;
     const status = workerStatus(shown);
     const task = clipLine(flowLine(shown.task), 48);
@@ -200,28 +211,28 @@ export function inspectWorker(
             'no-history': 'Same agent · no earlier conversation',
           }[availability]);
       return [
-        historical ? 'Recorded earlier · read-only' : status,
-        ...(context ? [context] : []),
-        ...(evidence
-          ? ['Level ' + String(evidence.depth), 'from ' + clipLine(flowLine(parent), 21)]
-          : []),
-        source,
+        ...(historical ? ['Recorded earlier · read-only'] : []),
+        ...(shown.question && !historical ? ['Awaiting relay through ' + owner] : []),
+        evidence ? 'Level ' + String(evidence.depth) + ' · from ' + owner + ' · ' + source : source,
+        'Task · ' + task,
         ...(evidence
           ? [
-              clipLine(flowLine(evidence.model), 22),
-              'Launch effort ' + (evidence.effort ?? 'unset'),
+              clipLine(flowLine(evidence.model), 30) +
+                ' · Launch effort ' +
+                (evidence.effort ?? 'unset'),
+              [
+                callCount(evidence),
+                formatElapsed(shown.elapsedMs),
+                formatWorkerCost(evidence).full,
+              ].join(' · '),
             ]
           : []),
-        'Task · ' + task,
         ...(availability && shown.status === 'completed'
           ? ['Earlier findings are historical. Recheck current inputs.']
           : []),
-        ...(shown.question && !historical
-          ? ['Awaiting relay through ' + clipLine(flowLine(parent), 20)]
-          : []),
-      ].join(' · ');
+        ...(context ? [context] : []),
+      ];
     };
-    const lead = describeWorker();
     const rows: PopupListRow[] = [];
     const assignmentStatus = () => {
       if (assignment) {
@@ -240,7 +251,9 @@ export function inspectWorker(
       rows.push({
         id: 'chat',
         label: 'Chat flow',
-        detail: String(transcript.length) + ' recorded entries',
+        detail:
+          String(transcript.length) +
+          (transcript.length === 1 ? ' recorded entry' : ' recorded entries'),
       });
     rows.push({
       id: 'read',
@@ -252,6 +265,14 @@ export function inspectWorker(
         id: 'history',
         label: 'Earlier reports',
         detail: String(history.length) + ' retained · Read only',
+      });
+    if (op)
+      rows.push({
+        id: 'actions',
+        label: 'Actions',
+        section: true,
+        sectionStyle: 'divider',
+        enabled: false,
       });
     if (op?.previewForget?.(id))
       rows.push({ id: 'forget', label: 'Forget context', detail: 'Review scope and consequences' });
@@ -306,7 +327,7 @@ export function inspectWorker(
           {
             id: 'children',
             label: 'Children',
-            detail: String(live.descendants.current) + ' descendants',
+            detail: branchProgress(live, true),
           },
           { id: 'fold', label: 'Fold or expand branch' },
         );
@@ -325,21 +346,24 @@ export function inspectWorker(
       return { canStop, alert };
     };
     const { canStop, alert } = addControlRows();
-    const workerState = (): 'failed' | 'completed' | 'cancelled' | 'pending' => {
-      if (status === 'failed') return 'failed';
-      if (status === 'completed') return 'completed';
-      if (status === 'stopped') return 'cancelled';
-      return 'pending';
-    };
     const summary: PopupContent = {
       kind: 'list',
-      lead,
       heading: {
-        status: workerState(),
+        status: workerRole(shown),
         statusWord: status,
-        text: flowLine(shown.name),
+        text: clipLine(flowLine(shown.name), 46) + ' · ' + status,
       },
-      rows,
+      leadDetails: describeWorker(),
+      rows: [
+        {
+          id: 'inspection',
+          label: 'Inspect',
+          section: true,
+          sectionStyle: 'divider',
+          enabled: false,
+        },
+        ...rows,
+      ],
     };
     const readResult = () => {
       const resultHeading = () => {
@@ -374,19 +398,44 @@ export function inspectWorker(
                 (omittedRequests === 1 ? ' earlier request omitted' : ' earlier requests omitted'),
             ]
           : []),
-        ...attempts.flatMap(({ purpose, effort, ordinal, model, provider, revision }) => [
-          ...(model && provider
-            ? block(
-                'Assignment ' + String(revision ?? 'unknown') + ' · Request ' + String(ordinal),
-                displayText(provider + ' / ' + model),
-              )
-            : []),
-          ...wrapRows(
-            'Request ' + String(ordinal) + ' · ' + purpose + ' · Client effort ' + effort,
-            POPUP_TEXT_COLUMNS,
-          ),
-          '  Provider setting unverified',
-        ]),
+        ...attempts.flatMap(
+          ({
+            purpose,
+            effort,
+            ordinal,
+            model,
+            provider,
+            revision,
+            maxTokens,
+            stopReason,
+            controls,
+          }) => [
+            ...(model && provider
+              ? block(
+                  'Assignment ' + String(revision ?? 'unknown') + ' · Request ' + String(ordinal),
+                  displayText(provider + ' / ' + model),
+                )
+              : []),
+            ...wrapRows(
+              'Request ' + String(ordinal) + ' · ' + purpose + ' · Client effort ' + effort,
+              POPUP_TEXT_COLUMNS,
+            ),
+            maxTokens
+              ? '  Client output limit · ' + maxTokens + ' tokens'
+              : '  Client output limit not recorded',
+            '  Terminal · ' + (stopReason ?? 'unconfirmed'),
+            ...(controls
+              ? [
+                  '  Adapter effort · ' + controls.effort,
+                  '  Adapter output limit · ' +
+                    (controls.outputTokens === 'omitted'
+                      ? 'omitted'
+                      : controls.outputTokens + ' tokens'),
+                ]
+              : ['  Adapter settings unavailable']),
+            '  Provider setting unverified',
+          ],
+        ),
         ...(offer?.reason ? block('Reuse unavailable', offer.reason) : []),
         ...(evidence
           ? facts(evidence, parent, attempts.length > 0, op?.launchEffort?.(id))

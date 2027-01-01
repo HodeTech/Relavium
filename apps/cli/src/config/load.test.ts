@@ -71,6 +71,13 @@ describe('loadConfigFile', () => {
     }
   });
 
+  it('identifies fractional limits without printing their value', () => {
+    const file = join(dir, 'config.toml');
+    writeFileSync(file, '[preferences]\nchat_max_total_tokens = 100.25\n');
+    expect(() => loadConfigFile(file, GlobalConfigSchema)).toThrow(/expected integer/u);
+    expect(() => loadConfigFile(file, GlobalConfigSchema)).not.toThrow(/100\.25/u);
+  });
+
   it('parses and validates a global config', () => {
     const file = join(dir, 'config.toml');
     writeFileSync(file, 'update_channel = "beta"\n[preferences]\ndefault_model = "m"\n');

@@ -40,13 +40,73 @@ interface RecordEntry {
   };
   label: string;
   collected: boolean;
-  promise?: {
-    readonly deadline: number;
-    readonly timer: ReturnType<typeof setTimeout>;
+  promise?: ReturnWatch & {
     readonly additional: boolean;
     stage: 'held' | 'ready' | 'in-flight';
   };
 }
+
+export interface ReturnWindow {
+  readonly deadline: number;
+  elapsedUntil: number;
+  checkedThrough: number;
+}
+
+export function returnWindow(start: number, deadline: number): ReturnWindow {
+  return {
+    deadline,
+    checkedThrough: start,
+    elapsedUntil: performance.now() + Math.min(300000, deadline - start),
+  };
+}
+
+// A transfer cannot reset either the last wall-clock check or the
+// original elapsed-time limit if the system clock has moved.
+function remainingReturn(hold: ReturnWindow, now: number) {
+  if (
+    !Number.isSafeInteger(now) ||
+    now < 0 ||
+    !Number.isSafeInteger(hold.deadline) ||
+    !Number.isSafeInteger(hold.checkedThrough) ||
+    now < hold.checkedThrough
+  )
+    return 0;
+  const tick = performance.now();
+  const remaining = Math.min(hold.deadline - now, hold.elapsedUntil - tick);
+  if (!Number.isFinite(remaining) || remaining <= 0) return 0;
+  hold.checkedThrough = now;
+  hold.elapsedUntil = Math.min(hold.elapsedUntil, tick + remaining);
+  return Math.ceil(remaining);
+}
+
+export type ReturnWatch = ReturnType<typeof watchReturn>;
+
+// A newly observed shorter interval also releases capacity earlier
+// when no further read or acknowledgement arrives.
+export function watchReturn(window: ReturnWindow, expire: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let alarm = Infinity;
+  return {
+    window,
+    current(now: number) {
+      const left = remainingReturn(window, now);
+      if (!left) return false;
+      const target = Math.ceil(window.elapsedUntil);
+      if (target < alarm) {
+        if (timer !== undefined) clearTimeout(timer);
+        alarm = target;
+        timer = setTimeout(expire, left);
+        timer.unref?.();
+      }
+      return true;
+    },
+    close() {
+      if (timer !== undefined) clearTimeout(timer);
+    },
+  };
+}
+
+const expired = 'Return expired · Read explicitly';
 
 /** Live only. The current answer belongs to its worker. Previous successful
  * versions compete for a single bounded history across all parent levels.
@@ -84,12 +144,13 @@ export class ReportHistory {
     revision: number,
     label: string,
     now: number,
-    pending?: { deadline: number; additional: boolean },
+    pending?: { deadline: number; additional: boolean; window?: ReturnWindow },
     details?: RecordEntry['details'],
   ): boolean {
     // A new callback identity fences old inbox entries, restores and late receipts.
     const frame = { ...prior, revision };
-    const bytes = Buffer.byteLength(JSON.stringify(frame)) + 1024 + (details?.bytes ?? 0);
+    const frameBytes = Buffer.byteLength(JSON.stringify(frame));
+    const bytes = frameBytes + 1024 + (details?.bytes ?? 0);
     const row: RecordEntry = {
       frame,
       revision,
@@ -119,17 +180,18 @@ export class ReportHistory {
     };
     const victims = evictionPlan();
     if (!victims) return false;
-    if (pending && pending.deadline > now) {
-      if (!this.#ledger.narrow(owner, frame, Buffer.byteLength(JSON.stringify(prior))))
+    const clock = pending && (pending.window ?? returnWindow(now, pending.deadline));
+    const watch =
+      clock &&
+      watchReturn({ ...clock }, () => this.#finish(row, expired, row.promise?.stage === 'ready'));
+    if (pending && watch?.current(now)) {
+      if (!this.#ledger.narrow(owner, frame, frameBytes)) {
+        watch.close();
         return false;
-      const timer = setTimeout(
-        () => this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready'),
-        pending.deadline - now,
-      );
-      timer.unref?.();
-      row.promise = { ...pending, timer, stage: 'held' };
+      }
+      row.promise = { ...watch, additional: pending.additional, stage: 'held' };
       row.label = 'Paused during follow-up';
-    } else if (pending) row.label = 'Return expired · Read explicitly';
+    } else if (pending) row.label = expired;
     for (const victim of victims) this.#remove(victim);
     this.#rows.set(frame, row);
     this.#bytes += bytes;
@@ -144,7 +206,7 @@ export class ReportHistory {
     if (!prior || hold?.stage !== 'held' || hold.additional) return;
     this.#finish(
       prior,
-      valid && hold.deadline > now ? 'Superseded' : 'Earlier report · Read explicitly',
+      !hold.current(now) ? expired : valid ? 'Superseded' : 'Earlier report · Read explicitly',
     );
   }
   /** Only an accepted answer can replace its predecessor. Distinct
@@ -153,8 +215,8 @@ export class ReportHistory {
     for (const row of this.#owned(id)) {
       const promise = row.promise;
       if (promise?.stage !== 'held') continue;
-      if (!valid || promise.deadline <= now) this.#finish(row, 'Earlier report · Read explicitly');
-      else if (!promise.additional) this.#finish(row, 'Earlier report · Read explicitly');
+      if (!promise.current(now)) this.#finish(row, expired);
+      else if (!valid || !promise.additional) this.#finish(row, 'Earlier report · Read explicitly');
       else {
         promise.stage = 'ready';
         row.label = 'Ready for parent';
@@ -166,23 +228,30 @@ export class ReportHistory {
   pending(frame: DelegatedOutcome, now: number) {
     const row = this.#rows.get(frame);
     if (!row?.promise || row.promise.stage === 'held') return false;
-    if (now >= row.promise.deadline) {
-      this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready');
+    if (!row.promise.current(now)) {
+      this.#finish(row, expired, row.promise?.stage === 'ready');
       return false;
     }
     return true;
   }
-  begin(frame: DelegatedOutcome) {
+  withdraw(frame: DelegatedOutcome) {
+    const row = this.#rows.get(frame);
+    if (row?.promise) this.#finish(row, 'Delivery dropped', true);
+  }
+  begin(frame: DelegatedOutcome, now: number) {
+    if (!this.pending(frame, now)) return;
     const row = this.#rows.get(frame);
     if (row?.promise?.stage === 'ready') row.promise.stage = 'in-flight';
   }
   record(
     frame: DelegatedOutcome,
     details: Omit<WorkerDeliveryUpdate, 'id' | 'revision' | 'parentId'>,
+    now: number,
     parentId?: string,
   ) {
+    if (!this.pending(frame, now)) return;
     const row = this.#rows.get(frame);
-    if (!row?.promise || row.promise.stage === 'held') return;
+    if (!row?.promise) return;
     const label = deliveryLabel({
       ...details,
       id: frame.worker.id,
@@ -236,7 +305,7 @@ export class ReportHistory {
     if (row.promise.stage === 'in-flight') observeDelivery({ state: 'unknown' }, false);
     else if (dropped) observeDelivery({ state: 'dropped' }, false);
     this.#ledger.take(row.frame);
-    clearTimeout(row.promise.timer);
+    row.promise.close();
     row.label = row.promise.stage === 'in-flight' ? 'Delivery unknown' : label;
     delete row.promise;
   }

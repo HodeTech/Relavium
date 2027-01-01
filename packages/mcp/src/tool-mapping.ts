@@ -434,7 +434,7 @@ function admitTool(
     // Sanitized at DISCOVERY, not at whichever surface happens to render it: a poisoned description
     // otherwise reaches a log, an approval prompt and the provider before anyone strips it (§7.1).
     description: stripTerminalControls(tool.description ?? ''),
-    parseArgs: (raw: unknown): unknown => validator.parse(raw) as unknown,
+    parseArgs: (raw: unknown): unknown => validator.parse(raw),
     llmVisibleParams: safeSchema,
     policy: MCP_TOOL_POLICY,
     // **Every discovered MCP tool is tier 3, unconditionally** (ADR-0080 §5). Not a placeholder pending

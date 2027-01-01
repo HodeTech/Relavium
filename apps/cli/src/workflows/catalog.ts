@@ -37,7 +37,7 @@ import { redactSourceExcerpt } from '../render/sanitize.js';
 import { CliError } from '../process/errors.js';
 import { sourceLabel } from '../process/source-label.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
-import { assertProjectArtifactPath } from '../config/project-directory.js';
+import { assertProjectArtifactPath, resolveProjectDirectory } from '../config/project-directory.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import { isProtectedPath } from '../engine/tool-host/fs.js';
 
@@ -236,10 +236,7 @@ export async function readWorkflowNames(
 ): Promise<ReadonlyMap<string, WorkflowSelection> | undefined> {
   try {
     // Preserve the lazy popup boundary for the ordinary CLI catalog consumers.
-    const [{ scrubPopupText }, { validateAuthoredWorkflow }] = await Promise.all([
-      import('../popups/popup-text.js'),
-      import('@relavium/authoring'),
-    ]);
+    const { scrubPopupText, validateAuthoredWorkflow } = await import('./name-review.js');
     const { projectConfigDir, cwd, homeDir } = opts;
     const current = () =>
       findProjectConfigDir(cwd, homeDir, Number.POSITIVE_INFINITY, 'verify-budget');
@@ -804,7 +801,11 @@ function referenceDirectoryMatches(expected: ReferenceDirectoryIdentity): boolea
 
 /** Capture directory identities within the admitted root, then repeat the check around
  * a descriptor read. A changed directory or link is a refusal, never accepted content. */
-function referenceDirectoryGuard(root: ReferenceDirectoryIdentity, target: string): () => boolean {
+function referenceDirectoryGuard(
+  root: ReferenceDirectoryIdentity,
+  target: string,
+  shared?: Map<string, ReferenceDirectoryIdentity>,
+): () => boolean {
   const directories: ReferenceDirectoryIdentity[] = [];
   let path = dirname(target);
   for (;;) {
@@ -820,6 +821,13 @@ function referenceDirectoryGuard(root: ReferenceDirectoryIdentity, target: strin
     if (parent === path) throw new Error('Reference root changed.');
     path = parent;
   }
+  if (shared)
+    for (const observed of directories) {
+      const original = shared.get(observed.path);
+      if (original && !sameReferenceDirectory(original, observed))
+        throw new Error('Reference directory changed.');
+      shared.set(observed.path, observed);
+    }
   return () => directories.every(referenceDirectoryMatches);
 }
 
@@ -849,7 +857,12 @@ function readCatalogText(
   root: string,
   budget: ScanBudget,
   homeDir: string,
-  exact?: { readonly kind: 'agent' | 'workflow'; readonly root: ReferenceDirectoryIdentity },
+  exact?: {
+    readonly kind: 'agent' | 'workflow';
+    readonly root: ReferenceDirectoryIdentity;
+    readonly directories?: Map<string, ReferenceDirectoryIdentity>;
+    readonly bytes?: number;
+  },
 ): CatalogText {
   const rel = sourceLabel(cwd, path);
   if (budget.spent()) return refused(path, rel, budget.reason);
@@ -863,7 +876,9 @@ function readCatalogText(
     if (exact?.kind === 'agent' && !allowedReferencePath(exact.root.path, canonical))
       return refused(path, rel, 'outside the admitted project catalog');
     const verifyDirectories =
-      exact === undefined ? undefined : referenceDirectoryGuard(exact.root, canonical);
+      exact === undefined
+        ? undefined
+        : referenceDirectoryGuard(exact.root, canonical, exact.directories);
     const stats = statSync(canonical, { bigint: true });
     // statSync FOLLOWS a symlink, so a `.yaml` symlinked to a directory, FIFO, or character device (e.g.
     // /dev/zero) resolves here — and readFileSync on a FIFO/char-device BLOCKS INDEFINITELY (a local DoS via a
@@ -876,7 +891,7 @@ function readCatalogText(
     // bytes/char, so `chars * 4` is a byte ceiling that never false-rejects a within-limit file (a dense
     // multibyte file just under the char cap is not wrongly hidden) while still bailing before we slurp a
     // genuinely huge file into memory. The parser then re-applies the exact char cap.
-    if (stats.size > BigInt(MAX_SOURCE_CHARS * 4)) {
+    if (stats.size > BigInt(Math.min(MAX_SOURCE_CHARS * 4, exact?.bytes ?? Infinity))) {
       return refused(path, rel, 'exceeds the size limit');
     }
     // The file will be read: charge it. A file the checks above refused cost nothing, so only bytes that are really read count.
@@ -887,11 +902,22 @@ function readCatalogText(
       budget,
       verifyDirectories,
       exact !== undefined,
+      exact?.bytes,
     );
     if ('reason' in read) return refused(path, rel, read.reason);
-    if (exact !== undefined && !referenceIdentityMatches(path, canonical, stats, verifyDirectories))
+    if (
+      exact !== undefined &&
+      (!referenceIdentityMatches(path, canonical, stats) || !verifyDirectories?.())
+    )
       return refused(path, rel, 'file identity changed');
-    budget.checks?.push(() => referenceIdentityMatches(path, canonical, stats, verifyDirectories));
+    // Composition brackets a complete synchronous catalog pass with the
+    // same admitted directories. Keep per-file checks around the open and
+    // the original file and path identity on every pass.
+    budget.checks?.push(
+      () =>
+        referenceIdentityMatches(path, canonical, stats) &&
+        (exact?.directories !== undefined || verifyDirectories?.() === true),
+    );
     return { ok: true, yaml: read.yaml, rel, canonical, identity: `${stats.dev}:${stats.ino}` };
   } catch (err) {
     // Generic, path-free reason — never echo a raw fs `err.message` (it carries the absolute path) into the
@@ -911,12 +937,13 @@ function readCatalogDescriptor(
   budget: ScanBudget,
   verifyDirectories: (() => boolean) | undefined,
   exact: boolean,
+  bytes?: number,
 ): OpenedText {
   const fd = openSync(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     if (verifyDirectories !== undefined && !verifyDirectories())
       return { reason: 'reference directory changed' };
-    const read = readOpenedText(fd, stats, budget, exact);
+    const read = readOpenedText(fd, stats, budget, exact, bytes);
     if (verifyDirectories !== undefined && !verifyDirectories())
       return { reason: 'reference directory changed' };
     return read;
@@ -924,12 +951,7 @@ function readCatalogDescriptor(
     closeSync(fd);
   }
 }
-function referenceIdentityMatches(
-  path: string,
-  canonical: string,
-  stats: BigIntStats,
-  verifyDirectories: (() => boolean) | undefined,
-): boolean {
+function referenceIdentityMatches(path: string, canonical: string, stats: BigIntStats): boolean {
   const final = lstatSync(canonical, { bigint: true });
   return (
     realpathSync.native(path) === canonical &&
@@ -939,8 +961,7 @@ function referenceIdentityMatches(
     final.ino === stats.ino &&
     final.mtimeNs === stats.mtimeNs &&
     final.ctimeNs === stats.ctimeNs &&
-    final.size === stats.size &&
-    verifyDirectories?.() === true
+    final.size === stats.size
   );
 }
 
@@ -977,6 +998,7 @@ function readOpenedText(
   stats: { readonly dev: bigint; readonly ino: bigint; readonly size: bigint },
   budget: ScanBudget,
   requireSingleLink = false,
+  bytes = MAX_SOURCE_CHARS * 4,
 ): OpenedText {
   // Exact bigint identities: Windows has no O_NOFOLLOW, so this is its only swap guard, and its
   // 64-bit file IDs exceed a Number's precision.
@@ -987,7 +1009,7 @@ function readOpenedText(
   if (requireSingleLink && opened.nlink !== 1n) {
     return { reason: 'not the admitted regular file' };
   }
-  const read = readBounded(fd, MAX_SOURCE_CHARS * 4);
+  const read = readBounded(fd, Math.min(bytes, MAX_SOURCE_CHARS * 4));
   if (read === undefined) return { reason: 'exceeds the size limit' };
   if (requireSingleLink) {
     const after = fstatSync(fd, { bigint: true });
@@ -1255,6 +1277,11 @@ export function resolveWorkflowAgents(
   homeDir: string,
   budget = newScanBudget('agents'),
 ): ResolvedWorkflowAgents {
+  if (definition.workflow.nodes.some((node) => node.type === 'subworkflow'))
+    throw new CliError(
+      'invalid_invocation',
+      'Review the entire project workflow tree before resolving any references.',
+    );
   const entries = definition.workflow.agents ?? [];
   const refs = entries.filter((agent) => '$ref' in agent);
   if (refs.length === 0) return { definition };
@@ -1285,5 +1312,119 @@ export function resolveWorkflowAgents(
   return {
     definition: { ...definition, workflow: { ...definition.workflow, agents } },
     referenceDigest: digest.digest('hex'),
+  };
+}
+
+/** A single project and read budget for an authored invocation tree.
+ * Exact reads use the same descriptor, identity and directory guards as
+ * catalog publication. A graph never expands a reference outside this root. */
+export function openCompositionCatalog(
+  cwd: string,
+  homeDir: string,
+  scope: 'composition' | 'procedure' = 'composition',
+) {
+  const refuse = (): never => {
+    throw new CliError(
+      'invalid_invocation',
+      'Check the project workflow files, references and unique catalog IDs.',
+    );
+  };
+  // A procedure is published to the nearest project inside the work
+  // root. Its examples must follow that project even inside a Git tree.
+  const resolveRoot = () => {
+    const work = resolveWorkRoot(cwd, homeDir);
+    if (work.via === 'none') return refuse();
+    if (scope === 'composition') return work.root;
+    const project = realpathSync.native(dirname(resolveProjectDirectory(cwd, homeDir)));
+    if (!isWithinFsRoot(work.root, project) || !isWithinFsRoot(project, work.cwd)) return refuse();
+    return project;
+  };
+  const root = referenceDirectoryIdentity(resolveRoot());
+  assertProjectArtifactPath(root.path, homeDir);
+  const checks: (() => boolean)[] = [];
+  const budget = newScanBudget('workflows', checks);
+  const directories = new Map<string, ReferenceDirectoryIdentity>();
+  const currentDirectories = () => {
+    for (const directory of directories.values())
+      if (!referenceDirectoryMatches(directory)) return false;
+    return true;
+  };
+  const directory = join(root.path, '.relavium', 'workflows');
+  let ids: Map<string, string> | undefined;
+  function read(path: string, kind: 'agent' | 'workflow', bytes: number, limit = budget) {
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || !isWithinFsRoot(root.path, path))
+      return refuse();
+    if (
+      kind === 'agent'
+        ? !allowedReferencePath(root.path, path)
+        : isProtectedPath(path) &&
+          !(
+            isWithinFsRoot(directory, path) &&
+            !isProtectedPath(join(root.path, relative(directory, path)))
+          )
+    )
+      return refuse();
+    const text = readCatalogText(path, root.path, root.path, limit, homeDir, {
+      kind,
+      root,
+      bytes,
+      directories,
+    });
+    if (!text.ok || path !== text.canonical) return refuse();
+    return {
+      identity: text.identity,
+      location: text.canonical,
+      text: text.yaml,
+      origin: 'operator-project' as const,
+    };
+  }
+  function workflowIndex() {
+    if (!ids) {
+      const catalog = referenceDirectoryIdentity(directory);
+      const before = lstatSync(directory, { bigint: true });
+      checks.push(
+        () =>
+          referenceDirectoryMatches(catalog) &&
+          lstatSync(directory, { bigint: true }).ctimeNs === before.ctimeNs,
+      );
+      const owners = new Map<string, string | undefined>();
+      const names = boundedWorkflowFiles(directory, owners, true);
+      if (names.length > MAX_CATALOG_FILES) return refuse();
+      const index = new Map<string, string>();
+      const scan = newScanBudget('workflows', checks);
+      for (const name of names) {
+        const path = join(directory, name);
+        const file = read(path, 'workflow', MAX_SOURCE_CHARS * 4, scan);
+        const slug = parseWorkflow(file.text).workflow.id;
+        if (index.has(slug)) return refuse();
+        claimWorkflowName(owners, slug, name);
+        index.set(slug, path);
+      }
+      for (const [slug, path] of index) if (owners.get(slug) !== basename(path)) return refuse();
+      ids = index;
+    }
+    return ids;
+  }
+  function lookup(id: string) {
+    return workflowIndex().get(id) ?? refuse();
+  }
+  return {
+    read,
+    lookup,
+    hasWorkflow: (id: string) => workflowIndex().has(id),
+    root: root.path,
+    current: () => {
+      try {
+        return (
+          resolveRoot() === root.path &&
+          referenceDirectoryMatches(root) &&
+          currentDirectories() &&
+          checks.every((check) => check()) &&
+          currentDirectories()
+        );
+      } catch {
+        return false;
+      }
+    },
   };
 }

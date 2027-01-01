@@ -1,3 +1,6 @@
+import type { ReviewPlan } from '@relavium/shared';
+import { considerReview } from '../chat/review-proposal.js';
+import { WorkMandate } from '../chat/work-mandate.js';
 import { it, expect, vi } from 'vitest';
 import { projectPublishedBuiltInModels } from '../engine/published-model-roster.js';
 import { bundledProviderDefinitions } from '../engine/signed-catalog/setup-proposals.js';
@@ -878,3 +881,227 @@ it('binds real capacity but ignores picker-only window references and display ru
   entries[1] = { ...row(1), contextWindowTokens: 64_000 };
   expect(bound.valid()).toBe(false);
 });
+
+it.each(['task', 'chat'] as const)(
+  'preflights %s without spending the real claim',
+  async (scope) => {
+    const { choices } = inventory(scope);
+    const turn = {};
+    const end = choices.beginTurn(turn);
+    const page = await choices.browse({ ...query, review: true }, 1, turn);
+    if (!('models' in page)) throw new Error('No reviewed models');
+    const key = page.models[1]?.choice;
+    if (!key) throw new Error('No choice');
+    if (scope === 'task') expect(choices.reviewPermission({ key }, true, {})).toBeUndefined();
+    const quoted = choices.reviewPermission({ key }, true, turn);
+    expect(quoted?.scope).toBe(scope);
+    expect(choices.reviewPermission({ key }, true, turn)?.permission).toBe(quoted?.permission);
+    const first = choices.admit({ key }, 'worker', true, {});
+    if ('reason' in first) throw new Error(first.reason);
+    if (scope === 'task') expect(choices.reviewPermission({ key }, true, turn)).toBeUndefined();
+    first.releaseClaim();
+    end();
+    expect(!!choices.reviewPermission({ key }, true, turn)).toBe(scope === 'chat');
+    choices.withdraw();
+    expect(choices.reviewPermission({ key }, true, turn)).toBeUndefined();
+    expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
+  },
+);
+
+it.each(['task', 'chat'] as const)(
+  'checks two assignments before binding a %s choice on one slot',
+  async (scope) => {
+    const { choices, load } = inventory(scope);
+    const mandate = new WorkMandate();
+    const release = mandate.begin('user');
+    const end = choices.beginTurn(mandate.turn);
+    const page = await choices.browse({ ...query, review: true }, 1, mandate.turn);
+    if (!('models' in page)) throw new Error('No reviewed models');
+    const key = page.models[1]?.choice;
+    if (!key) throw new Error('No choice');
+    const ids = ['a', 'b'];
+    const plan = {
+      operation: 'op',
+      source: 'capture',
+      objective: 'compare',
+      generation: 1,
+      recipient: 'root',
+      purpose: 'inspect',
+      positions: ids.map((id) => ({
+        id,
+        subject: id,
+        predicate: 'compare',
+        occurrence: 1,
+        members: [id],
+        role: 'reader',
+        choice: { key },
+        method: 'inspect',
+        after: [],
+      })),
+    };
+    const estimate = {
+      requests: 1,
+      questions: 0,
+      evidenceBytes: 100,
+      microcents: 2,
+      durationMs: 10,
+    };
+    const host = {
+      choices,
+      mandate,
+      instruction: 'Review the files with exactly 2 reviewers',
+      requirements: {
+        complete: true,
+        deterministic: false,
+        workflow: false,
+        independentSections: 2,
+      },
+      alternatives: [
+        {
+          kind: 'parallel' as const,
+          assignments: 2,
+          starts: 2,
+          recipients: 2,
+          durationMs: 30,
+          microcents: 6,
+          current: true,
+          independentJoin: true,
+          provenBenefit: true,
+        },
+      ],
+      reviewed: (_: string, proposal: ReviewPlan) => proposal.generation === 1,
+      estimate: () => ({ estimate, validThrough: 60 }),
+      inventory: { id: 'capture', bytes: 10, sizes: [5, 5], members: ids, current: () => true },
+      allowance: {
+        attempts: 2,
+        residents: 1,
+        requests: 3,
+        questions: 0,
+        evidenceBytes: 300,
+        microcents: 7,
+        deadline: 60,
+      },
+      now: 1,
+      preparationMicrocents: 1,
+      close: estimate,
+    };
+    const check = () => considerReview(host, plan);
+    const nested = { ...host, residency: { leads: [ids[0]], maxDepth: 2, captures: 2 } };
+    expect(considerReview(nested, plan)).toEqual({ state: 'held', reason: 'scope' });
+    expect(considerReview({ ...host, instruction: 'Preview the review' }, plan).state).toBe(
+      'inactive',
+    );
+    expect(considerReview(host, { ...plan, generation: 2 })).toEqual({
+      state: 'held',
+      reason: 'scope',
+    });
+    expect(check().state).toBe(scope === 'task' ? 'held' : 'proposal');
+    if (scope === 'task') {
+      const estimateWithExtraFields = () => ({
+        ...host.estimate(),
+        permission: {},
+        scope: 'task' as const,
+      });
+      expect(considerReview({ ...host, estimate: estimateWithExtraFields }, plan)).toMatchObject({
+        state: 'held',
+        reason: 'permission',
+      });
+    }
+    if (scope === 'chat') {
+      for (const field of ['preparation', 'cap', 'close', 'route', 'instruction', 'time']) {
+        const current = {
+          ...host,
+          allowance: { ...host.allowance },
+          close: { ...host.close },
+          alternatives: host.alternatives.map((row) => ({ ...row })),
+        };
+        const result = considerReview(
+          {
+            ...current,
+            get preparationMicrocents() {
+              return current.preparationMicrocents;
+            },
+            get now() {
+              return current.now;
+            },
+            get instruction() {
+              return current.instruction;
+            },
+            estimate: () => {
+              if (field === 'preparation') current.preparationMicrocents++;
+              if (field === 'cap') current.allowance.microcents--;
+              if (field === 'close') current.close.microcents++;
+              if (field === 'route')
+                for (const route of current.alternatives) route.current = false;
+              if (field === 'instruction') current.instruction = 'Preview';
+              if (field === 'time') current.now = 60;
+              return host.estimate();
+            },
+          },
+          plan,
+        );
+        expect(result.state, field).toBe('held');
+      }
+      let generation = 1;
+      expect(
+        considerReview(
+          {
+            ...host,
+            reviewed: (_, p) => p.generation === generation,
+            estimate: () => {
+              generation++;
+              return host.estimate();
+            },
+          },
+          plan,
+        ),
+      ).toMatchObject({ state: 'held', reason: 'scope' });
+      load.mockClear();
+      const preview = check();
+      expect(load.mock.calls.length).toBeLessThanOrEqual(2);
+      if (preview.state !== 'proposal') throw new Error('Missing preview');
+      expect(Object.isFrozen(preview.route.chosen)).toBe(true);
+      expect(Object.isFrozen(preview.summary)).toBe(true);
+      const [a, b] = plan.positions;
+      expect(
+        considerReview(host, {
+          ...plan,
+          positions: [
+            { ...a, members: ids },
+            { ...b, after: ['a'], when: { position: 'a', outcome: 'equal' } },
+          ],
+        }),
+      ).toEqual({ state: 'held', reason: 'scope' });
+      expect(
+        considerReview({ ...host, inventory: { ...host.inventory, current: () => false } }, plan),
+      ).toEqual({ state: 'held', reason: 'inventory' });
+    }
+    const first = choices.admit({ key }, 'worker', true, {});
+    if ('reason' in first) throw new Error(first.reason);
+    first.releaseClaim();
+    if (scope === 'chat') {
+      let forecasts = 0;
+      const changed = considerReview(
+        {
+          ...host,
+          estimate: () => {
+            if (++forecasts === 2) choices.withdraw();
+            return host.estimate();
+          },
+        },
+        plan,
+      );
+      expect(changed).toEqual({ state: 'held', reason: 'permission' });
+      expect(forecasts).toBe(2);
+      expect(first.valid()).toBe(false);
+      expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
+      expect(load).toHaveBeenCalled();
+      expect(check()).toEqual({ state: 'held', reason: 'permission' });
+    }
+    end();
+    expect(choices.reviewPermission({ key }, true, mandate.turn)).toBeUndefined();
+    expect(choices.admit({ key }, 'worker', true, {})).toHaveProperty('reason');
+    release();
+    expect(check().state).toBe('inactive');
+  },
+);

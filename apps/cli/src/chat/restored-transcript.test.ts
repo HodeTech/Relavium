@@ -85,7 +85,7 @@ describe('safe initial archive display', () => {
     expect(entries.find((entry) => entry.text.includes('Worker result: PR reviewer'))).toEqual({
       role: 'notice',
       text: 'Worker result: PR reviewer · completed',
-      hostLead: 'yourTurn',
+      informational: true,
     });
     expect(entries.some((entry) => entry.role === 'user')).toBe(false);
   });
@@ -150,6 +150,11 @@ describe('safe initial archive display', () => {
       expect(entries.filter((e) => e.role === 'user').map((e) => e.text)).toEqual([
         'Worker result: my own sentence',
       ]);
+      expect(entries.filter((entry) => entry.role === 'notice' && entry.agentActivity)).toEqual([
+        expect.objectContaining({
+          text: withLabel ? 'Worker results: 1 settled worker' : 'Earlier worker delivery',
+        }),
+      ]);
       const notices = entries.filter((e) => e.role === 'notice').map((e) => e.text);
       expect(notices).toContain(
         withLabel ? 'Worker results: 1 settled worker' : 'Earlier worker delivery',
@@ -202,6 +207,21 @@ describe('safe initial archive display', () => {
       expect(painted).not.toContain('tokens');
       expect(painted).toContain('Saved answer');
     }
+  });
+
+  it('restores the length stop without putting a warning into model history', () => {
+    const messages = [row(0, 'user', 'private'), row(1, 'assistant', 'partial')];
+    const entries = restoreSessionTranscript({
+      messages,
+      memory: undefined,
+      transcriptBound: INLINE_TRANSCRIPT_BOUND,
+      readDisplay: (_, finish) => {
+        finish?.(1, 'length');
+        return new Map();
+      },
+    });
+    expect(transcriptDocument(entries)).toContain('Incomplete answer');
+    expect(JSON.stringify(messages)).not.toContain('Incomplete answer');
   });
 
   it('hides all legacy user text without guessing from frame-like prose and preserves explicit empty display/finals', () => {
@@ -341,6 +361,32 @@ describe('safe initial archive display', () => {
     },
   );
 
+  it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(
+    'includes partial notices in the restored prefix budget (%s)',
+    (transcriptBound) => {
+      const messages = Array.from({ length: 300 }, (_, i) => [
+        row(i * 2, 'user', 'user'),
+        row(i * 2 + 1, 'assistant', 'partial'),
+      ]).flat();
+      const entries = restoreSessionTranscript({
+        messages,
+        memory: undefined,
+        transcriptBound,
+        readDisplay: (sequences, finish) => {
+          const users = new Map<number, string>();
+          for (const n of sequences)
+            if (n % 2 === 0) users.set(n, 'user');
+            else finish?.(n, 'length');
+          return users;
+        },
+      });
+      expect(entries.length).toBeLessThanOrEqual(
+        transcriptBound === INLINE_TRANSCRIPT_BOUND ? 200 : 500,
+      );
+      const last = entries.at(-1);
+      expect(last?.role === 'notice' && last.text).toContain('Incomplete answer');
+    },
+  );
   it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(
     'bounds a 5,000-turn restored prefix to whole exchanges, including every notice (%s)',
     (transcriptBound) => {
@@ -487,7 +533,13 @@ describe('MVP-3 restored structural tool groups', () => {
       entries.filter(
         (entry) => entry.role === 'notice' && entry.text.startsWith('Delegation calls'),
       ),
-    ).toEqual([{ role: 'notice', text: 'Delegation calls · 2 recorded · launch status unknown' }]);
+    ).toEqual([
+      {
+        role: 'notice',
+        agentActivity: true,
+        text: 'Delegation calls · 2 recorded · launch status unknown',
+      },
+    ]);
     expect(entries.find((entry) => entry.role === 'user')?.text).toBe(
       'Delegation calls · 9 recorded',
     );

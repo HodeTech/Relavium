@@ -1,0 +1,360 @@
+{
+  "sessions": [
+    {
+      "case": "free",
+      "ledger": {
+        "model": "deepseek-flash",
+        "call_count": 3,
+        "cost_microcents": 129237,
+        "input_tokens": 3746,
+        "output_tokens": 1188,
+        "cache_read_tokens": 5888,
+        "cache_write_tokens": 0,
+        "unpriced_calls": 0
+      },
+      "workers": 0,
+      "childCalls": 0,
+      "childMicrocents": 0,
+      "workerIntervalsMs": [],
+      "rootToolsByTurn": {
+        "1": [
+          "list_directory ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok"
+        ]
+      }
+    },
+    {
+      "case": "team",
+      "ledger": {
+        "model": "deepseek-flash",
+        "call_count": 13,
+        "cost_microcents": 603980,
+        "input_tokens": 10707,
+        "output_tokens": 7204,
+        "cache_read_tokens": 37120,
+        "cache_write_tokens": 0,
+        "unpriced_calls": 0
+      },
+      "workers": 2,
+      "childCalls": 4,
+      "childMicrocents": 215839,
+      "workerIntervalsMs": [
+        [
+          0,
+          6952
+        ],
+        [
+          90,
+          9119
+        ]
+      ],
+      "rootToolsByTurn": {
+        "1": [
+          "read_file error",
+          "list_directory error",
+          "list_directory ok",
+          "read_file ok",
+          "delegate_task ok",
+          "delegate_task ok",
+          "delegation_status ok"
+        ],
+        "2": [
+          "read_file error",
+          "read_file error",
+          "delegate_task denied",
+          "list_directory ok",
+          "list_directory error",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok"
+        ]
+      }
+    },
+    {
+      "case": "solo",
+      "ledger": {
+        "model": "deepseek-flash",
+        "call_count": 4,
+        "cost_microcents": 250404,
+        "input_tokens": 3875,
+        "output_tokens": 3140,
+        "cache_read_tokens": 12928,
+        "cache_write_tokens": 0,
+        "unpriced_calls": 0
+      },
+      "workers": 0,
+      "childCalls": 0,
+      "childMicrocents": 0,
+      "workerIntervalsMs": [],
+      "rootToolsByTurn": {
+        "1": [
+          "list_directory ok",
+          "read_file ok",
+          "read_file ok",
+          "edit_file ok",
+          "read_file ok"
+        ]
+      }
+    },
+    {
+      "case": "blind",
+      "ledger": {
+        "model": "deepseek-flash",
+        "call_count": 15,
+        "cost_microcents": 1327439,
+        "input_tokens": 15354,
+        "output_tokens": 17849,
+        "cache_read_tokens": 87296,
+        "cache_write_tokens": 0,
+        "unpriced_calls": 0
+      },
+      "workers": 2,
+      "childCalls": 6,
+      "childMicrocents": 866947,
+      "workerIntervalsMs": [
+        [
+          0,
+          20770
+        ],
+        [
+          88,
+          33410
+        ]
+      ],
+      "rootToolsByTurn": {
+        "1": [
+          "list_directory ok",
+          "delegation_status ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "delegate_task ok",
+          "delegate_task ok",
+          "delegation_status ok",
+          "delegation_status ok",
+          "read_file ok",
+          "edit_file ok",
+          "read_file ok"
+        ]
+      }
+    },
+    {
+      "case": "context",
+      "ledger": {
+        "model": "deepseek-flash",
+        "call_count": 9,
+        "cost_microcents": 838964,
+        "input_tokens": 18642,
+        "output_tokens": 9191,
+        "cache_read_tokens": 26240,
+        "cache_write_tokens": 0,
+        "unpriced_calls": 0
+      },
+      "workers": 2,
+      "childCalls": 6,
+      "childMicrocents": 455812,
+      "workerIntervalsMs": [
+        [
+          0,
+          11232
+        ],
+        [
+          93,
+          12248
+        ]
+      ],
+      "rootToolsByTurn": {
+        "1": [
+          "delegate_task ok",
+          "delegate_task ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "delegation_status ok"
+        ]
+      }
+    },
+    {
+      "case": "migration",
+      "ledger": {
+        "model": "deepseek-flash",
+        "call_count": 20,
+        "cost_microcents": 2115646,
+        "input_tokens": 24159,
+        "output_tokens": 28622,
+        "cache_read_tokens": 119808,
+        "cache_write_tokens": 0,
+        "unpriced_calls": 0
+      },
+      "workers": 2,
+      "childCalls": 6,
+      "childMicrocents": 997007,
+      "workerIntervalsMs": [
+        [
+          0,
+          7838
+        ],
+        [
+          744,
+          58896
+        ]
+      ],
+      "rootToolsByTurn": {
+        "1": [
+          "list_directory ok",
+          "delegation_status ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "delegation_status ok",
+          "delegation_status ok",
+          "delegate_task ok",
+          "delegate_task ok",
+          "delegation_status ok",
+          "delegation_status ok",
+          "delegation_status ok",
+          "delegation_status ok",
+          "delegation_status ok"
+        ],
+        "3": [
+          "delegation_status ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "read_file ok",
+          "delegation_status ok",
+          "delegation_status ok"
+        ]
+      }
+    },
+    {
+      "case": "preview",
+      "ledger": null,
+      "workers": 0,
+      "childCalls": 0,
+      "childMicrocents": 0,
+      "workerIntervalsMs": [],
+      "rootToolsByTurn": {}
+    }
+  ],
+  "workflow": [
+    {
+      "started": [
+        "start",
+        "split",
+        "al",
+        "ar",
+        "bl",
+        "br",
+        "cl",
+        "cr",
+        "combine",
+        "check",
+        "answer"
+      ],
+      "finished": "run:completed",
+      "answer": {
+        "unit": "count",
+        "sources": [
+          {
+            "label": "al",
+            "value": 13
+          },
+          {
+            "label": "ar",
+            "value": 13
+          },
+          {
+            "label": "bl",
+            "value": 18
+          },
+          {
+            "label": "br",
+            "value": 12
+          },
+          {
+            "label": "cl",
+            "value": 4
+          },
+          {
+            "label": "cr",
+            "value": 7
+          }
+        ],
+        "direction": [
+          0,
+          1,
+          -1
+        ]
+      },
+      "error": null,
+      "cost": 0
+    },
+    {
+      "started": [
+        "start",
+        "split",
+        "al",
+        "ar",
+        "bl",
+        "br",
+        "cl",
+        "cr",
+        "combine",
+        "check",
+        "answer"
+      ],
+      "finished": "run:completed",
+      "answer": {
+        "unit": "count",
+        "sources": [
+          {
+            "label": "al",
+            "value": 13
+          },
+          {
+            "label": "ar",
+            "value": 13
+          },
+          {
+            "label": "bl",
+            "value": 11
+          },
+          {
+            "label": "br",
+            "value": 12
+          },
+          {
+            "label": "cl",
+            "value": 4
+          },
+          {
+            "label": "cr",
+            "value": 7
+          }
+        ],
+        "direction": [
+          0,
+          -1,
+          -1
+        ]
+      },
+      "error": null,
+      "cost": 0
+    },
+    {
+      "started": [],
+      "finished": "error",
+      "answer": null,
+      "error": "invalid_invocation",
+      "cost": null
+    }
+  ],
+  "approvedReplacement": "export const ceiling=(preference,project,workspace)=>{const p=preference??20,l=project??workspace??0;return p===0?l:l===0?p:Math.min(p,l)};\n"
+}

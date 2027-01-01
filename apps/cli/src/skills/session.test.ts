@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { unwrapUntrusted } from '@relavium/core';
+import { ReviewRecord, unwrapUntrusted } from '@relavium/core';
 import type { SessionActiveContextCommit, SessionActiveContextItem } from '@relavium/db';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { catalogMethod, recommendReviewMethod } from '../chat/review-method.js';
+import { captureReviewContext, type ReviewGuidance } from '../chat/review-guidance.js';
 import { createChatRequestContext } from '../chat/request-context-port.js';
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { resolveWorkRoot } from '../config/work-root.js';
@@ -230,3 +232,80 @@ recordingCase('records an idle drop that cannot persist during context hydration
     expect(open).toThrow(error);
   });
 });
+
+it.each(['root', 'review-worker'] as const)(
+  'recommends a reviewed active method for %s only with its current catalog entry',
+  (audience) => {
+    const { open, skill, inventory } = fixture();
+    const actor = open();
+    actor.prepareTurn();
+    expect(actor.requireSkill('release')).toBe('active');
+    const body = actor.required();
+    if (!body) throw new Error('Missing method');
+    const reader = {};
+    const record = new ReviewRecord({
+      reader,
+      objective: 'Check the candidate',
+      current: () => true,
+      remaining: () => 4,
+      supported: () => true,
+      resolve: () => false,
+    });
+    const host: ReviewGuidance = {
+      reader,
+      audience,
+      active: actor,
+      method: (item) =>
+        item === body
+          ? catalogMethod(actor, { body, audience, readOnly: true, requiredTools: [] })
+          : undefined,
+      record,
+      targets: ['candidate'],
+      enabled: () => true,
+      memory: () => true,
+      instructions: () => true,
+      skills: () => true,
+      authorized: (item, other) => item === body && reader === other,
+      current: () => true,
+      tools: [],
+      windowTokens: 32000,
+      reservedTokens: 2048,
+    };
+    const candidate = { body, audience, readOnly: true, requiredTools: [] };
+    const select = (terms: string[]) => recommendReviewMethod(host, terms);
+    const chosen = select(['release']);
+    if (chosen.state !== 'suggested') throw new Error(chosen.state);
+    expect(select(['duration']).state).toBe('no-match');
+    for (const denied of [
+      { ...candidate, readOnly: false },
+      { ...candidate, requiredTools: ['read_file'] },
+    ]) {
+      const unavailable = { ...host, method: () => catalogMethod(actor, denied) };
+      expect(recommendReviewMethod(unavailable, ['release']).state).toBe('no-match');
+      expect(
+        captureReviewContext(unavailable, [
+          { body, mandatory: true, targets: host.targets, requiredTools: [] },
+        ]).state,
+      ).toBe('held');
+    }
+    const plain = captureReviewContext(host, []);
+    const suggested = captureReviewContext(host, [chosen.selection]);
+    const explicit = captureReviewContext(host, [
+      { body, targets: host.targets, mandatory: false, requiredTools: [] },
+    ]);
+    if (plain.state !== 'ready' || suggested.state !== 'ready' || explicit.state !== 'ready')
+      throw new Error('Missing context');
+    expect(suggested.sources).toEqual(explicit.sources);
+    expect(plain.sources).toEqual([]);
+    expect(suggested.sources[0]?.tokens).toBeGreaterThan(0);
+    actor.discardTurn();
+    expect(suggested.project(reader)).toBeUndefined();
+    writeFileSync(
+      join(skill, 'SKILL.md'),
+      '---\nname: release\ndescription: Plan a release.\n---\nChanged method.',
+    );
+    actor.setInventory(inventory());
+    expect(select(['release']).state).toBe('no-match');
+    record.close();
+  },
+);

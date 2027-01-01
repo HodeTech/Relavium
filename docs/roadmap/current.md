@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-29
+> Last updated: 2026-12-31
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -16,11 +16,42 @@ trials on the current revision. The [phase plan](phases/cli-native-distribution.
 still governs acceptance. Public installation remains on npm 0.2.0.
 Production signing, publishing and a website switch remain pending.
 
-**Agent and workflow coordination · Planned.** [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md)
-defines a local follow-up to the Phase 2.6 delegation and composition work.
-Its [first milestone](phases/phase-2.7-agent-workflow-coordination.md#milestones)
-starts with an individual agent and a reproducible baseline. Implementation
-is unscheduled. The active queue and Phase 3 entry conditions are unchanged.
+**Agent and workflow coordination · Under review on `development` · 2027-01-01.**
+[Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
+[record of eight steps and their reviews](phases/phase-2.7/README.md#review-checkpoint).
+The [campaign corrections](phases/phase-2.7/campaign-follow-up.md)
+cover uncertain charges, incomplete replies, transfer decisions,
+local evidence checks and workflow review. Two UAT receipts remain
+unresolved. Keep the paid campaign paused.
+The [second UAT](phases/phase-2.7/uat-2/results-2026-12-31.md) recorded
+90 development submissions, including a completed workflow with an empty
+required answer. The [action register](phases/phase-2.7/remaining-action-plan.md#development-disposition--2027-01-01)
+tracks two further implementation steps. Direct chat can explain a refused
+response and request one successful read per child.
+[Automatic returns](phases/phase-2.7/delegation-turn-limit.md#ten-starts-and-ten-refusals)
+cannot authorize the rest of an unfinished group. Both
+[installed controls](phases/phase-2.7/qualification-results.md#installed-controls-for-the-second-chat)
+delivered twenty distinct direct reports with a scripted planner.
+Workflow authors can
+require a confirmed answer and check reader coverage separately. Keep
+the [measured development profiles](phases/phase-2.7/qualification-results.md#2027-01-01--direct-and-reviewed-readers)
+separate from live and installed acceptance.
+The [installed replay](phases/phase-2.7/qualification-results.md#o--independent-installed-replay)
+covers both CLI hosts with scripted readers. Keep larger reviews,
+directed exchange and editing in their tested profiles. Workflow
+examples, rehearsal and comparison require operator opt-in.
+
+The [independent check](phases/phase-2.7/qualification-results.md#j--relay-through-the-root-owner)
+preserved correct results under shared error. Keep original-source
+checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
+the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
+at twenty completed in standalone chat and stalled in Home. Hold
+live expansion and retain [unresolved charges](phases/phase-2.7/qualification-results.md#o--incremental-cost-reconciliation).
+[Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)
+includes independent grading, operator and accessibility trials,
+both workflow journeys and integrated verification. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
+remains open. Preserve ordinary execution, the published 0.2.0 baseline
+and the existing Phase 3 entry conditions.
 
 **Public repository · 2026-12-22.** The repository is public under its
 [existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)
@@ -155,6 +186,15 @@ and the authoring refusals return every field-named issue instead of only the fi
 owns the evidence. The `subworkflow` node / `schema_version` 1.1 (2.6.P), dynamic `invoke_workflow`, and
 unconfirmed **effectful** generated execution remain open; the inline form is read-only by construction and
 its 2.6.O security sitting is still owed.
+
+On **2026-12-30**, [Phase 2.7](phases/phase-2.7/implementation-log.md#eh--authored-workflow-calls)
+brought forward the Wave 7 prerequisites on `development`. D52 covers
+child attribution. [ADR-0283](../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+covers authored calls in schema 1.1. [ADR-0284](../decisions/0284-review-generated-work-and-join-independent-children.md)
+covers the [attended text pilot and sibling observation](phases/phase-2.6-conversational-authoring.md#attended-text-and-sibling-observation--2026-12-30).
+See the [local checks](phases/phase-2.7/qualification-results.md#eh--attended-text-pilot)
+for the exact profile. Dynamic workflow invocation, release approval
+and wider qualification stay outside that result.
 
 <a id="what-is-active-now"></a>
 

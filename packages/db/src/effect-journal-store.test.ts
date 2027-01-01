@@ -85,7 +85,7 @@ describe('the effect journal store', () => {
     // `run_events.run_id` is NOT NULL with a foreign key, which is why the journal is its own table: a
     // session effect has no run to reference and must still be journaled.
     const session: EffectCorrelation = { kind: 'session', sessionId: 's1', turn: 2 };
-    store.prepare(
+    const verdict = store.prepare(
       { scope: 'session:s1:2', slot: 0, toolId: 'run_command' },
       session,
       ATTEMPT,
@@ -93,6 +93,12 @@ describe('the effect journal store', () => {
       'd',
     );
     expect(store.recordsFor(session)).toHaveLength(1);
+    const row = store.recordsFor(session)[0];
+    expect(row?.recordId).toBeTruthy();
+    expect(verdict).toEqual({
+      outcome: 'proceed',
+      sessionClaim: { id: row?.recordId, identity: row?.identity },
+    });
     expect(store.recordsFor(RUN)).toHaveLength(0); // …and does not leak into a run's scope
   });
 

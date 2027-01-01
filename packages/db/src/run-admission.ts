@@ -31,7 +31,20 @@ export interface RunPrivateAuthorityBinding {
   }[];
 }
 
+export interface PrivateRunOwner {
+  readonly runId: string;
+  readonly ownerSessionId: string;
+  readonly artifactId: string;
+}
+
+export function privateInvocationDigest(authority: string, inputs: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify([authority, inputs]))
+    .digest('hex');
+}
+
 export interface RunCatalogAdmission {
+  readonly privateOwner?: PrivateRunOwner;
   readonly version: CatalogAdmissionVersion;
   /** Exact frozen effective graph already admitted by the host. */
   readonly definitionJson: string;

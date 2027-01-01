@@ -23,7 +23,7 @@ const HOME = { hasSession: false, hasKey: true, hasSavedSessions: true, turnRunn
 const CHAT = { hasSession: true, hasKey: true, turnRunning: false };
 
 describe('buildPaletteEntries: the registry’s order, with what each row can do now', () => {
-  it('lists 23, 34 and 35 entries in the surfaces’ order, with a group start where a group begins', () => {
+  it('lists 23, 36 and 37 entries in the surfaces’ order, with a group start where a group begins', () => {
     const home = buildPaletteEntries('home', HOME);
     expect(names(home)).toEqual([
       'resume', 'run', 'workflows', 'create', 'author', 'library', 'agents', 'skills', 'notes',
@@ -39,7 +39,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const chat = buildPaletteEntries('standalone-chat', CHAT);
-    expect(chat).toHaveLength(34);
+    expect(chat).toHaveLength(36);
     expect(groupStarts(chat), 'Model, Context, Inspect, Take away, End').toEqual([
       'models',
       'context',
@@ -49,7 +49,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
     ]);
 
     const homeChat = buildPaletteEntries('home-chat', CHAT);
-    expect(homeChat).toHaveLength(35);
+    expect(homeChat).toHaveLength(37);
     expect(groupStarts(homeChat)).toEqual(['models', 'context', 'cost', 'copy', 'resume']);
   });
 
@@ -121,7 +121,7 @@ describe('buildPaletteEntries: the registry’s order, with what each row can do
 
   it('ignores a surface inside the context: the surface is the argument', () => {
     const entries = buildPaletteEntries('standalone-chat', { ...CHAT, surface: 'home' });
-    expect(entries).toHaveLength(34);
+    expect(entries).toHaveLength(36);
   });
 });
 
@@ -191,8 +191,13 @@ describe('filterPaletteEntries ranks a typed query (ADR-0145 §7.6)', () => {
       'library',
       'init',
     ]);
-    // In a chat `agent` is a name, and `/workflows` and `/create` match by description.
-    expect(names(filterPaletteEntries(chat, 'agent'))).toEqual(['agent', 'workflows', 'create']);
+    // In a chat `agent` is a name, and `/spawn`, `/workflows` and `/create` match by description.
+    expect(names(filterPaletteEntries(chat, 'agent'))).toEqual([
+      'agent',
+      'spawn',
+      'workflows',
+      'create',
+    ]);
     expect(names(filterPaletteEntries(chat, 'copy'))[0]).toBe('copy');
     expect(names(filterPaletteEntries(chat, 'MODE'))[0], 'case-insensitive').toBe('mode');
     expect(names(filterPaletteEntries(chat, '  mode '))[0], 'whitespace around it is ignored').toBe(

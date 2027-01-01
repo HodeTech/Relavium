@@ -2,6 +2,8 @@ import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AUTHORING_EXAMPLE, parseWorkflow } from '@relavium/core';
+import { PRIVATE_WORKFLOW_GUIDE } from './private-workflow-guide.js';
 import { DbOpenError } from '@relavium/db';
 import Database from 'better-sqlite3';
 import { DrizzleError } from 'drizzle-orm';
@@ -70,6 +72,82 @@ describe('private draft preview', () => {
     expect(() => renameDraft(prepared.draft, 'Another', { home, cwd })).toThrow(/private preview/);
     expect(existsSync(join(home, '.relavium'))).toBe(false);
     expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+  });
+
+  it('accepts both guide patterns through the real parser and private policy', () => {
+    const { workflow } = parseWorkflow(AUTHORING_EXAMPLE);
+    const guide = PRIVATE_WORKFLOW_GUIDE;
+    const approval = {
+      nodes: [
+        { id: 'start', type: 'input' },
+        { id: 'step', type: 'agent', agent_ref: 'writer', prompt_template: '{{inputs.text}}' },
+        guide.approvalNode,
+        { id: 'result', type: 'output' },
+      ],
+      edges: [
+        { from: 'start', to: 'step' },
+        { from: 'step', to: 'review' },
+        { from: 'review', to: 'result' },
+      ],
+    };
+    for (const graph of [guide.parallelGraph, approval]) {
+      const text = JSON.stringify({ schema_version: '1.0', workflow: { ...workflow, ...graph } });
+      const candidate = preparePrivateDraft('workflow', text, options());
+      if (graph === guide.parallelGraph)
+        expect(
+          parseWorkflow(candidate.draft.content)
+            .workflow.nodes.filter((node) => node.type === 'agent' && node.require_answer)
+            .map((node) => node.id),
+        ).toEqual(['first', 'second', 'report']);
+      expect(
+        parseWorkflow(candidate.draft.content).workflow.nodes.map((node) => node.type),
+      ).toEqual(graph.nodes.map((node) => node.type));
+      expect(candidate.draft.tools).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['invalid node id', 'workflow', AUTHORING_EXAMPLE.replaceAll('summarize,', 'invalid_özel,')],
+    ['bad syntax', 'workflow', 'workflow: ['],
+    [
+      'missing reference',
+      'workflow',
+      AUTHORING_EXAMPLE.replace('agent_ref: writer', 'agent_ref: missing'),
+    ],
+    ['effectful tool', 'workflow', AUTHORING_EXAMPLE.replace('tools: []', 'tools: [write_file]')],
+    ['secret input', 'workflow', AUTHORING_EXAMPLE.replace('type: string', 'type: secret')],
+    ['unknown route', 'agent', agent.replace('claude-sonnet-4-6', 'unknown-model')],
+    ['wider grant', 'agent', agent.replace('tools: []', 'tools: [read_file]')],
+    ['unknown tool', 'agent', agent.replace('tools: []', 'tools: [unknown_tool]')],
+  ] as const)('never issues a candidate for %s after the correction', async (label, kind, text) => {
+    const generate = vi.fn<NonNullable<DraftHostOptions['generate']>>().mockResolvedValue({
+      kind: 'completed',
+      stopReason: 'stop',
+      text,
+      usage: { input: 100, output: 45 },
+      content: [],
+    });
+    const start = vi.fn();
+    await expect(
+      generatePrivateDraft(
+        kind,
+        'Review the supplied text',
+        {
+          ...options(),
+          generate,
+          route: () => ({ provider: 'anthropic', model: 'claude-sonnet-4-6' }),
+        },
+        new AbortController().signal,
+      ).then(start),
+    ).rejects.toThrow(/two attempts/);
+    expect(generate).toHaveBeenCalledTimes(2);
+    if (label === 'invalid node id') {
+      const retry = generate.mock.calls[1]?.[0].user;
+      expect(retry).toContain('lowercase ASCII letters');
+      expect(retry).not.toContain('invalid_özel');
+    }
+    expect(start).not.toHaveBeenCalled();
+    expect(existsSync(join(home, '.relavium'))).toBe(false);
   });
 
   it('screens recognized credentials in the definition itself before local validation', () => {
@@ -200,6 +278,8 @@ describe('private draft preview', () => {
       provider: 'anthropic',
       model: 'claude-sonnet-4-6',
       allowedTools: [],
+      identifier:
+        'Use a short English id such as text-writer. Only lowercase ASCII letters, digits and single hyphens. Use the requested language for system_prompt.',
       schemaExample: {
         id: 'short-summary',
         provider: 'anthropic',
@@ -247,7 +327,7 @@ unexpected-rejected-key: DO_NOT_ECHO
     const retry = generate.mock.calls[1]?.[0].user ?? '{}';
     expect(JSON.parse(retry)).toMatchObject({
       correction:
-        'The agent definition failed validation for: id. Use the example mapping and correct these fields.',
+        'The agent definition failed validation for: id. Use an id like short-summary with lowercase ASCII letters, digits and single hyphens. Keep the requested language for system_prompt.',
     });
     expect(retry).not.toMatch(/unexpected-rejected-key|DO_NOT_ECHO/);
   });

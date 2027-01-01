@@ -1,5 +1,5 @@
 import { observeStream } from '../diagnostics/stream.js';
-import { ownSessionOutput } from '../chat/session-presentation.js';
+import { sessionJsonEvent, ownSessionOutput } from '../chat/session-presentation.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
 import type { CliInvocation } from '../process/invocation.js';
 import { SessionHostOwner } from '../chat/session-host-owner.js';
@@ -483,7 +483,7 @@ async function runOneShotTurn(
   let turnErrorCode: string | undefined;
   let renderingStopped = false;
   const renderer: (event: SessionStreamHandleEvent) => void = deps.global.json
-    ? (event) => deps.io.writeOut(`${stringifyJsonLine(event)}\n`)
+    ? (event) => deps.io.writeOut(`${stringifyJsonLine(sessionJsonEvent(event))}\n`)
     : // A ONE-SHOT: the session is cancelled in `finally` right after, so suppress the session-continuity recovery
       // hint (2.5.H) — "the session is still active / resend / `/compact`" would be false with no live REPL.
       makePlainPrinter(deps.io, false);

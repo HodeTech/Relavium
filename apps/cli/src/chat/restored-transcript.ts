@@ -1,3 +1,4 @@
+import { replyNotice } from './reply-state.js';
 import { interruptionPhrase, reconstructSessionState } from '@relavium/core';
 import {
   projectSessionHistory,
@@ -117,7 +118,9 @@ function historyBoundary(region: Region, withheld: boolean, hasSummary: boolean)
       };
 }
 
-function interruptedLabel({ reason }: SessionInterruption) {
+function interruptedLabel({ reason, responseLimit }: SessionInterruption) {
+  if (responseLimit)
+    return `Reply blocked · ${responseLimit.requested} tool calls (limit ${responseLimit.allowed}) · none from that reply ran`;
   if (reason === 'aborted') return 'Interrupted by you';
   if (reason === 'failed') return 'Interrupted · failed';
   return reason === 'denied' ? 'Interrupted · denied' : 'Interrupted · limit';
@@ -149,7 +152,10 @@ export function restoreSessionTranscript(options: {
   readonly messages: readonly SessionMessage[];
   readonly memory: Readonly<Memory> | undefined;
   readonly transcriptBound: TranscriptBound;
-  readonly readDisplay: (sequences: readonly number[]) => ReadonlyMap<number, string>;
+  readonly readDisplay: (
+    sequences: readonly number[],
+    onFinish?: (sequence: number, reason: string) => void,
+  ) => ReadonlyMap<number, string>;
 }): readonly TranscriptEntry[] {
   const projection = projectSessionHistory(options.messages, false);
   const withheld = options.record
@@ -199,10 +205,13 @@ export function restoreSessionTranscript(options: {
       ? [unit.user.sequenceNumber]
       : [unit.user.sequenceNumber, unit.terminal.sequenceNumber],
   );
+  const finishes = new Map<number, string>();
   const display = new Map<number, string>();
   if (sequences.length > 0) {
     try {
-      const result = options.readDisplay(sequences);
+      const result = options.readDisplay(sequences, (sequence, reason) =>
+        finishes.set(sequence, reason),
+      );
       const users = new Set(candidates.map((unit) => unit.user.sequenceNumber));
       for (const sequence of sequences) {
         const value = result.get(sequence);
@@ -244,8 +253,21 @@ export function restoreSessionTranscript(options: {
     if (unit === undefined) continue;
     const region = regionOf(unit);
     const missing = !automatic(unit.user) && display.get(unit.user.sequenceNumber) === undefined;
+    const reason = unit.terminal && finishes.get(unit.terminal.sequenceNumber);
+    const extra =
+      unit.terminal &&
+      !unit.interruption &&
+      reason &&
+      replyNotice(reason, true, false) &&
+      stripTerminalControls(recordedAnswer(unit.terminal)).trim()
+        ? 1
+        : 0;
     const next =
-      budget + size(unit) + (region === leadingRegion ? 0 : 1) + (missing && !legacy ? 1 : 0);
+      budget +
+      size(unit) +
+      extra +
+      (region === leadingRegion ? 0 : 1) +
+      (missing && !legacy ? 1 : 0);
     if (next > cap) break;
     budget = next;
     selectedStart = index;
@@ -327,7 +349,11 @@ export function restoreSessionTranscript(options: {
       entries.push({
         role: 'notice',
         text: restored || 'Earlier worker delivery',
-        hostLead: 'yourTurn',
+        // Only the structured receipt establishes authorship. Keep legacy
+        // lookalikes quiet without granting them an agent or speaker mark.
+        ...(automatic(unit.user)
+          ? { agentActivity: true as const }
+          : { informational: true as const }),
       });
     else
       entries.push({
@@ -337,11 +363,12 @@ export function restoreSessionTranscript(options: {
     const calls = unit.tools?.filter((call) => !recordedLaunch(call)) ?? [];
     const recordedLaunches = (unit.tools?.length ?? 0) - calls.length;
     if (recordedLaunches)
-      entries.push(
-        notice(
+      entries.push({
+        role: 'notice',
+        agentActivity: true,
+        text:
           'Delegation calls · ' + String(recordedLaunches) + ' recorded · launch status unknown',
-        ),
-      );
+      });
     if (calls.length || unit.omittedCalls)
       entries.push({
         role: 'tools',
@@ -377,11 +404,14 @@ export function restoreSessionTranscript(options: {
           },
         ),
       );
-    else if (unit.terminal !== undefined)
-      entries.push({
-        role: 'assistant',
-        text: stripTerminalControls(recordedAnswer(unit.terminal)),
-      });
+    else if (unit.terminal !== undefined) {
+      const text = stripTerminalControls(recordedAnswer(unit.terminal));
+      const reason = finishes.get(unit.terminal.sequenceNumber);
+      const status =
+        reason && replyNotice(reason, !!text.trim(), !!(unit.tools?.length || unit.omittedCalls));
+      if (!status || text.trim()) entries.push({ role: 'assistant', text });
+      if (status) entries.push(notice(status));
+    }
   }
   return entries;
 }

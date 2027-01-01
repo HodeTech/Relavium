@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertBaselineAvailable } from './baseline-provenance.mjs';
 import {
@@ -21,6 +21,33 @@ import { runReplayStage } from './worker-stage.mjs';
 import { checkLifecycleGuards } from './lifecycle-smoke.mjs';
 import { verifyReplayInventory, checkReplayInventoryGuards } from './replay-inventory.mjs';
 import { auditRequiredEvaluations } from './evaluation-audit.mjs';
+
+// Check the real resolution trace as well as the prepared links. An SDK
+// may have its own dependency, so inspect only workspace source imports.
+function checkValidator(owned, stage, mode) {
+  const trace = readFileSync(join(owned, 'logs', stage + '.resolution.jsonl'), 'utf8');
+  const entries = trace
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const root = join(owned, mode, 'packages') + sep;
+  const expected =
+    mode === 'producer' ? 'producer/zod@4.6.7' : 'node_modules/.pnpm/zod@3.25.76/node_modules/zod';
+  const validators = entries.filter(
+    (entry) =>
+      entry.phase === 'resolve' &&
+      entry.specifier === 'zod' &&
+      entry.parentURL?.startsWith('file:') &&
+      fileURLToPath(entry.parentURL).startsWith(root),
+  );
+  assert.ok(validators.length > 0, 'Missing validator evaluation in ' + stage);
+  for (const entry of validators)
+    assert.equal(
+      fileURLToPath(entry.resolved),
+      join(owned, 'dependencies', expected, 'index.js'),
+      stage,
+    );
+}
 
 const tooling = realpathSync(fileURLToPath(new URL('.', import.meta.url)));
 const repository = realpathSync(join(tooling, '../..'));
@@ -83,6 +110,7 @@ try {
       ['predecessor', 'frozen', 'predecessor.mjs'],
     ]) {
       await runReplayStage({ owned, stage, source: mode, script, environment, processes });
+      checkValidator(owned, stage, mode);
     }
   } catch (error) {
     workerFailure = true;

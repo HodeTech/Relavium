@@ -29,6 +29,7 @@ import {
   REASONING_EFFORTS,
 } from '@relavium/shared';
 import { z } from 'zod';
+import { ADMISSION_CEILINGS } from '../limits.js';
 import { modelInquiryParameters } from './adaptive-workflow.js';
 
 import {
@@ -111,7 +112,7 @@ import {
 interface BuiltinSpec<A> {
   readonly id: ToolId;
   readonly description: string;
-  readonly args: z.ZodType<A, z.ZodTypeDef, unknown>;
+  readonly args: z.ZodType<A>;
   readonly llmVisibleParams: JsonSchema;
   readonly configOnlyParams?: readonly string[];
   readonly policy: ToolPolicyClass;
@@ -185,7 +186,7 @@ const SEARCH_PATTERN_LINE_BREAK_MESSAGE =
   'must be a single line: search_files matches one line at a time, so a pattern containing a line break can never match';
 
 /** UTF-16 length is a cheap lower bound; only plausible strings reach the byte measurement. */
-function utf8String(maxBytes: number, minLength = 0): z.ZodEffects<z.ZodString, string, string> {
+function utf8String(maxBytes: number, minLength = 0): z.ZodString {
   return z
     .string()
     .min(minLength)
@@ -906,7 +907,7 @@ const runCommandTool = defineBuiltin({
       args: commandArgs.optional(),
       cwd: z.string().optional(),
       timeoutMs: z.number().int().positive().optional(),
-      env: z.record(z.string()).optional(),
+      env: z.record(z.string(), z.string()).optional(),
     })
     .strict(),
   llmVisibleParams: {
@@ -1129,8 +1130,17 @@ const gitStatusTool = defineBuiltin({
         : op === 'log'
           ? { op, oneline: flag === '--oneline' }
           : { op, stat: flag === '--stat', namesOnly: flag === '--name-only' };
-    const { exitCode, stdout, stderr, durationMs } = await git.inspect(request, ctx.signal);
-    return { exitCode, stdout, stderr, durationMs };
+    const { exitCode, stdout, stderr, durationMs, omittedPaths } = await git.inspect(
+      request,
+      ctx.signal,
+    );
+    return {
+      exitCode,
+      stdout,
+      stderr,
+      durationMs,
+      ...(omittedPaths !== undefined && { omittedPaths }),
+    };
   },
 });
 
@@ -1494,8 +1504,7 @@ const readMediaTool = defineBuiltin({
 
 const invokeAgentTool = defineBuiltin({
   id: 'invoke_agent',
-  description:
-    'Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles.',
+  description: `Dispatch a catalog agent (chat delegation) or an agent node (orchestration) by id with explicit input. In chat, nodeId is a catalog agent id and input is a task string or a { task, context?, files? } object; the launch returns a receipt immediately and the result is delivered to you when it settles. In chat, request at most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. For larger groups make consecutive tool rounds in the same user turn. Check launch receipts before reading reports.`,
   args: z.object({ nodeId: z.string().min(1).max(64), input: z.unknown().optional() }).strict(),
   llmVisibleParams: {
     type: 'object',
@@ -1515,10 +1524,8 @@ const invokeAgentTool = defineBuiltin({
   },
   // A delegate-backed orchestration tool (NOT an os action) — the non-governed delegate policy, not OS_POLICY.
   policy: MEDIA_POLICY,
-  // **`CR-73`.** Nothing in the tree sets `ctx.invokeAgent`, so before this the tool was advertised to every
-  // model that was granted it and answered `tool_unavailable` to every call. The dispatch guard below was the
-  // only gate, and a backstop that fires after the model has already committed a turn to the call is not a
-  // substitute for never offering it.
+  // CR-73. The chat host can supply this delegate for catalog work. Keep it out
+  // of the physical offer whenever the caller has no invocation owner.
   requiresDelegate: 'invokeAgent',
   dispatch: (args, _host, ctx) => {
     if (ctx.invokeAgent === undefined) {
@@ -1603,12 +1610,16 @@ const listWorkflowsTool = defineBuiltin({
 
 const delegateTaskTool = defineBuiltin({
   id: 'delegate_task',
-  description:
-    'Start one bounded, read-only specialist for an independent task. The specialist has its own context and cannot approve actions or widen your grant. When the host wires the relay it may ask you a question that you put to the person; when depth remains it may start its own workers inside the same shared tree. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.',
+  description: `Start one bounded, read-only specialist for an independent task. At most ${ADMISSION_CEILINGS.toolCallsPerResponse} tool calls total per reply. For larger requests check accepted IDs and issue the next tool round immediately in the same user turn, before reading reports or giving a final answer. Automatic returns cannot start new work. The specialist has its own context and cannot approve actions or widen your grant. When the host wires the relay it may ask you a question that you put to the person; when depth remains it may start its own workers inside the same shared tree. Launch returns a receipt immediately; continue other work, and use delegation_status to collect the result. For a reusable catalog agent, use invoke_agent instead.`,
   args: EphemeralAgentSpecSchema,
   llmVisibleParams: {
     type: 'object',
     properties: {
+      single_read: {
+        type: 'boolean',
+        description:
+          'For direct assignments only. Unavailable for a selected Activity action. For exactly one tool call per worker, set true and supply exactly one allowed read tool in tools. No questions, child delegation, retries or follow-ups.',
+      },
       choice: {
         type: 'object',
         description:
@@ -1670,7 +1681,7 @@ const delegateTaskTool = defineBuiltin({
           description: 'One built-in tool id.',
         },
         description:
-          'Omit for all eligible tools. An empty list requests none. A list narrows the parent grant subject to read-only, relay and depth limits. Check the launch grant and use only tools offered this turn.',
+          'Omit for all eligible tools. An empty list requests none. A list narrows the parent grant subject to read-only, relay and depth limits. Include every read tool needed by descendants in the lead tools too. A lead with only delegate_task and delegation_status cannot grant a read tool to its children. Check the launch grant and use only tools offered this turn.',
       },
     },
     required: ['name', 'task'],
@@ -1717,13 +1728,15 @@ const delegationStatusTool = defineBuiltin({
           minLength: 1,
           description: 'One worker id from its launch receipt.',
         },
-        description: 'Optional worker ids; omitted lists every worker this chat started.',
+        description:
+          'Optional direct worker ids. One row per distinct id in first occurrence order, including refusals. Omit for all visible workers.',
       },
       wait_ms: {
         type: 'integer',
         minimum: 0,
         maximum: 30_000,
-        description: 'Wait up to this many milliseconds for the listed workers to settle.',
+        description:
+          'Wait up to this many milliseconds for all selected workers to settle. Check each status. A timeout leaves work running.',
       },
     },
     additionalProperties: false,
@@ -1902,7 +1915,7 @@ const runWorkflowTool = defineBuiltin({
           .string()
           .min(1)
           .max(64 * 1024),
-        inputs: z.record(z.unknown()).optional(),
+        inputs: z.record(z.string(), z.unknown()).optional(),
       })
       .strict(),
     z.object({ workflow: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/u) }).strict(),
@@ -2112,7 +2125,7 @@ const recallShape = z
   .object({ id: z.string().max(40).optional(), query: z.string().max(800).optional() })
   .strict();
 
-function privateArgs<A>(schema: z.ZodType<A, z.ZodTypeDef, unknown>) {
+function privateArgs<A>(schema: z.ZodType<A>) {
   return z.unknown().transform((raw) => {
     const parsed = schema.safeParse(raw);
     return parsed.success ? parsed.data : null;

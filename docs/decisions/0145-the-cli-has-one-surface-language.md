@@ -167,3 +167,11 @@ The header's acceptance evidence says "the floor pins re-run and unchanged", and
 > Keep the instant completion notice for `/clear`. In either interactive
 > chat the host checks departure before dispatch. This one decision
 > also covers any unsent work.
+
+> Amended 2027-01-01 under [ADR-0220](0220-use-shared-terminal-roles-and-a-readable-content-grid.md).
+> The closed margin roles also include `agentActivity` for host-authored
+> [delegation notices](../reference/cli/chat-session.md#delegated-work-in-chat).
+> Full-screen replies have a blank margin, so `agent` can identify these
+> muted status rows there. In native scrollback `agent` identifies a reply.
+> Keep `note` for the host and put the activity label in the content column.
+> The vocabulary, width and host ownership of the margin stay unchanged.

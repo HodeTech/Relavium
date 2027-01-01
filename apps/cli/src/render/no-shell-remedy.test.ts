@@ -427,6 +427,11 @@ const BUILDER_CALLS: Readonly<
     { file: 'home/drive-home.tsx', reason: 'the exit line printed after the Home has closed' },
   ],
   relaviumRunCommand: [
+    {
+      file: 'run-core/resume-run.ts',
+      reason:
+        'Only the shell branch of gate progress links to status. The Home notice uses /workflows.',
+    },
     { file: 'commands/logs.ts', reason: 'Inspect a followed run in the shell.' },
     { file: 'commands/status.ts', reason: 'Replay a settled run in the shell.' },
     {

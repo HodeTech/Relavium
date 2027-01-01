@@ -74,6 +74,7 @@ export interface DelegationDelegates {
   readonly questionOwner?: (
     request: AskUserRequest,
     recipientSessionId: string,
+    watch?: (retired: AbortSignal) => void,
   ) => QuestionOwner | undefined;
   readonly invokeAgent: (
     nodeId: string,
@@ -151,9 +152,9 @@ export function createDelegationPort(): DelegationPort {
           all: () => bound === generation && snapshot?.all?.() === true,
         });
       },
-      questionOwner: (request, recipient) => {
+      questionOwner: (request, recipient, watch) => {
         const bound = generation;
-        const match = host?.delegates.questionOwner?.(request, recipient);
+        const match = host?.delegates.questionOwner?.(request, recipient, watch);
         if (!match) return;
         const current = () => generation === bound && match.current();
         return {
@@ -209,6 +210,15 @@ export function launchDispatch(
     };
   return {};
 }
+
+// Only lifecycle receipts from a nested host. Never fold arbitrary progress text.
+export type NestedProgress =
+  | {
+      readonly parent: string;
+      readonly name: string;
+      readonly status: 'started' | 'completed' | 'followUp';
+    }
+  | { readonly parent: string; readonly status: 'refused'; readonly atCapacity: boolean };
 
 export type LaunchObservation =
   | { readonly status: 'accepted'; readonly workerId: string; readonly omitted: boolean }
@@ -273,7 +283,8 @@ export function delegationDispatch(
       };
     if (mandate?.targeted && launch)
       return {
-        delegateTask: async () => {
+        delegateTask: async (spec) => {
+          if (spec.single_read) return unavailable;
           const target = mandate.take();
           if (!target || target.intent === 'continue' || !delegates.freshTask) return unavailable;
           const result = await delegates.freshTask(target, ctx.effectAttempt?.toolCallId);

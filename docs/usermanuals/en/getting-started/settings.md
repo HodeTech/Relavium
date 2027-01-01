@@ -21,6 +21,18 @@ Under **Colours**, choose **Terminal**, **Pastel dark** or **Pastel light** to s
 - **CLI updates** — In builds with [update support](installation.md), open `/update` for local status or `/settings updates` to choose a policy. Manual starts with background checks off. The preference applies across projects for your user on this device. The native preview has its own setting.
 - **Local diagnostics** — To [record a problem and review one incident](../reference/diagnose-mode.md), use `/settings diagnostics`. Ctrl+P opens Settings while keeping your draft. **Diagnostics** is near the end, just above **This install**.
 
+## Limit workers and switch off examples
+
+In `/settings delegation`, **Live workers** sets your limit for a new chat. Choose a positive number to limit concurrency. Zero removes your own ceiling. The project and other resource limits still apply. Check [Activity](../agents/delegation.md) separately for work already in progress.
+
+To hide the optional [workflow tools](../agents/authoring.md), switch off **Compare workflow runs**, **Rehearse workflow examples** and **Workflow examples**, then reopen `/create`. This preserves workflows, saved examples and run history. Check pending decisions and any work already launched in Home.
+
+**Stop on unknown usage** starts off. Enable it for new chats to block new model calls from the chat and its workers if a usage receipt is missing. Calls already sent can still incur charges. Check `/cost --receipts` and your provider account. Releasing an estimate cannot confirm the charge.
+
+Before returning to an older build, stop new work and let active work settle. Resolve pending charges with the compatible version. Close all writers and back up the complete operator home with its permissions. Use a separate home with a verified pre-upgrade backup for the older version. Keep the newer home intact for recovery.
+
+In the configuration copy for the older version, use a compatible build. Press `f` to verify the path, including a file selected with `--config`. Use `d` to remove each unsupported saved setting, even if it says Off. Verify that `workflow_comparison`, `workflow_rehearsal`, `workflow_examples` and `stop_on_unknown_usage` are absent. An older build cannot enforce this spending stop.
+
 ## When Doctor can’t use Node for isolated tests
 
 You can keep chatting and using your usual Node installation. If you want Auto to run isolated Node tests on a supported Mac, open `/doctor`, choose **Confinement** and press **Enter** on **Find Node**. You can also go to **Confinement** → **Node for confined tests** in `/settings safeguards`. If the check didn’t finish, go back to Checks and press `r`.

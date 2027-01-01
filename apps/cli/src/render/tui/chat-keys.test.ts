@@ -31,6 +31,8 @@ import {
 import { testReportPopup } from './surface-matrix/popup-fixture.js';
 import { cellsOf, type Variant } from './surface-matrix/variants.js';
 import type { SessionViewSeed } from './session-view-model.js';
+import { createInlineWorkflowActivity } from '../../chat/inline-activity.js';
+import { createDelegationsActivityPort } from '../../home/hosted-activity.js';
 import type { ClipboardWriter } from '../clipboard.js';
 
 type Id = keyof typeof CHAT_KEYS;
@@ -39,6 +41,7 @@ type Host = 'chat' | 'standalone-chat';
 /** The bytes a terminal sends for a press the data module names (`Ctrl+J` is a line feed, `Shift+Tab` a back-tab, an arrow an escape sequence). */
 function bytesOf({ input, key }: ChatKeyPress): string {
   // A modified arrow is a CSI sequence with the modifier (5 is Ctrl); a meta key is the letter after an escape; Home and End are their CSI finals.
+  if (key.ctrl && key.downArrow) return '\u001b[1;5B';
   if (key.leftArrow === true) return key.ctrl === true ? '\u001b[1;5D' : '\u001b[D';
   if (key.rightArrow === true) return key.ctrl === true ? '\u001b[1;5C' : '\u001b[C';
   if (key.home === true) return '\u001b[H';
@@ -1204,6 +1207,33 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.unmount();
     }
   },
+  inspectActivity: async (host) => {
+    const inline = createInlineWorkflowActivity({ now: () => 2 });
+    const stop = vi.fn();
+    const activity = createDelegationsActivityPort(
+      { list: () => [], result: () => ({ status: 'refused', reason: 'unknown' }), stop },
+      inline,
+    );
+    const m =
+      host === 'chat'
+        ? await mountHostedChat(ALT, { reports: { surface: 'home-chat', activity } })
+        : mountStandaloneChat(ALT, { reports: { surface: 'standalone-chat', activity } });
+    try {
+      await m.settle();
+      inline.start({ id: 'reading', workflowId: 'read-sample', startedAt: 1, stop });
+      m.key('draft');
+      await m.settle();
+      pressAll(m, 'inspectActivity');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('activity'));
+      m.key('\u001b');
+      await vi.waitFor(() => expect(m.popupFrame()).toBeUndefined());
+      await vi.waitFor(() => expect(m.text()).toContain('draft'));
+      expect(m.submitted).toEqual([]);
+      expect(stop).not.toHaveBeenCalled();
+    } finally {
+      m.unmount();
+    }
+  },
   preferences: async (host) => {
     const operator = operatorSettingsPortFor();
     const settings = { operator, announce: () => {} };
@@ -1686,6 +1716,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
         'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
       ],
       ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
+      ['inspectActivity', 'Ctrl+↓', 'inspect work without losing a draft or answering a card'],
       ['preferences', 'Ctrl+P', 'open Settings while idle and keep your draft'],
       ['rename', 'Ctrl+X then r', 'rename this chat while idle and keep your draft'],
       [

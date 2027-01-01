@@ -326,8 +326,8 @@ function confirmAbsent(path: string): void {
 function knownGlobalField(path: ZodIssue['path']): boolean {
   let schema: unknown = GlobalConfigSchema;
   for (const part of path) {
-    while (schema instanceof z.ZodOptional || schema instanceof z.ZodEffects)
-      schema = schema instanceof z.ZodOptional ? schema.unwrap() : schema.innerType();
+    while (schema instanceof z.ZodOptional) schema = schema.unwrap();
+    if (typeof part === 'symbol') return false;
     if (typeof part === 'number') {
       if (!(schema instanceof z.ZodArray) || !Number.isSafeInteger(part) || part < 0) return false;
       schema = schema.element;
@@ -615,17 +615,17 @@ function safeIssueReason(issue: ZodIssue): string {
       return `unknown key(s): ${issue.keys.join(', ')}`;
     case 'invalid_type':
       return `expected ${issue.expected}`;
-    case 'invalid_enum_value':
-      return `must be one of: ${issue.options.map(String).join(', ')}`;
+    case 'invalid_value':
+      return `must be one of: ${issue.values.map(String).join(', ')}`;
     case 'too_small':
-      return issue.type === 'number'
+      return issue.origin === 'number' || issue.origin === 'int'
         ? `must be ${issue.inclusive ? '>=' : '>'} ${String(issue.minimum)}`
         : 'value is too small';
     case 'too_big':
-      return issue.type === 'number'
+      return issue.origin === 'number' || issue.origin === 'int'
         ? `must be ${issue.inclusive ? '<=' : '<'} ${String(issue.maximum)}`
         : 'value is too large';
-    case 'invalid_string':
+    case 'invalid_format':
       return 'value is not a valid string';
     case 'custom':
       // Only an issue that a shared schema marks as value-free may speak: today, an allowlist entry that is not a

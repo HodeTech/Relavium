@@ -55,6 +55,17 @@ export function verifyDependencyFile(path) {
   return actual;
 }
 
+function rootTarget(parentPath, name) {
+  if (
+    name === 'zod' &&
+    process.env.COMPAT_SOURCE === 'producer' &&
+    parentPath &&
+    fileName(parentPath).startsWith('producer/')
+  )
+    return runtime.producerZod;
+  return rootImports.get(name);
+}
+
 /** Bind Node's actual target to THIS issuer's edge, rather than membership in the global file set. */
 export function verifyDependencyResolution(parentPath, specifier, resolved) {
   const actual = verifyDependencyFile(resolved);
@@ -77,7 +88,7 @@ export function verifyDependencyResolution(parentPath, specifier, resolved) {
         : edge?.absent || edge?.builtin
           ? undefined
           : edge?.target
-      : rootImports.get(name);
+      : rootTarget(parentPath, name);
     if (expected === undefined || target.package !== expected)
       throw new Error(`Runtime dependency resolution changed: ${issuer?.name ?? 'worker'}/${name}`);
   } else if (parent?.package !== target.package && target.platformNative !== true) {

@@ -30,7 +30,7 @@ const wire = z.object({
   model: z.string(),
   tools: z.array(z.unknown()).optional(),
   reasoning_effort: z.string().optional(),
-  messages: z.array(z.object({ role: z.string(), content: z.unknown() })).optional(),
+  messages: z.array(z.object({ role: z.string(), content: z.unknown().optional() })).optional(),
 });
 type Wire = z.infer<typeof wire>;
 const usage = {

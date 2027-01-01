@@ -134,6 +134,177 @@ describe('interactive tool groups in both chat hosts', () => {
   });
 
   it.each(['hosted', 'standalone'] as const)(
+    '%s: one clickable heading keeps all 38 nested receipts, even during updates',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount({ ...variant, size: { cols: 80, rows: 24 } });
+      chat = m;
+      const event = (i: number, status: 'started' | 'completed') =>
+        m.store.observeNested({
+          parent: 'branch-' + String(Math.ceil(i / 2)),
+          name: 'leaf-' + String(i),
+          status,
+        });
+      for (let i = 1; i <= 19; i++) event(i, 'started');
+      for (let i = 1; i < 19; i++) event(i, 'completed');
+      const click = async () => {
+        const row = m.frame().findIndex((line) => line.includes('Nested agents')) + 1;
+        expect(row).toBeGreaterThan(0);
+        m.key(`\x1b[<0;21;${row}M`);
+        await m.settle();
+        m.key(`\x1b[<0;21;${row}m`);
+        await m.settle();
+      };
+      await vi.waitFor(() =>
+        expect(m.text()).toContain('19 started | 18 completed | Click to expand'),
+      );
+      expect(m.text()).toMatch(/^agent +Nested agents/mu);
+      expect(m.text()).not.toContain('leaf-');
+      await click();
+      await vi.waitFor(() => expect(m.text()).toContain('Started | branch-1 / leaf-1'));
+      expect(m.text()).toContain('Click to collapse');
+      event(19, 'completed');
+      await vi.waitFor(() => expect(m.text()).toContain('19 started | 19 completed'));
+      await click();
+      await vi.waitFor(() => expect(m.text()).not.toContain('leaf-'));
+      expect(m.text()).toContain('Click to expand');
+      expect(m.store.getSnapshot().state.transcript[0]?.text.split('\n')).toHaveLength(38);
+    },
+  );
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: inline scrollback points to a keyboard list that reaches the last nested receipt',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount({ ...variant, renderer: 'inline', size: { cols: 80, rows: 24 } });
+      chat = m;
+      for (let i = 1; i <= 38; i++)
+        m.store.observeNested({
+          parent: i === 38 ? '君'.repeat(60) + 'COND' : 'branch',
+          name: i === 38 ? '君'.repeat(60) + 'END' : 'leaf-' + String(i),
+          status: 'started',
+        });
+      await vi.waitFor(() => expect(m.text()).toContain('Agent activity | /activity | /details'));
+      expect(m.text()).not.toContain('leaf-');
+      m.store.openDetails();
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      m.key('t');
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
+      expect(m.text()).toContain('branch / leaf-1');
+      m.key('\x1b[F');
+      await vi.waitFor(() => expect(m.text()).toContain('END'));
+      expect(m.text()).toContain('COND');
+      expect(m.text()).toContain('[t] Collapse');
+      m.key('t');
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      expect(m.text()).not.toContain('leaf-1');
+    },
+  );
+
+  it.each(['alt', 'inline'] as const)(
+    '%s: paints both the agent label and the entire receipt in the same muted ink as a note',
+    async (renderer) => {
+      const m = mountStandaloneChat(
+        { ...variant, renderer, size: { cols: 80, rows: 24 }, color: true },
+        {
+          seed: {
+            initialRestore: true,
+            transcript: [{ role: 'assistant', text: 'Starting both teams.' }],
+          },
+        },
+      );
+      chat = m;
+      m.store.notice('Workspace context sent · /cost', undefined, { informational: true });
+      for (const workerId of ['1', '2']) {
+        const callId = 'session-tool:2:' + workerId;
+        const toolId = 'delegate_task';
+        m.store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+        expect(
+          m.store.observeLaunch(callId, { status: 'accepted', workerId, omitted: false }),
+        ).toBe(true);
+        m.store.applyToolLiveEvent({ phase: 'completed', callId, toolId, outcome: 'success' });
+      }
+      m.store.observeNested({ parent: 'branch-1', name: 'leaf-1', status: 'started' });
+      m.store.observeNested({ parent: 'branch-1', status: 'refused', atCapacity: true });
+      m.store.notice('Worker result: 2', undefined, { agentActivity: true });
+      await vi.waitFor(() => expect(m.text()).toContain('Worker result: 2'));
+      const inspect = (phrase: string) => {
+        const row = m.frame().findIndex((line) => line.includes(phrase));
+        const ink = m.cells()[row]?.filter((cell) => cell.char.trim() !== '');
+        expect(ink?.length).toBeGreaterThan(5);
+        expect(
+          ink?.every(({ style }) => style.fg === '90' && style.dim && !style.bold),
+          phrase,
+        ).toBe(true);
+      };
+      const reply = m.frame().findIndex((line) => line.includes('Starting both teams.'));
+      const first = m.cells()[reply]?.find((cell) => cell.char === 'S');
+      expect(first?.style.dim).toBe(false);
+      inspect('Workspace context sent');
+      inspect('Started 2 workers');
+      inspect(renderer === 'alt' ? 'Nested agents' : '/details when idle');
+      inspect('Child request refused');
+      inspect('Worker result: 2');
+      if (renderer === 'alt') {
+        const receipt = m.store
+          .getSnapshot()
+          .state.transcript.find((item) => item.role === 'notice' && item.nested);
+        if (receipt?.role !== 'notice' || !receipt.disclosure)
+          throw new Error('Missing nested receipt');
+        m.store.toggleToolGroup(receipt.disclosure.id);
+        await vi.waitFor(() => expect(m.text()).toContain('leaf-1'));
+        inspect('leaf-1');
+      }
+    },
+  );
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: signals a new event in the same group without moving a paused reader',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount(variant, {
+        seed: {
+          transcript: Array.from({ length: 60 }, (_, i) => ({
+            role: 'notice' as const,
+            text: 'History row ' + String(i),
+          })),
+        },
+      });
+      chat = m;
+      const pair = { parent: 'lead', name: 'child' };
+      m.store.observeNested({ ...pair, status: 'started' });
+      await vi.waitFor(() => expect(m.text()).toContain('Nested agents'));
+      m.key('\x1b[5~');
+      await vi.waitFor(() => expect(m.text()).not.toContain('Nested agents'));
+      const position = () => m.frame().find((row) => row.includes('History row'));
+      const before = position();
+      expect(before).toBeDefined();
+      expect(m.text()).not.toContain('New messages below');
+      m.store.observeNested({ ...pair, status: 'completed' });
+      await vi.waitFor(() => expect(m.text()).toContain('New messages below'));
+      expect(position()).toBe(before);
+      m.key('\x1b[1;5F');
+      await vi.waitFor(() => expect(m.text()).toContain('1 completed'));
+      expect(m.text()).not.toContain('New messages below');
+    },
+  );
+
+  it('only marks host agent events, and leaves a refusal visible between disclosures', async () => {
+    const m = await mountHostedChat({ ...variant, color: true });
+    chat = m;
+    m.store.notice('Worker 1 completed');
+    m.store.observeNested({ parent: 'lead-5', name: 'leaf', status: 'started' });
+    m.store.observeNested({ parent: 'lead-5', status: 'refused', atCapacity: false });
+    m.store.observeNested({ parent: 'lead-5', name: 'leaf', status: 'completed' });
+    m.store.notice('Worker result: 1', undefined, { agentActivity: true });
+    await vi.waitFor(() => expect(m.text()).toMatch(/^agent +Worker result: 1/mu));
+    expect(m.text()).toMatch(/^note +Worker 1 completed/mu);
+    expect(m.text()).toMatch(/^agent +Child request refused · lead-5/mu);
+    expect(m.text().match(/^agent +Nested agents/gmu)).toHaveLength(2);
+    expect(m.text()).not.toContain('leaf');
+  });
+
+  it.each(['hosted', 'standalone'] as const)(
     '%s: each live note is a single gray row with its own click target and readable original',
     async (host) => {
       const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
@@ -256,6 +427,32 @@ describe('interactive tool groups in both chat hosts', () => {
     expect(at(100)[0]?.text).toBe(original);
   });
 
+  it.each([
+    [58, 24],
+    [80, 20],
+  ] as const)(
+    'shows nested counts and a usable resize instruction without a mouse at %i by %i',
+    (cols, height) => {
+      const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+      for (let i = 0; i < 19; i++)
+        store.observeNested({ parent: 'lead', name: 'child', status: 'started' });
+      const source = store.getSnapshot().state.transcript;
+      const rows = (width: number, lines: number) =>
+        transcriptRows(
+          groupToolCalls(source, NO_EXPANDED_GROUPS, undefined, noteMode(false, width, lines)),
+          chatGrid(width),
+        );
+      const compact = rows(cols, height);
+      const text = compact.map((line) => line.text).join(' ');
+      expect(text).toContain('19 started');
+      expect(text).toContain('Enlarge to 80x24');
+      expect(text).not.toMatch(/Click|details|child/u);
+      expect(compact.every((line) => line.muted && !line.action)).toBe(true);
+      expect(rows(80, 24)[0]?.text).toContain('/details');
+      expect(transcriptDocument(source).match(/lead \/ child/gu)).toHaveLength(19);
+    },
+  );
+
   it('preserves full inline notices and fits the keyboard hint into a single plain row without mouse support', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
     store.notice(REVIEWER_NOTICES.startOn, undefined, 'Reviewer on');
@@ -324,7 +521,9 @@ describe('interactive tool groups in both chat hosts', () => {
       summary: 'Read after switch',
     });
     m.store.openDetails();
-    await vi.waitFor(() => expect(m.text()).toContain('read_file'));
+    // The same tool name is already in native scrollback. Wait for the
+    // selected row of the Details list before sending Enter to the popup.
+    await vi.waitFor(() => expect(m.text()).toMatch(/^ +> ok read_file/mu));
     expect(m.store.getSnapshot().review?.callId).toBe(read.callId);
     m.key('\r');
     await vi.waitFor(() => expect(m.text()).toContain('Read after switch'));
@@ -490,8 +689,20 @@ describe('interactive tool groups in both chat hosts', () => {
       await vi.waitFor(() => expect(m.text()).toContain('run_workflow'));
       await click('4 accepted');
       await vi.waitFor(() => expect(m.text()).not.toContain('run_workflow'));
+      // Ink can paint the legend before the measurement acknowledges
+      // the matching list. Wait for the actual owner before one key.
+      const acknowledged = vi.spyOn(m.store, 'acknowledgeReviewFrame');
       m.store.openDetails();
-      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      try {
+        await vi.waitFor(() => {
+          expect(m.text()).toContain('[t] Expand');
+          const view = m.store.getSnapshot().review;
+          expect(view).toBeDefined();
+          expect(acknowledged.mock.calls.some(([frame]) => frame === view)).toBe(true);
+        });
+      } finally {
+        acknowledged.mockRestore();
+      }
       m.key('t');
       await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
       m.key('\x1b');

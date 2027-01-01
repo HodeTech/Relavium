@@ -828,7 +828,7 @@ describe('RunEvent union — every variant', () => {
     // renamed/missing variant fails there); the union member count catches an *extra*
     // variant — without reaching into Zod's internal schema representation.
     // RunEventSchema wraps the union in the correlation-key refinement; reach the raw union.
-    expect(RunEventSchema.innerType().options).toHaveLength(CONTRACT_NAMES.length);
+    expect(RunEventSchema.options).toHaveLength(CONTRACT_NAMES.length);
     expect(new Set(RUN_EVENT_TYPES)).toEqual(new Set(CONTRACT_NAMES));
     expect(Object.keys(valid)).toEqual(CONTRACT_NAMES); // the matrix covers all 26
     // STRUCTURAL, not a comment: the §5 forward-compat fixtures stand in for "a type a newer binary wrote" using
@@ -845,6 +845,45 @@ describe('RunEvent union — every variant', () => {
 });
 
 describe('cost:updated and sequenceNumber invariants', () => {
+  it('preserves child origin only on a delegated session charge with a receipt', () => {
+    const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
+    const entry = {
+      ...valid['cost:updated'],
+      sessionId: 'chat',
+      runId: undefined,
+      delegated: true,
+      invocation,
+    };
+    const child = { ...entry, childRunId: 'child' };
+    for (const schema of [RunEventSchema, CostUpdatedEventSchema, RunOrSessionEventSchema]) {
+      expect(schema.parse(child)).toEqual(child);
+      expect(schema.parse(entry)).toEqual(entry);
+      for (const patch of [
+        { childRunId: 'chat' },
+        { childRunId: '' },
+        { childRunId: 'x'.repeat(257) },
+        { delegated: undefined },
+        { invocation: undefined },
+        { titlePurpose: 'automatic' },
+        { runId: 'r' },
+        { runId: 'r', sessionId: undefined },
+      ])
+        expect(schema.safeParse({ ...child, ...patch }).success).toBe(false);
+    }
+  });
+  it('preserves a distinct immediate parent only on run lifecycle events', () => {
+    const lifecycle = Object.entries(valid).filter(([type]) => type.startsWith('run:'));
+    expect(lifecycle).toHaveLength(9);
+    for (const [, entry] of lifecycle) {
+      const child = { ...entry, parentRunId: 'parent' };
+      expect(RunEventSchema.parse(child)).toEqual(child);
+      expect(RunEventSchema.safeParse({ ...entry, parentRunId: env.runId }).success).toBe(false);
+    }
+    for (const type of ['node:started', 'cost:updated'])
+      expect(RunEventSchema.parse({ ...valid[type], parentRunId: 'p' })).not.toHaveProperty(
+        'parentRunId',
+      );
+  });
   it('requires a non-delegated session invocation for each title receipt', () => {
     const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
     for (const type of ['cost:usage_pending', 'cost:usage_disposition', 'cost:updated'] as const) {
@@ -1887,6 +1926,14 @@ describe('parseStoredRunEvent — the forward-compatible read (ADR-0074 §5)', (
     executionMode: 'local' as const,
   };
 
+  it.each(['2026-12-31T21:00Z', '2026-12-31T21:00:00+0300'])(
+    'retains historical timestamp %s',
+    (timestamp) => {
+      const row = { ...known, timestamp };
+      expect(parseStoredRunEvent(row)).toEqual(row);
+    },
+  );
+
   it('parses a known event exactly as the strict schema does — validated and stripped, not passed through', () => {
     expect(parseStoredRunEvent(known)).toEqual(RunEventSchema.parse(known));
     // The other half of the same §Forward-compatibility sentence: consumers ignore unknown FIELDS too. A newer
@@ -1933,7 +1980,7 @@ describe('parseStoredRunEvent — the forward-compatible read (ADR-0074 §5)', (
   });
 
   it('THROWS on a row with no usable `type` — Zod cannot tell it apart, so we do', () => {
-    // Zod raises the SAME `invalid_union_discriminator` for a missing discriminator as for an unrecognized one.
+    // Zod raises the same discriminator issue for a missing discriminator as for an unrecognized one.
     // They are opposites: no writer of ours has ever omitted `type`, so this is a damaged row.
     expect(() => parseStoredRunEvent({ ...known, type: undefined })).toThrow();
     expect(() => parseStoredRunEvent({ ...known, type: '' })).toThrow();

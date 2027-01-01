@@ -991,7 +991,11 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
     expect(f.requests).toHaveLength(3);
     expect(JSON.stringify(f.requests.at(-1)?.messages)).not.toContain('Worker started');
     expect(result.toolRows.join(' ')).toContain('failed');
-    expect(JSON.stringify(f.requests.at(-1)?.messages.at(-1))).toContain('Nothing was run');
+    const refusal = JSON.stringify(f.requests.at(-1)?.messages.at(-1));
+    expect(refusal).toContain('No current transfer approval covers this evidence and destination.');
+    expect(refusal).toContain('Nothing was sent or changed by this action.');
+    expect(refusal).toContain('Do not retry or suggest switching modes.');
+    expect(refusal).not.toContain('PRIVATE_SERVICE_DIAGNOSTIC');
     expect(f.requests.at(-1)?.messages.at(-1)).toMatchObject({
       role: 'tool',
       content: [

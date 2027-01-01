@@ -5379,6 +5379,8 @@ describe('chatResumeCommand (2.N)', () => {
     ).toHaveLength(51);
   });
 
+  // Keep all 257 rounds on real storage. Inherit each runner's timeout so
+  // the isolated controls keep their stricter budget under a serial load.
   it('reopens a durable transcript after 257 tool rounds with bounded receipts', async () => {
     const store = createSessionStore(client.db);
     const sentinel = 'synthetic-round-content-not-replayed';
@@ -5426,7 +5428,7 @@ describe('chatResumeCommand (2.N)', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  }, 15_000);
+  });
 
   it('seeds the view header (model · cost · prior turns) and the resume intro from the reconstructed state', async () => {
     const store = createSessionStore(client.db);
@@ -5743,6 +5745,24 @@ describe('makePlainPrinter', () => {
     // The tool ARGUMENTS (a potential secret/PII path) never reach the screen.
     expect(out()).not.toContain('/etc/passwd');
     expect(out()).not.toContain('root:x:0:0');
+  });
+
+  it('keeps partial text and warns on a missing answer after tools in plain chat', () => {
+    const { io, out, err } = captureIo();
+    const print = makePlainPrinter(io);
+    const done = {
+      type: 'session:turn_completed',
+      ...STAMP,
+      tokensUsed: { input: 5, output: 6 },
+    } as const;
+    print(token('Partial table'));
+    print({ ...done, stopReason: 'length' });
+    print(toolCall('read_file', {}));
+    print(token('  '));
+    print({ ...done, stopReason: 'stop' });
+    expect(out()).toContain('Partial table');
+    expect(err()).toContain('output limit');
+    expect(err()).toContain('No final reply after tools');
   });
 
   it('sanitizes terminal control sequences out of the streamed model tokens', () => {

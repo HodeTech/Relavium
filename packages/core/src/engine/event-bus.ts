@@ -68,6 +68,8 @@ export type RunEventListener = (event: RunEvent) => void;
 export type BusEventListener = (event: RunOrSessionEvent) => void;
 
 export interface RunEventBusOptions {
+  /** The bound immediate parent of this one run, if nested. */
+  readonly parentRunId?: string;
   /** Injected ISO-8601 timestamp source (the host clock) — keeps the bus platform-free + testable. */
   readonly now: () => string;
   /**
@@ -118,6 +120,7 @@ function correlationKey(draft: BusEventDraft): string {
 
 export class RunEventBus {
   readonly #now: () => string;
+  readonly #parentRunId: string | undefined;
   readonly #validate: boolean;
   readonly #includeAttemptEvidence: boolean;
   readonly #onListenerError: ((error: unknown, event: RunOrSessionEvent) => void) | undefined;
@@ -126,6 +129,7 @@ export class RunEventBus {
   readonly #sequence = new Map<string, number>();
 
   constructor(options: RunEventBusOptions) {
+    this.#parentRunId = options.parentRunId;
     this.#now = options.now;
     this.#validate = options.validate ?? true;
     this.#includeAttemptEvidence = options.includeAttemptEvidence ?? true;
@@ -140,18 +144,26 @@ export class RunEventBus {
    * event (persistence-before-delivery, ADR-0036) while the `sequenceNumber` is still assigned here, at
    * the one authoritative point. The counter increments only on a successful stamp.
    */
-  next(draft: RunEventDraft): RunEvent;
+  next(draft: RunEventDraft, requiredAnswer?: boolean): RunEvent;
   next(draft: SessionEventDraft): SessionEvent;
   next(draft: BusEventDraft): RunOrSessionEvent;
-  next(draft: BusEventDraft): RunOrSessionEvent {
+  next(draft: BusEventDraft, requiredAnswer = false): RunOrSessionEvent {
     const key = correlationKey(draft); // throws on the both/neither invariant breach (exactly one key)
     const sequenceNumber = this.#sequence.get(key) ?? 0;
     // Re-adding the two envelope fields the draft omitted reconstitutes a full event — TS infers the
     // union back, so no assertion is needed; the optional Zod parse (the combined run+session gate) is
     // the runtime check.
-    const candidate = { ...draft, timestamp: this.#now(), sequenceNumber };
+    const candidate = {
+      ...draft,
+      ...(this.#parentRunId !== undefined && draft.type.startsWith('run:')
+        ? { parentRunId: this.#parentRunId }
+        : {}),
+      timestamp: this.#now(),
+      sequenceNumber,
+    };
     if (
       !this.#includeAttemptEvidence &&
+      !(requiredAnswer && candidate.type === 'node:completed') &&
       (candidate.type === 'node:completed' ||
         candidate.type === 'node:failed' ||
         candidate.type === 'node:retrying')
@@ -175,7 +187,14 @@ export class RunEventBus {
   }
 
   /** Fan a fully-stamped event out to every subscriber, isolating a throwing subscriber. */
-  deliver(event: RunOrSessionEvent): void {
+  deliver(stored: RunOrSessionEvent): void {
+    // JSON consumers keep the old shape. The durable copy still proves
+    // a required completion to the next owner of a paused workflow.
+    let event = stored;
+    if (!this.#includeAttemptEvidence && stored.type === 'node:completed' && stored.evidence) {
+      event = { ...stored };
+      delete event.evidence;
+    }
     for (const listener of this.#listeners) {
       try {
         listener(event);

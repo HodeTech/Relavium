@@ -10,6 +10,7 @@ type Inspection = {
   readonly digest: string;
   readonly input?: string;
   readonly empty: boolean;
+  readonly literal?: boolean;
   seen: boolean;
 };
 
@@ -58,6 +59,17 @@ export class AdaptiveEvidence {
   readonly #inspections: Inspection[] = [];
   readonly #raw = new WeakMap<object, Inspection>();
   #reads = 0;
+  #replay: 'adaptive' | 'observation' | undefined;
+
+  // A completed attempt belongs to a single live view. Do not allow
+  // another wrapper to renew it after revocation or add later reads.
+  claimObservation() {
+    if (this.prior || this.#replay || this.#reads !== this.#inspections.length || !this.literalOnly)
+      return;
+    this.#replay = 'observation';
+    return (signal: Signal, beforeRead: () => boolean) =>
+      this.#current(signal, undefined, beforeRead);
+  }
   #retained = 0;
   get retainedBytes(): number {
     return this.#retained + (this.prior?.retainedBytes ?? 0);
@@ -69,7 +81,11 @@ export class AdaptiveEvidence {
   ) {
     if (!feasibleRead(assignment)) refused();
     // A repeatable file read needs neither the routing key nor the task text.
-    this.assignment = { inputs: assignment.inputs, tools: assignment.tools };
+    const inputs = assignment.inputs.map((item) => Object.freeze({ ...item }));
+    const tools = [...assignment.tools];
+    Object.freeze(inputs);
+    Object.freeze(tools);
+    this.assignment = Object.freeze({ inputs, tools });
     this.#retained = Buffer.byteLength(JSON.stringify(this.assignment));
   }
 
@@ -102,6 +118,7 @@ export class AdaptiveEvidence {
         (input) => input.path === path && input.kind === kind,
       );
       if (
+        this.#replay === 'observation' ||
         ++this.#reads > 64 ||
         !this.assignment.tools.includes(tool) ||
         !this.projectRead(path) ||
@@ -120,6 +137,9 @@ export class AdaptiveEvidence {
         digest: fingerprint(value),
         seen: false,
         empty: empty?.(value) === true,
+        literal:
+          (tool === 'read_file' || tool === 'list_directory') &&
+          Object.values(opts).every((value) => value === false || value === undefined),
         ...(item ? { input: item.id } : {}),
       };
       this.#retained += 512 + Buffer.byteLength(JSON.stringify([tool, path, opts]));
@@ -186,6 +206,13 @@ export class AdaptiveEvidence {
   get examined() {
     return [...new Set(this.#inspections.flatMap((r) => (r.seen && r.input ? [r.input] : [])))];
   }
+  /** A filtered, ranged or recursive request has a different domain.
+   * Keep the general adaptive examination contract separate. */
+  get literalOnly() {
+    return this.#inspections.every(
+      (item) => item.literal === true && item.seen && item.input !== undefined,
+    );
+  }
   get empty() {
     return (
       !!this.assignment.inputs.length &&
@@ -198,6 +225,8 @@ export class AdaptiveEvidence {
    * current read versions separately. Never refresh a past report in
    * place or treat these checks as inspections by the new reviewer. */
   async baseline(signal: Signal): Promise<AdaptiveEvidence> {
+    if (this.#replay === 'observation') refused();
+    this.#replay = 'adaptive';
     const prior = await this.prior?.baseline(signal);
     const next = new AdaptiveEvidence(this.assignment, prior);
     let changed = prior !== this.prior;
@@ -210,11 +239,21 @@ export class AdaptiveEvidence {
     next.#retained = this.#retained;
     return changed ? next : this;
   }
-  async current(signal: Signal, listed?: ListedKind): Promise<boolean> {
+  current(signal: Signal, listed?: ListedKind): Promise<boolean> {
+    if (this.#replay === 'observation') return Promise.resolve(false);
+    this.#replay = 'adaptive';
+    return this.#current(signal, listed);
+  }
+  async #current(
+    signal: Signal,
+    listed?: ListedKind,
+    beforeRead?: () => boolean,
+  ): Promise<boolean> {
     try {
       if (this.prior && !(await this.prior.current(signal, listed))) return false;
       for (const receipt of this.#inspections) {
         if (
+          (beforeRead && !beforeRead()) ||
           signal?.aborted ||
           !receipt.seen ||
           (await receipt.read(signal, receipt.digest, listed)) !== receipt.digest

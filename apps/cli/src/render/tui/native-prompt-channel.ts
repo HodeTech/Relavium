@@ -314,6 +314,9 @@ export interface NativePromptFlow {
   ) => Promise<boolean | symbol>;
   readonly text: (options: {
     message: string;
+    /** Allow LF, CR and tab in an explicit block paste, shown with control pictures.
+     * The owner presents the decoded value for a separate review before use. */
+    multilinePaste?: boolean;
     /** This field hands a validated name to a separate guarded review on Tab. */
     chatNameField?: boolean;
     titleSuggestion?: boolean;
@@ -529,6 +532,11 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   let settle: ((answer: string | symbol) => void) | undefined;
   let validate: ((value: string) => string | undefined) | undefined;
   /** The open masked field's sentence for a rejected value (a product constant), or the channel's own. */
+  let multilinePaste = false;
+  const decodedField = () =>
+    multilinePaste
+      ? secret.replaceAll('␊', '\n').replaceAll('␍', '\r').replaceAll('␉', '\t')
+      : secret;
   let fieldLimit = NATIVE_PROMPT_INPUT_LIMIT;
   let secretRejected = NATIVE_PROMPT_SECRET_REJECTED;
   let disposed = false;
@@ -604,6 +612,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     }
     secret = '';
     cursor = 0;
+    multilinePaste = false;
     fieldLimit = NATIVE_PROMPT_INPUT_LIMIT;
     validate = undefined;
     saveDraft = undefined;
@@ -677,7 +686,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       stepBackOutOfWait(at);
       return;
     }
-    if (snapshot.kind === 'text') saveDraft?.({ value: secret, needsEdit: invalid });
+    if (snapshot.kind === 'text') saveDraft?.({ value: decodedField(), needsEdit: invalid });
     if (snapshot.kind === 'select') {
       const option = snapshot.options[snapshot.selected];
       if (option) saveDraft?.({ value: option.value, needsEdit: false });
@@ -704,6 +713,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       readonly needsEdit?: boolean | undefined;
       readonly chatNameField?: boolean | undefined;
       readonly titleSuggestion?: boolean | undefined;
+      readonly multilinePaste?: boolean | undefined;
       readonly initialCursor?: number | undefined;
       readonly details?: readonly string[];
       readonly fallbackNote?: string;
@@ -720,6 +730,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     chord.begin();
     chordCard.open(kind === 'chord');
     guarded.open(kind === 'select' && options.some((option) => option.guarded === true));
+    multilinePaste = kind === 'text' && extras?.multilinePaste === true && !extras.chatNameField;
     validate = check;
     saveDraft = extras?.onBack;
     invalid = kind === 'text' && extras?.needsEdit === true;
@@ -727,6 +738,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       if (kind === 'text' && initialValue !== undefined) {
         if (
           initialValue.length > fieldLimit ||
+          (multilinePaste && /[␍␊␉]/u.test(initialValue)) ||
           fieldRefuses(initialValue) ||
           !fieldFits(initialValue)
         )
@@ -821,7 +833,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     });
     return true;
   };
-  const append = (input: string): void => {
+  const append = (input: string, paste = false): void => {
     // A copied title often includes its line ending. Remove only that terminator.
     // This is still typing and a carried return cannot answer the field.
     const text =
@@ -848,11 +860,20 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       publish({ ...snapshot, error: refused('Input is too long') });
       return;
     }
+    if (multilinePaste && /[␊␍␉]/u.test(text)) {
+      invalid = true;
+      publish({ ...snapshot, error: refused('Reserved line or tab symbol') });
+      return;
+    }
+    const shown =
+      multilinePaste && paste
+        ? text.replaceAll('\n', '␊').replaceAll('\r', '␍').replaceAll('\t', '␉')
+        : text;
     // A character the field could not show as it is is refused, and so is the whole text it came in: a C0 control, DEL, a C1 control or a
     // bidirectional control, exactly what the display floor (`sanitizeInline`) strips or folds, and the invisible characters and the spaces
     // the confirmation removes or folds ({@link fieldRefuses}). A value is then shown, here and on the confirmation, as the very
     // string that is started (round 2 sitting #2, F6: `a<CSI>2Jb<NEL>c<RLO>d` was shown `a2Jbcd`).
-    if (fieldRefuses(text)) {
+    if (fieldRefuses(shown)) {
       const rejectFieldCharacters = () => {
         invalid = true;
         // Never classify or echo a password character in a diagnostic.
@@ -871,7 +892,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       rejectFieldCharacters();
       return;
     }
-    const next = insertField({ text: secret, cursor }, text);
+    const next = insertField({ text: secret, cursor }, shown);
     if (tooWide(next.text)) return;
     secret = next.text;
     cursor = next.cursor;
@@ -953,9 +974,10 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
   /** A submit of a text or password prompt: the caller's validator decides, and a rejection stays visible until the person edits. */
   const submitEditor = (): void => {
     if (invalid) return;
+    const submitted = decodedField();
     let error: string | undefined;
     try {
-      error = validate?.(secret);
+      error = validate?.(submitted);
     } catch {
       error = 'Input could not be validated.';
     }
@@ -964,7 +986,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         ...snapshot,
         error: snapshot.kind === 'password' ? secretRejected : sanitizeInline(error),
       });
-    else finish(secret);
+    else finish(submitted);
   };
   const routeEditor = (input: string, key: Key, submitted: boolean): void => {
     if (submitted) {
@@ -1209,7 +1231,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       // A paste is typing: in a framed flow it waits, as a key does, for the flow's first frame to be on screen.
       if (snapshot.popup !== undefined && !opening.admits('type', stamp.now)) return true;
       if (resuming()) resumeEnterUntil = Number.NEGATIVE_INFINITY;
-      append(text);
+      append(text, true);
       return true;
     },
     unseenInput: (input, key) => {
@@ -1396,6 +1418,7 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
         onBack: options.onBack,
         chatNameField: options.chatNameField,
         titleSuggestion: options.titleSuggestion,
+        multilinePaste: options.multilinePaste,
         initialCursor: options.initialCursor,
         needsEdit: options.needsEdit,
         escape: options.escape ?? 'cancel',

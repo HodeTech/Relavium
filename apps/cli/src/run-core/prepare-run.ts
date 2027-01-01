@@ -1,3 +1,9 @@
+import { assertPrivateEffort } from '../authoring/private-effort.js';
+import { CompositionPrompts, type CompositionInteraction } from './composition-prompts.js';
+import { reviewTreeClosure } from './composition-close.js';
+import { treeReview } from './composition-review.js';
+import { compositionRoute, prepareCompositionRun } from './composition-run.js';
+import { readCompositionTree } from '../workflows/composition-files.js';
 import { tryReconcile } from '../history/reconcile-warning.js';
 import { classified, incident } from '../diagnostics/source.js';
 import {
@@ -15,7 +21,9 @@ import {
 } from '../authoring/private-run-source.js';
 import { inspectMarkedTextProfile, verifiedOfficialTextRoute } from './marked-text-facts.js';
 
+import { freshCompositionIssue } from '@relavium/core';
 import {
+  createClosedRunHandle,
   type EffectCorrelation,
   parseWorkflow,
   resolveAndValidateWorkflowInputs,
@@ -25,10 +33,15 @@ import {
   WorkflowParseError,
 } from '@relavium/core';
 import {
+  compositionInvocationDigest,
+  matchingCompositionRoots,
   createEffectJournalPort,
   createEffectJournalStore,
+  createProviderStore,
   createEffectResumePort,
   createRunLeasePort,
+  createPrivateRunCustody,
+  type Db,
 } from '@relavium/db';
 import {
   CATALOG_ADMISSION_VERSIONS,
@@ -160,13 +173,23 @@ export interface PrepareRunRequest {
 export interface PrivateTextRunPreparation {
   readonly runId: string;
   readonly source: PrivateTemporaryRunSource;
+  readonly minimumAuthority?: number;
+  readonly approvalCeiling?: number;
   readonly store: PrivateRunSourceStore;
 }
 
 function assertFreshPrivateLaunch(input: PrivateTextRunPreparation): void {
   const { options } = input.store;
   options.assertAdmitting();
-  if (!options.canPrepare())
+  if (
+    !options.canPrepare() ||
+    (input.approvalCeiling !== undefined &&
+      input.approvalCeiling > (options.currentMaximum?.() ?? Number.MAX_SAFE_INTEGER)) ||
+    (input.minimumAuthority !== undefined &&
+      (!Number.isSafeInteger(input.minimumAuthority) ||
+        input.minimumAuthority <= 0 ||
+        input.minimumAuthority > (options.currentMaximum?.() ?? Number.MAX_SAFE_INTEGER)))
+  )
     throw new CliError(
       'invalid_invocation',
       'Private workflow preparation is unavailable in the current mode.',
@@ -250,6 +273,13 @@ export interface PrepareRunDeps {
  * supplies its own native ones ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §1).
  */
 export interface PrepareRunPorts {
+  readonly tree?:
+    | {
+        readonly producer: 'run' | 'home';
+        readonly open: () => CompositionInteraction | undefined;
+        readonly protect?: (id: string) => void;
+      }
+    | undefined;
   /**
    * The declared `secret` inputs, by name, once the workflow has parsed and the ordinary inputs were admitted.
    * `{}` when the host supplies none. A host that consumed a stream for them is also the host that must not
@@ -271,6 +301,9 @@ export interface PrepareRunPorts {
 
 /** A start that is ready: the engine is built and reconciled, and nothing has been started yet. */
 export interface PreparedRun {
+  readonly tree?: CompositionPrompts;
+  readonly resumeTree?: (() => Promise<RunHandle>) | undefined;
+  readonly pending?: readonly import('@relavium/shared').HumanGatePausedEvent[];
   readonly engine: WorkflowEngine;
   /** The augmented workflow the store froze and the engine will run: the one executed graph. */
   readonly workflow: WorkflowDefinition;
@@ -462,7 +495,7 @@ function assertPrivatePreparationContext(
     );
 }
 
-function assertPrivateDefinition(
+export function assertPrivateDefinition(
   privateSource: PrivateTemporaryRunSource,
   authored: WorkflowDefinition,
   resolver: ProviderResolver | undefined,
@@ -472,6 +505,9 @@ function assertPrivateDefinition(
     throw new CliError('invalid_invocation', 'A verified private route is required.');
   const inspected = inspectMarkedTextProfile(privateSource.content, homeDir, resolver);
   if (
+    authored.workflow.nodes.some(
+      (node) => node.type === 'human_gate' && node.timeout_action === 'approve',
+    ) ||
     inspected.parsed.kind !== 'workflow' ||
     JSON.stringify(authored) !== privateSource.definitionJson ||
     !isDeepStrictEqual(inspected.routes, privateSource.binding.routes)
@@ -513,6 +549,19 @@ function resolvePreparationSource(
       ? sourceLabel(deps.global.cwd, source.path)
       : 'reviewed private workflow',
   );
+  if (authored.workflow.nodes.some((node) => node.type === 'subworkflow')) {
+    if (
+      privateSource !== undefined ||
+      request.expectedArtifactIdentity ||
+      request.expectedReferenceDigest ||
+      deps.global.json
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'A workflow tree requires a fresh interactive project review.',
+      );
+    return { privateSource, source, authored, def: authored };
+  }
   if (privateSource !== undefined)
     assertPrivateDefinition(privateSource, authored, deps.providers, homeDir);
   const prepared =
@@ -532,30 +581,62 @@ function resolvePreparationSource(
   return { privateSource, source, authored, def };
 }
 
-function privateDispatchAdmission(
+export function privateAdmissionChecks(
   privateText: PrivateTextRunPreparation,
   providers: ProviderResolver,
-): NonNullable<BuildEngineOptions['checkDispatchAdmission']> {
-  return (_nodeId, agentConfig, candidate) => {
+  db: Db | undefined,
+): Required<Pick<BuildEngineOptions, 'checkPrivateContinuation' | 'checkDispatchAdmission'>> {
+  const current = (runId: string) => {
     try {
-      refreshPrivateText(privateText);
-      const agent = agentConfig.resolvedAgent;
-      if (
-        agent === undefined ||
-        (agent.tools?.length ?? 0) !== 0 ||
-        (agentConfig.node.tools?.length ?? 0) !== 0
-      )
-        return 'authority_changed';
-      const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
-      const provider = candidate?.provider ?? agent.provider;
-      const route = verifiedOfficialTextRoute(providers, provider, model);
-      return route !== undefined &&
-        privateText.source.binding.routes.some((approved) => isDeepStrictEqual(approved, route))
-        ? true
-        : 'route_changed';
+      if (!db || privateText.runId !== runId || privateText.store.options.canDispatch?.() === false)
+        return false;
+      assertFreshPrivateLaunch(privateText);
+      const source = refreshPrivateText(privateText);
+      createPrivateRunCustody(db).assertEntered(
+        {
+          runId,
+          ownerSessionId: privateText.store.options.ownerSessionId,
+          artifactId: source.artifactId,
+        },
+        source.binding,
+        source.definitionJson,
+      );
+      return source.binding.routes.every((route) =>
+        isDeepStrictEqual(verifiedOfficialTextRoute(providers, route.provider, route.model), route),
+      );
     } catch {
-      return 'authority_changed';
+      return false;
     }
+  };
+  return {
+    checkPrivateContinuation: current,
+    checkDispatchAdmission: (_nodeId, agentConfig, candidate) => {
+      try {
+        if (!current(privateText.runId)) return 'authority_changed';
+        const agent = agentConfig.resolvedAgent;
+        if (
+          agent === undefined ||
+          (agent.tools?.length ?? 0) !== 0 ||
+          (agentConfig.node.tools?.length ?? 0) !== 0
+        )
+          return 'authority_changed';
+        const model = candidate?.model ?? agentConfig.node.model ?? agent.model;
+        const provider = candidate?.provider ?? agent.provider;
+        assertPrivateEffort(
+          provider,
+          model,
+          agent.reasoning_effort,
+          agentConfig.node.max_tokens ?? agent.max_tokens,
+        );
+        const route = verifiedOfficialTextRoute(providers, provider, model);
+        return route !== undefined &&
+          privateText.source.binding.routes.some((approved) => isDeepStrictEqual(approved, route))
+          ? true
+          : 'route_changed';
+      } catch {
+        return 'authority_changed';
+      }
+    },
   };
 }
 
@@ -596,7 +677,13 @@ export async function prepareRun(
     privateText,
   );
   assertOrdinaryInputsAllowed(def, rawInputs);
-  const secretInputs = privateSource === undefined ? await ports.secretInputs(def) : {};
+  const tree = def.workflow.nodes.some((node) => node.type === 'subworkflow');
+  if (tree && (!ports.tree || privateSource || privateText))
+    throw new CliError(
+      'invalid_invocation',
+      'Launch the project workflow interactively to review all calls.',
+    );
+  const secretInputs = privateSource === undefined && !tree ? await ports.secretInputs(def) : {};
   lifetime.checkpoint();
   const admitted = resolveAndValidateWorkflowInputs(
     def,
@@ -607,6 +694,179 @@ export async function prepareRun(
     throw new CliError('invalid_invocation', inputAdmissionMessage(admitted.issues));
   }
   const inputs = admitted.inputs;
+  if (tree && ports.tree) {
+    const interaction = ports.tree.open();
+    if (!interaction)
+      throw new CliError('invalid_invocation', 'The workflow tree needs an interactive terminal.');
+    const history = openHistory(deps, lifetime, resources, def, homeDir);
+    if (!history)
+      throw new CliError('invalid_invocation', 'A workflow tree requires durable history.');
+    const prices = readUserPricingOverlay(history.db);
+    const inventory =
+      deps.providers ??
+      createProviderResolver(deps.io.env, undefined, {
+        providerStore: createProviderStore(history.db, { uuid: randomUUID, now: Date.now }),
+      });
+    const reviewed = await readCompositionTree({
+      identifyRetained: true,
+      cwd: deps.global.cwd,
+      homeDir,
+      source: source.path,
+      text: source.yaml,
+      interactive: true,
+      producer: ports.tree.producer,
+      maxTokensEstimate: config.maxTokensEstimate,
+      route: (_file, _node, route) => compositionRoute(inventory, route, prices),
+    });
+    lifetime.checkpoint();
+    const matching = matchingCompositionRoots(
+      history.db,
+      reviewed.workspace,
+      compositionInvocationDigest(
+        reviewed.planDigest,
+        reviewed.workspace,
+        JSON.stringify(reviewed.plan.definition),
+        inputs,
+      ),
+    );
+    let reopen: string | undefined;
+    let closing: Awaited<ReturnType<typeof reviewTreeClosure>> | undefined;
+    if (matching.length) {
+      const choices = [
+        { label: 'Cancel', value: 'cancel' },
+        ...matching.slice(0, 50).flatMap((item) => {
+          const name =
+            item.runId + ' · ' + item.status + ' · ' + new Date(item.startedAt ?? 0).toISOString();
+          return [
+            ...(item.status === 'paused' || item.status === 'running'
+              ? [{ label: 'Continue ' + name, value: item.runId }]
+              : []),
+            { label: 'Close unfinished work · ' + name, value: 'close/' + item.runId },
+          ];
+        }),
+        { label: 'Start a separate run with new charges', value: 'new' },
+      ];
+      const choose = interaction.choose;
+      if (!choose)
+        throw new CliError(
+          'invalid_invocation',
+          'Review unfinished work before starting a separate run.',
+        );
+      const answer = await lifetime.terminal.runPrompt(() => choose(choices, lifetime.signal));
+      lifetime.checkpoint();
+      if (!answer || answer === 'cancel' || !choices.some((c) => c.value === answer))
+        throw new CliError('invalid_invocation', 'No workflow selected.');
+      if (answer.startsWith('close/')) {
+        reopen = answer.slice(6);
+        closing = await reviewTreeClosure(
+          history.db,
+          reviewed.workspace,
+          reopen,
+          history.terminalOutboxPath,
+        );
+      } else if (answer !== 'new') reopen = answer;
+    }
+    const issue = freshCompositionIssue(reviewed.plan);
+    if (issue && !reopen && !closing) throw new CliError('invalid_invocation', issue.message);
+    const card = treeReview(reviewed, inputs, prices, config.maxTokensEstimate);
+    const selection =
+      closing?.card ??
+      (reopen
+        ? {
+            message: 'Continue this reviewed workflow tree?',
+            action: 'Continue',
+            details: ['Root run ' + reopen, ...card.details],
+          }
+        : card);
+    const accepted = await lifetime.terminal.runPrompt(() =>
+      interaction.review(selection, lifetime.signal),
+    );
+    lifetime.checkpoint();
+    if (!accepted || !reviewed.current())
+      throw new CliError(
+        'invalid_invocation',
+        'Workflow tree not started. Review the current project files to continue.',
+      );
+    const keys = closing || deps.providers ? undefined : deps.resolveKeys?.();
+    const providers = deps.providers ?? keys?.providers ?? inventory;
+    const prompts = new CompositionPrompts(interaction.prompter);
+    const enabled = () =>
+      !lifetime.stopped && projectRootOf(deps.global.cwd) === reviewed.workspace;
+    const ready = await prepareCompositionRun(
+      {
+        db: history.db,
+        reviewed,
+        homeDir,
+        inputs,
+        current: enabled,
+        providers,
+        prices,
+        maxTokensEstimate: config.maxTokensEstimate,
+        gate: prompts.ask,
+        report: prompts.report,
+        terminalOutboxPath: history.terminalOutboxPath,
+        ...(ports.tree.protect ? { protect: ports.tree.protect } : {}),
+        notify: {
+          noticeSurface: deps.noticeSurface,
+          onEffortWithheld: onceEffortNotice(
+            lifetime.notification((note: string) => deps.io.writeErr('warning: ' + note + '\n')),
+          ),
+          onUnpriced: lifetime.notification(
+            (model: string, cap: number, modalities?: readonly MediaBilledModality[]) =>
+              deps.io.writeErr(
+                'warning: ' +
+                  unpricedModelNote(
+                    model,
+                    cap,
+                    'budget.strict_cost_cap',
+                    modalities,
+                    deps.noticeSurface,
+                  ) +
+                  '\n',
+              ),
+          ),
+        },
+      },
+      reopen,
+    );
+    lifetime.adoptEngine(ready.engine, reopen);
+    lifetime.checkpoint();
+    return {
+      engine: ready.engine,
+      tree: prompts,
+      pending: ready.pending,
+      ...(reopen
+        ? {
+            resumeTree: async () => {
+              lifetime.checkpoint();
+              ports.tree?.protect?.(reopen);
+              ports.commit?.();
+              const handle =
+                closing && reopen
+                  ? createClosedRunHandle(reopen, 'iterated', await closing.close(lifetime.signal))
+                  : await ready.begin();
+              lifetime.adoptHandle(handle);
+              return handle;
+            },
+          }
+        : {}),
+      workflow: def,
+      history: { ...history, store: ready.store },
+      mediaCasRoot: undefined,
+      mediaGcGraceMs: config.mediaGcGraceMs,
+      displayPreferences: {
+        terminalPalette: config.terminalPalette,
+        reduceMotion: config.reduceMotion,
+      },
+      start: () => {
+        lifetime.checkpoint();
+        ports.commit?.();
+        const handle = ready.start();
+        lifetime.adoptHandle(handle);
+        return handle;
+      },
+    };
+  }
   warnSnapshotLiterals(def, deps.io);
   checkAuthoredWorkflowToolArms(def);
   // Resolve the actual adapter snapshot after complete input admission, before key probes or MCP.
@@ -754,9 +1014,7 @@ export async function prepareRun(
     providers,
     ...(privateText === undefined
       ? { toolEnv }
-      : {
-          checkDispatchAdmission: privateDispatchAdmission(privateText, providers),
-        }),
+      : privateAdmissionChecks(privateText, providers, opened?.db)),
     onEffortWithheld,
     noticeSurface: deps.noticeSurface,
     onUnpriced,
@@ -835,6 +1093,11 @@ export async function prepareRun(
           version: CATALOG_ADMISSION_VERSIONS.textData,
           definitionJson: current.definitionJson,
           privateAuthority: current.binding,
+          privateOwner: {
+            ownerSessionId: privateText.store.options.ownerSessionId,
+            artifactId: current.artifactId,
+            runId: privateText.runId,
+          },
         });
       }
       ports.commit?.();

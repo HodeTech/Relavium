@@ -22,6 +22,16 @@ const definition = {
 };
 
 describe('portable provider definitions v1 (ADR-0186)', () => {
+  it('keeps minute precision without admitting compact provider offsets', () => {
+    const at = (retires_at: string) =>
+      ProviderDefinitionV1Schema.safeParse({
+        ...definition,
+        models: [{ id: 'Team/Model-1', retires_at }],
+      }).success;
+    expect(at('2026-12-31T21:00Z')).toBe(true);
+    expect(at('2026-12-31T21:00+0300')).toBe(false);
+  });
+
   it('shares exact account coverage across presentation and spending decisions', () => {
     const model = 'Team/Model';
     const row = { id: model, capabilities: {} };

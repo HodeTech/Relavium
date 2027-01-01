@@ -159,6 +159,7 @@ export type NodeOutcome =
       readonly selected: readonly string[];
       readonly tokensUsed?: TokensUsed;
     }
+  | { readonly kind: 'waiting_child'; readonly runId: string }
   | { readonly kind: 'paused'; readonly gate: GateRequest }
   | { readonly kind: 'media_job'; readonly job: MediaJobSubmission };
 
@@ -174,6 +175,11 @@ export interface NodeReceiptContext {
 
 /** The context handed to a node executor for one dispatch of one vertex. */
 export interface NodeExecContext {
+  /** The child must already be bound to this dispatch. Never allocate on this path. */
+  readonly rejoinChild?: true;
+  /** Only a subworkflow handler may present this parent lease for a child creation. */
+  readonly parentLane?: import('./composition-lane.js').CompositionLane;
+  readonly parentFence?: import('@relavium/shared').RunFence;
   readonly scopedSpendOwner?: NonNullable<
     import('./agent-turn.js').AgentTurnParams['scopedSpendOwner']
   >;
@@ -246,6 +252,8 @@ export interface NodeExecContext {
    * attempt is gated before egress.
    */
   readonly preEgress?: import('./agent-turn.js').PreEgressHook;
+  /** Synchronous final dispatch check after key lookup and accounting. */
+  readonly admitProviderRequest?: import('./agent-turn.js').AgentTurnParams['admitProviderRequest'];
   readonly maxTokensEstimate?: number;
   /**
    * The run's money-durability port (ADR-0076 / ADR-0077) — the realized-cost ledger's START hook and the

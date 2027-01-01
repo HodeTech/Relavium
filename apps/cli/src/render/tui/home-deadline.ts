@@ -3,7 +3,7 @@ import { formatTimeUntil } from '../notation.js';
 /**
  * A deadline's words, in ONE place: the work page's rows, page 1's head and a gate's card all say `expires in 5m` and `expired` by these two
  * functions, so a deadline reads the same wherever it is drawn. A leaf module (it imports only `notation.ts`), so the run card
- * (`run-card-model.ts`), which `home-projection.ts` reaches through `flow-text.ts`, can use it without a cycle.
+ * (`run-card-model.ts`) can use it without a cycle.
  */
 
 /**

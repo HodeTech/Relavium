@@ -1,0 +1,5 @@
+{"checks":35,"depot":true,"step":"before","unrelated":false,"wrong":[["editor","0018"],["editor","000"],["json","0018"],["json","000"],["nightly","0018"],["nightly","000"],["nightly","absent"],["batch","absent"]]}
+{"checks":35,"depot":true,"step":"adapter","unrelated":false,"wrong":[["nightly","absent"],["batch","absent"]]}
+{"checks":35,"depot":true,"step":"bulk","unrelated":false,"wrong":[["editor","0018"],["editor","000"],["json","0018"],["json","000"],["nightly","0018"],["nightly","000"]]}
+{"checks":35,"depot":true,"step":"both","unrelated":false,"wrong":[]}
+{"checks":35,"depot":true,"step":"restore","unrelated":false,"wrong":[["editor","0018"],["editor","000"],["json","0018"],["json","000"],["nightly","0018"],["nightly","000"],["nightly","absent"],["batch","absent"]]}

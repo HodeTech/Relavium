@@ -272,7 +272,13 @@ export interface DetailRow extends Pick<
 > {
   readonly callId?: string | undefined;
   readonly stop?: TurnSummary;
-  readonly disclosure?: { summary: string; note?: boolean; body?: string; accepted?: boolean };
+  readonly disclosure?: {
+    summary: string;
+    note?: boolean;
+    nestedEvent?: true;
+    body?: string;
+    accepted?: boolean;
+  };
   readonly group?: { id: string; size: number; expanded: boolean } | undefined;
 }
 
@@ -340,12 +346,28 @@ export function detailRows(
     }
     if (item.role === 'notice' && item.disclosure) {
       const { id, expanded, summary } = item.disclosure;
+      const group = { id, expanded: !!expanded, size: 1 };
       result.push({
         toolId: 'Note',
         outcome: 'unknown',
-        group: { id, expanded: !!expanded, size: 1 },
-        disclosure: { summary, note: true, ...(expanded ? { body: item.text } : {}) },
+        group,
+        disclosure: {
+          summary,
+          note: true,
+          ...(expanded && !item.nested ? { body: item.text } : {}),
+        },
       });
+      // A fixed-height note preview cannot reach the last event in native scrollback.
+      if (expanded && item.nested) {
+        for (const line of item.text.split('\n')) {
+          result.push({
+            toolId: 'Note',
+            outcome: 'unknown',
+            group,
+            disclosure: { summary: line, note: true, nestedEvent: true },
+          });
+        }
+      }
       continue;
     }
     if (item.role !== 'tools') continue;

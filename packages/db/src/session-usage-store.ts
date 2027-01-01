@@ -9,6 +9,13 @@ import { initializeChatName } from './chat-name-store.js';
 import type { Db } from './client.js';
 import { publishFreshSelection } from './model-selection-store.js';
 import { agentSessions } from './schema.js';
+import {
+  registerSessionChild,
+  readChildCosts,
+  type SessionChildInput,
+  type SessionChildOwner,
+  type ChildCostQuery,
+} from './session-child-usage.js';
 import { toAgentSessionRow } from './session-store.js';
 import { SessionUsageError, withSessionUsageWrite } from './session-usage-write.js';
 
@@ -32,6 +39,8 @@ export type { SessionUsageSnapshot } from './session-usage-read.js';
 import { readSessionCoverage, type SessionUsageSnapshot } from './session-usage-read.js';
 
 export interface SessionUsageStore {
+  readonly registerChild: (input: SessionChildInput) => SessionChildOwner;
+  readonly loadChildCosts: (query: ChildCostQuery) => ReturnType<typeof readChildCosts>;
   readonly createFreshOneShotOwner: (input: {
     readonly sessionId: string;
     readonly now: number;
@@ -70,6 +79,8 @@ const FRESH_FIELDS: ReadonlySet<string> = new Set([
 /** ADR-0104 session usage authority, independent from admission estimates and actual-money arithmetic. */
 export function createSessionUsageStore(db: Db): SessionUsageStore {
   return {
+    registerChild: (input) => registerSessionChild(db, input),
+    loadChildCosts: (query) => readChildCosts(db, query),
     createFreshOneShotOwner: (input) => createFreshOneShotUsageOwner(db, input),
     beginInvocation: (input, owner) => beginSessionUsageInvocation(db, input, owner),
     disposition: (receipt, disposition) => disposeSessionUsageInvocation(db, receipt, disposition),

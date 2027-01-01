@@ -26,6 +26,7 @@ import {
   indexNodeEvents,
   lastAttemptRow,
   readStoredError,
+  recordedDelivery,
   resolveNodeStatus,
   scrubbedBounded,
   type NodeCost,
@@ -389,6 +390,7 @@ export interface NodeDetailModel {
    * The inspected attempt's trace: its terminal's; `not recorded for this attempt` when the terminal closed another;
    * and with no terminal the attempt's absence sentence (`did not finish`, `in progress`, or `not recorded`).
    */
+  readonly deliveryLines?: readonly string[];
   readonly toolActivity: ToolActivityView;
 }
 
@@ -587,6 +589,7 @@ export function buildNodeDetailModel(input: NodeDetailInput): NodeDetailModel {
     ...(outputPreview === undefined ? {} : { outputPreview }),
     timeline: timelineAll.slice(0, MAX_TIMELINE_ROWS).map(timelineRow),
     timelineOmitted: Math.max(0, timelineAll.length - MAX_TIMELINE_ROWS),
+    ...(lastKnown.nodeType === 'agent' ? recordedDelivery(log, status, detail.attemptNumber) : {}),
     toolActivity: buildToolActivityForAttempt(
       log?.lastTerminal,
       detail.attemptNumber,

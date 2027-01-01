@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import stat
+import time
 
 
 def _check(info, directory, private):
@@ -123,15 +124,41 @@ def write_file(path, data):
         stream.write(data)
 
 
+def _publish_entry(entry, output):
+    # On Windows a recently executed runtime can briefly keep its parent
+    # directory busy. Retry only that rename, never the claim or receipt.
+    destination = output / entry.name
+    if entry.name != "runtime":
+        entry.rename(destination)
+        return
+    source = entry.lstat()
+    claimed = output.lstat()
+    for delay in (0.05, 0.1, 0.2, 0.4, 0.8, 1.6):
+        try:
+            entry.rename(destination)
+            return
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33):
+                raise
+        time.sleep(delay)
+        if not (os.path.samestat(source, entry.lstat())
+                and os.path.samestat(claimed, output.lstat())):
+            raise OSError("staging or output changed")
+    entry.rename(destination)
+
+
 def publish_tree(stage: Path, output: Path):
     """Claim a fresh directory exclusively. Never replace even an empty directory."""
     output.mkdir(mode=0o700)
     try:
         # Publish the receipt last. A failed move leaves an uncommitted tree.
         for entry in sorted(stage.iterdir(), key=lambda item: item.name == "build.json"):
-            entry.rename(output / entry.name)
+            _publish_entry(entry, output)
         sync_directory(output)
         sync_directory(output.parent)
-    except OSError:
+    except OSError as error:
         # Never remove a claimed directory that another process may now reference.
-        raise OSError("Build output incomplete or unconfirmed. Retry with a fresh --output path.") from None
+        code = getattr(error, "winerror", None)
+        detail = f" (Windows error {code})" if code is not None else ""
+        raise OSError(f"Build output incomplete or unconfirmed{detail}. "
+                      "Retry with a fresh --output path.") from None

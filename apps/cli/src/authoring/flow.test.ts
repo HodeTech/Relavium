@@ -1,3 +1,4 @@
+import { PRIVATE_WORKFLOW_GUIDE } from './private-workflow-guide.js';
 import { DbOpenError } from '@relavium/db';
 import { randomUUID } from 'node:crypto';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
@@ -395,7 +396,7 @@ workflow:
           allowedTools: [],
           ...(destination === 'project'
             ? { routePolicy: 'Use only explicitly requested verified project routes.' }
-            : {}),
+            : { workflowGuide: PRIVATE_WORKFLOW_GUIDE }),
           correction: '',
         });
         expect(channel.ui.getSnapshot().kind).toBe('idle');

@@ -669,25 +669,30 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       for (const dep of this.#assignments.get(id)?.dependsOn ?? []) seen.add(dep);
     return seen;
   }
-  #portableWorkflow(jobs: AdaptiveOccurrence[], current: ProjectResult['current']) {
-    let fixed: ProjectRecord['fixed'];
+  #portableWorkflow(
+    jobs: AdaptiveOccurrence[],
+    current: ProjectResult['current'],
+  ): Pick<ProjectRecord, 'fixed' | 'fixedIssue'> {
+    if (this.view.observation.status !== 'complete') return {};
+    if (this.linked) return { fixedIssue: 'linked' };
+    if (jobs.length !== this.#assignments.size) return { fixedIssue: 'session' };
     if (
-      !this.linked &&
-      jobs.length === this.#assignments.size &&
-      this.view.observation.status === 'complete'
-    ) {
-      try {
-        const yaml = this.options.authoringHome
-          ? withAuthoringFacts(this.options.authoringHome, (facts) =>
-              fixedProjectWorkflow('project-review', jobs, facts),
-            )
-          : fixedProjectWorkflow('project-review', jobs);
-        fixed = { yaml, current };
-      } catch {
-        /* A narrowing or a nonportable choice needs fresh authoring. */
-      }
+      jobs.some(
+        ({ assignment: a }) =>
+          a.optional || a.continueFrom || a.inputs.some((input) => input.path !== '.'),
+      )
+    )
+      return { fixedIssue: 'scope' };
+    try {
+      const yaml = this.options.authoringHome
+        ? withAuthoringFacts(this.options.authoringHome, (facts) =>
+            fixedProjectWorkflow('project-review', jobs, facts),
+          )
+        : fixedProjectWorkflow('project-review', jobs);
+      return { fixed: { yaml, current } };
+    } catch {
+      return { fixedIssue: 'validation' };
     }
-    return fixed;
   }
 
   #retain(save: (record: ProjectRecord) => void) {
@@ -750,12 +755,12 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         });
     };
     for (const [id, assignment] of this.#assignments) retainAssignment(id, assignment);
-    const fixed = this.#portableWorkflow(jobs, current);
+    const projection = this.#portableWorkflow(jobs, current);
     save({
       results,
       brief: this.linked ? '' : this.options.brief,
       contexts,
-      ...(fixed ? { fixed } : {}),
+      ...projection,
     });
   }
   async #wait(after: number, ms: number, signal: AbortSignalLike | undefined) {

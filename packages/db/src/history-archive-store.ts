@@ -1,3 +1,4 @@
+import { changeCompositionVisibility } from './composition-store.js';
 import { sessionProject } from './session-visibility.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -278,7 +279,8 @@ export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<st
   const rows = on.all<{ id: string }>(sql`
   WITH candidates(id,first_scope,after_scope,owner) AS (VALUES ${sql.join(values, sql`, `)})
   SELECT c.id FROM candidates c WHERE
-   EXISTS (SELECT 1 FROM session_usage_invocations u WHERE u.session_id=c.id)
+   EXISTS (SELECT 1 FROM private_run_custody p WHERE p.owner_session_id=c.id)
+   OR EXISTS (SELECT 1 FROM session_usage_invocations u WHERE u.session_id=c.id)
    OR EXISTS (SELECT 1 FROM session_model_attempts m WHERE m.session_id=c.id AND m.state='pending')
    OR EXISTS (SELECT 1 FROM run_effects e WHERE e.scope>=c.first_scope AND e.scope<c.after_scope AND e.state<>'committed')
    OR EXISTS (SELECT 1 FROM route_unpriced_grants g
@@ -529,17 +531,23 @@ export function createHistoryArchiveStore(
               }
               let storedRuns = 0;
               for (let index = 0; index < runIds.length; index += OWNER_BATCH_SIZE) {
-                storedRuns += tx
-                  .update(runs)
-                  .set({ deletedAt: archive.archivedAt, historyArchiveId: archive.id })
-                  .where(
-                    and(
-                      visibleRuns,
-                      inArray(runs.status, ARCHIVABLE_RUNS),
-                      inArray(runs.id, runIds.slice(index, index + OWNER_BATCH_SIZE)),
-                    ),
-                  )
-                  .run().changes;
+                storedRuns += changeCompositionVisibility(
+                  tx,
+                  runIds.slice(index, index + OWNER_BATCH_SIZE),
+                  currentTime,
+                  () =>
+                    tx
+                      .update(runs)
+                      .set({ deletedAt: archive.archivedAt, historyArchiveId: archive.id })
+                      .where(
+                        and(
+                          visibleRuns,
+                          inArray(runs.status, ARCHIVABLE_RUNS),
+                          inArray(runs.id, runIds.slice(index, index + OWNER_BATCH_SIZE)),
+                        ),
+                      )
+                      .run().changes,
+                );
               }
               if (storedSessions !== counts.sessionCount || storedRuns !== counts.runCount)
                 throw new HistoryArchiveError('changed');
@@ -634,11 +642,17 @@ export function createHistoryArchiveStore(
             if (!ids.length) break;
             if (ids.some((owner) => runHeld(heldRuns, owner)))
               throw new HistoryArchiveError('changed');
-            const changes = tx
-              .update(runs)
-              .set({ deletedAt: null, historyArchiveId: null })
-              .where(and(runScope, inArray(runs.id, ids)))
-              .run().changes;
+            const changes = changeCompositionVisibility(
+              tx,
+              ids,
+              restoredAt,
+              () =>
+                tx
+                  .update(runs)
+                  .set({ deletedAt: null, historyArchiveId: null })
+                  .where(and(runScope, inArray(runs.id, ids)))
+                  .run().changes,
+            );
             restoredRuns += changes;
             if (changes !== ids.length || restoredRuns > archive.runCount)
               throw new HistoryArchiveError('changed');

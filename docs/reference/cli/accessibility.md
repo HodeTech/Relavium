@@ -221,6 +221,15 @@ wait can start a new chat. See [the review](chat-session.md#the-interrupt-keymap
 - **A card is answered only once it is on screen.** A card answered by a Ctrl chord (a gate, a budget abort, an MCP consent, and the `/import`, `/pricing` and export cards) counts its chord after the frame that shows the card has been painted, after its dwell and quiet gap, and a held key cannot answer the next card; a card that cannot be seen cannot be answered by accident. **The lockout of a card answered by a Ctrl chord runs from the moment the card appeared**, not only from the answer before it, so a key held through the card's opening never answers it at any repeat rate and each refused press restarts the wait; while it holds, the key row says so in words, with `(wait)` after the verb (`[Ctrl+Y] Create them (wait)`), and the row is whole again when the card opens. Two questions are lighter on purpose: the exit guard's `Ctrl+Y` needs the painted frame and the lockout but no dwell or gap, since a key opened it and it is read before it is answered, and the question whether to continue a run parked on media jobs is a Yes/No with No as its default, so an `Enter` typed ahead, `Esc` and `Ctrl+C` all answer No and nothing starts.
 - **Text from files and models stays inside its row.** A gate's message is drawn behind a gutter with host glyphs and answer-chord spellings replaced, an agent's prompt is shown as a scrubbed head, and every line passes the display-boundary sanitizer.
 
+**Activity and review controls.** Use Down on an empty composer or
+Ctrl+Down with a draft. Left and Right switch tabs. Space folds or expands
+a branch and Enter inspects the selected row. Return to chat to answer
+a pending decision. In an enabled release pilot, read the whole paged
+inventory before pressing Enter to review confirmation. Ctrl+Y confirms
+only the displayed decision. Ctrl+N cancels it. Reopen Activity to check
+status if a notice has disappeared. Closing inspection leaves active work
+running.
+
 **MVP-11 unit 8 (2026-11-27): sheets, the wait clock, the inspection popup and the Home's popups** ([ADR-0147](../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md); [chat-session.md](chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27), [home.md](home.md#the-homes-management-popups-mvp-11-unit-8-2026-11-27)) add these, in words and shapes and none in colour alone:
 
 - **A sheet's rule is told from a thin rule without colour.** The cards that ask for a decision (the approval, the agent's question, the checkpoint, and on the Home the gate and budget cards and the exit guard) open with a heavy rule, `━━ Approval needed ━━━ waiting 0:41 ━━`. With `NO_COLOR` or `--no-color` the heavy glyph is `=` and a thin rule is `-` (`== Approval needed ===== waiting 0:41 ==`), so the two stay apart by shape, and the label and the clock are words. The sides are open: no border glyph is read on every line.

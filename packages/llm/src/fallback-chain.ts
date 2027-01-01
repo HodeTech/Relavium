@@ -286,7 +286,7 @@ export interface FallbackChainOptions {
    */
   readonly preAttempt?: PreAttemptHook;
   /** Synchronous host observer of the selected chat request at provider dispatch. */
-  readonly admitRequest?: (request: LlmRequest) => boolean;
+  readonly admitRequest?: (request: LlmRequest, provider: ProviderId) => boolean;
   /** Only while a previously admitted request is still unsent. A
    * resumed hold revalidates the same attempt without a second charge.
    * Return undefined synchronously when ready. Never reset deadlines. */
@@ -2190,7 +2190,7 @@ export class FallbackChain {
   }
 
   #assertCurrentRequest(request: LlmRequest, provider: ProviderId): void {
-    if (this.#options.admitRequest?.(request) === false)
+    if (this.#options.admitRequest?.(request, provider) === false)
       throw new LlmProviderError(
         makeLlmError({
           provider,
@@ -2591,9 +2591,26 @@ export class FallbackChain {
           const admitted = record.preAttemptInfo;
           if (admitted === undefined || this.#dispatches.has(admitted))
             throw new LlmProviderError(this.#cancelledError(info.provider));
-          assertCurrentRequest();
           try {
+            assertActive();
             this.#assertBinding(provider, key);
+            // Resolving the live binding can consume the remaining time
+            // or re-enter an operator hold. This final synchronous commit
+            // cannot wait. Refuse locally before marking any dispatch.
+            assertActive();
+            this.#assertCurrentRequest(request, info.provider);
+            const held = this.#dispatchHold(info.provider, request.signal, undefined, deadline);
+            if (held) {
+              ignoreObserverRejection(held);
+              throw new LlmProviderError(
+                makeLlmError({
+                  provider: info.provider,
+                  kind: 'bad_request',
+                  code: 'dispatch_admission_refused',
+                  message: 'The request was paused before dispatch.',
+                }),
+              );
+            }
             assertActive();
           } catch (error) {
             boundaryFailure({ kind: 'admission', error });

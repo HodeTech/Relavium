@@ -319,6 +319,19 @@ describe('logsCommand', () => {
         cumulativeConservativeMicrocents: 9876,
       },
       {
+        type: 'node:completed',
+        nodeId: 'reader',
+        output: '',
+        durationMs: 20,
+        tokensUsed: { input: 4, output: 2 },
+        evidence: {
+          stage: 'generation',
+          send: 'received',
+          delivery: 'missing',
+          stopReason: 'stop',
+        },
+      },
+      {
         type: 'run:completed',
         outputs: {},
         totalTokensUsed: { input: 4, output: 2 },
@@ -372,6 +385,15 @@ describe('logsCommand', () => {
     expect(logsCommand({ runId: 'raw-accounting' }, deps(plain.io))).toBe(EXIT_CODES.success);
     expect(plain.out()).toMatch(/cost:usage_pending n1\n/u);
     expect(plain.out()).toMatch(/cost:usage_disposition n1\n/u);
+    expect(plain.out()).toMatch(/node:completed reader\n/u);
+    const ci = captureIo({ TERM: 'xterm', CI: 'true' });
+    expect(
+      logsCommand(
+        { runId: 'raw-accounting' },
+        deps({ ...ci.io, stdinIsTty: true, stdoutIsTty: true }),
+      ),
+    ).toBe(EXIT_CODES.success);
+    expect(ci.out()).toBe(plain.out());
     const human = captureIo({ TERM: 'xterm' });
     expect(
       logsCommand(
@@ -380,6 +402,7 @@ describe('logsCommand', () => {
       ),
     ).toBe(EXIT_CODES.success);
     expect(human.out()).toContain('cost:usage_pending n1 - Usage pending');
+    expect(human.out()).toContain('output missing / finish stop');
     expect(human.out()).toContain('cost:usage_disposition n1 - 2 out - incomplete');
     expect(human.out()).toContain('~$0.00009876 estimated, possibly billed (~$0.00009876 total)');
     expect(human.out()).not.toMatch(

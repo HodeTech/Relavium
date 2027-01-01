@@ -1,3 +1,14 @@
+import { publishPortableComparison } from '../authoring/portable-procedure.test-support.js';
+import { procedureDraft, suppliedExamples } from '@relavium/authoring';
+import { previewRows } from '../authoring/private-preview.js';
+import { compareHistory } from '../authoring/run-comparison.js';
+import { createRunHistoryReader } from '@relavium/db';
+import {
+  TREE_ROOT,
+  TREE_LEAF,
+  invalidChildren,
+  childSource,
+} from '../run-core/composition.test-support.js';
 /**
  * The Home's leg manager ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)
  * §1 to §3, §6, §7).
@@ -14,6 +25,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -59,7 +71,14 @@ import { hostedRunHeld } from '../history/session-writer.js';
 import { createHostedActivityPort } from './hosted-activity.js';
 import { RunResources } from '../run-core/run-resources.js';
 import type { CliIo } from '../process/io.js';
-import { captureIo } from '../test-support.js';
+import { captureIo, parseNdjson } from '../test-support.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { RunEventSchema } from '@relavium/shared';
+import { isCorruptRunEventError } from '@relavium/db';
+import { readHistoryCheckpoint } from '../engine/checkpointer.js';
+import { toUserFacing } from '../process/errors.js';
+import { EXIT_CODES } from '../process/exit-codes.js';
 import { WORKFLOW_SOURCE_CHANGED, workflowSourceDigest } from '../run-core/source-digest.js';
 import {
   PROJECT_DIRECTORY_CHANGED,
@@ -207,7 +226,7 @@ interface Rig {
   readonly registered: InvocationOwner[];
   readonly homeIo: ReturnType<typeof captureIo>;
   /** How many engines were built. */
-  readonly builds: ReturnType<typeof vi.fn>;
+  readonly builds: ReturnType<typeof vi.fn<() => void>>;
   /** The options every engine was built with. */
   readonly engineOptions: (BuildEngineOptions | undefined)[];
   readonly sweepMedia: ReturnType<typeof vi.fn>;
@@ -352,7 +371,7 @@ function scriptedHandle(runId: string, script: Script) {
 /** An engine builder whose engine hands back the scripted handle instead of running the workflow. */
 function scriptedBuild(
   handle: RunHandle,
-  builds: ReturnType<typeof vi.fn>,
+  builds: ReturnType<typeof vi.fn<() => void>>,
 ): (options?: BuildEngineOptions) => Promise<WorkflowEngine> {
   return () => {
     builds();
@@ -1713,3 +1732,858 @@ describe('a start bound to the digest of a confirmed file (LAUNCH-5)', () => {
     expect(r.builds).toHaveBeenCalledTimes(2);
   });
 });
+
+it.each(invalidChildren)(
+  'rejects %s in Home before review or any child admission',
+  async (mode) => {
+    mkdirSync(join(root, '.relavium'));
+    const workflow = writeWorkflow('main.relavium.yaml', TREE_ROOT);
+    writeWorkflow('leaf.relavium.yaml', childSource(mode));
+    const review = vi.fn(async () => Promise.resolve(true));
+    const prompt = vi.fn(() =>
+      Promise.resolve({ decision: 'approved', decidedBy: 'operator' } as const),
+    );
+    const owner = rig({ tree: { review, prompter: { prompt } } });
+    try {
+      await expect(
+        owner.host.start({ workflow, rawInputs: {}, reviewProjectTree: true }),
+      ).resolves.toMatchObject({
+        kind: 'refused',
+        reason: 'rejected',
+        message:
+          mode === 'cycle'
+            ? 'Workflow composition refused. A workflow references itself directly or through another child. Remove the cycle.'
+            : mode === 'over-expanded'
+              ? 'Workflow composition refused. Expanded graph exceeds admission ceilings.'
+              : 'Cannot admit the complete workflow tree. Check the project sources, mappings and tool-free text routes.',
+      });
+      expect(review).not.toHaveBeenCalled();
+      expect(prompt).not.toHaveBeenCalled();
+      expect(runCount()).toBe(0);
+    } finally {
+      await owner.host.close();
+    }
+  },
+);
+
+it('reviews project dependencies and answers the linked gate inside the Home leg', async () => {
+  mkdirSync(join(root, '.relavium'), { recursive: true });
+  const workflow = writeWorkflow('morning.relavium.yaml', TREE_ROOT);
+  writeWorkflow('leaf.relavium.yaml', TREE_LEAF);
+  const cards: string[] = [];
+  const prompt = vi.fn(() =>
+    Promise.resolve({ decision: 'approved', decidedBy: 'operator' } as const),
+  );
+  const r = rig({
+    tree: {
+      prompter: { prompt },
+      review: (card) => {
+        cards.push(...card.details);
+        return Promise.resolve(true);
+      },
+    },
+  });
+  try {
+    const request = { workflow, rawInputs: {} };
+    expect((await r.host.start(request)).kind).toBe('refused');
+    expect(cards).toEqual([]);
+    const end = await started(r.host.start({ ...request, reviewProjectTree: true }));
+    expect(end.terminal.disposition).toBe('completed');
+    expect(cards.join(' ')).toContain('leaf.relavium.yaml');
+    expect(cards.join(' ')).toContain('report → summary');
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(runCount()).toBe(2);
+  } finally {
+    await r.host.close();
+  }
+});
+
+it.each(['compare', 'joint-approval'] as const)(
+  'compares real Home histories of the saved %s procedure',
+  async (objective) => {
+    const home = mkdtempSync(join(tmpdir(), 'host-procedure-'));
+    scratch.push(home);
+    fallbackHome = home;
+    mkdirSync(join(home, '.relavium'));
+    client.sqlite.close();
+    client = createClient(join(home, '.relavium', 'history.db'));
+    runMigrations(client.db);
+    const cwd = realpathSync(root);
+    const { host } = rig({ homeDir: home }, cwd);
+    const slug = 'reopen-history';
+    const examples = suppliedExamples(objective, slug);
+    const dir = join(cwd, '.relavium', 'workflows');
+    mkdirSync(dir, { recursive: true });
+    const workflow = join(dir, slug + '.relavium.yaml');
+    writeFileSync(workflow, procedureDraft(examples, slug));
+    writeFileSync(join(dir, slug + '.relavium.cases.json'), examples);
+    const reader = createRunHistoryReader(client.db);
+    async function launch(variant: boolean) {
+      const rawInputs: Record<string, string> = {};
+      if (objective === 'compare')
+        Object.assign(rawInputs, {
+          al: variant ? '7' : '5',
+          ar: '5',
+          bl: '21',
+          br: '12',
+          cl: '0',
+          cr: '0',
+        });
+      const start = await started(host.start({ workflow, rawInputs }));
+      const { runId } = start;
+      const events = () => reader.loadRunEvents(runId);
+      if (objective === 'joint-approval') {
+        expect(start.handedOff).toBe(true);
+        const pauses = events().filter((e) => e.type === 'human_gate:paused');
+        expect(pauses).toHaveLength(2);
+        for (const pause of variant ? pauses.reverse() : pauses) {
+          const decision =
+            variant && pause.nodeId === 'a' ? rejectionDecision() : approvalDecision();
+          await started(host.resume({ runId, kind: 'human', gate: pause.gateId, decision }));
+        }
+        expect(events().filter((e) => e.type === 'human_gate:resumed')).toHaveLength(2);
+      }
+      expect(events().at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: {
+          answer:
+            objective === 'compare'
+              ? { direction: [variant ? 1 : 0, 1, 0] }
+              : { value: variant ? 'NO' : 'YES' },
+        },
+      });
+      return runId;
+    }
+    try {
+      expect(runCount()).toBe(0);
+      const first = await launch(false);
+      const second = await launch(true);
+      const text = compareHistory({ cwd, home }, first, second);
+      expect(text).toContain('Same recorded workflow');
+      const shown = previewRows(text ?? '').join('\n');
+      expect(shown).not.toContain('U+');
+      expect(shown).toContain('split - same recorded step');
+      expect(shown).toContain('combine - same recorded step');
+      if (objective === 'joint-approval') expect(shown).toContain('a - same recorded step');
+      expect(runCount()).toBe(2);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it.each(['approved', 'rejected', 'concurrent'] as const)(
+  'keeps the exact parked comparison across a new file and fresh owner · %s',
+  async (mode) => {
+    const { makeDifferenceDraft } = await import('../authoring/review-differences.js');
+    const { gateCommand } = await import('../commands/gate.js');
+    const cwd = realpathSync(root);
+    const path = join(cwd, 'history.db');
+    client.sqlite.close();
+    client = createClient(path);
+    runMigrations(client.db);
+    const first = rig({}, cwd);
+    const draft = makeDifferenceDraft({ cwd, home: first.home });
+    expect(draft.generated).toBe(false);
+    expect(draft.tools).toEqual([]);
+    expect(draft.routes).toEqual([]);
+    const workflow = writeWorkflow(draft.slug + '.relavium.yaml', draft.content);
+    const rawInputs = { al: '5', ar: '5', bl: '21', br: '12', cl: '0', cr: '0' };
+    const history = createRunHistoryReader(client.db);
+    const same = await started(
+      first.host.start({ workflow, rawInputs: { ...rawInputs, bl: '12' } }),
+    );
+    expect(history.loadRunEvents(same.runId).at(-1)).toMatchObject({
+      type: 'run:completed',
+      outputs: { answer: { review: 'unnecessary', comparison: { direction: [0, 0, 0] } } },
+    });
+    const parked = await started(first.host.start({ workflow, rawInputs }));
+    expect(parked.handedOff).toBe(true);
+    const { runId } = parked;
+    const events = () => history.loadRunEvents(runId);
+    const pause = events().find((e) => e.type === 'human_gate:paused');
+    if (!pause) throw Error('No recorded decision');
+    expect(pause.message).toContain('B 21 vs 12');
+    expect(events().some((e) => e.type === 'node:started' && e.nodeId === 'decided')).toBe(false);
+    await first.host.close();
+    writeFileSync(workflow, procedureDraft(suppliedExamples('compare', draft.slug), draft.slug));
+    const reopened = rig({ homeDir: first.home }, cwd);
+    const other = createClient(path);
+    const cli = (gate: string) => {
+      const io = captureIo();
+      return gateCommand(
+        { runId, gate, reject: true },
+        {
+          io: io.io,
+          global: { cwd, configPath: undefined, verbosity: 'normal', json: true, color: false },
+          invocation: invocationFixture().invocation,
+          openDb: () => ({ db: other.db, close: () => {} }),
+        },
+      );
+    };
+    try {
+      const resume = () =>
+        reopened.host.resume({
+          runId,
+          gate: pause.gateId,
+          kind: 'human',
+          decision: mode === 'rejected' ? rejectionDecision() : approvalDecision(),
+        });
+      const before = events();
+      await expect(cli('wrong-gate')).rejects.toMatchObject({ code: 'invalid_invocation' });
+      expect(events()).toEqual(before);
+      if (mode === 'concurrent') {
+        const [home, shell] = await Promise.allSettled([resume(), cli(pause.gateId)]);
+        if (home.status === 'fulfilled' && home.value.kind === 'started') await home.value.ended;
+        expect(
+          (home.status === 'fulfilled' && home.value.kind === 'started') ||
+            (shell.status === 'fulfilled' && shell.value === 0),
+        ).toBe(true);
+      } else await started(resume());
+      const accepted = events().filter((e) => e.type === 'human_gate:resumed');
+      expect(accepted).toHaveLength(1);
+      // Ordinary 1.0 resumes may omit the wire gate ID. Resolve the
+      // only pending pause at this point, never guess from display order.
+      const [answer] = accepted;
+      if (!answer) throw Error('Missing answer');
+      expect(answer).toMatchObject({ nodeId: 'review', runId });
+      expect(
+        events().filter(
+          (e) => e.type === 'human_gate:paused' && e.sequenceNumber < answer.sequenceNumber,
+        ),
+      ).toEqual([pause]);
+      expect(answer.gateId ?? pause.gateId).toBe(pause.gateId);
+      const decision = accepted[0]?.decision;
+      if (mode !== 'concurrent') expect(decision).toBe(mode);
+      expect(
+        events().filter((e) => e.type === 'node:started' && e.nodeId === 'decided'),
+      ).toHaveLength(1);
+      expect(events().at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: { answer: { review: decision, comparison: { direction: [0, 1, 0] } } },
+      });
+      const done = events();
+      await cli(pause.gateId);
+      expect(events()).toEqual(done);
+      const current = await started(reopened.host.start({ workflow, rawInputs }));
+      expect(current.runId).not.toBe(runId);
+      expect(history.loadRunEvents(current.runId).at(-1)).toMatchObject({
+        type: 'run:completed',
+        outputs: { answer: { direction: [0, 1, 0] } },
+      });
+      expect(events()).toEqual(done);
+    } finally {
+      await reopened.host.close();
+      other.sqlite.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it(
+  'launches the reviewed portable comparison from Home with fresh values only',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'host-portable-'));
+    scratch.push(home);
+    fallbackHome = home;
+    mkdirSync(join(home, '.relavium'));
+    client.sqlite.close();
+    client = createClient(join(home, '.relavium', 'history.db'));
+    runMigrations(client.db);
+    const cwd = realpathSync(root);
+    const { host } = rig({ homeDir: home }, cwd);
+    try {
+      mkdirSync(join(cwd, '.relavium', 'workflows'), { recursive: true });
+      const reviewed = await publishPortableComparison({ cwd, home }, 'released-counts');
+      const { workflow, expectedSourceDigest, expectedArtifactIdentity } = reviewed;
+      const launch = (rawInputs: Record<string, string>) =>
+        host.start({ workflow, rawInputs, expectedSourceDigest, expectedArtifactIdentity });
+      expect(runCount()).toBe(0);
+      expect(await launch(reviewed.missing)).toMatchObject({ kind: 'refused', reason: 'rejected' });
+      expect(runCount()).toBe(0);
+      const reader = createRunHistoryReader(client.db);
+      const first = await started(launch(reviewed.baseline));
+      const second = await started(launch(reviewed.changed));
+      reviewed.validate(reader.loadRunEvents(first.runId), false);
+      reviewed.validate(reader.loadRunEvents(second.runId), true);
+      expect(compareHistory({ cwd, home }, first.runId, second.runId)).toContain(
+        'Same recorded workflow',
+      );
+      expect(runCount()).toBe(2);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it(
+  'binds a fresh agent reference but resumes the original decision across external changes',
+  async () => {
+    const { prepareAuthoredWorkflow } = await import('../authoring/preflight.js');
+    const { parseWorkflow } = await import('@relavium/core');
+    const { scriptedResolver, textTurn } = await import('../chat/test-support.js');
+    const cwd = realpathSync(root);
+    const home = mkdtempSync(join(tmpdir(), 'reference-history-'));
+    scratch.push(home);
+    fallbackHome = home;
+    mkdirSync(join(home, '.relavium'));
+    mkdirSync(join(cwd, '.git'));
+    const dbPath = join(home, '.relavium', 'history.db');
+    client.sqlite.close();
+    client = createClient(dbPath);
+    runMigrations(client.db);
+    const yaml = `schema_version: '1.0'
+workflow:
+  id: reference-control
+  inputs:
+    - { name: n, type: number }
+  agents:
+    - { $ref: reader.agent.yaml }
+  nodes:
+    - { id: start, type: input }
+    - { id: confirm, type: human_gate, gate_type: approval }
+    - { id: read, type: agent, agent_ref: reader, prompt_template: 'Check {{inputs.n}}' }
+    - id: decide
+      type: condition
+      expression: "run.outputs.read === 'pass'"
+      branches: [{ when: true, target_node: match }]
+      default: check
+    - { id: match, type: transform, transform: '1' }
+    - { id: check, type: transform, transform: '0' }
+    - { id: answer, type: output }
+  edges:
+    - { from: start, to: confirm }
+    - { from: confirm, to: read }
+    - { from: read, to: decide }
+    - { from: match, to: answer }
+    - { from: check, to: answer }
+`;
+    const original = {
+      id: 'reader',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-6',
+      system_prompt: 'PRIVATE_RULE_1',
+      tools: ['read_file'],
+      max_tokens: 128,
+    };
+    const rawInputs = { n: '42' };
+    const source = join(cwd, 'trial.relavium.yaml');
+    const ref = join(cwd, 'reader.agent.yaml');
+    writeFileSync(source, yaml);
+    writeFileSync(ref, JSON.stringify(original));
+    const requests: import('@relavium/llm').LlmRequest[] = [];
+    const providers = scriptedResolver(
+      ['pass', 'pass', 'pass', 'pass', 'pass', 'pass', 'fail', 'pass'].map(textTurn),
+      'anthropic',
+      (request) => requests.push(request),
+    );
+    const launch = (workflow: string) => ({
+      workflow,
+      rawInputs,
+      expectedSourceDigest: workflowSourceDigest(yaml),
+      expectedReferenceDigest: prepareAuthoredWorkflow(parseWorkflow(yaml), workflow, home)
+        .referenceDigest,
+    });
+    const initial = launch(source);
+    expect(initial.expectedReferenceDigest).toBeDefined();
+    const first = rig({ homeDir: home, providers }, cwd);
+    const parked = await started(first.host.start(initial));
+    expect(parked.handedOff).toBe(true);
+    await first.host.close();
+    expect(requests).toEqual([]);
+    client.sqlite.close();
+    client = createClient(dbPath);
+    const { host } = rig({ homeDir: home, providers }, cwd);
+    const history = createRunHistoryReader(client.db);
+    const answer = async (runId: string) => {
+      const pause = history.loadRunEvents(runId).find((e) => e.type === 'human_gate:paused');
+      if (!pause) throw Error('Missing original decision');
+      const end = await started(
+        host.resume({ runId, kind: 'human', gate: pause.gateId, decision: approvalDecision() }),
+      );
+      expect(end.terminal.disposition).toBe('completed');
+      const events = history.loadRunEvents(runId);
+      expect(events.filter((e) => e.type === 'human_gate:resumed')).toHaveLength(1);
+      expect(events.filter((e) => e.type === 'node:started' && e.nodeId === 'read')).toHaveLength(
+        1,
+      );
+      return events;
+    };
+    try {
+      writeFileSync(ref, JSON.stringify({ ...original, tools: [] }));
+      expect(await host.start(initial)).toMatchObject({ kind: 'refused' });
+      expect(requests).toEqual([]);
+      expect(runCount()).toBe(1);
+      const streamGaps = (rows: Awaited<ReturnType<typeof answer>>) => {
+        const gaps = rows.filter(
+          (row, i) => row.sequenceNumber > (rows[i - 1]?.sequenceNumber ?? -1) + 1,
+        ).length;
+        expect(gaps).toBeGreaterThan(0);
+        return 'Stream gaps with verified durable predecessors - ' + gaps;
+      };
+      const originalGaps = streamGaps(await answer(parked.runId));
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.system).toContain(original.system_prompt);
+      expect(requests[0]?.tools?.map((t) => t.name)).toEqual(['read_file']);
+      expect(JSON.stringify(requests[0]?.messages)).toContain('42');
+      const moved = join(cwd, 'moved');
+      mkdirSync(moved);
+      const alternate = join(moved, 'trial.relavium.yaml');
+
+      rmSync(ref);
+      expect(await host.start(initial)).toMatchObject({ kind: 'refused' });
+      expect(runCount()).toBe(1);
+      const rule = { system_prompt: 'PRIVATE_RULE_2' };
+      const model = { model: 'claude-haiku-4-5' };
+      const grant = { tools: [] };
+      let last = '';
+      for (const [variant, difference, expected] of [
+        ['agent', { max_tokens: 96 }, 'agent definition'],
+        ['rule', rule, 'agent definition, rule'],
+        ['route', model, 'agent definition, declared route'],
+        ['grant', grant, 'agent definition, tool policy'],
+        [
+          'combined',
+          { ...rule, ...model, ...grant },
+          'agent definition, rule, declared route, tool policy',
+        ],
+        ['verdict', {}, 'same recorded step'],
+        ['moved', rule, 'agent definition, rule'],
+      ] as const) {
+        if (variant === 'moved') renameSync(source, alternate);
+        const workflow = variant === 'moved' ? alternate : source;
+        const agent = { ...original, ...difference };
+        writeFileSync(
+          variant === 'moved' ? join(moved, 'reader.agent.yaml') : ref,
+          JSON.stringify(agent),
+        );
+        const before = requests.length;
+        if (variant !== 'verdict') {
+          expect(await host.start({ ...initial, workflow })).toMatchObject({ kind: 'refused' });
+          expect(requests).toHaveLength(before);
+          expect(runCount()).toBe(before);
+        }
+        const next = await started(host.start(launch(workflow)));
+        expect(next.handedOff).toBe(true);
+        const events = await answer(next.runId);
+        last = next.runId;
+        expect(requests).toHaveLength(before + 1);
+        const actual = requests[before];
+        expect(actual?.system).toContain(agent.system_prompt);
+        expect(actual?.model).toBe(agent.model);
+        expect(actual?.maxTokens).toBe(agent.max_tokens);
+        expect(actual?.tools?.map((t) => t.name) ?? []).toEqual(agent.tools);
+        expect(actual?.messages).toEqual(requests[0]?.messages);
+        expect(
+          events.filter(
+            (e) => e.type === 'node:started' && (e.nodeId === 'check' || e.nodeId === 'match'),
+          ),
+        ).toMatchObject([{ nodeId: variant === 'verdict' ? 'check' : 'match' }]);
+        const report = compareHistory({ cwd, home }, parked.runId, next.runId);
+        expect(report?.split('\n')).toContain(
+          'read - ' + (variant === 'verdict' ? '' : 'Changed or unknown - ') + expected,
+        );
+        expect(report?.split('\n').filter((line) => line.startsWith('Stream gaps'))).toEqual([
+          originalGaps,
+          streamGaps(events),
+        ]);
+        expect(report).not.toMatch(/PRIVATE_|read_file|claude|anthropic/u);
+        if (variant !== 'verdict') expect(report).not.toContain('Recorded execution changed');
+        if (variant === 'verdict')
+          expect(
+            report?.split('\n').filter((line) => line.startsWith('Recorded execution changed')),
+          ).toEqual(['Recorded execution changed - match', 'Recorded execution changed - check']);
+        expect(requests).toHaveLength(before + 1);
+      }
+      expect(runCount()).toBe(8);
+      const remove = client.sqlite.prepare(
+        "DELETE FROM run_events WHERE run_id=? AND event_type='cost:usage_pending'",
+      );
+      expect(remove.run(last).changes).toBe(1);
+      expect(compareHistory({ cwd, home }, parked.runId, last)).toBeUndefined();
+      expect(runCount()).toBe(8);
+      expect(requests).toHaveLength(8);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+// The CLI and Home must recover the same pair of independent decisions
+// even when each has a different connection and the YAML has since changed.
+async function parkPair() {
+  const { gateCommand } = await import('../commands/gate.js');
+  const cwd = realpathSync(root);
+  mkdirSync(join(cwd, '.relavium'), { mode: 0o700 });
+  const path = join(cwd, 'two-decisions.db');
+  client.sqlite.close();
+  client = createClient(path);
+  runMigrations(client.db);
+  const initial = rig({}, cwd);
+  const slug = 'two-decisions';
+  const workflow = writeWorkflow(
+    slug + '.relavium.yaml',
+    procedureDraft(suppliedExamples('joint-approval', slug), slug),
+  );
+  const parked = await started(initial.host.start({ workflow, rawInputs: {} }));
+  await initial.host.close();
+  expect(parked.handedOff).toBe(true);
+  const { runId } = parked;
+  const reader = () => createRunHistoryReader(client.db);
+  const events = () => reader().loadRunEvents(runId);
+  const pending = () =>
+    readHistoryCheckpoint(reader(), runId)
+      ?.pendingGates.map((g) => g.gateId)
+      .sort();
+  const answers = () => events().filter((e) => e.type === 'human_gate:resumed');
+  const allowed = () => events().filter((e) => e.type === 'node:started' && e.nodeId === 'allowed');
+  const pauses = events().filter((e) => e.type === 'human_gate:paused');
+  const gate = (node: string) => {
+    const pause = pauses.find((e) => e.nodeId === node);
+    if (!pause) throw Error('Missing decision');
+    return pause.gateId;
+  };
+  expect(gate('a')).not.toBe(gate('b'));
+  expect(pending()).toEqual([gate('a'), gate('b')].sort());
+  expect(answers()).toEqual([]);
+  expect(allowed()).toEqual([]);
+  const open = (beforeAnswer?: () => Promise<void>) => {
+    if (client.sqlite.open) client.sqlite.close();
+    client = createClient(path);
+    return rig(
+      {
+        homeDir: initial.home,
+        buildEngine: (options) => {
+          const current = options?.host;
+          if (!current || !beforeAnswer) return buildEngine(options);
+          return buildEngine({
+            ...options,
+            host: {
+              ...current,
+              store: {
+                ...current.store,
+                persistEvent: async (...args) => {
+                  if (args[0].type === 'human_gate:resumed') await beforeAnswer();
+                  await current.store.persistEvent(...args);
+                },
+              },
+            },
+          });
+        },
+      },
+      cwd,
+    ).host;
+  };
+  const home = (host: RunHost, node: string, approve: boolean) =>
+    host.resume({
+      kind: 'human',
+      runId,
+      gate: gate(node),
+      decision: approve ? approvalDecision() : rejectionDecision(),
+    });
+  async function shell(node: string, approve: boolean, noop = false) {
+    const capture = captureIo();
+    const other = createClient(path);
+    try {
+      const code = await gateCommand(
+        { runId, gate: gate(node), ...(approve ? { approve: true } : { reject: true }) },
+        {
+          io: capture.io,
+          global: { cwd, configPath: undefined, verbosity: 'normal', json: true, color: false },
+          invocation: invocationFixture().invocation,
+          openDb: () => ({ db: other.db, close: () => {} }),
+        },
+      ).catch((cause: unknown) => {
+        expect(capture.out()).toBe('');
+        if (isCorruptRunEventError(cause))
+          expect(toUserFacing(cause).exitCode).toBe(EXIT_CODES.workflowFailed);
+        else expect(toUserFacing(cause).exitCode).toBe(EXIT_CODES.runOwnedElsewhere);
+        throw cause;
+      });
+      const output = parseNdjson(capture.out()).map((e) => RunEventSchema.parse(e));
+      if (!noop) {
+        expect(output.at(-1)?.type).toBe(
+          code === EXIT_CODES.gatePaused ? 'run:paused' : 'run:completed',
+        );
+        expect(output.filter((e) => e.type === 'human_gate:resumed')).toMatchObject([
+          { runId, nodeId: node, decision: approve ? 'approved' : 'rejected' },
+        ]);
+        const durable = events();
+        const answer = durable.findIndex(
+          (e) => e.type === 'human_gate:resumed' && e.nodeId === node,
+        );
+        expect(answer).toBeGreaterThan(0);
+        expect(output).toEqual(durable.slice(answer));
+      } else {
+        expect(code).toBe(EXIT_CODES.success);
+        expect(output).toEqual([]);
+        expect(capture.err()).not.toBe('');
+      }
+      return { code, output };
+    } finally {
+      other.sqlite.close();
+    }
+  }
+  function verify(a: boolean, b: boolean) {
+    expect(answers()).toHaveLength(2);
+    for (const [id, approve] of Object.entries({ a, b })) {
+      const answer = answers().find((e) => e.nodeId === id);
+      expect(answer).toMatchObject({
+        runId,
+        nodeId: id,
+        decision: approve ? 'approved' : 'rejected',
+        decidedBy: 'cli',
+      });
+      if (!answer) throw Error('Missing decision');
+      const preceding = events().filter(
+        (e) =>
+          e.type === 'human_gate:paused' &&
+          e.nodeId === id &&
+          e.sequenceNumber < answer.sequenceNumber,
+      );
+      expect(preceding).toMatchObject([{ runId, gateId: gate(id) }]);
+      if (answer.gateId !== undefined) expect(answer.gateId).toBe(gate(id));
+      for (const step of allowed())
+        expect(step.sequenceNumber).toBeGreaterThan(answer.sequenceNumber);
+    }
+    expect(allowed()).toHaveLength(a && b ? 1 : 0);
+    expect(events().at(-1)).toMatchObject({
+      type: 'run:completed',
+      totalCostMicrocents: 0,
+      outputs: { answer: { value: a && b ? 'YES' : 'NO' } },
+    });
+    expect(pending()).toEqual([]);
+  }
+  writeFileSync(workflow, procedureDraft(suppliedExamples('compare', slug), slug));
+  return {
+    cwd,
+    dir: initial.home,
+    runId,
+    workflow,
+    events,
+    pending,
+    gate,
+    answers,
+    allowed,
+    open,
+    home,
+    shell,
+    verify,
+  };
+}
+
+it.each(
+  [true, false].flatMap((a) =>
+    [true, false].flatMap((b) => ['a', 'b', 'concurrent'].map((order) => ({ a, b, order }))),
+  ),
+)(
+  'coordinates parked Home and JSON answers $a / $b in order $order',
+  async ({ a, b, order }) => {
+    const pair = await parkPair();
+    let blocked: unknown;
+    let host = pair.open(
+      order === 'concurrent'
+        ? async () => {
+            blocked = await pair.shell('b', b).catch((cause: unknown) => cause);
+          }
+        : undefined,
+    );
+    try {
+      if (order === 'concurrent') {
+        const result = await started(pair.home(host, 'a', a));
+        expect(blocked).toMatchObject({ code: 'run_owned_elsewhere' });
+        expect(result).toMatchObject({ handedOff: true, terminal: { disposition: 'paused' } });
+        expect(pair.answers()).toMatchObject([{ nodeId: 'a' }]);
+        expect(pair.allowed()).toEqual([]);
+        expect(pair.pending()).toEqual([pair.gate('b')]);
+        await host.close();
+        host = pair.open();
+        expect((await pair.shell('b', b)).code).toBe(EXIT_CODES.success);
+      } else {
+        const first = order === 'a' ? 'a' : 'b';
+        const next = first === 'a' ? 'b' : 'a';
+        if (first === 'a') expect((await started(pair.home(host, 'a', a))).handedOff).toBe(true);
+        else expect((await pair.shell('b', b)).code).toBe(EXIT_CODES.gatePaused);
+        await host.close();
+        host = pair.open();
+        expect(pair.answers()).toMatchObject([{ nodeId: first }]);
+        expect(pair.allowed()).toEqual([]);
+        expect(pair.pending()).toEqual([pair.gate(next)]);
+        const before = pair.events();
+        for (const choice of [true, false]) {
+          expect((await pair.shell(first, choice, true)).output).toEqual([]);
+          expect((await pair.home(host, first, choice)).kind).toBe('settled');
+        }
+        expect(pair.events()).toEqual(before);
+        if (next === 'b') expect((await pair.shell(next, b)).code).toBe(EXIT_CODES.success);
+        else await started(pair.home(host, next, a));
+      }
+      pair.verify(a, b);
+      const done = pair.events();
+      for (const id of ['a', 'b']) {
+        expect((await pair.shell(id, true, true)).output).toEqual([]);
+        expect((await pair.home(host, id, false)).kind).toBe('settled');
+      }
+      if (order === 'a' && a && b) {
+        const fresh = await started(
+          host.start({
+            workflow: pair.workflow,
+            rawInputs: { al: '1', ar: '2', bl: '0', br: '0', cl: '2', cr: '1' },
+          }),
+        );
+        expect(fresh.runId).not.toBe(pair.runId);
+        expect(createRunHistoryReader(client.db).loadRunEvents(fresh.runId).at(-1)).toMatchObject({
+          type: 'run:completed',
+          outputs: { answer: { direction: [-1, 0, 1] } },
+        });
+      }
+      expect(pair.events()).toEqual(done);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it(
+  'declines damaged parked evidence through both clients without advancing',
+  async () => {
+    const pair = await parkPair();
+    const host = pair.open();
+    try {
+      const pause = pair.events().find((e) => e.type === 'human_gate:paused');
+      if (!pause) throw Error('Missing gate');
+      client.sqlite
+        .prepare("UPDATE run_events SET payload_json='unreadable' WHERE run_id=? AND seq=?")
+        .run(pair.runId, pause.sequenceNumber);
+      const rows = () =>
+        client.sqlite
+          .prepare('SELECT * FROM run_events WHERE run_id=? ORDER BY seq')
+          .all(pair.runId);
+      const before = rows();
+      expect((await pair.home(host, 'a', true)).kind).toBe('refused');
+      const error: unknown = await pair.shell('b', true).catch((cause: unknown) => cause);
+      expect(isCorruptRunEventError(error)).toBe(true);
+      expect(toUserFacing(error).exitCode).toBe(EXIT_CODES.workflowFailed);
+      expect(rows()).toEqual(before);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);
+
+it.each(['uncommitted', 'committed', 'parked'])(
+  'recovers a killed decision writer · %s',
+  async (boundary) => {
+    const pair = await parkPair();
+    const initial = pair.events();
+    client.sqlite.close();
+    const child = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../commands/fixtures/gate-interruption.mjs', import.meta.url)),
+        pair.runId,
+        pair.gate('a'),
+        boundary,
+      ],
+      {
+        cwd: pair.cwd,
+        encoding: 'utf8',
+        timeout: WAIT_MS,
+        killSignal: 'SIGKILL',
+        env: {
+          PATH: process.env['PATH'] ?? '',
+          HOME: pair.dir,
+          USERPROFILE: pair.dir,
+          TMPDIR: pair.cwd,
+          NO_COLOR: '1',
+        },
+      },
+    );
+    expect(child.error).toBeUndefined();
+    expect(child.stdout, child.stderr).toBe(boundary);
+    if (process.platform !== 'win32') expect(child.signal).toBe('SIGKILL');
+    else expect(child.status).not.toBe(0);
+    const missing = boundary === 'uncommitted';
+    const first = pair.open();
+    const before = pair.events();
+    const expected = missing ? [pair.gate('a'), pair.gate('b')].sort() : [pair.gate('b')];
+    expect(pair.pending()).toEqual(expected);
+    expect(pair.allowed()).toEqual([]);
+    expect(pair.answers()).toHaveLength(missing ? 0 : 1);
+    if (missing) expect(before).toEqual(initial);
+    else if (boundary === 'committed')
+      expect(before.at(-1)).toMatchObject({
+        type: 'human_gate:resumed',
+        nodeId: 'a',
+        decision: 'approved',
+        decidedBy: 'cli',
+      });
+    else
+      expect(before.at(-1)).toMatchObject({
+        type: 'run:paused',
+        pendingGateCount: 1,
+        gateIds: [pair.gate('b')],
+      });
+    await first.close();
+    const host = pair.open();
+    try {
+      expect(pair.events()).toEqual(before);
+      expect(pair.pending()).toEqual(expected);
+      // Simulate expiry of the abandoned writer's lease, never steal a live one.
+      expect(
+        client.sqlite.prepare('UPDATE run_leases SET expires_at=0 WHERE run_id=?').run(pair.runId)
+          .changes,
+      ).toBe(1);
+      if (missing) await started(pair.home(host, 'a', false));
+      else expect((await pair.shell('a', false, true)).output).toEqual([]);
+      expect(pair.allowed()).toEqual([]);
+      expect((await pair.shell('b', true)).code).toBe(EXIT_CODES.success);
+      pair.verify(!missing, true);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS * 2,
+);
+
+it(
+  'fences the stale Home decision on lease transfer before append',
+  async () => {
+    const pair = await parkPair();
+    let committed: RunEvent[] | undefined;
+    let transferError: unknown;
+    const host = pair.open(async () => {
+      try {
+        const before = pair.events();
+        await expect(pair.shell('a', false)).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+        expect(pair.events()).toEqual(before);
+        expect(
+          client.sqlite.prepare('UPDATE run_leases SET expires_at=0 WHERE run_id=?').run(pair.runId)
+            .changes,
+        ).toBe(1);
+        expect((await pair.shell('a', false)).code).toBe(EXIT_CODES.gatePaused);
+        committed = pair.events();
+      } catch (err) {
+        transferError = err;
+      }
+    });
+    try {
+      const end = await started(pair.home(host, 'a', true));
+      expect(transferError).toBeUndefined();
+      expect(committed).toBeDefined();
+      expect(end.terminal).toMatchObject({ disposition: 'taken_over', safety: 6 });
+      expect(pair.events()).toEqual(committed);
+      expect(pair.pending()).toEqual([pair.gate('b')]);
+      expect((await pair.shell('b', true)).code).toBe(EXIT_CODES.success);
+      pair.verify(false, true);
+    } finally {
+      await host.close();
+    }
+  },
+  WAIT_MS,
+);

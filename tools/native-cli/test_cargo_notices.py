@@ -75,6 +75,20 @@ class CargoNotices(unittest.TestCase):
             notice_for(dict(self.package, name="typed-path", version="0.9.3",
                             license="MIT OR Apache-2.0"), ())
 
+    def test_archive_dependency_keeps_all_alternative_licenses(self):
+        package = dict(self.package, name="constant_time_eq", version="0.6.2",
+                       license="CC0-1.0 OR MIT-0 OR Apache-2.0")
+        (self.root / "LICENSE-MIT").unlink()
+        names = ("LICENSE-APACHE", "LICENSE-CC0", "LICENSE-MIT0")
+        for name in names:
+            (self.root / name).write_text(name * 40)
+        notice = notice_for(package, ())
+        self.assertIn(package["license"], notice)
+        for name in names:
+            self.assertIn(name * 40, notice)
+        with self.assertRaisesRegex(ValueError, "license"):
+            notice_for(dict(package, license="CC0-1.0 OR unknown OR Apache-2.0"), ())
+
     def test_additional_license_is_required(self):
         package = {**self.package, "license": "(MIT OR Apache-2.0) AND Unicode-3.0"}
         with self.assertRaisesRegex(ValueError, "additional"):

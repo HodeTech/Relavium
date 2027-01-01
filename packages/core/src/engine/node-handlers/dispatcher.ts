@@ -17,6 +17,7 @@ import { createFanInNodeExecutor } from './fan-in.js';
 import { createFanOutNodeExecutor } from './fan-out.js';
 import { createHumanGateNodeExecutor, type HumanGateNodeExecutorDeps } from './human-gate.js';
 import { createInputNodeExecutor, createOutputNodeExecutor } from './io.js';
+import { createSubworkflowExecutor, type CompositionHost } from './subworkflow.js';
 import { failed } from './scope.js';
 import { createTransformNodeExecutor } from './transform.js';
 
@@ -58,11 +59,12 @@ export interface StandardNodeExecutorDeps {
   readonly agent?: AgentRunnerDeps;
   /** Human-gate wiring (1.Q) — resolver capabilities for the gate's text templates. Defaults to none. */
   readonly humanGate?: HumanGateNodeExecutorDeps;
+  readonly composition?: CompositionHost;
 }
 
 /**
  * Wire the standard executor: the six 1.P handlers, the 1.Q `human_in_the_loop` gate, plus — when `agent`
- * deps are supplied — the 1.O agent arm. The reserved `loop`/`subworkflow`/`tool` types are intentionally
+ * deps are supplied — the 1.O agent arm. The reserved `loop`/`tool` types are intentionally
  * absent — they fail loud until their workstream lands.
  */
 export function createStandardNodeExecutor(deps: StandardNodeExecutorDeps): NodeExecutor {
@@ -71,6 +73,7 @@ export function createStandardNodeExecutor(deps: StandardNodeExecutorDeps): Node
   // hook; the six 1.P arms + the 1.Q gate are likewise stateless across dispatches.
   const handlers: NodeExecutorMap = {
     ...(deps.agent === undefined ? {} : { agent: createAgentNodeExecutor(deps.agent) }),
+    subworkflow: createSubworkflowExecutor(deps.composition),
     condition: createConditionNodeExecutor({ sandbox: deps.sandbox }),
     transform: createTransformNodeExecutor({ sandbox: deps.sandbox }),
     fan_in: createFanInNodeExecutor({ sandbox: deps.sandbox }),

@@ -63,6 +63,18 @@ function counts(receipt: SessionUsageReceipt) {
 }
 
 describe('session settlement exact-identity query shape', () => {
+  it('refuses a cascading scan even when the root uses its full identity index', () => {
+    const { usage, receipt, withReceipt } = setup();
+    client.sqlite.exec(`CREATE TABLE unindexed_reference (
+      session_id TEXT, producer_id TEXT, ordinal INTEGER,
+      FOREIGN KEY (session_id,producer_id,ordinal)
+        REFERENCES session_usage_invocations (session_id,producer_id,ordinal) ON DELETE CASCADE
+    )`);
+    expect(() => withReceipt(() => usage.retire(receipt))).toThrow(
+      'USAGE_QUERY_NOT_EXACT_IDENTITY',
+    );
+    expect(counts(receipt)).toEqual({ n: 1 });
+  });
   it('prices a pending receipt once and performs no extra receipt lookup for duplicate settlement', () => {
     const { guard, usage, costs, receipt, entry, withReceipt } = setup();
     expect(withReceipt(() => costs.recordSessionCost(entry))).toBe(true);

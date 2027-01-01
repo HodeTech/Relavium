@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 
+import { offsetTime } from './iso-time.js';
 import { utf8ByteLength } from './bytes.js';
 import { extractEgressAuthority, isPrivateOrLocalHost } from './content.js';
 import { isBuiltInLlmProviderId, isReservedProviderId, PROVIDER_ID_PATTERN } from './constants.js';
@@ -74,7 +75,7 @@ const auth = z.strictObject({
   mode: z.enum(['bearer', 'x-api-key', 'api-key', 'x-goog-api-key', 'none']),
 });
 // The URL format checker normalizes its output. Check the authored spelling separately.
-const urlSyntax = z.url();
+const urlSyntax = z.url({ normalize: true });
 const baseUrl = z
   .string()
   .max(2048)
@@ -288,7 +289,7 @@ const model = z.strictObject({
     })
     .optional(),
   status: z.enum(['active', 'deprecated', 'retired']).optional(),
-  retires_at: z.iso.datetime({ offset: true }).optional(),
+  retires_at: offsetTime.optional(),
   replacement: QualifiedModelReferenceSchema.optional(),
 });
 

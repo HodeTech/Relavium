@@ -6,6 +6,7 @@ import { McpConnectTimeoutSchema, ProviderSchema } from './agent.js';
 import { McpNetworkAuthSchema, permitsMcpNetworkBearer } from './mcp-registration.js';
 import {
   URL_HAS_CREDENTIALS,
+  authoredUrl,
   chatLimit,
   commandLineEntry,
   nonEmptyString,
@@ -151,7 +152,7 @@ export const McpServerRegistrationSchema = z
     autostart: z.boolean().optional(),
     disabled: z.boolean().optional(),
     auth: McpNetworkAuthSchema.optional(),
-    url: z.string().url().optional(),
+    url: authoredUrl.optional(),
     env: z.record(z.string(), z.string()).optional(),
     // Opt into a private/loopback network endpoint (ADR-0053 §3) — see `McpServerRefSchema`. Network transports only.
     allow_local_endpoint: z.boolean().optional(),
@@ -317,9 +318,7 @@ export const GlobalConfigSchema = z
          */
         auto_refresh: z.boolean().optional(),
         /** HTTPS catalog base. Changing the host keeps the trusted signing roots and channel. */
-        mirror_url: z
-          .string()
-          .url()
+        mirror_url: authoredUrl
           .max(512)
           .refine(
             (value) =>
@@ -378,6 +377,10 @@ export const GlobalConfigSchema = z
         // Home does not open it by itself again (`/providers` and the keyless `Enter` still open it at any time). Written only by its own
         // closed setter (`prepareFirstRunSetupSkipped`); it records the skip, never anything the person typed.
         first_run_setup_skipped: z.boolean().optional(),
+        // Explicit local authoring controls (ADR-0292). No repository layer.
+        workflow_examples: z.boolean().optional(),
+        workflow_rehearsal: z.boolean().optional(),
+        workflow_comparison: z.boolean().optional(),
         // The historical theme string never opted an operator into a palette.
         theme: z.string().optional(),
         terminal_palette_v1: z.enum(['terminal', 'pastel-dark', 'pastel-light']).optional(),
@@ -424,6 +427,7 @@ export const GlobalConfigSchema = z
         max_tool_corrections: chatLimit('max_tool_corrections').optional(),
         // Operator ceilings for the chat and its delegated workers (Phase 2.6.N). A repository may only lower
         // them; `0` is the documented "no cap" value and never raises a positive operator ceiling.
+        stop_on_unknown_usage: z.boolean().optional(),
         chat_max_cost_microcents: nonNegativeInt.optional(),
         chat_max_total_tokens: nonNegativeInt.optional(),
         delegation_max_active: nonNegativeInt.max(256).optional(),

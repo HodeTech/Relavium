@@ -387,6 +387,30 @@ with the corresponding shell subcommand. Standalone chat keeps its existing pale
 
 Runs a workflow end-to-end. The argument is a path to a `.relavium.yaml` file (or a workflow id/slug resolvable inside `.relavium/`).
 
+For a [workflow that calls other workflows](../contracts/workflow-yaml-spec.md#calling-another-workflow),
+open the project file in Home or run it in an interactive terminal. This
+profile requires local history. It refuses CI, pipes, JSON and generated
+starts. Review the files and hashes, input names, mappings, human decisions,
+timeouts, text routes, prices and limits. The screen omits input values and
+prompt bodies. Inspect those in the source and your invocation before
+accepting. Admitted definitions, ordinary inputs and results may be retained
+in the [local history database](../../decisions/0050-cli-history-db-at-rest-posture.md).
+Keep credentials out of those files and values.
+
+Each question names its run and step. A budget question lists the owners
+of the limits that apply to that one dispatch. The child summary shows
+work observed during this visit. Inspect the child history for its charges.
+The root's usage describes the root's own work.
+
+To continue after an interruption, open the same project file with the
+same inputs, select **Continue** for the exact root run and review again.
+The selector shows up to 50 recent matches. A change to the plan, route,
+price or invocation can prevent continuation. A separate run starts from
+scratch and may charge again. If a previous outcome is uncertain, inspect
+history before starting more work. Use [tree closure](#closing-a-retained-workflow-tree)
+to settle unfinished work without starting a model.
+
+
 ```bash
 # interactive
 relavium run ./workflows/code-review.relavium.yaml --input file=./src/index.ts
@@ -504,7 +528,7 @@ deliberate selections.
 
 ### `relavium create`
 
-The interactive Home and chat also offer [`/create` and `/author`](chat-session.md#create-and-describe-an-artifact), including reviewed starters and model-generated drafts. The shell wizard uses the same field normalization and typed artifact builder. See [artifact custody and qualified admission](artifact-custody.md) for private preview and protected-run recovery boundaries.
+The interactive Home and chat also offer [`/create` and `/author`](chat-session.md#create-and-describe-an-artifact), including reviewed starters and model-generated drafts. The shell wizard uses the same field normalization and typed artifact builder. See [artifact custody and qualified admission](artifact-custody.md) for private preview and protected-run recovery boundaries. In an interactive chat, [Run temporarily](artifact-custody.md#attended-private-execution) and **Attach result** each require a separate review.
 
 Interactive scaffolder (`@clack/prompts`) that asks **kind** (an **agent** → `.agent.yaml`, or a **minimal single-agent workflow** → `.relavium.yaml`, i.e. an `input → agent → output` scaffold wrapping one inline agent), then **name → provider → model → system prompt → tools** (comma-separated, optional). The id is the slugified name; the file lands at `.relavium/agents/<id>.agent.yaml` or `.relavium/workflows/<id>.relavium.yaml`.
 
@@ -759,6 +783,95 @@ The decision must fit the gate's `gate_type`: `--approve` or `--reject` for an a
 Current context qualification on resume does not rewrite completed outputs restored from history;
 the [historical output/error guidance](../shared-core/database-schema.md#historical-output-and-error-data)
 also applies to human and budget recovery.
+
+If another operator answered first, check the remaining gates in
+`relavium status <runId>` or refresh the run in `/workflows`. The ownership
+notice can show the holder, a time to check again and up to four IDs
+from the last snapshot. A renewed lease can outlast that estimate.
+A duplicate decision can succeed without advancing a different gate.
+Refresh the list and pin the pending gate ID before answering. These
+checks apply to human and budget decisions.
+
+#### Closing a retained workflow tree
+
+From the original project run `relavium gate <rootRunId> --close-tree`
+in an interactive terminal. The root id is shown in the run summary.
+This action can still work if the source is gone or the model is no
+longer available. Home and `run` also offer **Close unfinished work**
+when selecting a matching tree.
+
+Review the exact runs and choose **Close tree**. Closure keeps committed
+outcomes, records verified held outcomes and cancels remaining work
+together. It preserves history, charges and the original root outcome.
+A live owner, changed selection, unresolved request or unreadable
+history blocks closure. Let the current owner finish or reconcile the
+outstanding request before retrying. The command takes no gate answer,
+secret input or MCP flags and is unavailable to the model. Exit 0 from
+this maintenance command confirms closure. A cancelled workflow run
+itself still exits with the ordinary failure code.
+
+### Compatibility and rollback
+
+Stop new starts before a downgrade. Let active owners settle. In the
+build that created the run, inspect unresolved charges and finish or
+explicitly close outstanding trees where safe. Keep the entire
+operator home together, including local recovery files. After all
+writers exit, preserve a complete backup with its original permissions.
+Use a separate operator home for the older build or restore a verified
+pre-upgrade backup there. Never mix a previous database with newer
+recovery files or erase a hold to make a run disappear. Keep the
+newer home and compatible build available for outstanding recovery.
+Check for existing paid work before launching a replacement.
+
+In the copy intended for an earlier CLI, remove unsupported
+`[preferences]` keys. Even `false` fails strict parsing. Use a compatible
+build and [Agents & budgets](settings.md#agents--budgets) to remove
+`workflow_examples`, `workflow_rehearsal`, `workflow_comparison` and
+`stop_on_unknown_usage` if present. Check the file selected by `--config`.
+An older build cannot enforce the stop on missing usage receipts.
+
+An earlier CLI can describe an unfamiliar event as unreadable (0.1.1)
+or damaged (0.2.0 reading a later dispatch hold). These messages alone
+do not establish corruption. Reopen with the compatible build and
+inspect history before taking action. The package version
+in an unreleased build may be unchanged. Use the exact reviewed build
+for that profile.
+
+For the private workflow pilot the minimum reader and writer includes
+[migration 0073](../../../packages/db/drizzle/0073_private_admission_writer.sql)
+and [ADR-0285](../../decisions/0285-resume-a-started-private-attempt-before-provider-entry.md).
+Even an earlier build that reads version 2 holds lacks the private
+delivery guard. Use the original compatible chat to review an outstanding
+decision or interruption. A new start can incur a second charge. A
+pending terminal result needs recovery before a released run can be
+cancelled. The released CLI packages do not provide this recovery.
+
+#### Private workflow recovery
+
+Use the same compatible build and home. Try the original chat first
+to inspect output, restore the workspace or answer a pending question.
+If that is impossible, open an interactive terminal and find the
+original session ID with [chat list](#relavium-chat-list).
+
+```text
+relavium gate --close-private <sessionId>
+relavium gate <runId> --close-private <sessionId>
+```
+
+The first command lists only that owner's private delivery IDs and
+states. It includes reserved starts. The second opens a review for
+one matching delivery. Read the ID and proposed action before accepting.
+The default keeps the work. No credentials, provider requests or gate
+answers are needed. No other decision flags, JSON or unattended use.
+
+An interrupted workflow needs one confirmation to cancel. Wait for
+settlement, then repeat the second command and review removal separately.
+Removal gives up delivery in the original chat and releases temporary
+files. Recorded history and charges remain. A reserved start can be
+withdrawn before entry. An interrupted removal can finish. A live lease,
+unsettled usage or pending terminal can prevent cleanup. Inspect the
+[recovery rules](artifact-custody.md#attended-private-execution) before
+taking further action.
 
 ### `relavium budget resume`
 

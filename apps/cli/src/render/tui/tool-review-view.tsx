@@ -160,6 +160,8 @@ export function ToolReviewHost(
     overlay?: boolean;
     size: { cols: number; rows: number };
     hasCustody: () => boolean;
+    /** The parent has display=none. A suspended terminal can still lay out a fresh frame. */
+    hidden?: boolean;
     clipboard?: ClipboardWriter | undefined;
     /** Whether colour output is on (the card colours additions, removals and warnings). */
     color?: boolean | undefined;
@@ -264,6 +266,11 @@ export function ToolReviewHost(
   );
   pageRef.current = page;
   useLayoutEffect(() => {
+    if (props.hidden === true) {
+      acknowledgement.invalidate();
+      if (blocked !== undefined) setBlocked(undefined);
+      return;
+    }
     if (blocked !== undefined && blocked !== review) setBlocked(undefined);
     if (review === undefined) acknowledgement.invalidate();
     if (

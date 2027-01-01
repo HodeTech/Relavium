@@ -15,7 +15,7 @@ export function workflowFinalizerControl(
   const primary = new Error(
     'synthetic engine construction failure after MCP and database acquisition',
   );
-  const removeSignals = vi.fn();
+  const removeSignals = vi.fn<() => void>();
   let entered: () => void = () => undefined;
   const enteredBuild = new Promise<void>((resolve) => {
     entered = resolve;

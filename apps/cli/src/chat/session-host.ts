@@ -3,6 +3,7 @@ import { LiveEvidence } from './live-evidence.js';
 import { ToolChoice } from './tool-choice.js';
 import { EvidenceTools } from './evidence-tools.js';
 import { extractChatHttpAuthority } from '@relavium/shared';
+import { ReadProgress } from './read-progress.js';
 import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 import { homedir } from 'node:os';
@@ -92,6 +93,7 @@ import {
   type InlineWorkflowActivity,
   type InlineWorkflowDefinition,
 } from './inline-activity.js';
+import { UsageStop } from './usage-stop.js';
 import { inlineReceiptId } from './inline-usage.js';
 import { runInlineWorkflow, type InlineWorkflowCost } from './inline-workflow.js';
 import {
@@ -361,6 +363,10 @@ export interface BuildChatSessionOptions {
    */
   readonly variables?: Record<string, string>;
   readonly invocationInputs?: Readonly<Record<string, string>>;
+  /** A one-use allowance supplied by the worker owner. */
+  readonly singleRead?: import('../delegation/single-read.js').SingleRead;
+  /** A reviewed reader shares pressure with other local chats. */
+  readonly onReviewPressure?: () => void;
   /** One-shot callers disable only unused after-turn work; active authored summary permission survives. */
   readonly afterTurnCompaction?: boolean;
   /** Surface acknowledgement of an unknown-window disclosure before the first admitted call. */
@@ -428,12 +434,20 @@ export interface SessionAccountingSnapshot {
   readonly usageCoverage: import('@relavium/shared').UsageCoverage;
 }
 
+type RegisterChild = (
+  input: Omit<import('@relavium/db').SessionChildInput, 'sessionId'>,
+) => import('@relavium/db').SessionChildOwner;
 export interface SessionUsageWriter {
+  /** Durable chat writers register each worker immediately before it starts. */
+  readonly registerChild?: RegisterChild;
   /** Atomic durable projection; absent only on reference in-memory writers. */
   readonly readSnapshot?: (forwarded?: boolean) => SessionAccountingSnapshot;
   readonly initialCoverage: () => UsageCoverageSnapshot | undefined;
   readonly persistCommitment?: (commitment: SessionConservativeCommitment) => Promise<void>;
-  readonly begin: (draft: PendingUsageDraft) => Promise<UsageInvocation>;
+  readonly begin: (
+    draft: PendingUsageDraft,
+    child?: import('@relavium/db').ChildAssignment,
+  ) => Promise<UsageInvocation>;
   readonly disposition: (draft: UsageDispositionDraft) => void | Promise<void>;
   readonly record: (
     draft: SettledAttemptDraft & {
@@ -445,6 +459,10 @@ export interface SessionUsageWriter {
 }
 
 export interface DelegatedUsageWriter {
+  readonly usageStop?: UsageStop;
+  readonly bindChild?: (
+    input: Parameters<RegisterChild>[0],
+  ) => ReturnType<RegisterChild> | undefined;
   readonly sessionId: string;
   readonly rootChatDeployment?: ScopedSpendOwner['rootChatDeployment'];
   readonly usdMaximum?: number;
@@ -715,6 +733,8 @@ type SessionRuntimeOptions = Pick<
   | 'chat'
   | 'oneShot'
   | 'delegationParent'
+  | 'onReviewPressure'
+  | 'singleRead'
   | 'maxTokensEstimate'
   | 'deadlineTimer'
   | 'now'
@@ -757,7 +777,10 @@ function buildSessionRuntime(
     readonly search: Awaited<ReturnType<typeof chatSearchRuntime>>;
     readonly builtInChat: boolean;
     readonly attachmentsPaused: boolean;
-    readonly binding: Pick<AgentDefinition, 'model' | 'provider' | 'fallback_chain' | 'tools'>;
+    readonly binding: Pick<
+      AgentDefinition,
+      'model' | 'provider' | 'fallback_chain' | 'tools' | 'limits'
+    >;
     readonly requestContextState?: ChatRequestContext;
     readonly retainedUndo?: ChatUndo;
     readonly retainedProjectConfinement?: ProjectConfinementObservation;
@@ -1112,6 +1135,8 @@ function buildSessionRuntime(
         retryable: false,
       });
   };
+  // observeMcp returns the original capability outside a diagnostic scope.
+  const mcpObservation = mcp && host.mcp !== mcp.capability ? 'observed' : 'plain';
   const innerRegistry = createToolRegistry({ tools, host });
   const mcpIds = new Set(tools.filter((tool) => tool.source === 'mcp').map((tool) => tool.id));
   // References are allocated by this session's bounded store. Record
@@ -1138,6 +1163,7 @@ function buildSessionRuntime(
       : innerRegistry;
   const governed = governedToolIds(tools);
   const evidenceTools = new EvidenceTools(governed, opts.delegation, sessionId);
+  let readProgress: ReadProgress | undefined;
   const dispatch: ToolRegistry['dispatch'] = async (call, context) => {
     const ctx = evidenceTools.context(call, context, liveEvidence);
     let completed:
@@ -1166,9 +1192,9 @@ function buildSessionRuntime(
     const mediation = delegationDispatch(call, ctx, opts.delegation, sessionId, liveEvidence.work);
     // A range can itself exceed the display limit and receive a new
     // reference. Propagate the same recipient to every such derivative.
+    const sessionMcp = mcpIds.has(call.name) || call.name === 'mcp_call';
     const isRecipientOnly = () =>
-      mcpIds.has(call.name) ||
-      call.name === 'mcp_call' ||
+      sessionMcp ||
       (call.name === 'read_file' &&
         call.args !== null &&
         typeof call.args === 'object' &&
@@ -1180,6 +1206,7 @@ function buildSessionRuntime(
       .dispatch(call, {
         ...ctx,
         ...mediation?.context,
+        ...(sessionMcp ? { sessionMcp: mcpObservation } : {}),
         ...(pageHost ? { toolPolicy: { ...ctx.toolPolicy, allowedDomains: [pageHost] } } : {}),
         ...pending?.context,
         ...(undo === undefined || ctx.onToolLiveEvent === undefined
@@ -1206,9 +1233,15 @@ function buildSessionRuntime(
               toolId,
               governed,
             );
+          opts.singleRead?.dispatch(toolId);
         },
       })
+      .catch((error: unknown) => {
+        readProgress?.reset();
+        throw error;
+      })
       .finally(() => pending?.close());
+    opts.singleRead?.result(outcome.events.result.success, outcome.truncated, outcome.output);
     const publishCompletion = () => {
       const coverage = toolUndoOutcome(outcome.output);
       const summary =
@@ -1303,6 +1336,8 @@ function buildSessionRuntime(
       });
     };
     protectRecipients();
+    const advice = readProgress?.observe(call.name, call.args, outcome);
+    if (advice) ownedContextFault?.(advice);
     return summary === undefined
       ? outcome
       : {
@@ -1555,6 +1590,11 @@ function buildSessionRuntime(
 
   let usageWriter: SessionUsageWriter | undefined;
   let usageCoverage: UsageCoverageFold | undefined;
+  const usageStop =
+    opts.delegationParent?.usageStop ??
+    (opts.chat.stopOnUnknownUsage
+      ? new UsageStop(() => usageWriter?.initialCoverage()?.coverage)
+      : undefined);
   const requiredUsageWriter = (): SessionUsageWriter => {
     if (usageWriter === undefined) throw new Error('session usage durability is not attached');
     if (usageCoverage === undefined) {
@@ -1617,6 +1657,11 @@ function buildSessionRuntime(
   };
   const refreshAccounting = (forwarded = false): void => {
     accountingSnapshot = usageWriter?.readSnapshot?.(forwarded);
+    if (
+      accountingSnapshot?.usageCoverage.unknownCalls ||
+      accountingSnapshot?.usageCoverage.unverified
+    )
+      usageStop?.hold();
     // The durable total also covers late charges that no longer have a live admission to settle.
     // updateCost is a monotonic floor, so already settled worker and inline attempts count only once.
     if (accountingSnapshot !== undefined)
@@ -1651,9 +1696,17 @@ function buildSessionRuntime(
   // requests before the ACK, independently of model or agent names. This
   // display-only distinction never crosses the event or database boundary.
   const direct = new WeakSet<PendingUsageDraft>();
+  // Preserve the child and assignment across serialization on the root money queue.
+  // Use the actual receipt identity again at settlement, even on a later turn.
+  const assignments = new WeakMap<PendingUsageDraft, import('@relavium/db').ChildAssignment>();
+  const origins = new WeakMap<UsageInvocation, string>();
   const money = new MoneyDurability({
     beginUsageInvocation: async (draft) => {
-      const invocation = await observeAccounting(() => requiredUsageWriter().begin(draft));
+      const child = assignments.get(draft);
+      const invocation = await observeAccounting(() =>
+        child ? requiredUsageWriter().begin(draft, child) : requiredUsageWriter().begin(draft),
+      );
+      if (child) origins.set(invocation, child.owner.childRunId);
       publishAcknowledged(() => {
         usageCoverage?.pending(draft.model, invocation);
         emit({
@@ -1705,6 +1758,8 @@ function buildSessionRuntime(
   const maximum = bindingChatCost(opts.chat);
   const durableMaximum = parent === undefined ? maximum : parent.usdMaximum;
   const delegatedUsage: DelegatedUsageWriter = {
+    ...(usageStop ? { usageStop } : {}),
+    bindChild: (input) => requiredUsageWriter().registerChild?.(input),
     sessionId,
     rootChatDeployment: parent === undefined ? opts.rootChatDeployment : parent.rootChatDeployment,
     ...(maximum === undefined || maximum <= 0 ? {} : { usdMaximum: maximum }),
@@ -1717,13 +1772,16 @@ function buildSessionRuntime(
         throw new Error('Durable delegated commitment storage is unavailable.');
       await observeAccounting(() => persist(commitment));
     },
-    begin: async (draft) => {
-      if (requiredUsageWriter().readSnapshot === undefined)
+    begin: async (draft, child) => {
+      const writer = requiredUsageWriter();
+      if (writer.readSnapshot === undefined || (writer.registerChild && !child))
         throw new Error('Durable usage for the delegated request is unavailable.');
       const begin = moneyPort.beginUsageInvocation;
       if (begin === undefined)
         throw new Error('Durable usage for the delegated request is unavailable.');
-      return observeAccounting(() => begin(draft));
+      const pending = { ...draft };
+      if (child) assignments.set(pending, Object.freeze({ ...child }));
+      return observeAccounting(() => begin(pending));
     },
     disposition: async (draft) => {
       if (
@@ -1737,12 +1795,14 @@ function buildSessionRuntime(
         ) !== true
       )
         return;
+      if (draft.disposition.kind === 'incomplete') usageStop?.hold();
       moneyPort.usageDisposition?.(draft);
       await observeAccounting(() => money.join());
     },
     record: async (draft) => {
       if (draft.invocation === undefined || (!draft.priced && draft.costMicrocents !== 0))
         throw new Error('Invalid delegated usage receipt.');
+      const childRunId = origins.get(draft.invocation);
       if (moneyPort.claimUsage?.(draft.invocation, 'complete') !== true) return;
       await observeAccounting(() =>
         Promise.resolve(
@@ -1758,6 +1818,7 @@ function buildSessionRuntime(
           ...draft,
           type: 'cost:updated',
           delegated: true,
+          ...(childRunId === undefined ? {} : { childRunId }),
           cumulativeCostMicrocents: cumulativeCost,
           ...accountingFields(),
         });
@@ -1796,6 +1857,7 @@ function buildSessionRuntime(
     const nodeKey = `inline:${disposition.nodeId}`;
     const parent = inlineUsageReceipts.get(inlineReceiptId(disposition.invocation));
     if (parent === undefined) return;
+    if (disposition.disposition.kind === 'incomplete') usageStop?.hold();
     // A pending receipt may still be settled by a late `cost:attempt_settled` carrying the same attempt. Keep the
     // correlation until the receipt is final, so that late charge reaches the original parent invocation
     // instead of allocating a second one.
@@ -1869,8 +1931,28 @@ function buildSessionRuntime(
     () => opts.accountCurrent?.() ?? true,
     (note) => onListenerError?.(note),
   );
+  const observations = observeTurn();
+  const pressure = opts.onReviewPressure;
   const deps: SessionDeps = {
-    ...observeTurn(),
+    // Preserve the adapter method identity and native receipt ownership.
+    // No provider text, credential or capped retry hint leaves the turn.
+    ...(pressure
+      ? {
+          onTurnFailure: (event) => {
+            if (
+              event.kind === 'provider' &&
+              // A post-handoff overload may have been normalized to
+              // an unknown outcome. Never use ambiguity as a reset.
+              (event.reason === 'rate_limit' ||
+                event.reason === 'overloaded' ||
+                event.reason === 'unknown' ||
+                event.reason === 'unresolved')
+            )
+              pressure();
+            observations.onTurnFailure?.(event);
+          },
+        }
+      : observations),
     liveEvidence,
     ...(toolChoice ? { describeCommand: toolChoice.describeCommand } : {}),
     onToolsOffered: (offered) => {
@@ -1878,7 +1960,8 @@ function buildSessionRuntime(
       toolChoice?.offered(offered);
     },
     adaptiveWorkflow: () => liveEvidence.work.adaptive,
-    checkToolBatch: (calls) => liveEvidence.work.check(calls),
+    ...(opts.singleRead && { requireClosedCalls: true }),
+    checkToolBatch: (calls) => opts.singleRead?.check(calls) ?? liveEvidence.work.check(calls),
     ...liveMcpAdvertisement(mcp, pages ?? http, keyed, opts.workflows?.sharing, liveEvidence.work),
     ...(network
       ? {
@@ -1900,6 +1983,7 @@ function buildSessionRuntime(
     ...(skills === undefined
       ? {}
       : { skills, requiresRequestContext: () => skills.required() !== undefined }),
+    ...(usageStop ? { usageStop } : {}),
     money: {
       ...moneyPort,
       join: joinMoney,
@@ -2084,6 +2168,14 @@ function buildSessionRuntime(
     emit: (event) => {
       if (event.type === 'session:cancelled') instructionCancel.abort();
       if (event.type === 'session:turn_started') {
+        readProgress =
+          noticeSurface === 'tui' &&
+          opts.onRequestContextFault &&
+          !opts.oneShot &&
+          opts.binding.limits?.max_tool_turns === undefined &&
+          opts.chat.maxToolTurns === undefined
+            ? new ReadProgress()
+            : undefined;
         undo?.journal.nextTurn();
         void announceContextLoaded();
         turnClaims = new Set();
@@ -2095,8 +2187,10 @@ function buildSessionRuntime(
         (event.type === 'session:turn_completed' && event.stopReason === 'aborted')
       )
         discloseAbortedEffects();
-      if (event.type === 'session:cancelled' || event.type === 'session:turn_completed')
+      if (event.type === 'session:cancelled' || event.type === 'session:turn_completed') {
+        readProgress = undefined;
         turnActive = false;
+      }
       if (usageWriter !== undefined) requiredUsageWriter();
       if (event.type === 'cost:updated') {
         // The engine/governor still owns its attempt-time counter. Public session money is
@@ -2182,8 +2276,24 @@ function buildSessionRuntime(
         // The message names the state without echoing the store's own text, which can carry a path.
         throw new Error(SESSION_DURABILITY_FAILURE, { cause: failure });
       }
-      if (parent?.governor === undefined) return governor?.preEgress(info);
-      return admitNestedAttempt(parent.governor.preEgress, governor?.preEgress, info);
+      const reserve = liveEvidence.requiresPrivateReservation
+        ? async (attempt: typeof info) => {
+            const reservation = await governor?.preEgress(attempt);
+            if (!reservation || (reservation.reservedMicrocents ?? 0) <= 0) {
+              reservation?.release();
+              throw new Error('A temporary agent requires a positive reservation.');
+            }
+            try {
+              liveEvidence.confirmPrivateReservation();
+            } catch (error) {
+              reservation.release();
+              throw error;
+            }
+            return reservation;
+          }
+        : governor?.preEgress;
+      if (parent?.governor === undefined) return reserve?.(info);
+      return admitNestedAttempt(parent.governor.preEgress, reserve, info);
     },
     ...(governor === undefined
       ? {}
@@ -2854,6 +2964,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
   let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
+  let inlineUsageStop: UsageStop | undefined;
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
@@ -2884,6 +2995,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
+      ...(inlineUsageStop ? { usageStop: inlineUsageStop } : {}),
       resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
@@ -2984,6 +3096,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       agent.memory?.type === 'none',
       outputStore,
     );
+    inlineUsageStop = runtime.delegatedUsage.usageStop;
     workflowGovernor = runtime.governor;
     recordInlineCost = runtime.recordInlineCost;
     recordInlineUsagePending = runtime.recordInlineUsagePending;
@@ -3194,11 +3307,12 @@ function liveMcpAdvertisement(
     ...(attached
       ? {
           refreshToolAdvertisement: (signal: AbortSignalLike) =>
-            work.adaptive || work.textOnly ? Promise.resolve() : refresh(signal),
+            work.adaptive || work.textOnly || work.statusOnly ? Promise.resolve() : refresh(signal),
         }
       : {}),
     captureToolAdvertisement: () => {
       const target = work.targetOffer();
+      if (work.statusOnly) return (id: string) => id === 'delegation_status';
       const available = attached ? read() : undefined;
       const enabled = http?.available() === true;
       const search = keyed?.available() === true;
@@ -3750,6 +3864,7 @@ export async function buildResumedChatSession(
   let recordInlineUsageDisposition: InlineUsageDispositionWriter | undefined;
   // Late-bound after `narrowToWired`: the inline check runs during a turn, never before the builder returns.
   let parentOfferedTools: readonly string[] | undefined;
+  let inlineUsageStop: UsageStop | undefined;
   let inlineWorkflowCost = 0;
   const runInline = async (
     request: {
@@ -3780,6 +3895,7 @@ export async function buildResumedChatSession(
       nativeProcesses: opts.nativeProcesses,
       parentCapMicrocents: opts.chat.maxCostMicrocents,
       parentPreEgress: workflowGovernor?.preEgress,
+      ...(inlineUsageStop ? { usageStop: inlineUsageStop } : {}),
       resolvePrice: sessionAgentPricing(request.route ?? agent, opts.resolvePrice),
       maxTokensEstimate: opts.maxTokensEstimate,
       parentStrictPricing: opts.chat.strictCostCap === true,
@@ -3926,6 +4042,7 @@ export async function buildResumedChatSession(
     );
     if (opts.delegation && agent.memory?.type !== 'none') liveEvidence.restoreNetwork(messages);
     workflowGovernor = governor;
+    inlineUsageStop = delegatedUsage.usageStop;
     recordInlineCost = recordInlineCostFn;
     recordInlineUsagePending = recordInlineUsagePendingFn;
     recordInlineUsageDisposition = recordInlineUsageDispositionFn;
@@ -4118,6 +4235,10 @@ export interface SessionConservativeCommitment {
 }
 
 export interface GovernorWiring {
+  /** Only the originating host may reserve a complete foreground review. */
+  readonly reserveReview?: BudgetGovernor['reserveReview'];
+  readonly reserveRelease?: BudgetGovernor['reserveRelease'];
+  readonly exposureMicrocents?: number;
   readonly preEgress: NonNullable<SessionDeps['preEgress']>;
   readonly updateCost: NonNullable<SessionDeps['updateCost']>;
   /** The governor's realized total, external nested-run spend included. */
@@ -4244,6 +4365,11 @@ export function buildGovernorWiring(
   });
   return {
     preEgress: (info) => governor.checkPreEgress(info),
+    reserveReview: (quote) => governor.reserveReview(quote),
+    reserveRelease: (quote, prior) => governor.reserveRelease(quote, prior),
+    get exposureMicrocents() {
+      return governor.exposureMicrocents;
+    },
     updateCost: (cumulative) => governor.updateCost(cumulative),
     get realizedCostMicrocents() {
       return governor.realizedCostMicrocents;

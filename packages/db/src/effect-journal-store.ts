@@ -301,6 +301,14 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
               updatedAt: now,
             };
             tx.insert(runEffects).values(row).run();
+            if (session)
+              return {
+                outcome: 'proceed',
+                sessionClaim: Object.freeze({
+                  id: row.id,
+                  identity: Object.freeze({ ...identity }),
+                }),
+              };
             return { outcome: 'proceed' };
           },
           { behavior: 'immediate' },
@@ -411,13 +419,14 @@ export function createEffectJournalStore(db: Db, deps: EffectJournalStoreDeps): 
     recordsFor: (correlation) => {
       const scope = effectScope(correlation);
       return db
-        .select(auditFields(correlation.kind === 'session'))
+        .select({ ...auditFields(correlation.kind === 'session'), recordId: runEffects.id })
         .from(runEffects)
         .where(eq(runEffects.scope, scope))
         .orderBy(asc(runEffects.slot))
         .all()
         .map(
           (row): EffectRecord => ({
+            ...(correlation.kind === 'session' ? { recordId: row.recordId } : {}),
             identity: { scope: row.scope, slot: row.slot, toolId: row.toolId },
             state: coerceEffectState(row.state),
             tier: coerceEffectTier(row.tier),

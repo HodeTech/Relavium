@@ -51,6 +51,7 @@ async function fixture(
     | 'missing'
     | 'timeout'
     | 'mcp-error'
+    | 'inspection'
     | 'no-process'
     | 'local' = 'normal',
   resumed = false,
@@ -65,6 +66,7 @@ async function fixture(
     const notices: string[] = [];
     let withdrawn = false;
     const ledger = join(cwd, 'starts.txt');
+    if (scenario === 'inspection') writeFileSync(join(cwd, 'status.txt'), 'Local receipt only');
     if (scenario === 'local') {
       // The real process host resolves Node and prepares the fixed argv. No
       // script receives an account, external address or model-provided code.
@@ -165,6 +167,15 @@ async function fixture(
     });
     const options = {
       operatorHomeDir: root,
+      ...(scenario === 'inspection'
+        ? {
+            askUser: () =>
+              Promise.resolve({
+                kind: 'answered' as const,
+                answers: [{ selected: ['Summary'] }],
+              }),
+          }
+        : {}),
       onRequestContextFault: (notice: string) => {
         notices.push(notice);
         return undefined;
@@ -420,6 +431,73 @@ it('never offers command advice when the process host is missing', async () => {
       expect(observed[0]?.tools?.some((t) => t.name === service)).toBe(true);
     },
     'no-process',
+  );
+});
+
+it('2.7.C permits a dedicated inspection while both general routes remain paused', async () => {
+  await fixture(
+    [
+      [...call('deny', 'run_command', command), stop('tool_use')],
+      [
+        ...call('question', 'ask_user', {
+          questions: [
+            {
+              header: 'Format',
+              question: 'How should the local receipt be displayed?',
+              multiSelect: false,
+              options: [
+                { label: 'Summary', description: 'Brief' },
+                { label: 'Table', description: 'Rows' },
+              ],
+            },
+          ],
+        }),
+        stop('tool_use'),
+      ],
+      [
+        ...call('alias', 'run_command', {
+          command: 'gh',
+          args: ['pr', 'view', '--repo=example/project', '42'],
+        }),
+        ...call('service', service, repo),
+        ...call('inspect', 'read_file', { path: 'status.txt' }),
+        stop('tool_use'),
+      ],
+      textTurn('Check locally.'),
+      [...call('later', service, repo), stop('tool_use')],
+      textTurn('Waiting for your choice.'),
+      [...call('fresh', service, repo), stop('tool_use')],
+      textTurn('Done.'),
+    ],
+    async ({ built, observed, received, notices }) => {
+      const reviews: string[] = [];
+      setMode(built, 'ask', (request) => {
+        reviews.push(request.toolId);
+        return Promise.resolve(
+          reviews.length === 1 ? { outcome: 'reject' } : { outcome: 'approve', scope: 'once' },
+        );
+      });
+      await built.session.sendMessage('Read the pull request or check its local status.');
+      expect(observed).toHaveLength(4);
+      const replies = observed[2]?.messages
+        .flatMap((m) => m.content)
+        .filter((part) => part.type === 'tool_result');
+      expect(JSON.stringify(replies)).toContain('Summary');
+      expect(JSON.stringify(observed[3]?.messages)).toContain('Local receipt only');
+      expect(reviews.filter((id) => id !== 'read_file')).toEqual(['run_command']);
+      await built.session.sendMessage('Background result');
+      expect(received).toEqual([]);
+      expect(notices.filter((n) => n.includes('tools paused'))).toHaveLength(1);
+      const end = built.toolChoice?.prepare()();
+      try {
+        await built.session.sendMessage('Read it through the service now.');
+      } finally {
+        end?.();
+      }
+      expect(reviews.filter((id) => id !== 'read_file')).toEqual(['run_command', service]);
+      expect(received).toEqual(['service']);
+    },
+    'inspection',
   );
 });
 

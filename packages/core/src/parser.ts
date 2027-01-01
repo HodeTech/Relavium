@@ -177,7 +177,13 @@ function syntaxErrorFrom(
 // --- Zod issue → field-named, secret-free WorkflowIssue --------------------------------------
 
 function describeIssue(issue: ZodIssue, root: unknown): WorkflowIssue {
-  return { field: locate(issue.path, root), message: schemaIssueReason(issue) };
+  return {
+    field: locate(
+      issue.path.filter((part) => typeof part !== 'symbol'),
+      root,
+    ),
+    message: schemaIssueReason(issue),
+  };
 }
 
 /**

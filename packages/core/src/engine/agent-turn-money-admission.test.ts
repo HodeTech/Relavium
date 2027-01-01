@@ -40,7 +40,7 @@ type TurnOutcome =
 
 describe('B1 joins the shared ledger before the next provider admission (ADR-0077)', () => {
   for (const budgeted of [false, true]) {
-    for (const decision of ['resolve', 'reject', 'abort'] as const) {
+    for (const decision of ['resolve', 'reject', 'abort', 'early-stop', 'late-stop'] as const) {
       it(`budgeted=${budgeted}: a pending sibling write ${decision}s before admission, credentials and egress`, async () => {
         let resolveWrite: () => void = () => {
           throw new Error('pending write not initialized');
@@ -127,6 +127,11 @@ describe('B1 joins the shared ledger before the next provider admission (ADR-007
           maxTokens: 10,
           resolvePrice: PRICES,
           money: money.turnPort(() => 2),
+          usageStop: {
+            hold: () => {},
+            stopped: () =>
+              decision === 'early-stop' || (decision === 'late-stop' && calls.credentials > 0),
+          },
           ...(budgeted
             ? {
                 preEgress: (info) => {
@@ -149,7 +154,11 @@ describe('B1 joins the shared ledger before the next provider admission (ADR-007
           if (decision === 'reject') rejectWrite(new Error('synthetic sibling write failure'));
           else resolveWrite();
           const outcome = await active;
-          if (decision === 'resolve') {
+          if (decision === 'early-stop' || decision === 'late-stop') {
+            expect(outcome.kind).toBe('refused');
+            expect(calls.provider).toBe(0);
+            expect(calls.credentials).toBe(decision === 'late-stop' ? 1 : 0);
+          } else if (decision === 'resolve') {
             expect(outcome.kind).toBe('completed');
             expect(calls).toEqual({ admissions: budgeted ? 1 : 0, credentials: 1, provider: 1 });
           } else {

@@ -1,6 +1,6 @@
 /** A live job has exactly one occurrence and no portable account binding.
  * Keep the brief and reports in admitted data, never in system instructions. */
-import type { AdaptiveAssignment, AgentDefinition } from '@relavium/core';
+import { validAdaptiveInputs, type AdaptiveAssignment, type AgentDefinition } from '@relavium/core';
 import { ADAPTIVE_LIMITS, SCHEMA_VERSION } from '@relavium/shared';
 import { AuthoringError, detectAndParse, serializeAuthored } from './document.js';
 import { GENERATED_READ_TOOLS, validateGeneratedArtifact } from './generated.js';
@@ -103,6 +103,41 @@ export function adaptiveJobDocument(job: AdaptiveOccurrence, facts?: AuthoringFa
   );
 }
 
+// A fixed file has no live recipient choice, continuation or narrower
+// source grant. Check at serialization too, even for callers outside chat.
+function portableAssignment({ assignment: a, effort }: AdaptiveOccurrence) {
+  if (
+    a.continueFrom ||
+    a.optional ||
+    a.choice.key !== 'inherit' ||
+    (a.choice.effort !== undefined && a.choice.effort !== effort) ||
+    new Set(a.dependsOn).size !== a.dependsOn.length
+  )
+    return false;
+  if (a.role === 'synthesis') return !a.inputs.length && !a.tools.length;
+  return (
+    validAdaptiveInputs(a) &&
+    a.inputs.length === 1 &&
+    a.inputs[0]?.path === '.' &&
+    a.inputs[0]?.kind === 'directory'
+  );
+}
+
+function completeReview(occurrences: readonly AdaptiveOccurrence[]) {
+  const reviews = new Set(
+    occurrences.flatMap(({ assignment }) =>
+      assignment.role === 'review' || assignment.role === 'verify' ? [assignment.id] : [],
+    ),
+  );
+  const joins = occurrences.filter((job) => job.assignment.role === 'synthesis');
+  if (!reviews.size || joins.length > 1) return false;
+  const dependencies = joins[0]?.assignment.dependsOn;
+  return (
+    !dependencies ||
+    (dependencies.length === reviews.size && dependencies.every((id) => reviews.has(id)))
+  );
+}
+
 /** Freeze only the executable topology and portable occurrences. Goals
  * and assignments are required fresh input. No report, grant, selected
  * deployment or model-generated name becomes part of the document. */
@@ -120,7 +155,8 @@ export function fixedProjectWorkflow(
     ids.size !== occurrences.length ||
     occurrences.length < 2 ||
     occurrences.length > 16 ||
-    occurrences[0]?.assignment.role !== 'scout'
+    occurrences[0]?.assignment.role !== 'scout' ||
+    !completeReview(occurrences)
   )
     invalid();
   const receivers = new Set<string>();
@@ -131,13 +167,8 @@ export function fixedProjectWorkflow(
     const id = ids.get(a.id) ?? invalid();
     // YAML cannot enforce a narrower filesystem scope on a later invocation.
     if (
-      a.continueFrom ||
-      a.optional ||
-      (a.role !== 'synthesis' &&
-        (a.inputs.length !== 1 ||
-          a.inputs[0]?.path !== '.' ||
-          a.inputs[0]?.kind !== 'directory')) ||
-      (i > 0 && (a.role === 'scout' || !a.dependsOn.length))
+      !portableAssignment(job) ||
+      (i === 0 ? a.dependsOn.length > 0 : a.role === 'scout' || !a.dependsOn.length)
     )
       invalid();
     const input = 'assignment_' + String(i + 1);

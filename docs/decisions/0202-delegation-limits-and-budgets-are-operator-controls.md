@@ -68,3 +68,14 @@ for the root host; it is a launch refusal, not a total-spend guarantee.
 > and the wording in [delegation-io.md](../reference/contracts/delegation-io.md); the ceiling itself is unchanged.
 
 > Amended 2026-12-20: aligned the status and date labels with the ADR template. The record date and decision are unchanged.
+
+> Amended 2026-12-30 under [Phase 2.7.B](../roadmap/phases/phase-2.7-agent-workflow-coordination.md#worker-limit-cases).
+> The maintained default of 20 is a positive operator ceiling when
+> `delegation_max_active` is absent from preferences. Only an explicit
+> operator zero removes that ceiling. Select the project's value when
+> present, including zero, and otherwise use the workspace's value.
+> Resolve that single repository value against the operator ceiling.
+> A project setting of 100 or zero that previously raised an unset
+> preference now resolves to 20. An explicit operator preference and
+> the depth, token, money and physical request limits are unchanged.
+> See [configuration precedence](../reference/contracts/config-spec.md#delegation-and-budgets--phase-26n).

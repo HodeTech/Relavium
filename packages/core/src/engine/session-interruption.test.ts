@@ -22,7 +22,7 @@ import {
   type SessionMessage,
   type SessionToolHistoryEntry,
 } from '@relavium/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BUILTIN_TOOLS } from '../tools/builtins.js';
 import { createToolRegistry } from '../tools/registry.js';
@@ -372,6 +372,108 @@ describe('which turns are retained (ADR-0119 §1)', () => {
     expect(text).toContain('a tool call was refused and the turn ended');
   });
 
+  it.each([
+    [15, 15],
+    [16, 16],
+    [17, 0],
+    [20, 0],
+  ])(
+    'checks all %i calls before dispatch and retains only bounded evidence',
+    async (width, expected) => {
+      const { session, events, requests } = rig([
+        callsTurn([{ id: 'earlier', name: 'read_file' }]),
+        callsTurn(
+          Array.from({ length: width }, (_, i) => ({ id: 'read-' + i, name: 'read_file' })),
+        ),
+        textTurn('after'),
+      ]);
+      session.start();
+      await session.sendMessage('inspect');
+      const [terminal] = terminals(events);
+      expect(terminal?.toolHistory).toHaveLength(1 + expected);
+      if (expected) {
+        expect(terminal?.interruption).toBeUndefined();
+      } else {
+        expect(terminal?.interruption).toEqual({
+          reason: 'turn_limit',
+          responseLimit: { requested: width, allowed: 16 },
+        });
+        await session.sendMessage('inspect the stop');
+        expect(textOf(requests.at(-1)?.messages[0])).toContain(width + ' calls');
+      }
+    },
+  );
+
+  it.each([
+    [16, 1, 17],
+    [4, 17, 4],
+    [0, 17, 0],
+  ])(
+    'keeps %i earlier calls and checks the whole mixed reply of %i',
+    async (first, second, expected) => {
+      const dispatch = vi.fn();
+      const group = (label: string, count: number) =>
+        callsTurn(
+          Array.from({ length: count }, (_, n) => ({
+            id: label + n,
+            name: n === 0 ? 'write_file' : 'read_file',
+          })),
+        );
+      const { session, events } = rig(
+        [...(first ? [group('saved', first)] : []), group('current', second), textTurn('done')],
+        { behaviour: { onDispatch: dispatch } },
+      );
+      session.start();
+      await session.sendMessage('inspect');
+      expect(dispatch).toHaveBeenCalledTimes(expected);
+      const [terminal] = terminals(events);
+      expect(terminal?.toolHistory ?? []).toHaveLength(expected);
+      expect(terminal?.interruption?.responseLimit).toEqual(
+        second > 16 ? { requested: 17, allowed: 16 } : undefined,
+      );
+    },
+  );
+
+  it.each(['length', 'content_filter'] as const)(
+    'keeps %s when tool JSON is interrupted',
+    async (stopReason) => {
+      const dispatch = vi.fn();
+      const { session, events } = rig(
+        [
+          [
+            { type: 'tool_call_start', id: 'a', name: 'write_file' },
+            { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{"path":' },
+            { type: 'stop', stopReason, usage },
+          ],
+        ],
+        { behaviour: { onDispatch: dispatch } },
+      );
+      session.start();
+      await session.sendMessage('inspect');
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(terminals(events)[0]?.stopReason).toBe(stopReason);
+    },
+  );
+
+  it('never folds a duplicate proposal into an admissible batch', async () => {
+    const dispatch = vi.fn();
+    const { session, events } = rig(
+      [
+        callsTurn(
+          Array.from({ length: 17 }, (_, i) => ({
+            id: 'read-' + (i % 16),
+            name: 'read_file',
+          })),
+        ),
+      ],
+      { behaviour: { onDispatch: dispatch } },
+    );
+    session.start();
+    await session.sendMessage('inspect');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(terminals(events)[0]?.error?.code).toBe('validation');
+  });
+
   it('retains the within-turn tool-round limit as turn_limit', async () => {
     const { session, events, requests } = rig(
       [
@@ -684,7 +786,10 @@ describe('which turns are retained (ADR-0119 §1)', () => {
     await session.sendMessage('read everything at once');
     const [terminal] = terminals(events);
     expect(terminal).toMatchObject({ error: { code: 'turn_limit' } });
-    expect(terminal?.interruption).toEqual({ reason: 'turn_limit' });
+    expect(terminal?.interruption).toEqual({
+      reason: 'turn_limit',
+      responseLimit: { requested: 64, allowed: 16 },
+    });
     // The ceiling is checked before the first dispatch, so no call ran and none is listed.
     expect(terminal?.toolHistory).toEqual([]);
   });
@@ -1135,6 +1240,17 @@ describe('what the model sees (ADR-0119 §4)', () => {
         },
       },
     ];
+    for (const calls of [[], undefined, withCalls]) {
+      const requested = Number.MAX_SAFE_INTEGER;
+      const line = renderInterruptionSentence(
+        { reason: 'turn_limit', responseLimit: { requested, allowed: requested - 1 } },
+        receiptsFromToolHistory(calls),
+      );
+      expect(Buffer.byteLength(line)).toBeLessThanOrEqual(420);
+      expect(line).toContain(
+        'reply blocked (9007199254740991 calls, limit 9007199254740990). None ran',
+      );
+    }
     expect(interrupted({ reason: 'failed', code: 'provider_unavailable' }, withCalls)).toBe(
       '[This request was interrupted before it was answered: it failed (provider_unavailable). ' +
         'Calls listed above were recorded before the interruption; one marked cancelled has an unknown outcome. ' +

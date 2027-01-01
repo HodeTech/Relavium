@@ -5,7 +5,7 @@
  *
  * 1. **The acknowledgement**: the popup's measured-frame evidence is what the popup host asks whether a frame is on screen (`bindVisibility`).
  * 2. **The open gate**: the host's own reading of the opening rules (`popup-refusal.ts`), asked at every open (`bindOpenGate`).
- * 3. **Custody**: a popup that becomes the top over a card (only a race can do it) resets that card's acknowledgement and dwell origin,
+ * 3. **Custody**: a popup that becomes the top over a card (inspection or a race) resets that card's acknowledgement and dwell origin,
  *    synchronously, in the popup host's own publication (`custody.ts`); `onRevoke` is what the host resets.
  * 4. **A sheet that arrives wins**: when a kind of sheet that was not on screen a moment before is (a card, a native card, and on the Home the
  *    exit guard and a gate card), the open popup closes unanswered and says so (`sheetArrived`). A sheet that was already there when the popup
@@ -16,7 +16,7 @@
 
 import { revokeCardCustodyOnPopup } from './custody.js';
 import type { PopupAcknowledgement } from './popup-acknowledgement.js';
-import type { PopupHost, PopupHostSnapshot, PopupRefusal } from './popup-host.js';
+import type { PopupHost, PopupHostSnapshot, PopupGate } from './popup-host.js';
 
 /** Where a host's sheets come from: which kinds are on screen now, and how to hear that any of them may have changed. */
 export interface PopupSheetSources<Kind extends string> {
@@ -30,7 +30,7 @@ export interface PopupHostBinding<Kind extends string> {
   readonly popups: PopupHost;
   readonly acknowledgement: Pick<PopupAcknowledgement<PopupHostSnapshot>, 'visible' | 'dispose'>;
   /** The host's open gate: why a popup may not open now, or `undefined`. */
-  readonly gate: () => PopupRefusal | undefined;
+  readonly gate: PopupGate;
   /** Reset the host's cards' acknowledgement and dwell origin: a popup became the top of the stack. */
   readonly onRevoke: () => void;
   /** Runs in the publication that closes the popup, before the next key. */

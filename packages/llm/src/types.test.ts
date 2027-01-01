@@ -277,9 +277,7 @@ describe('StreamChunk union', () => {
   });
 
   it('pins the union member count to this table (an added/removed arm must update both)', () => {
-    // `.innerType()` because the union carries a superRefine (the tool_result no-raw-bytes rule) —
-    // the same pattern as RunEventSchema in @relavium/shared.
-    expect(StreamChunkSchema.innerType().options).toHaveLength(chunks.length);
+    expect(StreamChunkSchema.options).toHaveLength(chunks.length);
   });
 
   it('rejects an unknown chunk type', () => {

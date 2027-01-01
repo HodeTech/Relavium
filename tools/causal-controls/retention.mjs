@@ -24,9 +24,10 @@ const maxFiles = 2000,
   maxRawReceiptFiles = 4096,
   // The captured source graph is every tracked source file plus the dependency packages' entry files: 1,987 files at the MVP-8
   // step-5 head, past the old shared 2,000 once the pull request's own files were added (PR #102). The byte caps stay fixed.
-  maxSourceFiles = 4096,
+  // Phase 2.7 exceeds 4,096 with owned tooling. Keep the existing byte and receipt caps.
+  maxSourceFiles = 5120,
   maxBytes = 64 * 1024 * 1024,
-  // 47 controls × 3 phases × 4,096 source pins × 224 bytes per typical pin.
+  // 47 controls × 3 phases × 5,120 source pins × 224 bytes ≈ 154.2 MiB. Split that shard.
   // Only the combined uncompressed phase archive has a separate expansion budget.
   maxRawManifestBytes = 128 * 1024 * 1024,
   maxReceiptPathBytes = 1024;

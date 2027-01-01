@@ -60,6 +60,9 @@ type TitleUsage = Pick<
 >;
 export interface CostPresentation {
   readonly titleUsage?: TitleUsage;
+  readonly workerUsage?: NonNullable<
+    ReturnType<import('@relavium/db').SessionStore['loadSessionCostBreakdown']>['workers']
+  >;
   readonly budget?: ReturnType<typeof readChatBudget>;
   /** Driver policy at start or reseat. The next chat turn reads its token limit separately. */
   readonly activeBudgets?: {
@@ -92,13 +95,25 @@ export interface CostPresentation {
  * never claimed to be a provider invoice number. */
 export function receiptReviewLines(options: CostPresentation = {}): readonly string[] {
   const receipts = options.receipts ?? [];
-  if (receipts.length === 0)
-    return [
-      (options.routeHeldMicrocents ?? 0) > 0
-        ? 'A live hold remains. Wait for the session to finish accounting and check /cost again.'
-        : 'No open USD receipts for this conversation.',
-    ];
+  const unresolved =
+    options.coverage &&
+    (options.coverage.unverified ||
+      options.coverage.unknownCalls > 0 ||
+      options.coverage.pendingInvocations > 0);
+  const warnings = unresolved
+    ? [
+        'Usage unresolved. Check pending requests and possible charges with the provider before sending again.',
+      ]
+    : [];
+  if (receipts.length === 0) {
+    if ((options.routeHeldMicrocents ?? 0) > 0)
+      warnings.push(
+        'A live hold remains. Wait for the session to finish accounting and check /cost again.',
+      );
+    return warnings.length ? warnings : ['No open USD receipts for this conversation.'];
+  }
   return [
+    ...warnings,
     'Compare the UTC time, route, model and amount with the original provider account’s billing history.',
     'An estimate is not a confirmed charge. If the result is unclear, contact the provider before sending again.',
     'These local references are read-only. /cost --release cannot clear provider receipts.',
@@ -380,9 +395,14 @@ export function costParts(
       routeHeld === 0 &&
       opts.receipts?.length === 0 &&
       !opts.durabilityBroken &&
-      (usage.unknown > 0 || opts.coverage?.unverified || (opts.coverage?.unknownCalls ?? 0) > 0)
+      (opts.coverage?.unverified ||
+        (opts.coverage?.pendingInvocations ?? 0) > 0 ||
+        (opts.coverage?.unknownCalls ?? 0) > 0)
     ) {
-      for (const head of receiptReviewLines(opts)) notes.push({ head, tail: '' });
+      notes.push({
+        head: 'Usage unresolved. A missing receipt does not exclude further charges. Check /cost --receipts and provider billing.',
+        tail: '',
+      });
     }
     if (opts.released !== undefined && opts.released > 0) {
       notes.push({
@@ -458,6 +478,60 @@ export function costParts(
 }
 
 /**
+ * Only local activity references, never the child session identifier or task.
+ * Indentation is backed by a numeric path for narrow terminals and speech.
+ */
+export function workerCostLines(
+  workers: CostPresentation['workerUsage'],
+  scrub: (text: string) => string = sanitizeInline,
+): string[] {
+  if (!workers?.rows.length) return [];
+  const path: number[] = [];
+  const lines = ['Workers · direct usage already included in the total'];
+  for (const row of workers.rows) {
+    if (
+      !Number.isSafeInteger(row.depth) ||
+      row.depth < 1 ||
+      row.depth > 3 ||
+      row.depth > path.length + 1
+    )
+      return ['Worker breakdown unavailable'];
+    path.length = row.depth;
+    path[row.depth - 1] = (path[row.depth - 1] ?? 0) + 1;
+    const reference =
+      row.workerId && /^work-[a-z0-9_-]{1,80}$/iu.test(row.workerId)
+        ? scrub(row.workerId)
+        : 'reference unavailable';
+    const incomplete = row.unpricedCalls + row.unknownCalls + row.pendingInvocations > 0;
+    const costLabel = () => {
+      if (row.costMicrocents > 0)
+        return (incomplete ? 'Recorded estimate ' : 'Est. ') + formatUsdExact(row.costMicrocents);
+      if (incomplete) return 'Amount incomplete';
+      if (row.calls === 0) return 'No completed calls';
+      return 'Est. ' + formatUsdExact(0);
+    };
+    const money = costLabel();
+    const facts = [money];
+    if (row.calls) {
+      const tokens =
+        row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
+      facts.push(
+        Number.isSafeInteger(tokens)
+          ? tokens.toLocaleString('en-US') + ' tokens'
+          : 'Token total out of range',
+      );
+    }
+    if (row.unpricedCalls) facts.push(String(row.unpricedCalls) + ' unpriced');
+    if (row.unknownCalls) facts.push(String(row.unknownCalls) + ' unknown');
+    if (row.pendingInvocations) facts.push(String(row.pendingInvocations) + ' pending');
+    const indent = '  '.repeat(row.depth - 1);
+    lines.push(indent + path.join('.') + '  ' + reference, indent + '   ' + facts.join(' · '));
+  }
+  if (workers.more) lines.push('Showing the first 200 workers. The total includes all workers.');
+  return lines;
+}
+
+/**
  * The `/cost` notice — the session's spend, broken down PER MODEL (ADR-0070).
  *
  * The rows are read from `session_costs`, NOT from an in-memory counter: a resumed session's total is seeded from the
@@ -487,6 +561,7 @@ export function costNotice(
   return [
     parts.total,
     ...[...parts.notes, ...parts.rows].map((line) => costLineText(line, sanitizeInline)),
+    ...workerCostLines(opts.workerUsage),
     ...parts.context,
   ].join('\n');
 }

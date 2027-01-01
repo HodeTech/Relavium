@@ -51,6 +51,7 @@ beforeEach(() => {
     process.env[key] = home;
   }
   mkdirSync(join(cwd, '.git'));
+  mkdirSync(join(cwd, '.relavium'));
   mkdirSync(join(cwd, 'components', 'account'), { recursive: true });
   writeFileSync(join(cwd, 'components', 'account', 'AGENTS.md'), 'Guidance of the account area.');
   writeFileSync(join(cwd, 'components', 'account', 'index.ts'), 'export const account = 1;\n');
@@ -213,6 +214,7 @@ describe('a nested instruction file that needs approval, read in a turn', () => 
       writeFileSync(join(cwd, 'components', folder, 'index.ts'), `export const ${folder} = 1;\n`);
     }
     let notices: string[] = [];
+    const requests: string[] = [];
     const { io } = captureIo();
     const store = createSessionStore(client.db);
     let id = 0;
@@ -222,10 +224,15 @@ describe('a nested instruction file that needs approval, read in a turn', () => 
         ...inertTerminal,
         io: { ...io, stdoutIsTty: true, stdinIsTty: true },
         global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
-        providers: scriptedResolver([
-          ...folders.map((folder) => read(`read-${folder}`, `components/${folder}/index.ts`)),
-          textTurn('Done.'),
-        ]),
+        providers: scriptedResolver(
+          [
+            ...folders.map((folder) => read(`read-${folder}`, `components/${folder}/index.ts`)),
+            textTurn('Done.'),
+            textTurn('Next.'),
+          ],
+          'anthropic',
+          (request) => requests.push(JSON.stringify(request)),
+        ),
         openSessionStore: () => ({ store, db: client.db, close: () => undefined }),
         uuid: () => `nested-consent-approved-${String(id++)}`,
         drive: async (ctx) => {
@@ -255,6 +262,25 @@ describe('a nested instruction file that needs approval, read in a turn', () => 
             ctx.startSession();
             await ctx.onActivated?.(() => !ctx.shouldStop());
             await ctx.processLine('Read the components');
+            // The ledger changed during a tool loop. The physical requests
+            // retain their initial capture until this turn releases it.
+            expect(requests).toHaveLength(folders.length + 1);
+            for (const request of requests) expect(request).not.toContain('Guidance of the');
+            await ctx.processLine('Continue');
+            expect(requests).toHaveLength(folders.length + 2);
+            const active = client.sqlite
+              .prepare(
+                "SELECT rel_path FROM session_active_context WHERE kind='nested_instruction' AND state='active'",
+              )
+              .pluck()
+              .all();
+            expect(active).toHaveLength(1);
+            const [path] = active;
+            expect(folders.map((name) => 'components/' + name + '/AGENTS.md')).toContain(path);
+            for (const name of folders)
+              expect(requests.at(-1)?.includes('Guidance of the ' + name + ' area.')).toBe(
+                path === 'components/' + name + '/AGENTS.md',
+              );
             notices = ctx.store
               .getSnapshot()
               .state.transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : []));
@@ -283,7 +309,7 @@ describe('a nested instruction file that needs approval, read in a turn', () => 
   });
 
   it('in auto, a source approved after the turn that does not fit the active context is said so, and is not kept', async () => {
-    // The operator's own limit is the smallest there is, and the first folder's file is far larger: the second finds no room.
+    // Under the smallest limit only one of the two sources fits.
     startIn('auto', '\n[instructions]\nmax_tokens = 256\n');
     mkdirSync(join(cwd, 'components', 'billing'), { recursive: true });
     for (const folder of ['account', 'billing'])

@@ -162,6 +162,9 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
         frame = undefined;
       }
     },
+    onChildren: (rows) => {
+      if (!sealed) store.children(rows);
+    },
     onEvent: (event) => {
       if (sealed) return;
       store.apply(event);

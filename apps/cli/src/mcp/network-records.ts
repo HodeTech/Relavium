@@ -2,11 +2,13 @@ import type { McpAuthorityDatabase } from '@relavium/db';
 import { z } from 'zod';
 import { mcpDigest } from './authority-store.js';
 
+// Preserve the recorded endpoint exactly when checking its syntax.
+const endpointSyntax = z.url();
 export const destinationSchema = z
   .object({
     decisionId: z.string().uuid(),
     fingerprint: z.string().length(64),
-    endpoint: z.string().url(),
+    endpoint: z.string().refine((text) => endpointSyntax.safeParse(text).success),
     secretName: z.string().min(1).max(64),
     continuationPath: z.string().min(1).max(1024).optional(),
   })

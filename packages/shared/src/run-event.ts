@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoTimestamp } from './iso-time.js';
 
 import { ChatTitlePurposeSchema } from './chat-title.js';
 import { MAX_MODEL_FALLBACKS, ProviderSchema } from './agent.js';
@@ -48,12 +49,14 @@ const timestampSeq = {
   cumulativeCostMicrocents: nonNegativeInt.optional(),
   cumulativeUnpricedCalls: nonNegativeInt.max(Number.MAX_SAFE_INTEGER).optional(),
   usageCoverage: UsageCoverageSchema.optional(),
-  timestamp: z.string().datetime({ offset: true }),
+  timestamp: isoTimestamp,
   sequenceNumber: nonNegativeInt,
 };
 
 /** A run-correlated event (`runId` required). */
 const runBase = { runId: nonEmptyString, ...timestampSeq };
+// ADR-0280. This is display correlation, never a continuation capability.
+const lifecycleBase = { ...runBase, parentRunId: nonEmptyString.max(256).optional() };
 
 /** A session-correlated event (`sessionId` required). */
 const sessionBase = { sessionId: nonEmptyString, ...timestampSeq };
@@ -141,9 +144,25 @@ export type SessionInterruptionReason = z.infer<typeof SessionInterruptionReason
  * interruption row the persister writes. A code on any other reason, or a `failed` without one, is refused.
  */
 export const SessionInterruptionSchema = z
-  .object({ reason: SessionInterruptionReasonSchema, code: ErrorCodeSchema.optional() })
+  .object({
+    reason: SessionInterruptionReasonSchema,
+    code: ErrorCodeSchema.optional(),
+    responseLimit: z
+      .object({
+        requested: z.number().int().positive().safe(),
+        allowed: z.number().int().positive().safe(),
+      })
+      .strict()
+      .optional(),
+  })
   .strict()
   .superRefine((interruption, ctx) => {
+    const width = interruption.responseLimit;
+    if (width && (interruption.reason !== 'turn_limit' || width.requested <= width.allowed))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'only an over-wide response carries both counts',
+      });
     const failed = interruption.reason === 'failed';
     if (failed !== (interruption.code !== undefined)) {
       ctx.addIssue({
@@ -271,7 +290,7 @@ export type SessionContext = z.infer<typeof SessionContextSchema>;
 
 export const RunStartedEventSchema = z.object({
   type: z.literal('run:started'),
-  ...runBase,
+  ...lifecycleBase,
   workflowId: z.string().uuid(), // FK to workflows.id (surrogate UUID), matching RunSchema — ADR-0022
   // `preservingUnknownRecord`, not `z.record`: an input name may legitimately be `__proto__`, and Zod's
   // record rebuild drops it — which made the durable ADMISSION RECORD differ from what the run ran with.
@@ -289,14 +308,14 @@ export const RunStartedEventSchema = z.object({
  */
 export const RunAdmissionContractEventSchema = z.object({
   type: z.literal('run:admission_contract'),
-  ...runBase,
+  ...lifecycleBase,
   version: positiveInt.max(Number.MAX_SAFE_INTEGER),
 });
 
 /** ADR-0196: durable suspension of genuinely runnable, unadmitted work. */
 export const RunDispatchBlockedEventSchema = z.object({
   type: z.literal('run:dispatch_blocked'),
-  ...runBase,
+  ...lifecycleBase,
   reason: z.enum(['catalog_unavailable', 'route_changed', 'authority_changed']),
   nodes: z
     .array(
@@ -304,8 +323,10 @@ export const RunDispatchBlockedEventSchema = z.object({
         .object({
           nodeId: nonEmptyString,
           nextAttemptNumber: positiveInt.max(Number.MAX_SAFE_INTEGER),
+          /** ADR-0285. Resume this exact durable start only after proof of no provider entry. */
+          startedSequenceNumber: positiveInt.max(Number.MAX_SAFE_INTEGER).optional(),
           /** Original absolute deadline, when an attempt has already consumed its start basis. */
-          deadlineAt: z.string().datetime({ offset: true }).optional(),
+          deadlineAt: isoTimestamp.optional(),
         })
         .strict(),
     )
@@ -315,7 +336,7 @@ export const RunDispatchBlockedEventSchema = z.object({
 
 export const RunDispatchReleasedEventSchema = z.object({
   type: z.literal('run:dispatch_released'),
-  ...runBase,
+  ...lifecycleBase,
   blockedSequenceNumber: nonNegativeInt.max(Number.MAX_SAFE_INTEGER),
   disposition: z.enum(['continue', 'abandon']),
 });
@@ -365,7 +386,7 @@ export const AgentToolCallEventSchema = z.object({
   nodeId: nonEmptyString,
   model: nonEmptyString, // the invoking model — attributable across a failover
   toolId: nonEmptyString,
-  toolInput: z.unknown(), // sanitized — no secrets
+  toolInput: z.unknown().optional(), // sanitized — no secrets
   attemptNumber: positiveInt.optional(), // 1-based within-chain (FallbackChain) attempt — matches cost:updated
 });
 
@@ -490,6 +511,7 @@ const CostUpdatedEventObjectSchema = z.object({
   type: z.literal('cost:updated'),
   titlePurpose: ChatTitlePurposeSchema.optional(),
   delegated: z.literal(true).optional(),
+  childRunId: nonEmptyString.max(256).optional(),
   invocation: UsageInvocationSchema.optional(),
   ...dualBase,
   nodeId: nonEmptyString,
@@ -521,7 +543,7 @@ const CostUpdatedEventObjectSchema = z.object({
   // meaningless the moment a row folds both priced and unpriced egresses.
   priced: z.boolean().optional(),
 });
-export const CostUpdatedEventSchema = CostUpdatedEventObjectSchema.superRefine(refineTitlePurpose);
+export const CostUpdatedEventSchema = CostUpdatedEventObjectSchema.superRefine(refineCostOrigin);
 export type CostUpdatedEvent = z.infer<typeof CostUpdatedEventSchema>;
 
 /**
@@ -638,7 +660,7 @@ export const NodeCompletedEventSchema = z.object({
   ...runBase,
   evidence: WorkflowAttemptEvidenceSchema.optional(),
   nodeId: nonEmptyString,
-  output: z.unknown(),
+  output: z.unknown().optional(),
   tokensUsed: TokensUsedSchema,
   durationMs: nonNegativeInt,
   // The content-free tool trace of the attempt that produced this terminal (ADR-0140 §4): at most
@@ -728,10 +750,10 @@ export const MediaJobSubmittedEventSchema = z.object({
   provider: ProviderSchema,
   model: nonEmptyString, // canonical model id
   modality: z.enum(MEDIA_BILLED_MODALITIES), // image | audio | video
-  startedAt: z.string().datetime({ offset: true }), // ISO-8601 job-SUBMIT time (when generateMedia returned the jobId; the deadlineAt anchor), not the node-start time
+  startedAt: isoTimestamp, // ISO-8601 job-SUBMIT time (when generateMedia returned the jobId; the deadlineAt anchor), not the node-start time
   // deadlineAt = startedAt + [defaults].media_job_deadline_ms; on resume `now > deadlineAt` short-circuits a
   // doomed re-poll. An offset is allowed, so a consumer MUST compare via Date.parse, never lexicographically.
-  deadlineAt: z.string().datetime({ offset: true }),
+  deadlineAt: isoTimestamp,
   /**
    * The exact authored billed volume at SUBMIT time (count for image, `duration_seconds` for audio/video) —
    * frozen here by [ADR-0074](../../docs/decisions/0074-durable-conservative-budget-commitments.md) §3.
@@ -787,7 +809,7 @@ export const HumanGatePausedEventSchema = z.object({
   // gate auto-resolves AND so a Phase-2 crash-resume can re-arm the timer from the persisted log (the
   // engine derives no separate gate record — execution-model.md). Absent ⇒ no timeout configured.
   timeoutAction: TimeoutActionSchema.optional(),
-  expiresAt: z.string().datetime({ offset: true }).optional(),
+  expiresAt: isoTimestamp.optional(),
   allowanceQuote: AllowanceQuoteResultSchema.optional(),
 });
 export type HumanGatePausedEvent = z.infer<typeof HumanGatePausedEventSchema>;
@@ -810,7 +832,7 @@ export type HumanGateEvent = HumanGatePausedEvent | HumanGateResumedEvent;
 
 export const RunCompletedEventSchema = z.object({
   type: z.literal('run:completed'),
-  ...runBase,
+  ...lifecycleBase,
   outputs: preservingUnknownRecord,
   totalTokensUsed: z.object({ input: nonNegativeInt, output: nonNegativeInt }),
   totalCostMicrocents: nonNegativeInt, // integer micro-cents closing total for the run
@@ -819,7 +841,7 @@ export const RunCompletedEventSchema = z.object({
 
 export const RunFailedEventSchema = z.object({
   type: z.literal('run:failed'),
-  ...runBase,
+  ...lifecycleBase,
   error: z.object({ ...eventErrorFields, nodeId: nonEmptyString.optional() }), // nodeId = root-cause node
   partialOutputs: preservingUnknownRecord,
   // The run-wide cost running total at failure (integer micro-cents). The root-cause node's node:failed snapshots
@@ -833,7 +855,7 @@ export const RunFailedEventSchema = z.object({
 
 export const RunCancelledEventSchema = z.object({
   type: z.literal('run:cancelled'),
-  ...runBase,
+  ...lifecycleBase,
   // The run-wide cost running total at cancellation (integer micro-cents). A PAID media job still pending at
   // the cancel was billed provider-side (its lone estimate addend is emitted just BEFORE this terminal,
   // ADR-0045 §5), so snapshotting the cumulative here makes that fail-cost durable (2.S/D-GC) — cost:updated,
@@ -844,7 +866,7 @@ export const RunCancelledEventSchema = z.object({
 
 export const RunPausedEventSchema = z.object({
   type: z.literal('run:paused'),
-  ...runBase,
+  ...lifecycleBase,
   // The multi-gate aggregate — gates pending while the run parks (parallel branches each gate). `0`/empty
   // when the run parks ONLY on an async media job (1.AG Section D); the engine emits `run:paused` only while
   // genuinely parked (a gate OR a media job OR BOTH — AG-A-FC-3), so ≥1 reason holds by construction.
@@ -853,11 +875,18 @@ export const RunPausedEventSchema = z.object({
   // The async media-job park (1.AG Section D, [ADR-0045](../../docs/decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §2):
   // node ids parked on an engine-owned `pollMediaJob` loop, reusing the gate-suspend machinery.
   pendingMediaJobNodeIds: z.array(nonEmptyString).min(1).optional(),
+  // A bound child has parked on work that cannot proceed in this process.
+  pendingChildRunIds: z
+    .array(z.string().uuid())
+    .min(1)
+    .max(500)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional(),
 });
 
 export const RunTimeoutEventSchema = z.object({
   type: z.literal('run:timeout'),
-  ...runBase,
+  ...lifecycleBase,
   elapsedMs: nonNegativeInt,
   timeoutMs: nonNegativeInt,
 });
@@ -1079,21 +1108,37 @@ const CostUsagePendingEventObjectSchema = UsagePendingPayloadSchema.extend({
   ...dualBase,
   nodeId: nonEmptyString,
 }).strict();
-const CostUsageDispositionEventObjectSchema = UsageDispositionPayloadSchema.innerType()
-  .extend({
+const CostUsageDispositionEventObjectSchema = z
+  .object({
+    ...UsageDispositionPayloadSchema.shape,
     type: z.literal('cost:usage_disposition'),
     titlePurpose: ChatTitlePurposeSchema.optional(),
     ...dualBase,
     nodeId: nonEmptyString,
   })
   .strict();
-function refineTitlePurpose(
+function refineCostOrigin(
   event:
     | z.infer<typeof CostUpdatedEventObjectSchema>
     | z.infer<typeof CostUsagePendingEventObjectSchema>
     | z.infer<typeof CostUsageDispositionEventObjectSchema>,
   ctx: z.RefinementCtx,
 ) {
+  if (
+    event.type === 'cost:updated' &&
+    event.childRunId !== undefined &&
+    (!event.delegated ||
+      !event.invocation ||
+      !event.sessionId ||
+      event.runId !== undefined ||
+      event.sessionId === event.childRunId ||
+      event.titlePurpose !== undefined)
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['childRunId'],
+      message: 'A child charge requires a delegated root chat invocation.',
+    });
   if (
     event.titlePurpose !== undefined &&
     (!event.sessionId ||
@@ -1111,16 +1156,16 @@ function refineTitlePurpose(
 export const CostUsageDispositionEventSchema = CostUsageDispositionEventObjectSchema.superRefine(
   (event, ctx) => {
     refineUsageDispositionReceipt(event, ctx);
-    refineTitlePurpose(event, ctx);
+    refineCostOrigin(event, ctx);
   },
 );
 export type CostCoverageStartedEvent = z.infer<typeof CostCoverageStartedEventSchema>;
 export const CostUsagePendingEventSchema =
-  CostUsagePendingEventObjectSchema.superRefine(refineTitlePurpose);
+  CostUsagePendingEventObjectSchema.superRefine(refineCostOrigin);
 export type CostUsagePendingEvent = z.infer<typeof CostUsagePendingEventSchema>;
 export type CostUsageDispositionEvent = z.infer<typeof CostUsageDispositionEventSchema>;
 
-/** The run-event variants, discriminated on `type` (exposed via `RunEventSchema.innerType()`). */
+/** The run-event variants, discriminated on `type` (exposed via `RunEventSchema.options`). */
 const RunEventUnionSchema = z.discriminatedUnion('type', [
   RunStartedEventSchema,
   RunAdmissionContractEventSchema,
@@ -1254,10 +1299,15 @@ function refineHumanGateTimeout(event: RunEventUnion, ctx: z.RefinementCtx): voi
  */
 function refineRunPaused(event: RunEventUnion, ctx: z.RefinementCtx): void {
   if (event.type !== 'run:paused') return;
-  if (event.gateIds.length === 0 && (event.pendingMediaJobNodeIds?.length ?? 0) === 0) {
+  if (
+    event.gateIds.length === 0 &&
+    !event.pendingChildRunIds?.length &&
+    (event.pendingMediaJobNodeIds?.length ?? 0) === 0
+  ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'run:paused must carry at least one suspension reason (a gate or a media job)',
+      message:
+        'run:paused must carry at least one suspension reason (a gate, child run or media job)',
       path: ['gateIds'],
     });
   }
@@ -1350,15 +1400,23 @@ function refineApprovalPreview(event: RunEventUnion, ctx: z.RefinementCtx): void
 }
 
 /**
- * The full run-event schema every surface consumes: the discriminated union plus the cross-field invariants a
- * `discriminatedUnion` member cannot carry (a member-level `.refine()` would make it a ZodEffects and break the
- * union). Each concern lives in its own named helper above; this composes them so the schema stays a thin,
- * readable pipeline.
+ * Compose cross-field invariants once for all members of the discriminated union.
+ * Each concern lives in its own named helper above.
  */
 export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCorrelationKey(event, ctx);
   if (event.type === 'agent:tool_result') refineOfflineExit(event, ctx);
-  if ('titlePurpose' in event) refineTitlePurpose(event, ctx);
+  if (event.type === 'cost:updated' || 'titlePurpose' in event) refineCostOrigin(event, ctx);
+  if (
+    'parentRunId' in event &&
+    event.parentRunId !== undefined &&
+    event.parentRunId === event.runId
+  )
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['parentRunId'],
+      message: 'A run cannot be its own parent.',
+    });
   refineHumanGateTimeout(event, ctx);
   refineRunPaused(event, ctx);
   refineMediaJobDeadline(event, ctx);
@@ -1368,7 +1426,9 @@ export const RunEventSchema = RunEventUnionSchema.superRefine((event, ctx) => {
   refineCostAttemptSettled(event, ctx);
   if (event.type === 'cost:usage_disposition') refineUsageDispositionReceipt(event, ctx);
 });
-export type RunEvent = z.infer<typeof RunEventSchema>;
+// Read the member outputs directly so downstream mapped types do not
+// expand the entire refined discriminated union at every use.
+export type RunEvent = z.output<(typeof RunEventSchema.options)[number]>;
 
 // --- Session events (sse-event-schema.md §"Session event namespace") --------------------------
 
@@ -1579,8 +1639,7 @@ export const SessionEventSchema = z.discriminatedUnion('type', [
 export type SessionEvent = z.infer<typeof SessionEventSchema>;
 
 /**
- * ADR-0119's cross-field rule for `session:turn_completed`, which a `discriminatedUnion` member cannot carry as a
- * refinement (it would make the member a ZodEffects and break the union — the `RunEventSchema` precedent): a retained
+ * ADR-0119's cross-field rule for `session:turn_completed` is enforced at the union level. On a retained
  * turn's `interruption` must agree with the event it rides on. `aborted` is the user-initiated abort (`stopReason:
  * 'aborted'`, no error); every other reason is an error turn whose `error.code` is the one the reason names (`failed`
  * carries its own code; `denied` is `tool_denied`; `turn_limit` is `turn_limit`). An event without `interruption` is
@@ -1627,7 +1686,10 @@ export type SessionTrimmedEvent = z.infer<typeof SessionTrimmedEventSchema>;
  * `session:*` lifecycle event matches the `SessionEventSchema` arm. This is the single validation gate the
  * bus parses against; the per-correlation-key `sequenceNumber` is assigned there.
  */
-export const RunOrSessionEventSchema = z.union([RunEventSchema, SessionEventSchema]);
+export const RunOrSessionEventSchema: z.ZodType<RunOrSessionEvent> = z.union([
+  RunEventSchema,
+  SessionEventSchema,
+]);
 export type RunOrSessionEvent = RunEvent | SessionEvent;
 
 // Per-variant inferred types, for consumers that handle a specific event. NOTE: this block is the
@@ -1713,29 +1775,22 @@ export function parseStoredRunEvent(candidate: unknown): RunEvent | undefined {
 }
 
 /**
- * Whether `error` says exactly one thing: "`type` is a value I do not recognize".
- *
- * **Only the last condition is currently falsifiable, and it is the one that matters.** Zod raises the same
- * `invalid_union_discriminator` for `type: undefined` as it does for `type: 'some:future_event'` — but those are
- * opposites. No writer of ours has ever omitted `type`, so a row missing it is damaged and must throw; only a
- * non-empty string can be a newer writer's event name. That check is what separates the two.
- *
- * The first three are defensive. A `z.discriminatedUnion` aborts on the discriminator, so today an unrecognized
- * `type` *always* yields exactly one issue, coded `invalid_union_discriminator`, anchored at `['type']` — there is
- * no input that reaches this function and fails one of them. They are kept because each pins an assumption that a
- * future edit could break silently: a nested discriminated union inside a variant's body would report the same code
- * at a *deeper* path, and a Zod upgrade could start reporting body issues alongside the discriminator. Losing an
- * assumption there means silently dropping a damaged row, so they are cheap insurance — not live guards.
- *
- * **This helper does NOT generalize to `RunOrSessionEventSchema`.** That is a `z.union` of two discriminated
- * unions, and a `z.union` reports an unknown `type` as a single `invalid_union` issue at the ROOT — not
- * `invalid_union_discriminator` at `['type']`. Pointing this function at it would reject every forward-written row
- * while looking correct. A dual-envelope read needs its own arm-level distinction.
+ * Only skip an unrecognized, non-empty event name. Missing or malformed names are damaged rows.
+ * Zod 4 reports an unmatched discriminant as a single `invalid_union` at `['type']` with no branch
+ * errors. Require that precise shape so failures in the payload, including nested unions, still
+ * throw. The combined `RunOrSessionEventSchema` reports root-level branch errors and cannot use
+ * this helper.
  */
 function isUnknownDiscriminator(error: z.ZodError, candidate: unknown): boolean {
   const [issue, ...rest] = error.issues;
   if (issue === undefined || rest.length > 0) return false;
-  if (issue.code !== z.ZodIssueCode.invalid_union_discriminator) return false;
+  if (
+    issue.code !== 'invalid_union' ||
+    !('discriminator' in issue) ||
+    issue.discriminator !== 'type' ||
+    issue.errors.length !== 0
+  )
+    return false;
   if (issue.path.length !== 1 || issue.path[0] !== 'type') return false;
   // Cast-free narrowing (the shape `content.ts` and `media-deinline.ts` use), so no `as` sits at this boundary.
   if (typeof candidate !== 'object' || candidate === null || !('type' in candidate)) return false;

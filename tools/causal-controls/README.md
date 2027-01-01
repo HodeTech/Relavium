@@ -15,7 +15,7 @@ empty inventories, timeouts, signals, output overflow, plain marker-bearing runt
 errors and unjoined children cannot establish removal. Additional consumer witnesses
 are declarative, including both ancestor ports and deletion GC.
 Each phase also requires a completed, zero-error receipt from the owned
-[runtime reporter](runtime-reporter.mjs). It uses installed Vitest 3.2.6's
+[runtime reporter](runtime-reporter.mjs). It uses installed Vitest 4.1.12's
 `onTestRunEnd(testModules, unhandledErrors, reason)` callback; the JSON reporter
 alone omits runner-level errors. The receipt's exact fields are `version: 1`,
 `event: "onTestRunEnd"`, `complete: true`, `phase`, `mutationId`, `runtimeSha256`,
@@ -119,7 +119,9 @@ This checks local phase structure, not the external cohort's natural control ord
 or its exact declaration inventory; independent acceptance audit still supplies
 those joins. The uncompressed manifest aggregate and its
 decoder have a 128 MiB ceiling. A 47-control shard with three phases per control,
-4,096 source pins and 224 bytes per typical pin projects to 123.4 MiB. The cap is
+5,120 source pins and 224 bytes per typical pin projects to 154.2 MiB, above
+the byte limit. The file limit allows larger source trees (including owned
+tools), independently of the byte ceiling. Split large shards before export. The cap is
 enforced on actual bytes before packing and before inflation. Each manifest and
 the index remain bounded at 64 MiB each, with 2,000 segments and 1,024-byte paths.
 The whole-export 2,000-file/64-MiB limit includes the archive, index and final `export.json`. The historical 99-control

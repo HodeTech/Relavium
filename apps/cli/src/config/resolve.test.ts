@@ -6,9 +6,87 @@ import {
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { resolveConfig } from './resolve.js';
+import { DelegationTree } from '../delegation/host.js';
+import { chatDriverPreferenceFields, describeLiveWorkers, resolveConfig } from './resolve.js';
 
 describe('resolveConfig', () => {
+  it('only the operator can stop the chat on unknown usage', () => {
+    const global = GlobalConfigSchema.parse({ preferences: { stop_on_unknown_usage: true } });
+    expect(resolveConfig({ global }).chat.stopOnUnknownUsage).toBe(true);
+    const off = resolveConfig({}).chat,
+      on = resolveConfig({ global }).chat;
+    expect(chatDriverPreferenceFields(on, off).stopOnUnknownUsage).toBe(true);
+    expect(chatDriverPreferenceFields(off, on).stopOnUnknownUsage).toBe(false);
+    expect(resolveConfig({}).chat.stopOnUnknownUsage).toBeUndefined();
+    expect(ProjectConfigSchema.safeParse({ chat: { stop_on_unknown_usage: false } }).success).toBe(
+      false,
+    );
+  });
+  // Same inputs as the 2.7.A baseline plus workspace-only and high explicit ceilings.
+  it.each([
+    [undefined, undefined, undefined, 20],
+    [undefined, 100, undefined, 20],
+    [undefined, 0, undefined, 20],
+    [undefined, 4, undefined, 4],
+    [0, undefined, undefined, 0],
+    [0, 4, undefined, 4],
+    [0, 100, undefined, 100],
+    [0, 0, undefined, 0],
+    [8, undefined, undefined, 8],
+    [8, 4, undefined, 4],
+    [8, 100, undefined, 8],
+    [8, 0, undefined, 8],
+    [20, undefined, undefined, 20],
+    [20, 4, undefined, 4],
+    [20, 100, undefined, 20],
+    [20, 0, undefined, 20],
+    [undefined, undefined, 4, 4],
+    [undefined, 0, 4, 20],
+    [20, 0, 4, 20],
+    [undefined, undefined, 100, 20],
+    [undefined, undefined, 0, 20],
+    [120, 100, 4, 100],
+    [256, 0, 4, 256],
+    [0, undefined, 0, 0],
+    [0, undefined, 4, 4],
+    [0, 0, 4, 0],
+  ])(
+    '2.7.A live workers with operator %s, project %s and workspace %s',
+    (operator, project, workspace, expected) => {
+      const layer = (limit: number | undefined) =>
+        ProjectConfigSchema.parse({
+          chat: limit === undefined ? {} : { delegation_max_active: limit },
+        });
+      const global = GlobalConfigSchema.parse({
+        preferences: {
+          ...(operator === undefined ? {} : { delegation_max_active: operator }),
+          delegation_max_depth: 2,
+          chat_max_cost_microcents: 35000,
+        },
+      });
+      const { chat } = resolveConfig({
+        global,
+        project: layer(project),
+        workspace: layer(workspace),
+      });
+      expect([chat.delegationMaxActive, chat.delegationMaxDepth, chat.maxCostMicrocents]).toEqual([
+        expected,
+        2,
+        35000,
+      ]);
+      if (chat.delegationMaxActive === undefined) throw new Error('Missing live limit');
+      const display = describeLiveWorkers(layer(project).chat, layer(workspace).chat, global);
+      expect(display.value).toBe(expected);
+      expect(display.repository).toBe(project ?? workspace);
+      expect(display.ceiling).toBe(operator ?? 20);
+      const tree = new DelegationTree(chat.delegationMaxActive);
+      for (let index = 0; index < (expected || 256); index++) expect(tree.admit()).toBe(true);
+      expect(tree.admit()).toBe(expected === 0);
+      tree.release();
+      expect(tree.admit()).toBe(true);
+    },
+  );
+
   it.each(['web_searches_per_turn', 'web_page_reads_per_turn'] as const)(
     'accepts only operator counts in range for %s',
     (key) => {

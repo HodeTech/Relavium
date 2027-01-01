@@ -769,7 +769,7 @@ function extractCycle(
 }
 
 /** Map an authored node type to its engine vertex type (node-types.md §engine enum). */
-function engineType(node: WorkflowNode): EngineNodeType {
+export function engineType(node: Pick<WorkflowNode, 'type'>): EngineNodeType {
   switch (node.type) {
     case 'parallel':
       return 'fan_out';
@@ -782,6 +782,7 @@ function engineType(node: WorkflowNode): EngineNodeType {
     case 'condition':
     case 'transform':
     case 'output':
+    case 'subworkflow':
       return node.type;
   }
 }
@@ -810,6 +811,7 @@ function producesValue(type: WorkflowNode['type']): boolean {
     case 'agent':
     case 'merge':
     case 'human_gate':
+    case 'subworkflow':
       return true;
     default: {
       const exhaustive: never = type;
@@ -1031,6 +1033,8 @@ function collectUnorderedReadIssues(
   unresolvedAgentIds: ReadonlySet<string>,
 ): void {
   const nodeIds = new Set(spec.nodes.map((n) => n.id));
+  const values = new Set(spec.nodes.filter((n) => producesValue(n.type)).map((n) => n.id));
+  const inputs = new Set((spec.inputs ?? []).map((i) => i.name));
   for (const node of spec.nodes) {
     const visible = new Set(ancestors.get(node.id) ?? []);
     // An unresolved agent among this node's ancestors means the closure below it is incomplete — that
@@ -1038,6 +1042,24 @@ function collectUnorderedReadIssues(
     // down; every reading node not downstream of one keeps its check.
     if (unresolvedAgentIds.size > 0 && [...visible].some((id) => unresolvedAgentIds.has(id))) {
       continue;
+    }
+    if (node.type === 'subworkflow') {
+      for (const [index, { from }] of node.input_mapping.entries()) {
+        const field = 'node ' + node.id + '.input_mapping[' + String(index) + '].from';
+        if ('input' in from ? !inputs.has(from.input) : !values.has(from.node)) {
+          issues.push({
+            kind: 'dangling_ref',
+            field,
+            message: 'Map a declared input or a value-producing node.',
+          });
+        } else if ('node' in from && !visible.has(from.node)) {
+          issues.push({
+            kind: 'unordered_output_read',
+            field,
+            message: unorderedReadMessage(node.id, from.node),
+          });
+        }
+      }
     }
     for (const site of expressionSites(node)) {
       for (const read of literalOutputReads(site.text)) {
@@ -1184,6 +1206,8 @@ function buildConfig(
   switch (node.type) {
     case 'input':
       return { kind: 'input', node };
+    case 'subworkflow':
+      return { kind: 'subworkflow', node };
     case 'output':
       return { kind: 'output', node, feederNodeIds: outputFeeders.get(node.id) ?? [] };
     case 'transform':

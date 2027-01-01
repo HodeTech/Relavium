@@ -38,6 +38,7 @@ describe('the fields a new chat reads again', () => {
       global: {
         preferences: {
           chat_max_total_tokens: 5_000,
+          stop_on_unknown_usage: true,
           chat_max_cost_microcents: 250,
           delegation_max_active: 5,
           delegation_max_depth: 2,
@@ -47,7 +48,12 @@ describe('the fields a new chat reads again', () => {
       },
     }).chat;
     expect({ ...startup, ...chatDriverPreferenceFields(current) }).toEqual(current);
-    expect({ ...current, ...chatDriverPreferenceFields(startup) }).toEqual(startup);
+    // A cold default omits this optional preference. A refresh must
+    // explicitly switch it off over the previous operator snapshot.
+    expect({ ...current, ...chatDriverPreferenceFields(startup) }).toEqual({
+      ...startup,
+      stopOnUnknownUsage: false,
+    });
   });
 
   it('carry the command time limit over the one the process started with', () => {

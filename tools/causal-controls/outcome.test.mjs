@@ -98,9 +98,9 @@ test('complete named assertion failure certifies its specific removal', () => {
 test('the complete reader workload still requires both native and structural removal witnesses', () => {
   const control = secretsControls.find((entry) => entry.id === 'run-default-secret-reader');
   assert.ok(control);
-  // Independently pin the real run-command workload. Exactly two named
-  // witnesses must fail, even as more passing controls are added.
-  const total = 87;
+  // Independently pin the real run-command workload. This sample fails
+  // only the two required witnesses, even as the passing cohort grows.
+  const total = 101;
   assert.equal(control.expectedTests, total);
   const { data, child } = sample();
   data.testResults[0].name = `/graph/${control.files[0]}`;

@@ -1178,6 +1178,8 @@ export const runEvents = sqliteTable(
     stepExecutionId: text('step_execution_id'),
     // monotonic per run — used for gap detection on reconnect/resync.
     seq: integer('seq').notNull(),
+    // ADR-0296. Only a guarded nonterminal jump records the prior durable head.
+    checkedPreviousSeq: integer('checked_previous_seq'),
     eventType: text('event_type').notNull(),
     level: text('level').notNull().default('info'),
     nodeId: text('node_id'),
@@ -1202,7 +1204,66 @@ export const runEvents = sqliteTable(
  */
 export const runAdmissionWrites = sqliteTable('run_admission_writes', {
   runId: text('run_id').primaryKey(),
+  // ADR-0285. Pre-private writers can still insert the older witness.
+  privateDelivery: boolFlag('private_delivery', false),
 });
+
+/** ADR-0283. Creation and lease witnesses live for one IMMEDIATE transaction. */
+export const compositionWrites = sqliteTable('composition_writes', {
+  runId: text('run_id').primaryKey(),
+});
+
+/** The root owns the frozen tree. Every participating run, including the
+ * root, records its own position and the exact admitted invocation. */
+export const compositionRuns = sqliteTable(
+  'composition_runs',
+  {
+    runId: text('run_id')
+      .primaryKey()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    rootRunId: text('root_run_id')
+      .notNull()
+      .references(() => runs.id),
+    parentRunId: text('parent_run_id').references(() => runs.id),
+    parentNodeId: text('parent_node_id'),
+    parentAttempt: integer('parent_attempt'),
+    depth: integer('depth').notNull(),
+    planDigest: text('plan_digest').notNull(),
+    invocationDigest: text('invocation_digest').notNull(),
+    snapshotJson: text('snapshot_json'),
+  },
+  (t) => [
+    uniqueIndex('idx_composition_attempt').on(t.parentRunId, t.parentNodeId, t.parentAttempt),
+    index('idx_composition_root').on(t.rootRunId, t.depth),
+    check(
+      'composition_position',
+      sql`(${t.runId} = ${t.rootRunId} AND ${t.depth}=0 AND ${t.snapshotJson} IS NOT NULL AND ${t.parentRunId} IS NULL AND ${t.parentNodeId} IS NULL AND ${t.parentAttempt} IS NULL) OR
+ (${t.runId} <> ${t.rootRunId} AND ${t.depth} BETWEEN 1 AND 3 AND ${t.snapshotJson} IS NULL AND ${t.parentRunId} IS NOT NULL AND ${t.parentRunId} <> ${t.runId} AND ${t.parentNodeId} IS NOT NULL AND ${t.parentAttempt} IS NOT NULL AND ${t.parentAttempt} >= 1)`,
+    ),
+  ],
+);
+
+// ADR-0284. A receipt can precede run creation. Keep the original run
+// pinned through delivery and interrupted scratch cleanup.
+export const privateRunCustody = sqliteTable(
+  'private_run_custody',
+  {
+    runId: text('run_id').primaryKey(),
+    artifactId: text('artifact_id').notNull(),
+    ownerSessionId: text('owner_session_id').notNull(),
+    sourceDigest: text('source_digest').notNull(),
+    invocationDigest: text('invocation_digest').notNull(),
+    enteredRunId: text('entered_run_id').references(() => runs.id),
+    retiring: integer('retiring', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    uniqueIndex('idx_private_run_artifact').on(t.artifactId),
+    index('idx_private_run_owner').on(t.ownerSessionId, t.runId),
+    index('idx_private_run_entered').on(t.enteredRunId),
+    check('private_run_identity', sql`${t.enteredRunId} IS NULL OR ${t.enteredRunId} = ${t.runId}`),
+    check('private_run_retiring', sql`${t.retiring} IN (0, 1)`),
+  ],
+);
 
 // --- 9. run_costs (-> runs CASCADE, model_catalog) ---
 
@@ -1433,6 +1494,9 @@ export const sessionMessages = sqliteTable(
     // other row. Additive nullable columns; CHECK-constrained so a forged value cannot be stored (see the checks below).
     interruptionReason: text('interruption_reason'),
     interruptionCode: text('interruption_code'),
+    // ADR-0300. Both or neither, checked by the interruption schema on write and read.
+    responseRequested: integer('response_requested'),
+    responseAllowed: integer('response_allowed'),
     // ADR-0148 §6: present ONLY on a RECORD row (role='system', empty content) — a content-free fact about the session: an
     // effective mode change (`mode_change`: from → to, two different closed modes) or a released estimate (`cost_release`: the
     // durable amount in micro-cents). NULL on every other row. Additive nullable columns, CHECK-constrained like the interruption's.
@@ -1833,6 +1897,102 @@ export const sessionUsageInvocations = sqliteTable(
   ],
 );
 
+/** ADR-0280. Live chat identities, independent of the rotating activity display. */
+export const sessionChildren = sqliteTable(
+  'session_children',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    childRunId: text('child_run_id').primaryKey().notNull(),
+    parentChildRunId: text('parent_child_run_id'),
+    workerId: text('worker_id').notNull(),
+    depth: integer('depth').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_session_children_ref').on(t.sessionId, t.workerId),
+    uniqueIndex('idx_session_children_owner').on(t.sessionId, t.childRunId),
+    index('idx_session_children_parent').on(t.sessionId, t.parentChildRunId, t.childRunId),
+    foreignKey({
+      columns: [t.sessionId, t.parentChildRunId],
+      foreignColumns: [t.sessionId, t.childRunId],
+    }),
+    check(
+      'session_children_identity',
+      sql`length(${t.childRunId}) between 1 and 256
+      and length(${t.workerId}) between 1 and 256
+      and ${t.childRunId} <> ${t.sessionId} and ${t.childRunId} <> ${t.workerId}
+      and typeof(${t.depth}) = 'integer'
+      and ((${t.depth} = 1 and ${t.parentChildRunId} is null) or
+        (${t.depth} between 2 and 3 and ${t.parentChildRunId} is not null
+          and ${t.childRunId} <> ${t.parentChildRunId}))`,
+    ),
+  ],
+);
+
+export const sessionChildUsage = sqliteTable(
+  'session_child_usage',
+  {
+    childRunId: text('child_run_id')
+      .notNull()
+      .references(() => sessionChildren.childRunId, { onDelete: 'cascade' }),
+    assignment: integer('assignment').notNull(),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+    cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+    costMicrocents: integer('cost_microcents').notNull().default(0),
+    calls: integer('calls').notNull().default(0),
+    unpricedCalls: integer('unpriced_calls').notNull().default(0),
+    pendingInvocations: integer('pending_invocations').notNull().default(0),
+    unknownCalls: integer('unknown_calls').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.childRunId, t.assignment] }),
+    check(
+      'session_child_usage_counts',
+      sql`${safeCount(t.assignment)} and ${t.assignment} > 0
+      and ${safeCount(t.inputTokens)} and ${safeCount(t.outputTokens)}
+      and ${safeCount(t.cacheReadTokens)} and ${safeCount(t.cacheWriteTokens)}
+      and ${safeCount(t.costMicrocents)} and ${safeCount(t.calls)}
+      and ${safeCount(t.unpricedCalls)} and ${t.unpricedCalls} <= ${t.calls}
+      and ${safeCount(t.pendingInvocations)} and ${safeCount(t.unknownCalls)}`,
+    ),
+  ],
+);
+
+/** Exactly one current charge owner per unresolved, attributed receipt. */
+export const sessionChildInvocations = sqliteTable(
+  'session_child_invocations',
+  {
+    sessionId: text('session_id').notNull(),
+    producerId: text('producer_id').notNull(),
+    ordinal: integer('ordinal').notNull(),
+    childRunId: text('child_run_id').notNull(),
+    assignment: integer('assignment').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sessionId, t.producerId, t.ordinal] }),
+    index('idx_session_child_invocations_usage').on(t.childRunId, t.assignment),
+    foreignKey({
+      columns: [t.sessionId, t.producerId, t.ordinal],
+      foreignColumns: [
+        sessionUsageInvocations.sessionId,
+        sessionUsageInvocations.producerId,
+        sessionUsageInvocations.ordinal,
+      ],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.childRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.childRunId, t.assignment],
+      foreignColumns: [sessionChildUsage.childRunId, sessionChildUsage.assignment],
+    }).onDelete('cascade'),
+  ],
+);
+
 // --- 12. media_objects (no FK; the host-owned media retention/GC store, ADR-0042) ---
 // The FIRST persisted mutable state outside the ADR-0003 derived-from-run_events model — a retention
 // store, NOT a checkpoint store. The content-addressed `media://sha256-<64hex>` handle is the integrity
@@ -2148,3 +2308,184 @@ export type RunEffectRow = typeof runEffects.$inferSelect;
 export type NewRunEffectRow = typeof runEffects.$inferInsert;
 export type RunPinRow = typeof runPins.$inferSelect;
 export type NewRunPinRow = typeof runPins.$inferInsert;
+
+/** ADR-0282. No grants, account names or conversation text in the operation index. */
+export const sessionArtifactSets = sqliteTable(
+  'session_artifact_sets',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: 'cascade' }),
+    operation: text('operation').notNull().primaryKey(),
+    reader: integer('reader').notNull(),
+    scope: text('scope').notNull(),
+    positions: integer('positions').notNull(),
+    admittedAt: epochMs('admitted_at').notNull(),
+    expiresAt: epochMs('expires_at').notNull(),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_artifacts_owner').on(t.sessionId, t.operation),
+    index('idx_artifacts_expiry').on(t.expiresAt, t.operation),
+    check(
+      'session_artifact_set_bounds',
+      sql`length(${t.operation}) between 1 and 96 and
+    length(${t.scope}) = 64 and length(${t.digest}) = 64 and
+    typeof(${t.reader}) = 'integer' and ${t.reader} >= 1 and
+    typeof(${t.positions}) = 'integer' and ${t.positions} between 1 and 200 and
+    typeof(${t.admittedAt}) = 'integer' and typeof(${t.expiresAt}) = 'integer' and
+    ${t.admittedAt} >= 0 and ${t.admittedAt} < ${t.expiresAt} and
+    ${t.expiresAt} - ${t.admittedAt} <= 86400000`,
+    ),
+  ],
+);
+
+/** An empty slot is materialized at admission. Missing rows therefore mean loss. */
+export const sessionArtifacts = sqliteTable(
+  'session_artifacts',
+  {
+    sessionId: text('session_id').notNull(),
+    operation: text('operation').notNull(),
+    position: integer('position').notNull(),
+    revision: integer('revision').notNull(),
+    childRunId: text('child_run_id'),
+    state: text('state', { enum: ['unstarted', 'pending', 'captured', 'withdrawn'] }).notNull(),
+    payload: text('payload'),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.operation, t.position] }),
+    foreignKey({
+      columns: [t.sessionId, t.operation],
+      foreignColumns: [sessionArtifactSets.sessionId, sessionArtifactSets.operation],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.childRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    index('idx_artifacts_child').on(t.sessionId, t.childRunId),
+    check(
+      'session_artifact_bounds',
+      sql`
+    typeof(${t.position}) = 'integer' and ${t.position} between 1 and 200 and
+    typeof(${t.revision}) = 'integer' and ${t.revision} between 0 and 201 and
+    length(${t.digest}) = 64 and
+    ((${t.state} = 'unstarted' and ${t.revision} = 0 and ${t.childRunId} is null and ${t.payload} is null)
+      or (${t.state} = 'pending' and ${t.revision} > 0 and ${t.childRunId} is not null and ${t.payload} is null)
+      or (${t.state} = 'captured' and ${t.revision} > 0 and ${t.childRunId} is not null and typeof(${t.payload}) = 'text' and length(cast(${t.payload} as blob)) between 1 and 262144)
+      or (${t.state} = 'withdrawn' and ${t.payload} is null and ${t.childRunId} is null))`,
+    ),
+  ],
+);
+
+/** One fresh, explicitly linked assignment after an interrupted inspection.
+ * Keep only accounting identities after the private result expires. */
+export const sessionChildContinuations = sqliteTable(
+  'session_child_continuations',
+  {
+    sessionId: text('session_id').notNull(),
+    previousChildRunId: text('previous_child_run_id').primaryKey().notNull(),
+    nextChildRunId: text('next_child_run_id').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_child_continuation_next').on(t.nextChildRunId),
+    foreignKey({
+      columns: [t.sessionId, t.previousChildRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.nextChildRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    check(
+      'session_child_continuation_distinct',
+      sql`${t.previousChildRunId} <> ${t.nextChildRunId}`,
+    ),
+  ],
+);
+
+/** ADR-0290. Reader 2 uses the original private artifact lifetime.
+ * The candidate index contains no receipt or display text. */
+export const sessionReviewOwners = sqliteTable(
+  'session_review_owners',
+  {
+    operation: text('operation').primaryKey().notNull(),
+    sessionId: text('session_id').notNull(),
+    project: text('project').notNull(),
+    recipient: text('recipient').notNull(),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.sessionId, t.operation],
+      foreignColumns: [sessionArtifactSets.sessionId, sessionArtifactSets.operation],
+    }).onDelete('cascade'),
+    index('idx_review_candidates').on(t.sessionId, t.project, t.recipient, t.operation),
+    check(
+      'review_owner_hashes',
+      sql`length(${t.project})=64 and length(${t.recipient})=64 and length(${t.digest})=64`,
+    ),
+  ],
+);
+
+/** A replacement leaves the earlier capture intact until promotion.
+ * Removing the requirement and its capture is a single transaction. */
+export const sessionReviewPositions = sqliteTable(
+  'session_review_positions',
+  {
+    sessionId: text('session_id').notNull(),
+    operation: text('operation').notNull(),
+    position: integer('position').notNull(),
+    requirement: text('requirement'),
+    allowance: integer('allowance').notNull(),
+    pending: text('pending'),
+    digest: text('digest').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.operation, t.position] }),
+    foreignKey({
+      columns: [t.sessionId, t.operation],
+      foreignColumns: [sessionArtifactSets.sessionId, sessionArtifactSets.operation],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.sessionId, t.pending],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    index('idx_review_pending').on(t.sessionId, t.pending),
+    check(
+      'review_position_bounds',
+      sql`typeof(${t.position})='integer' and ${t.position} between 1 and 200 and
+ length(${t.digest})=64 and typeof(${t.allowance})='integer' and ${t.allowance} between 1 and 262144 and
+ ((${t.requirement} is null and ${t.pending} is null) or (typeof(${t.requirement})='text' and length(cast(${t.requirement} as blob)) between 1 and 262144))`,
+    ),
+  ],
+);
+
+/** Opaque attribution belongs to the session usage lifetime, including
+ * when the observation and its private operation have been removed. */
+export const sessionReviewLinks = sqliteTable(
+  'session_review_links',
+  {
+    sessionId: text('session_id').notNull(),
+    childRunId: text('child_run_id').primaryKey().notNull(),
+    operation: text('operation').notNull(),
+    position: integer('position').notNull(),
+    revision: integer('revision').notNull(),
+    assignment: integer('assignment').notNull(),
+    attempt: integer('attempt').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.sessionId, t.childRunId],
+      foreignColumns: [sessionChildren.sessionId, sessionChildren.childRunId],
+    }).onDelete('cascade'),
+    uniqueIndex('idx_review_attempt').on(t.sessionId, t.operation, t.attempt),
+    uniqueIndex('idx_review_version').on(t.sessionId, t.operation, t.position, t.revision),
+    check(
+      'review_link_bounds',
+      sql`length(${t.operation})=36 and typeof(${t.position})='integer' and ${t.position} between 1 and 200 and
+ typeof(${t.revision})='integer' and ${t.revision} between 1 and 201 and typeof(${t.assignment})='integer' and ${t.assignment} between 1 and 32 and
+ typeof(${t.attempt})='integer' and ${t.attempt} between 1 and 201`,
+    ),
+  ],
+);

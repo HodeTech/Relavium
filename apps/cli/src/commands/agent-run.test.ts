@@ -91,7 +91,7 @@ describe('agentRunCommand (2.Q)', () => {
         settled = true;
       },
     );
-    await vi.waitFor(() => expect(closeMcp).toHaveBeenCalledOnce());
+    await expect.poll(() => closeMcp.mock.calls.length).toBe(1);
     expect(settled, 'AGENT_REFUSED_JOIN_IS_NOT_DATABASE_CLOSE_PERMISSION').toBe(false);
     expect(control.invocation.registry.activeOwners).toBe(2);
     expect(control.invocation.registry.observations.exitCode()).toBe(9);

@@ -47,6 +47,12 @@ interface Allowance {
  */
 const ALLOWED: readonly Allowance[] = [
   {
+    characters: /[␊␍␉]/u,
+    files: ['render/tui/native-prompt-channel.ts'],
+    reason:
+      'literal control pictures encode pasted LF, CR and tab in editable text and must round-trip independently of the selected status glyphs',
+  },
+  {
     characters: /≤/u,
     files: ['engine/signed-catalog/setup-proposals.generated.ts'],
     reason: 'a published input-token price boundary in the reviewed catalog data',
@@ -63,7 +69,7 @@ const ALLOWED: readonly Allowance[] = [
   },
   {
     characters: /[−≥⌃]/u,
-    files: ['render/provider-key-shape.ts', 'render/tui/run-card-model.ts', 'test-support.ts'],
+    files: ['render/provider-key-shape.ts', 'render/tui/author-line.ts', 'test-support.ts'],
     reason:
       'a character a PATTERN matches (the minus sign among the dashes of a key, the Mac control sign of a chord token) or a figure in a message (`≥1`); none is drawn as a marker',
   },

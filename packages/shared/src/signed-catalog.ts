@@ -34,7 +34,7 @@ function visibleText(maximum: number) {
     .refine((text) => text.trim() !== '' && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(text));
 }
 
-const parsedUrl = z.url();
+const parsedUrl = z.url({ normalize: true });
 const publicEvidenceUrl = z
   .string()
   .min(1)

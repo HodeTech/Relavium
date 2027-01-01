@@ -126,7 +126,9 @@ describe.each(['finish', 'clear', 'reseat'] as const)(
                 },
               },
             );
-            await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Resume a session'));
+            await vi.waitFor(() => expect(stdout.frames.join('')).toContain('Resume a session'), {
+              timeout: 5000,
+            });
             expect(keys).not.toHaveBeenCalled();
             expect(build).not.toHaveBeenCalled();
             if (choose && action === 'finish') {

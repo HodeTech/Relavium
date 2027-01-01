@@ -21,7 +21,6 @@ import {
 } from '@relavium/db';
 import { AUTO_RISKS_VERSION, GlobalConfigSchema } from '@relavium/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 
 import { driverSources } from '../delegation/driver-limits.js';
 import { createSurfaceDisplay } from '../render/surface-display.js';
@@ -82,6 +81,8 @@ describe('operator Settings', () => {
       titles?: OperatorSettingsPort['titles'];
       activeLimits?: OperatorSettingsPort['activeLimits'];
       activeSources?: OperatorSettingsPort['activeSources'];
+      activeMaxWorkers?: number;
+      workerAvailable?: boolean;
       catalog?: NonNullable<OperatorSettingsPort['catalog']>;
       permissions?: SettingsPort['permissions'];
     } = {},
@@ -97,6 +98,10 @@ describe('operator Settings', () => {
       onChatTokenCap: vi.fn(),
       ...(options.display ? { display: options.display } : {}),
       ...(options.history === undefined ? {} : { history: options.history }),
+      activeMaxWorkers: options.activeMaxWorkers,
+      ...(options.workerAvailable === undefined
+        ? {}
+        : { workerAvailable: options.workerAvailable }),
       ...(options.activeSources ? { activeSources: options.activeSources } : {}),
       ...(options.activeLimits ? { activeLimits: options.activeLimits } : {}),
       ...(options.catalog === undefined ? {} : { catalog: options.catalog }),
@@ -365,8 +370,7 @@ describe('operator Settings', () => {
     const paths = [
       ...Object.keys(shape).filter((key) => !tableNames.has(key)),
       ...tables.flatMap((table) => {
-        const schema = shape[table].unwrap();
-        const object = schema instanceof z.ZodEffects ? schema.innerType() : schema;
+        const object = shape[table].unwrap();
         return Object.keys(object.shape).map((key) => `${table}.${key}`);
       }),
     ];
@@ -1093,6 +1097,101 @@ describe('operator Settings', () => {
     },
   );
 
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    'shows pinned and reloaded live workers and checks reset drift in %s',
+    (surface) => {
+      const folder = join(cwd, '.relavium');
+      mkdirSync(folder);
+      const project = join(folder, 'project.toml');
+      const projectLimit = (value: number) =>
+        writeFileSync(project, '[chat]\ndelegation_max_active = ' + value + '\n');
+      projectLimit(100);
+      writeFileSync(join(folder, 'workspace.toml'), '[chat]\ndelegation_max_active = 4\n');
+      const test = rig('delegation', {
+        surface,
+        activeSources: driverSources({
+          globalConfig: { preferences: { delegation_max_active: 8 } },
+        }),
+        activeMaxWorkers: 8,
+      });
+      for (let n = 0; n < 4; n++) test.key('', DOWN);
+      const details = () => {
+        const state = test.step().state;
+        return visibleRows(state)[state.selected]?.effectDetails;
+      };
+      expect(details()).toContain('This chat: 8 (Operator)');
+      expect(details()).toContain('On reload: 20 (Project 100 · Default 20)');
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain('This chat: 8 (Operator)');
+      test.settle();
+      test.host.paste('0');
+      test.key('', ENTER);
+      expect(test.lines().join(' ')).toContain('On reload: 100 (Project 100 · Operator Unlimited)');
+      expect(test.stored()?.preferences?.delegation_max_active).toBeUndefined();
+      test.answer();
+      expect(test.stored()?.preferences?.delegation_max_active).toBe(0);
+      expect(details()).toContain('This chat: 8 (Operator)');
+      expect(details()).toContain('Reset: 20 (Project 100 · Default 20)');
+      test.key('d');
+      expect(test.lines().join(' ')).toContain('On reload: 20 (Project 100 · Default 20)');
+      // Same effective limit, but the reviewed project value changed.
+      projectLimit(50);
+      test.answer();
+      expect(test.stored()?.preferences?.delegation_max_active).toBe(0);
+      test.key('d');
+      expect(test.lines().join(' ')).toContain('On reload: 20 (Project 50 · Default 20)');
+      test.answer();
+      expect(test.stored()?.preferences?.delegation_max_active).toBeUndefined();
+    },
+  );
+
+  it('shows a lower workspace limit on bulk reset and does not invent an active driver', () => {
+    const configPath = join(home, 'operator.toml');
+    writeFileSync(configPath, '[preferences]\ndelegation_max_active = 0\n');
+    mkdirSync(join(cwd, '.relavium'));
+    writeFileSync(join(cwd, '.relavium', 'workspace.toml'), '[chat]\ndelegation_max_active = 4\n');
+    const chat = rig('delegation', { configPath, surface: 'home-chat', workerAvailable: false });
+    for (let n = 0; n < 4; n++) chat.key('', DOWN);
+    const state = chat.step().state;
+    const detail = visibleRows(state)[state.selected]?.effectDetails;
+    expect(detail).toContain('This chat: Workers unavailable');
+    expect(detail).toContain('On reload: 4 (Workspace 4 · Operator Unlimited)');
+    const reset = rig('maintenance', { configPath });
+    reset.key('', ENTER);
+    expect(reset.lines().join(' ')).toContain(
+      'Live workers: Unlimited → 4 (Workspace 4 · Default 20)',
+    );
+  });
+
+  it.each(['workflow_examples', 'workflow_rehearsal', 'workflow_comparison'] as const)(
+    'stores only the chosen local workflow control · %s',
+    (field) => {
+      const test = rig('delegation');
+      for (let i = 0; i < 12 && test.rows().highlighted !== 'preferences.' + field; i++)
+        test.key('', DOWN);
+      expect(test.rows().highlighted).toBe('preferences.' + field);
+      test.key('', ENTER);
+      expect(test.stored()?.preferences?.[field]).toBeUndefined();
+      test.answer();
+      expect(test.stored()?.preferences).toEqual({ [field]: true });
+    },
+  );
+  it('makes the unknown usage stop an operator choice for new chats', () => {
+    const test = rig('delegation');
+    for (let i = 0; i < 10 && test.rows().highlighted !== 'preferences.stop_on_unknown_usage'; i++)
+      test.key('', DOWN);
+    expect(test.rows().highlighted).toBe('preferences.stop_on_unknown_usage');
+    expect(test.stored()?.preferences?.stop_on_unknown_usage).toBeUndefined();
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('older CLI');
+    test.answer();
+    expect(test.stored()?.preferences?.stop_on_unknown_usage).toBe(true);
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('older CLI');
+    test.answer();
+    expect(test.stored()?.preferences?.stop_on_unknown_usage).toBe(false);
+  });
+
   it('edits token budgets before money and reviews one operator value at a time', () => {
     const test = rig('delegation');
     expect(test.rows().all).toEqual([
@@ -1102,6 +1201,10 @@ describe('operator Settings', () => {
       'Worker cost budget Off',
       'Live workers 20',
       'Delegation depth 3',
+      'Stop on unknown usage Off',
+      'Workflow examples Off',
+      'Rehearse workflow examples Off',
+      'Compare workflow runs Off',
     ]);
     test.key('', ENTER);
     expect(test.lines().join(' ')).toContain('0 = Off');
@@ -1855,6 +1958,11 @@ describe('operator Settings', () => {
     ['command timeout', 'preferences.command_timeout_seconds'],
     ['reset settings', 'restore'],
     ['delegation', 'preferences.chat_max_total_tokens'],
+    ['stop on unknown usage', 'preferences.stop_on_unknown_usage'],
+    ['compare workflow runs', 'preferences.workflow_comparison'],
+    ['workflow history comparison', 'preferences.workflow_comparison'],
+    ['rehearse workflow', 'preferences.workflow_rehearsal'],
+    ['workflow examples', 'preferences.workflow_examples'],
   ] as const)('finds a task by “%s” without making a change', (query, target) => {
     const test = rig();
     test.key('/');

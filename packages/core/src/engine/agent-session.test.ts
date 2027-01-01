@@ -2726,6 +2726,62 @@ describe('AgentSession — context compaction + trim (ADR-0062)', () => {
     }
   });
 
+  it('latches a missing receipt without a durable writer before another foreground dispatch', async () => {
+    let held = false;
+    const { session, captured } = compactHarness(
+      [
+        [
+          { type: 'text_delta', text: 'partial' },
+          {
+            type: 'stop',
+            stopReason: 'length',
+            usage: { kind: 'missing', reason: 'not_reported' },
+          },
+        ],
+        inputTurn('unexpected', 50),
+      ],
+      {},
+      {
+        usageStop: {
+          stopped: () => held,
+          hold: () => {
+            held = true;
+          },
+        },
+      },
+    );
+    session.start();
+    await session.sendMessage('first');
+    expect(held).toBe(true);
+    await session.sendMessage('second');
+    expect(captured.requests).toHaveLength(1);
+  });
+
+  it('preserves earlier context when usage is held during automatic compaction admission', async () => {
+    let requests = 0;
+    const { session, events, captured } = compactHarness(
+      [inputTurn('a1', 9000), inputTurn('a2', 9000)],
+      { contextLimit: 10_000 },
+      {
+        maxMessages: 2,
+        keyFor: () => {
+          requests++;
+          return 'key';
+        },
+        usageStop: { stopped: () => requests > 2, hold: () => {} },
+      },
+      AgentSchema.parse({ ...AGENT, max_tokens: 64 }),
+    );
+    session.start();
+    await session.sendMessage('q'.repeat(17_000));
+    await session.sendMessage('r'.repeat(17_000));
+    expect(requests).toBe(3);
+    expect(captured.requests).toHaveLength(2);
+    expect(events.some((e) => e.type === 'session:trimmed' || e.type === 'session:compacted')).toBe(
+      false,
+    );
+  });
+
   it('degrades a failed auto-compaction to a deterministic trim (maxMessages)', async () => {
     // The summariser returns NO text (empty summary ⇒ compact 'failed'); with maxMessages wired the session
     // falls back to a zero-cost /trim rather than sending an ever-growing context.

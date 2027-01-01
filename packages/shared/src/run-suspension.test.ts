@@ -384,6 +384,21 @@ it('legacy rejection is retained as a fatal budget cause while ordinary sibling 
   expect(r.pendingGates(RUN)).toMatchObject([{ gateId: 'sibling' }]);
   expect(r.isResumable(RUN)).toBe(true);
 });
+it('lets a private rejection settle despite another pending question', () => {
+  const { start, marker } = markedDispatchRows();
+  const r = fold([
+    start,
+    marker,
+    { ...humanPause('sibling', 'human'), sequenceNumber: 2 },
+    { ...paused(), sequenceNumber: 3 },
+    {
+      ...decided('g1', 'agent', { decision: 'rejected', approvedAmountMicrocents: undefined }),
+      sequenceNumber: 4,
+    },
+  ]);
+  expect(r.pendingGates(RUN)).toMatchObject([{ gateId: 'sibling' }]);
+  expect(r.isResumable(RUN)).toBe(false);
+});
 it('ordinary payload and rejection preserve their human transition without budget fatality', () => {
   const r = fold([humanPause()]);
   expect(
@@ -687,16 +702,118 @@ it('recognizes a real v2 dispatch hold without synthetic gate or media jobs', ()
   expect(reducer.isResumable(RUN)).toBe(false);
 });
 
+it.each([2, 3])(
+  'reuses a v%i start only with its exact final non-invocation evidence',
+  (version) => {
+    const { start } = markedDispatchRows();
+    const marker = row({ type: 'run:admission_contract', version, sequenceNumber: 1 });
+    const entry = row({
+      type: 'node:started',
+      nodeId: 'agent',
+      nodeType: 'agent',
+      sequenceNumber: 2,
+    });
+    const request = {
+      nodeId: 'agent',
+      model: 'offline',
+      invocation: {
+        producerId: 'first',
+        ordinal: 1,
+        dispatchId: 'work',
+        round: 0,
+        chainAttempt: 1,
+      },
+    };
+    const pending = row({ ...request, type: 'cost:usage_pending', sequenceNumber: 3 });
+    const disposition = (kind: string, reason: string, model = 'offline') =>
+      row({
+        ...request,
+        type: 'cost:usage_disposition',
+        model,
+        sequenceNumber: 4,
+        disposition: { kind, reason },
+      });
+    const hold = (startedSequenceNumber = 2) =>
+      row({
+        type: 'run:dispatch_blocked',
+        sequenceNumber: 5,
+        reason: 'authority_changed',
+        nodes: [{ nodeId: 'agent', nextAttemptNumber: 1, startedSequenceNumber }],
+      });
+    const release = row({
+      type: 'run:dispatch_released',
+      sequenceNumber: 6,
+      blockedSequenceNumber: 5,
+      disposition: 'continue',
+    });
+    const prefix = [start, marker, entry, pending];
+    const unsent = disposition('not_invoked', 'credentials');
+    corruption([...prefix, hold()], 'dispatch_hold_conflict');
+    corruption(
+      [...prefix, disposition('official_refusal', 'pre_content_refusal'), hold()],
+      'dispatch_hold_conflict',
+    );
+    corruption([...prefix, unsent, hold(1)], 'dispatch_hold_conflict');
+    corruption(
+      [...prefix, disposition('not_invoked', 'credentials', 'other'), hold()],
+      'dispatch_hold_conflict',
+    );
+    expect(fold([start, marker, entry, hold(), release]).unsafeReleasedDispatch(RUN)).toBe(false);
+    const split = [
+      start,
+      marker,
+      row({
+        type: 'run:dispatch_blocked',
+        sequenceNumber: 2,
+        reason: 'authority_changed',
+        nodes: [
+          { nodeId: 'agent', nextAttemptNumber: 1 },
+          { nodeId: 'sibling', nextAttemptNumber: 1 },
+        ],
+      }),
+      { ...release, sequenceNumber: 3, blockedSequenceNumber: 2 },
+      { ...entry, sequenceNumber: 4 },
+    ];
+    const open = fold(split);
+    expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
+    open.apply({ ...pending, sequenceNumber: 5 });
+    open.apply({ ...disposition('official_refusal', 'pre_content_refusal'), sequenceNumber: 6 });
+    expect(open.unsafeReleasedDispatch(RUN)).toBe(true);
+    expect(open.releasedDispatchBasis(RUN)).toMatchObject([{ nodeId: 'sibling' }]);
+    const resumed = [...prefix, unsent, hold(), release];
+    const reducer = fold(resumed);
+    expect(reducer.releasedDispatchBasis(RUN)).toMatchObject([
+      { startedSequenceNumber: 2, nextAttemptNumber: 1 },
+    ]);
+    expect(reducer.unsafeReleasedDispatch(RUN)).toBe(false);
+    corruption([...resumed, { ...entry, sequenceNumber: 7 }], 'dispatch_hold_conflict');
+    reducer.apply({ ...pending, sequenceNumber: 7 });
+    expect(reducer.unsafeReleasedDispatch(RUN)).toBe(true);
+  },
+);
+
 it('refuses an unmarked, v1, or future version dispatch suspension', () => {
   const { start, block } = markedDispatchRows();
   corruption([start, block], 'dispatch_hold_conflict');
-  for (const version of [1, 3])
+  for (const version of [1, 4])
     corruption(
       [start, row({ sequenceNumber: 1, type: 'run:admission_contract', version }), block],
       'dispatch_hold_conflict',
     );
 });
 
+it('requires the exact same dispatch transitions when a reviewed child parks', () => {
+  const { start, block, release, cancelled } = markedDispatchRows();
+  const prefix = [
+    start,
+    row({ sequenceNumber: 1, type: 'run:admission_contract', version: 3 }),
+    block,
+  ];
+  expect(fold(prefix).pendingDispatchHold(RUN)).toMatchObject({ sequenceNumber: 2 });
+  expect(fold([...prefix, release('continue')]).pendingDispatchHold(RUN)).toBeUndefined();
+  corruption([...prefix, cancelled], 'dispatch_hold_conflict');
+  corruption([...prefix, release('continue', 1)], 'dispatch_hold_conflict');
+});
 it('refuses repeated holds, wrong release identity, release without hold, and progression while held', () => {
   const { start, marker, block, release, cancelled } = markedDispatchRows();
   const prefix = [start, marker, block];
@@ -987,3 +1104,92 @@ it('replays an ordinary retry of a transform in a marked history', () => {
   ]);
   expect(reducer.pendingDispatchHold(RUN)).toBeUndefined();
 });
+
+it.each([2, 3])('re-enters exactly once after a matching v%s budget decision pair', (version) => {
+  const { start } = markedDispatchRows();
+  const marker = row({ type: 'run:admission_contract', version, sequenceNumber: 1 });
+  const begin = row({
+    type: 'node:started',
+    nodeType: 'agent',
+    nodeId: 'agent',
+    sequenceNumber: 2,
+  });
+  const before = [
+    start,
+    marker,
+    begin,
+    { ...paused(), sequenceNumber: 3 },
+    { ...decided(), sequenceNumber: 4 },
+  ];
+  const companion = { ...resume(), sequenceNumber: 5 };
+  const again = { ...begin, sequenceNumber: 6 };
+  expect(fold([...before, again]).pendingGates(RUN)).toEqual([]);
+  expect(fold([...before, companion, again]).pendingGates(RUN)).toEqual([]);
+  corruption(
+    [
+      ...before,
+      companion,
+      again,
+      { ...companion, sequenceNumber: 7 },
+      { ...again, sequenceNumber: 8 },
+    ],
+    'dispatch_hold_conflict',
+  );
+});
+
+it.each([2, 3])(
+  'accepts one final late disposition for the original v%s request and keeps the run terminal',
+  (version) => {
+    const { start, cancelled } = markedDispatchRows();
+    const request = {
+      nodeId: 'writer',
+      model: 'offline',
+      invocation: {
+        producerId: 'first',
+        ordinal: 1,
+        dispatchId: 'work',
+        round: 0,
+        chainAttempt: 1,
+      },
+    };
+    const disposition = {
+      kind: 'incomplete',
+      evidence: { kind: 'missing', reason: 'interrupted' },
+    };
+    const prefix = [
+      start,
+      row({ type: 'run:admission_contract', version, sequenceNumber: 1 }),
+      row({ ...request, type: 'cost:usage_pending', sequenceNumber: 2 }),
+      row({
+        ...request,
+        type: 'cost:usage_disposition',
+        disposition,
+        receiptPending: true,
+        sequenceNumber: 3,
+      }),
+      cancelled,
+    ];
+    const last = row({
+      ...request,
+      type: 'cost:usage_disposition',
+      disposition,
+      sequenceNumber: 5,
+    });
+    expect(fold([...prefix, last]).isResumable(RUN)).toBe(false);
+    corruption(
+      [
+        ...prefix,
+        row({
+          ...request,
+          type: 'cost:usage_disposition',
+          model: 'another',
+          disposition,
+          sequenceNumber: 5,
+        }),
+      ],
+      'dispatch_hold_conflict',
+    );
+    corruption([...prefix, last, { ...last, sequenceNumber: 6 }], 'dispatch_hold_conflict');
+    corruption([...prefix, last, { ...completed(), sequenceNumber: 6 }], 'dispatch_hold_conflict');
+  },
+);

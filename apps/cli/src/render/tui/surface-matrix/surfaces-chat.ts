@@ -1,3 +1,5 @@
+import { runWorkerCommand } from '../../../delegation/operator-command.js';
+import { workerCommand } from '../../../commands/slash-line.js';
 import { liveRenamePopup, requestChatName } from '../../../chat/rename.js';
 import type { AskUserRequest, ToolApprovalRequest, ToolPreview } from '@relavium/core';
 
@@ -568,7 +570,68 @@ function chooser(
   };
 }
 
+function operatorReview(name: 'spawn' | 'tell'): ChatSurfaceDefinition {
+  const landmark = name === 'spawn' ? 'Start this catalog worker?' : 'Send this follow-up?';
+  return {
+    name,
+    title: 'The /' + name + ' review before sending',
+    exitKey: 'Esc',
+    landmark,
+    belowFloor: /Enlarge to 80[x×]24/iu,
+    popup: livePromptBox,
+    setup: { seed: SHORT_CONVERSATION, nativePrompt: true },
+    open: async (m) => {
+      recordBaseline(m);
+      const channel = recordChatPrompt(m);
+      const stop = new AbortController();
+      let error: Error | undefined;
+      m.defer(() => {
+        stop.abort();
+        if (error) throw error;
+      });
+      m.store.bindWorkerCommand((raw) => {
+        const command = workerCommand(raw);
+        if (!command) throw new Error('Expected worker request');
+        void runWorkerCommand({
+          command,
+          current: () => true,
+          idle: () => true,
+          stop: stop.signal,
+          flow: channel.flow,
+          host: {
+            reviewOperator: (request) => ({
+              details: [
+                name === 'spawn' ? 'Start reader' : 'Queue for work-1 · revision 1',
+                'Worker · approved/reader',
+                'Read-only · read_file',
+                'Worker cap off · Follow-up tokens off',
+                'Live workers 20 · Timeout 900s',
+                'Chat cap off · ask',
+                'Task and result may go to approved/parent.',
+                'Worker and parent turns can cost money. Activity and chat may retain excerpts.',
+                'Task · ' + request.text,
+              ],
+              confirm: () => Promise.reject(new Error('Inspection must not start work')),
+            }),
+          },
+        }).catch((cause: unknown) => {
+          error = new Error('Worker prompt failed', { cause });
+        });
+      });
+      await m.typeLine(
+        name === 'spawn' ? '/spawn reader Compare reports' : '/tell work-1 Check again',
+      );
+      await m.until(() => m.text().includes(landmark) || m.text().includes('Enlarge to 80x24'));
+      const popup = channel.ui.getSnapshot().popup;
+      if (popup?.title !== '/' + name || popup.origin !== 'chat')
+        throw new Error('Missing worker review');
+    },
+  };
+}
+
 export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
+  operatorReview('spawn'),
+  operatorReview('tell'),
   chooser('skills', 'Skills are unavailable for this folder.'),
   chooser('undo', 'Undo is off for this chat.'),
   chooser('create', 'Choose an authoring action.'),

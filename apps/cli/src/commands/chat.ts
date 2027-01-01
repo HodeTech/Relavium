@@ -4,14 +4,16 @@ import { diagnosticsAccess } from '../diagnostics/entry.js';
 import { savedChatActions } from '../home/saved-chat-actions.js';
 import { freshTitleGeneration, titleOperator } from '../chat/title-operator.js';
 import { liveTitles } from '../chat/title-live.js';
-import { renameArgument, isSlashCommandLine } from './slash-line.js';
+import { runWorkerCommand } from '../delegation/operator-command.js';
+import { workerCommand, renameArgument, isSlashCommandLine } from './slash-line.js';
 import { editChatName, liveRenamePopup } from '../chat/rename.js';
-import { readChatBudget, seedMeter } from '../render/usage-summary.js';
+import { readChatBudget, seedMeter, USAGE_HOLD } from '../render/usage-summary.js';
 import { keyToken } from '../render/tui/legend.js';
 import { startDisplay } from '../render/surface-display.js';
 import { transcriptBoundFor } from '../chat/terminal-state.js';
 export { transcriptBoundFor } from '../chat/terminal-state.js';
 import { textPerspectiveTurnOptions } from '../chat/text-perspective-turn.js';
+import { repeatQuestions } from '../authoring/repeat-question.js';
 import {
   createAuthoringPort,
   prepareForegroundDraft,
@@ -39,7 +41,12 @@ import {
 } from '../permissions/chat-permissions.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { boundAgentView, type BoundAgentView } from '../chat/bound-agent-view.js';
-import { ownSessionOutput, ownSessionSubscriber } from '../chat/session-presentation.js';
+import { blockedReply, limitSource, replyProgress } from '../render/tui/chat-recovery.js';
+import {
+  sessionJsonEvent,
+  ownSessionOutput,
+  ownSessionSubscriber,
+} from '../chat/session-presentation.js';
 import { SessionChatTerminal } from '../chat/session-chat-terminal.js';
 import type { SessionInkMount } from '../chat/session-ink-mount.js';
 import { readStartupDefault } from '../chat/startup-default.js';
@@ -70,6 +77,11 @@ import {
   type NativeProcessController,
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
+import { PrivateExitReport } from '../authoring/private-delivery.js';
+import { integrationHost, type IntegrationPilot } from '../chat/integration-host.js';
+import { ReleaseHost, type ReleasePilot } from '../chat/release-host.js';
+import { ComparisonHost } from '../chat/comparison-host.js';
+import type { PrivateWorkOptions } from '../authoring/private-work.js';
 import { resumeHint, visibleResumeTarget } from '../chat/resume-hint.js';
 import { sessionWriterClaims } from '../history/session-writer.js';
 import { resolveChatAgentSource } from '../chat/agent-source.js';
@@ -157,6 +169,7 @@ import {
   type SettingsPort,
   type ModelChoice,
 } from '../popups/settings-port.js';
+import { replyNotice } from '../chat/reply-state.js';
 import { releaseHeldEstimates } from '../chat/cost-release.js';
 import {
   announcesEffect,
@@ -282,7 +295,7 @@ import {
 } from '../chat/request-context-port.js';
 import type { ChatUndo } from '../undo/session.js';
 import { intentLabels, ReportSelection, type ReportTurn } from '../delegation/report-selection.js';
-import { WorkerInbox } from '../delegation/delivery-batch.js';
+import { returnOrigin, WorkerInbox } from '../delegation/delivery-batch.js';
 import { workerNotices } from '../delegation/worker-notices.js';
 import { budgetAdmissionError } from '../config/errors.js';
 import { faultForTranscript } from '../config/config-error-text.js';
@@ -388,7 +401,6 @@ import {
 } from '../render/suspend.js';
 import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
-import { limitSource } from '../render/tui/chat-recovery.js';
 import {
   errorRecoveryHint,
   contextOverflowRemedy,
@@ -804,6 +816,11 @@ export interface ChatResolvedKeys {
 }
 
 export interface ChatCommandDeps {
+  /** Explicit host capability for the attended comparison trial. Never read from the project. */
+  readonly comparisonPilot?: 6 | 20;
+  readonly comparisonRootCheck?: true;
+  readonly integrationPilot?: IntegrationPilot;
+  readonly releasePilot?: ReleasePilot;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -852,6 +869,11 @@ export interface ChatResumeCommandArgs extends InstructionFlags {
 }
 
 export interface ChatResumeCommandDeps {
+  /** Explicit host capability for the attended comparison trial. Never read from the project. */
+  readonly comparisonPilot?: 6 | 20;
+  readonly comparisonRootCheck?: true;
+  readonly integrationPilot?: IntegrationPilot;
+  readonly releasePilot?: ReleasePilot;
   readonly networkProfiles?: BuildChatSessionOptions['networkProfiles'];
   /** The original bootstrap invocation, shared across clear and reseat. */
   readonly invocation?: CliInvocation;
@@ -890,6 +912,14 @@ export interface ChatResumeCommandDeps {
 
 /** The subset the shared {@link runReplLoop} needs — satisfied by both {@link ChatCommandDeps} and {@link ChatResumeCommandDeps}. */
 interface ChatReplDeps {
+  /** Explicit host capability for the attended comparison trial. Never read from the project. */
+  readonly comparisonPilot?: 6 | 20;
+  readonly comparisonRootCheck?: true;
+  readonly integrationPilot?: IntegrationPilot;
+  readonly releasePilot?: ReleasePilot;
+  readonly privateExits?: PrivateExitReport;
+  readonly hostedBusy?: () => boolean;
+  readonly retainStore?: () => void;
   readonly inlineTitleNotices?: boolean;
   readonly interactive?: boolean;
   readonly printPrompt?: string;
@@ -1960,8 +1990,8 @@ async function chatResumeCommandBody(
           messages: loaded.messages,
           memory: savedAgent.memory,
           transcriptBound: historyBound,
-          readDisplay: (sequences) =>
-            opened.store.loadUserDisplayTexts(selectedSessionId, sequences),
+          readDisplay: (sequences, finish) =>
+            opened.store.loadUserDisplayTexts(selectedSessionId, sequences, finish),
           assertAdmitting: assertResumeAdmitting,
           retry: async () => {
             if (ownership === undefined)
@@ -3122,7 +3152,11 @@ function chatModeSettings(
  * between turns; an unknown slash warns; anything else is appended + persisted + sent as a turn. The cancel/stop
  * state is internal — the caller reads it via `shouldStop` and fires the terminal via `cancelOnce` on teardown.
  */
-function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptions): string {
+function foregroundDraftNextAction(
+  draft: ArtifactDraft,
+  options: DraftHostOptions,
+  attended: boolean,
+): string {
   if (draft.reviewOnly !== true)
     return draft.kind === 'workflow'
       ? 'Say “review draft” to inspect, save to the project, and independently confirm a run.'
@@ -3131,6 +3165,15 @@ function foregroundDraftNextAction(draft: ArtifactDraft, options: DraftHostOptio
     return draft.kind === 'workflow'
       ? 'Say “review draft” to inspect the in-memory YAML. To save a workflow to the project, say “replace draft: Create a project workflow…” and review its destination.'
       : 'Say “review draft” to inspect the in-memory YAML. To save an agent to the project, say “replace draft: Create a project agent…” and review its destination.';
+  if (
+    attended &&
+    options.canSave?.() !== false &&
+    (draft.privateOrigin === 'generated' || draft.privateOrigin === 'pasted')
+  )
+    return (
+      'Say “review draft” to inspect, run temporarily or keep the draft.' +
+      (canTestDraft(draft, options) ? ' For a sample, say “test draft: <sample>”.' : '')
+    );
   if (canTestDraft(draft, options))
     return 'Test on text: say “test draft: <sample>”. Or “review draft” to inspect, keep privately or copy to your library. Text sample only; no private runtime.';
   if (draft.kind === 'workflow')
@@ -3270,6 +3313,7 @@ export function createChatLineHandler(
   store.bindTurnAdvice?.(() => ({
     host: adviceHost(),
     saved: historyState(),
+    ...(delegationHost && { directWorkers: delegationHost.directProgress }),
     ...(wiring.driverLimits?.sources ? { sources: wiring.driverLimits.sources } : {}),
     toolRounds: built.session.turnLimits.max_tool_turns,
   }));
@@ -3348,8 +3392,21 @@ export function createChatLineHandler(
   // be waiting for the turn slot, instructions, the journal or a file.
   let userStop = new AbortController();
   let delegatedDeliveryRunning = false;
-  let renameOpen = false;
+  let localCommandOpen = false;
   let workflowLaunchRunning = false;
+  let openingWorkflow = false;
+  async function requestHostedLaunch(open: () => Promise<string>) {
+    if (openingWorkflow || authoring?.work?.active) {
+      emitOutput('Finish or stop the current operation in /activity before launching a workflow.');
+      return '';
+    }
+    openingWorkflow = true;
+    try {
+      return await open();
+    } finally {
+      openingWorkflow = false;
+    }
+  }
   const workflowOwner = interactive || deps.surface === 'home-chat' ? built.workflows : undefined;
   const workflowSharing = workflowOwner?.sharing;
   const mayList =
@@ -3379,6 +3436,8 @@ export function createChatLineHandler(
   let delegatedDeliveryTimer: ReturnType<typeof setTimeout> | undefined;
   let delegatedDeliveryFailures = 0;
   let deliveryPaused = false;
+  // Pausing the next batch does not change evidence of delivery for the current one.
+  let replyIncomplete = false;
   const titleControl =
     interactive && wiring.startingModes
       ? titleOperator(opened.db, wiring.startingModes.configPath, () => built.titleRecipient?.())
@@ -3407,6 +3466,7 @@ export function createChatLineHandler(
               !inbox.size &&
               delegatedDeliveryTimer === undefined &&
               !deliveryPaused &&
+              !replyIncomplete &&
               !stop &&
               !cancelled &&
               !store.isSealed() &&
@@ -3440,7 +3500,8 @@ export function createChatLineHandler(
     sent: boolean;
     response: 'finished' | 'interrupted' | 'unknown';
   }
-  const reportProgress = interactive ? workerNotices(emitOutput) : emitOutput;
+  const agentNoticeOutput = (text: string) => publishOutput(text, { agentActivity: true });
+  const reportProgress = interactive ? workerNotices(agentNoticeOutput) : emitOutput;
   const inbox: WorkerInbox = new WorkerInbox(
     (source, check) => delegationHost?.isDeliveryPending(source, check) === true,
     (source) => {
@@ -3450,14 +3511,29 @@ export function createChatLineHandler(
     },
   );
 
+  let pauseAnnounced = false;
+  let holdAnnounced = false;
   function scheduleDelegatedDelivery(delayMs = 80): void {
+    const held = !stop && !cancelled && built.delegatedUsage?.usageStop?.stopped();
+    if (held && !holdAnnounced) {
+      holdAnnounced = true;
+      reportProgress(USAGE_HOLD);
+    }
+    if (!held && !pauseAnnounced && !stop && !cancelled && inbox.size > 0 && replyIncomplete) {
+      pauseAnnounced = true;
+      reportProgress(
+        'Worker results paused. Check /activity and /cost. A complete reply to a new message can resume paid delivery.',
+      );
+    }
     if (
       stop ||
       cancelled ||
       delegationHost === undefined ||
-      renameOpen ||
+      localCommandOpen ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
+      replyIncomplete ||
+      held ||
       delegatedDeliveryFailures >= 3 ||
       delegatedDeliveryTimer !== undefined ||
       inbox.size === 0
@@ -3465,7 +3541,7 @@ export function createChatLineHandler(
       return;
     delegatedDeliveryTimer = setTimeout(() => {
       delegatedDeliveryTimer = undefined;
-      if (renameOpen) return;
+      if (localCommandOpen) return;
       // Choose the batch only after earlier turns have settled. A waiting turn
       // may have read a worker result, answered its question or paused delivery.
       void withTurnSlot(flushDelegatedResults).catch(() => {
@@ -3511,7 +3587,8 @@ export function createChatLineHandler(
               );
               continue;
             }
-            const message = await deps.launchWorkflow(request);
+            const launch = deps.launchWorkflow;
+            const message = await requestHostedLaunch(() => launch(request));
             if (message !== '') emitOutput(message);
           } catch (cause) {
             emitOutput(
@@ -3532,7 +3609,10 @@ export function createChatLineHandler(
   }
 
   function enqueueDelegatedQuestion(question: DelegatedQuestion): void {
-    if (stop || cancelled) return;
+    if (stop || cancelled) {
+      delegationHost?.recordDelivery(question, { state: 'dropped' });
+      return;
+    }
     inbox.enqueue(question);
     scheduleDelegatedDelivery();
   }
@@ -3540,7 +3620,7 @@ export function createChatLineHandler(
   async function flushDelegatedResults(): Promise<void> {
     // Results and questions stay in the inbox until the editor hands
     // the keyboard back. Closing the editor schedules a fresh check.
-    if (renameOpen) return;
+    if (localCommandOpen) return;
     // A launch view owns the keyboard; a delivery turn behind it would publish cards nothing can answer yet.
     if (workflowLaunchRunning) {
       scheduleDelegatedDelivery(500);
@@ -3553,6 +3633,8 @@ export function createChatLineHandler(
       turnInFlight ||
       delegatedDeliveryRunning ||
       deliveryPaused ||
+      replyIncomplete ||
+      built.delegatedUsage?.usageStop?.stopped() ||
       delegatedDeliveryFailures >= 3 ||
       inbox.size === 0
     )
@@ -3576,7 +3658,7 @@ export function createChatLineHandler(
       if (attempt.sent) delegatedDeliveryFailures = 0;
     } catch {
       // A delivery fault must not end the chat; the result stays recorded in /activity and the transcript says so.
-      emitOutput('A worker result could not be delivered. Open /activity to read it.');
+      agentNoticeOutput('A worker result could not be delivered. Open /activity to read it.');
       threw = true;
       delegatedDeliveryFailures += 1;
     } finally {
@@ -3606,7 +3688,7 @@ export function createChatLineHandler(
     if (deliveryPaused) {
       // The model may already have received this batch. Keep the worker
       // result in /activity, never put the uncertain delivery back on a timer.
-      emitOutput(
+      agentNoticeOutput(
         'Worker delivery paused. Check provider usage and open /activity to read the result.',
       );
       return;
@@ -3616,7 +3698,9 @@ export function createChatLineHandler(
       inbox.restore(frames.map((frame) => frame.source));
       if (!threw) delegatedDeliveryFailures += 1;
       if (delegatedDeliveryFailures >= 3 && !threw)
-        emitOutput('Worker delivery paused after repeated unsuccessful turns. Open /activity.');
+        agentNoticeOutput(
+          'Worker delivery paused after repeated unsuccessful turns. Open /activity.',
+        );
       scheduleDelegatedDelivery(1_000);
     } else scheduleDelegatedDelivery(500);
   }
@@ -3698,8 +3782,17 @@ export function createChatLineHandler(
           ...(wiring.delegation.childMaxTotalTokens === undefined
             ? {}
             : { childMaxTotalTokens: wiring.delegation.childMaxTotalTokens }),
-          parentCostMicrocents: () => store.getSnapshot().state.cumulativeCostMicrocents,
+          // A delegated charge reaches the root governor before the next
+          // coalesced repaint. Both totals include the same paid work.
+          parentCostMicrocents: () =>
+            Math.max(
+              built.delegatedUsage?.governor?.realizedCostMicrocents ?? 0,
+              store.getSnapshot().state.cumulativeCostMicrocents,
+            ),
           parentIncludesWorkers: built.delegatedUsage !== undefined,
+          ...(built.delegatedUsage?.usageStop
+            ? { usageStopped: built.delegatedUsage.usageStop.stopped }
+            : {}),
           mode: () => store.getSnapshot().mode,
           route: () => ({ provider: built.agent.provider, model: built.agent.model }),
           providers: wiring.delegation.providers,
@@ -3710,6 +3803,9 @@ export function createChatLineHandler(
             built.workOwner?.assertAdmitting();
           },
           onLaunch: store.observeLaunch,
+          ...(interactive
+            ? { onNested: (event) => !noticesStopped() && store.observeNested(event) }
+            : {}),
           onSettled: enqueueDelegatedResult,
           onDelivery: activityJournal.delivery,
           onSettledActivity: (outcome) => {
@@ -3797,10 +3893,11 @@ export function createChatLineHandler(
    * Clear the held estimates of THIS session by the user's decision: the durable record, then the live governor, in that order and through
    * the one function the `/cost` popup's confirmed step calls too (ADR-0074 §1).
    */
-  const readAccounting = () =>
+  const readAccounting = (includeWorkers = false) =>
     opened.store.loadSessionCostBreakdown(built.sessionId, {
       includeSaved: true,
       includeTitles: true,
+      ...(includeWorkers ? { includeWorkers: true } : {}),
     });
   const checkBudget = (snapshot?: ReturnType<typeof readAccounting>, admission = false) => {
     let policyRead = false;
@@ -4106,6 +4203,7 @@ export function createChatLineHandler(
           emitOutput(
             receiptReviewLines({
               ...costPresentation(),
+              coverage: readAccounting(true).coverage,
               ...built.governor?.conservativeState(),
             }).join('\n'),
           );
@@ -4113,12 +4211,13 @@ export function createChatLineHandler(
         }
         // ONE snapshot: the rows and the total they are printed under must come from the same read, or a concurrent
         // process's cost write can land between them and the panel prints rows summing to MORE than its own total.
-        const snapshot = readAccounting();
+        const snapshot = readAccounting(true);
         const { totalCostMicrocents, rows, coverage, models } = snapshot;
         emitOutput(
           costNotice(totalCostMicrocents, rows, {
             ...costPresentation(),
             titleUsage: snapshot,
+            ...(snapshot.workers ? { workerUsage: snapshot.workers } : {}),
             budget: checkBudget(snapshot),
             nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
             coverage,
@@ -4552,6 +4651,14 @@ export function createChatLineHandler(
       // is the authority, so a resumed chat carries what it already spent. It gates the PERSON's turns only; a
       // delegated result the host already produced must still reach the model, or the work would be stranded.
       if (kind === 'user') {
+        if (built.delegatedUsage?.usageStop?.stopped()) {
+          modeControl.beforeTurn();
+          const message = USAGE_HOLD;
+          if (admit) admit.refuse(message);
+          else if (onPause) onPause({ kind: 'hold', message });
+          else emitOutput(message);
+          return false;
+        }
         const checked = checkBudget(undefined, true);
         if (checked.kind === 'hold' || checked.kind === 'reached') {
           // Even a paused submit must withdraw Auto if its acceptance is gone or unreadable.
@@ -4719,7 +4826,7 @@ export function createChatLineHandler(
         if (kind === 'delegated') {
           // A worker result is host-delivered context, not something the person typed. It gets a transcript
           // marker, never a user row (the durable user-role message still carries the framed result).
-          if (display !== undefined) emitOutput(display);
+          if (display !== undefined) agentNoticeOutput(display);
           return;
         }
         userShown = true;
@@ -4783,14 +4890,16 @@ export function createChatLineHandler(
           }
           if (reportTurn) {
             if (!owner || !reportTurn.current() || !built.session.canContinueRecipient()) {
-              emitOutput('Report or destination changed. Review the result again in /activity.');
+              emitOutput(
+                'Report or destination changed. Reopen the result in /activity or /author.',
+              );
               return false;
             }
             owner.bindRevision(
-              () =>
+              (check) =>
                 (owner.work.accepted && reportTurn.target?.intent === 'continue'
                   ? reportTurn.destinationCurrent?.() === true
-                  : reportTurn.current()) && built.session.canContinueRecipient(),
+                  : reportTurn.current(check)) && built.session.canContinueRecipient(),
               reportTurn.reports.some((report) => report.workflow)
                 ? (signal) => reportSourcesCurrent(reportTurn, signal)
                 : undefined,
@@ -4860,28 +4969,43 @@ export function createChatLineHandler(
               workflowSharing.supplied(source?.text ?? line);
           }
         };
+        let finalText = false;
         const observeDelivery = built.handle.subscribe((event) => {
+          if (event.type === 'agent:tool_call') finalText = false;
+          if (event.type === 'agent:token' && stripTerminalControls(event.token).trim())
+            finalText = true;
           recordWorkflowNames();
           if (event.type === 'session:compaction_failed' && event.deliveryUncertain === true)
             deliveryPaused = true;
           if (event.type !== 'session:turn_completed') return;
           completedForLaunch =
-            event.stopReason === 'stop' && event.error === undefined && !event.deliveryUncertain;
+            finalText &&
+            event.stopReason === 'stop' &&
+            event.error === undefined &&
+            !event.deliveryUncertain &&
+            !built.delegatedUsage?.usageStop?.stopped();
           if (attempt)
             attempt.response =
-              event.stopReason === 'stop' && event.error === undefined ? 'finished' : 'interrupted';
+              finalText && event.stopReason === 'stop' && event.error === undefined
+                ? 'finished'
+                : 'interrupted';
           if (event.deliveryUncertain === true) deliveryPaused = true;
+          else if (!event.error && replyNotice(event.stopReason, finalText, false))
+            replyIncomplete = true;
           else if (
             kind === 'user' &&
             admit === undefined &&
             event.stopReason === 'stop' &&
             event.error === undefined
-          )
+          ) {
             deliveryPaused = false;
+            replyIncomplete = false;
+            pauseAnnounced = false;
+          }
         });
         const finishInstruction = prepareInstruction?.();
         const workKind = () => {
-          if (attempt) return 'automatic';
+          if (attempt) return returnOrigin(attempt.frames.map(({ source }) => source));
           if (reportTurn) return 'attachment';
           if (
             kind === 'user' &&
@@ -5184,7 +5308,7 @@ export function createChatLineHandler(
             `${draft.kind === 'workflow' ? 'Workflow' : 'Agent'} draft ready · ${flowText(draft.slug)}`,
             ...draft.routes.map((route) => `Model: ${flowText(route)}`),
             'Tools: none · no file written · not executed',
-            foregroundDraftNextAction(draft, port.options),
+            foregroundDraftNextAction(draft, port.options, !!port.work),
           ].join('\n'),
         );
       }
@@ -5262,6 +5386,89 @@ export function createChatLineHandler(
       emitOutput('Undo is still applying file changes.');
       return;
     }
+    const worker = workerCommand(raw);
+    if (worker) {
+      const flow = deps.notesFlow;
+      if (
+        !interactive ||
+        !flow ||
+        !delegationHost ||
+        !isLiteralAuthoringSource(line, display, source, admit)
+      ) {
+        agentNoticeOutput('Worker requests require an interactive chat and a literal command.');
+        return;
+      }
+      const required = worker.kind === 'spawn' ? 'invoke_agent' : 'delegation_control';
+      const affordable = () => {
+        if (built.delegatedUsage?.usageStop?.stopped()) return false;
+        const budget = checkBudget(undefined, true);
+        return budget.kind === 'off' || budget.kind === 'available';
+      };
+      const mode = store.getSnapshot().mode;
+      // The prompt owns this turn's stop signal. An already accepted worker
+      // follows the chat lifetime, even when a later parent turn is interrupted.
+      const allowed = () =>
+        !stop &&
+        !cancelled &&
+        !store.isSealed() &&
+        !persister.durabilityFailure &&
+        reportWorkspaceCurrent() &&
+        !built.workOwner?.signal.aborted &&
+        mode === store.getSnapshot().mode &&
+        built.boundToolSupport !== false &&
+        built.wiredTools.includes(required) &&
+        modeAdvertisement(mode, governedToolIds(built.tools), true)?.(required) !== false &&
+        !wiring.sendGuard?.() &&
+        affordable();
+      const idle = () => {
+        const snap = store.getSnapshot();
+        return (
+          !turnInFlight &&
+          reservedTurns === 0 &&
+          !workflowLaunchRunning &&
+          !delegatedDeliveryRunning &&
+          !snap.approval &&
+          !snap.question &&
+          !snap.checkpoint &&
+          !snap.instructionConsent &&
+          !snap.review &&
+          !snap.state.compacting &&
+          snap.state.status !== 'running'
+        );
+      };
+      if (localCommandOpen || !idle()) {
+        agentNoticeOutput('Worker requests need an idle chat.');
+        return;
+      }
+      if (!allowed()) {
+        agentNoticeOutput(
+          'Worker request unavailable. Check the current tools, connection and /cost.',
+        );
+        return;
+      }
+      titles?.interrupt();
+      localCommandOpen = true;
+      try {
+        agentNoticeOutput(
+          await runWorkerCommand({
+            flow,
+            host: delegationHost,
+            command: worker,
+            current: allowed,
+            idle,
+            stop: signal,
+          }),
+        );
+      } catch {
+        agentNoticeOutput(
+          'Worker request could not be confirmed. Inspect /activity before trying again.',
+        );
+      } finally {
+        localCommandOpen = false;
+        scheduleDelegatedDelivery();
+      }
+      return;
+    }
     const initialName = renameArgument(raw);
     if (initialName !== undefined) {
       const renameChat = async () => {
@@ -5290,14 +5497,14 @@ export function createChatLineHandler(
             (opened.claimSessionWriter !== undefined || opened.db.$client.memory)
           );
         };
-        if (renameOpen || !current()) {
+        if (localCommandOpen || !current()) {
           store.note('Rename is available in an idle saved chat.', 'session');
           return;
         }
         titles?.interrupt();
         const flow = liveRenamePopup(deps.notesFlow);
         const active = flow.begin({ subscribe: store.subscribe, current });
-        renameOpen = true;
+        localCommandOpen = true;
         try {
           const result = await editChatName({
             flow,
@@ -5316,7 +5523,7 @@ export function createChatLineHandler(
           try {
             await flow.end();
           } finally {
-            renameOpen = false;
+            localCommandOpen = false;
             scheduleDelegatedDelivery();
           }
         }
@@ -5423,6 +5630,15 @@ export function createChatLineHandler(
   };
 
   if (interactive && deps.notesFlow)
+    store.bindWorkerCommand((raw) => {
+      if (!workerCommand(raw)) return;
+      const open = () => processLine(raw);
+      void (workOwner ? workOwner.enter(open) : open()).catch((cause: unknown) => {
+        if (!store.isSealed() && !workOwner?.isStoppedFailure(cause))
+          store.note('Worker request interrupted. Check /activity.', 'session');
+      });
+    });
+  if (interactive && deps.notesFlow)
     store.bindRenameChat((raw) => {
       if (renameArgument(raw) === undefined) return;
       const open = () => processLine(raw);
@@ -5519,6 +5735,104 @@ export function createChatLineHandler(
     };
   }
 
+  function privateOptions(): Omit<PrivateWorkOptions, 'currentDraft' | 'kept'> | undefined {
+    const providers = wiring.authoringServices?.providers;
+    const parentUsage = built.delegatedUsage;
+    const invocation = deps.invocation ?? workOwner?.invocation;
+    if (
+      !interactive ||
+      deps.global.json ||
+      !providers ||
+      !parentUsage?.bindChild ||
+      !invocation ||
+      !deps.privateExits
+    )
+      return undefined;
+    const cwd = built.context.workingDir;
+    return {
+      host: {
+        buildSession: buildChatSession,
+        parentUsage,
+        providers,
+        cwd,
+        homeDir: built.operatorHomeDir ?? homedir(),
+        projectConfigDir: undefined,
+        get chat() {
+          return readLiveConfig().config.chat;
+        },
+        now: Date.now,
+        uuid: randomUUID,
+        ...(workOwner ? { workOwner } : {}),
+      },
+      run: { invocation, db: opened.db, global: { ...deps.global, cwd }, io: deps.io },
+      exits: deps.privateExits,
+      hostedBusy: () => openingWorkflow || workflowLaunchRunning || !!deps.hostedBusy?.(),
+      ...(opened.reconcileInterruptedRuns ? { reconcile: opened.reconcileInterruptedRuns } : {}),
+      route: () => ({ provider: built.agent.provider, model: built.agent.model }),
+      selection: () => reports,
+      canDispatch: () =>
+        reportWorkspaceCurrent() && !wiring.sendGuard?.() && built.session.canContinueRecipient(),
+      canRun: () =>
+        !stop &&
+        !cancelled &&
+        !store.isSealed() &&
+        !persister.durabilityFailure &&
+        !workOwner?.signal.aborted &&
+        store.getSnapshot().mode !== 'plan',
+      assertAdmitting: () => workOwner?.assertAdmitting(),
+      announce: emitInfo,
+    };
+  }
+
+  const foreground = privateOptions();
+  const pilot = deps.releasePilot;
+  const release =
+    pilot && foreground && delegationHost
+      ? new ReleaseHost(
+          {
+            host: foreground.host,
+            ...(pilot.recovery
+              ? {
+                  storage: {
+                    db: opened.db,
+                    access: pilot.recovery(built.sessionId, built.context.workingDir),
+                  },
+                }
+              : {}),
+            delegation: delegationHost,
+            enabled: (provider, model, positions) =>
+              deps.releasePilot === pilot &&
+              pilot.enabled(provider, model, positions) &&
+              foreground.canRun() &&
+              foreground.canDispatch?.() === true,
+          },
+          pilot.capture,
+        )
+      : undefined;
+  const comparison =
+    foreground && delegationHost
+      ? new ComparisonHost({
+          host: foreground.host,
+          delegation: delegationHost,
+          maximum: deps.comparisonPilot ?? 6,
+          ...(deps.comparisonRootCheck
+            ? {
+                consumer: {
+                  output: built.session.comparisonOutputLimit,
+                  enabled: () =>
+                    deps.comparisonRootCheck === true &&
+                    !!deps.comparisonPilot &&
+                    foreground.canRun() &&
+                    foreground.canDispatch?.() === true,
+                  execute: (input) => built.session.checkComparison(input),
+                },
+              }
+            : {}),
+          notify: emitInfo,
+          enabled: () =>
+            !!deps.comparisonPilot && foreground.canRun() && foreground.canDispatch?.() === true,
+        })
+      : undefined;
   const authoring =
     interactive && deps.notesFlow !== undefined
       ? createAuthoringPort(
@@ -5527,6 +5841,9 @@ export function createChatLineHandler(
             home: built.operatorHomeDir ?? homedir(),
             ownerSessionId: built.sessionId,
             onSaved: (draft) => workflowSharing?.saved(draft),
+            onInterruptedSave: (message) => store.notice(message),
+            readOperator: () => readLiveConfig().globalConfig,
+            repeatQuestions: () => repeatQuestions(release, comparison),
             configPath: deps.global.configPath,
             route: () => ({
               provider: built.agent.provider,
@@ -5544,12 +5861,15 @@ export function createChatLineHandler(
               deps.launchAuthored === undefined
                 ? undefined
                 : async (saved) => {
-                    const message = (await deps.launchAuthored?.(saved)) ?? '';
+                    const message = await requestHostedLaunch(
+                      async () => (await deps.launchAuthored?.(saved)) ?? '',
+                    );
                     if (deps.surface !== 'home-chat' && message !== '') announce(message);
                     return message;
                   },
           },
           deps.notesFlow,
+          foreground,
         )
       : undefined;
 
@@ -5616,6 +5936,8 @@ export function createChatLineHandler(
                 }
                 const reportLabel = () => {
                   if (turn.target) return intentLabels[turn.target.intent];
+                  const privateResult = turn.reports[0]?.privateResult;
+                  if (privateResult) return 'Private ' + privateResult.kind + ' result';
                   const count = turn.reports.length;
                   let workflow = false;
                   for (const report of turn.reports)
@@ -5660,17 +5982,39 @@ export function createChatLineHandler(
   let historyLoaded = false;
   const historyAfterAdoption = () => {
     if (historyLoaded) return activityHistory;
+    const editor = deps.integrationPilot;
+    const integration =
+      editor && interactive && delegationHost
+        ? integrationHost(
+            editor,
+            built.sessionId,
+            built.context.workingDir,
+            () =>
+              deps.integrationPilot === editor &&
+              !stop &&
+              !cancelled &&
+              !store.isSealed() &&
+              !persister.durabilityFailure &&
+              !workOwner?.signal.aborted &&
+              store.getSnapshot().mode !== 'plan',
+            createEffectJournalStore(opened.db, { uuid: randomUUID, now: Date.now }),
+          )
+        : undefined;
     activityHistory = activityWithHistory(
       delegationHost === undefined
         ? undefined
         : {
-            operator: reports
-              ? Object.freeze({
-                  ...delegationHost.operator,
-                  attachment: reports,
-                  ...(workerChoices ? { choices: workerChoices.actions } : {}),
-                })
-              : delegationHost.operator,
+            operator:
+              reports || comparison || release || integration
+                ? Object.freeze({
+                    ...delegationHost.operator,
+                    ...(comparison ? { comparison } : {}),
+                    ...(release ? { release } : {}),
+                    ...(integration ? { integration } : {}),
+                    ...(reports ? { attachment: reports } : {}),
+                    ...(workerChoices ? { choices: workerChoices.actions } : {}),
+                  })
+                : delegationHost.operator,
             list: () => delegationHost.list(),
             result: (id: string) => delegationHost.result(id),
             transcript: (id: string) => delegationHost.transcript(id),
@@ -5726,7 +6070,33 @@ export function createChatLineHandler(
           () => reports?.close(),
           () => workerChoices?.close(),
         ],
-        () => delegationHost?.close(),
+        async () => {
+          const outcomes = await Promise.allSettled([
+            (async () => {
+              await comparison?.close();
+              const active = comparison?.current;
+              if (active)
+                deps.privateExits?.observe(
+                  [
+                    {
+                      kind: 'abandoned',
+                      runId: active.operation,
+                      line: 'Comparison shutdown unconfirmed. Check /cost before starting again.',
+                    },
+                  ],
+                  undefined,
+                );
+            })(),
+            (async () => {
+              const result = await release?.close();
+              if (result) deps.privateExits?.observe([result], undefined);
+            })(),
+            (async () => authoring?.work?.close())(),
+            (async () => delegationHost?.close())(),
+          ]);
+          const failure = outcomes.find((entry) => entry.status === 'rejected');
+          if (failure) throw failure.reason;
+        },
         workOwner?.cleanupUncertain,
       ),
     cancelOnce,
@@ -5806,7 +6176,9 @@ export function createChatLineHandler(
           },
           cost: {
             checkBudget: (intent) => {
-              const budget = checkBudget(undefined, intent === 'submit');
+              const budget = built.delegatedUsage?.usageStop?.stopped()
+                ? { kind: 'hold' as const, message: USAGE_HOLD }
+                : checkBudget(undefined, intent === 'submit');
               // The composer can pause before processLine. Reflect any
               // withdrawal here, including on a subsequent Check again.
               modeControl.beforeTurn();
@@ -5821,7 +6193,7 @@ export function createChatLineHandler(
             // One snapshot of the rows and the total they are printed under (a concurrent process's cost write cannot land between them), and
             // what the live governor holds: read only in work the popup starts (`cost-session.ts`), never while a frame is drawn.
             read: () => {
-              const snapshot = readAccounting();
+              const snapshot = readAccounting(true);
               const { totalCostMicrocents, rows, coverage, models } = snapshot;
               return {
                 totalCostMicrocents,
@@ -5831,6 +6203,7 @@ export function createChatLineHandler(
                 presentation: {
                   ...costPresentation(),
                   titleUsage: snapshot,
+                  ...(snapshot.workers ? { workerUsage: snapshot.workers } : {}),
                   budget: checkBudget(snapshot),
                   nativeCredits: readNativeCreditSpending(opened.db, 'session', built.sessionId),
                 },
@@ -5986,6 +6359,7 @@ export function createChatLineHandler(
                           delegation_child_max_total_tokens: wiring.delegation?.childMaxTotalTokens,
                         },
                         workerAvailable: wiring.delegation !== undefined,
+                        activeMaxWorkers: wiring.delegation?.maxActive,
                       }),
                   activeLimits: () => ({
                     ...built.session.turnLimits,
@@ -7071,8 +7445,10 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     built.workOwner?.assertAdmitting();
     if (!modeSettingsActive) throw new CliError('invalid_invocation', 'The chat is closing.');
   };
+  const privateExits = deps.privateExits ?? new PrivateExitReport();
   const modeDeps: ChatReplDeps = {
     ...deps,
+    privateExits,
     inlineTitleNotices: !chatAltActive(deps, wiring.altScreen),
     ...(native === undefined || runtime === undefined
       ? {}
@@ -7093,7 +7469,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           ),
           saveStartupDefault: async (mode: ChatMode, inChat: ChatMode, acceptRisks?: true) => {
             // Loaded when first asked for, as the popups are (`lazy-load.test.ts`): the confirmation is the popup code's.
-            const { saveChatStartupDefault } = await import('../popups/mode-confirm.js');
+            const { saveChatStartupDefault } = await import('../popups/mode-startup.js');
             return saveChatStartupDefault(
               {
                 runtime,
@@ -7451,6 +7827,15 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     liveCompactionNotice = undefined;
     liveSessionNotice = undefined; // the session is ending — never route a notice to a torn-down store
     await closeDelegations(); // every child is stopped and its recorded result retained (the parent is ending)
+    if (privateExits.abandoned) deps.retainStore?.();
+    if (!deps.privateExits)
+      for (const fact of privateExits.facts()) {
+        try {
+          deps.io.writeErr(fact.line + '\n');
+        } catch (cause) {
+          built.workOwner?.failure(cause);
+        }
+      }
     cancelOnce(); // emit the terminal even on /exit, /clear, or EOF (idempotent); flips the row to 'ended'
     closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
     // Attempt EVERY teardown step (a reject in one must not skip the next) and never let a cleanup fault mask the
@@ -7573,6 +7958,9 @@ export async function withHoistedAltScreen(
      *  which SIGINT is unowned. Absent ⇒ no SIGINT net (a caller with no ink, e.g. a unit test). */
     readonly suspendPort?: SuspendPort;
     readonly externallyOwnedSignals?: boolean;
+    readonly terminating?: () => boolean;
+    readonly emergencyWarning?: (text: string) => void;
+    readonly privateExits?: PrivateExitReport;
     readonly terminalOwner?: SessionChatTerminal;
   },
   runLoop: (alt: AltScreenController) => Promise<HoistedLoopResult>,
@@ -7653,9 +8041,31 @@ export async function withHoistedAltScreen(
     removeExitNet();
     removeSignalNet();
     removeInterruptNet();
-    if (result.summaryText !== undefined) await opts.writeOut(`${result.summaryText}\n`);
-    if (result.errorText !== undefined) await opts.writeErr(result.errorText);
+    await publishExitReport(opts, result);
   }
+}
+
+async function publishExitReport(
+  opts: Parameters<typeof withHoistedAltScreen>[0],
+  result: HoistedLoopResult,
+) {
+  for (const fact of opts.privateExits?.facts() ?? []) {
+    const line = fact.line + '\n';
+    if (!opts.terminating?.()) await opts.writeErr(line);
+    else {
+      // Termination seals publication. The exit code already carries the
+      // failure, so a final advisory must neither block nor mask it.
+      try {
+        opts.emergencyWarning?.(line);
+      } catch {
+        /* The terminal is gone. */
+      }
+    }
+  }
+  if (result.summaryText !== undefined && !opts.terminating?.())
+    await opts.writeOut(`${result.summaryText}\n`);
+  if (result.errorText !== undefined && !opts.terminating?.())
+    await opts.writeErr(result.errorText);
 }
 
 /**
@@ -7719,6 +8129,7 @@ export async function runReplLoop(
       noMouseFlag: deps.global.noMouse === true,
       configMouse: wiring.mouse,
     });
+  let retainStore = false;
   const terminalOwner =
     deps.chatLifetime === undefined || !interactive
       ? undefined
@@ -7841,8 +8252,10 @@ export async function runReplLoop(
       mouseEnabled,
       configCopyOnSelect: wiring.copyOnSelect,
     });
+  const privateExits = new PrivateExitReport();
   const replDeps: ChatReplDeps = {
     ...deps,
+    privateExits,
     hatchPorts,
     copyOnSelect,
     doctorScope: deps.doctorScope ?? {},
@@ -7852,6 +8265,9 @@ export async function runReplLoop(
   try {
     await withHoistedAltScreen(
       {
+        terminating: () => deps.chatLifetime?.surface.invocation.registry.termination !== undefined,
+        emergencyWarning: (line) => deps.io.writeErr(line),
+        privateExits,
         active: altActive,
         mouse: mouseEnabled,
         write: writeControl,
@@ -7930,7 +8346,13 @@ export async function runReplLoop(
                   };
             let outcome: ChatDriveOutcome;
             try {
-              outcome = await driveOneSession(current, sessionDeps);
+              outcome = await driveOneSession(current, {
+                ...sessionDeps,
+                retainStore: () => {
+                  retainStore = true;
+                  deps.chatLifetime?.retainStore();
+                },
+              });
             } finally {
               if (current.persister.durabilityFailure !== undefined) {
                 if (lastSavedSessionId === current.built.sessionId) lastSavedSessionId = undefined;
@@ -8088,7 +8510,7 @@ export async function runReplLoop(
     } finally {
       opened.reseatWriter?.();
       // The shared db follows actual producer, terminal and required-warning acknowledgements.
-      if (deps.chatLifetime === undefined)
+      if (deps.chatLifetime === undefined && !retainStore)
         closeQuietly(deps.io, 'session store', () => opened.close());
     }
   }
@@ -8191,7 +8613,7 @@ export async function driveJson(ctx: ChatDriveContext): Promise<ChatDriveOutcome
     () =>
       ctx.handle.subscribe(
         ownSessionSubscriber(ctx.workOwner, (event) =>
-          io.writeOut(`${stringifyJsonLine(event)}\n`),
+          io.writeOut(`${stringifyJsonLine(sessionJsonEvent(event))}\n`),
         ),
       ),
     async (rl, closeInput) => {
@@ -8269,17 +8691,21 @@ export function makePlainPrinter(
   memoryPolicy?: Memory,
 ): (event: SessionStreamHandleEvent) => void {
   let toolsRan = false;
+  let visible = false;
   return (event) => {
     switch (event.type) {
       case 'session:turn_started':
         toolsRan = false;
+        visible = false;
         return;
       case 'agent:token':
         // Sanitize the model's tokens before they reach the terminal (no ANSI/OSC/control injection).
+        visible ||= !!stripTerminalControls(event.token).trim();
         io.writeOut(stripTerminalControls(event.token));
         return;
       case 'agent:tool_call': {
         toolsRan = true;
+        visible = false;
         const annotation = formatToolCall({
           id: `tc-${event.sequenceNumber}`,
           toolId: event.toolId,
@@ -8352,6 +8778,8 @@ export function makePlainPrinter(
           return;
         }
         if (event.error === undefined) {
+          const notice = recoveryHints && replyNotice(event.stopReason, visible, toolsRan);
+          if (notice) io.writeErr(notice + '\n');
           io.writeOut('\n');
           return;
         }
@@ -8364,11 +8792,15 @@ export function makePlainPrinter(
             : errorRecoveryHint(event.error.code, event.error.message, {
                 ...(memoryPolicy === undefined ? {} : { memoryPolicy }),
                 advice: { host: 'plain' },
+                responseLimit: event.interruption?.responseLimit,
+                earlier: replyProgress(event),
                 toolsRan,
               })
           : undefined;
         // Build the optional hint LINE separately (no nested template literal) before composing the output.
-        const hintLine = hint === undefined ? '' : `${hint}\n`;
+        const advice =
+          hint ?? blockedReply(event.interruption?.responseLimit, replyProgress(event));
+        const hintLine = advice === undefined ? '' : `${advice}\n`;
         let fact = '';
         const notice = scopedRefusalNotice(event.error.message) ?? diagnostic;
         if (notice !== undefined) fact = ` — ${notice}`;

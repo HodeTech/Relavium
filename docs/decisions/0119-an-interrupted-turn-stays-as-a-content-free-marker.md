@@ -365,3 +365,5 @@ here and the original text stays, because accepted ADRs are append-only.
 ## Amendments — 2026-11-17 (PR #99 review)
 
 > **Residual named 2026-11-17.** A turn that ran a tool and then ended in `context_overflow` is retained (the retention rule above), and the last completed span is never foldable. When the retained message itself leaves almost no room (within a few hundred tokens of the window), `/compact` returns `nothing_to_compact`, `/trim` returns `nothing_to_trim`, and every later turn overflows again until `/clear`. Reproduced with a scripted provider; it needs a message that fit round 1 but not round 2. If old history rather than the retained message caused the overflow, `/compact` recovers. A fix would let compaction fold a trailing span whose interruption code is `context_overflow`, which needs a summarizer that can chunk an oversize message; it is not done. The rule is unchanged.
+
+> Amended 2027-01-01: [ADR-0300](0300-bound-a-direct-reader-and-explain-a-rejected-reply.md) permits the two validated counts on a retained response-width stop. The marker still carries no message content.

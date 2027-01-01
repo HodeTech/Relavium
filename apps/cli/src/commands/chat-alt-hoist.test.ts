@@ -11,6 +11,7 @@ import {
   SHOW_CURSOR,
 } from '../render/alt-screen.js';
 import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
+import { PrivateExitReport } from '../authoring/private-delivery.js';
 import { defaultReplLifecycle, withHoistedAltScreen, type ReplLifecycle } from './chat.js';
 
 const ENTER_SEQ = ENTER_ALT_SCREEN + HIDE_CURSOR + ENABLE_MOUSE;
@@ -187,6 +188,75 @@ describe('withHoistedAltScreen (2.6.F Step 4b-3, ADR-0068 §c)', () => {
     expect(quit.writes).toContain(EXIT_SEQ);
   });
 
+  it('does not admit ordinary summaries after private termination', async () => {
+    const h = harness();
+    const privateExits = new PrivateExitReport();
+    privateExits.observe(
+      [{ kind: 'abandoned', runId: 'private', line: 'Shutdown unconfirmed.' }],
+      undefined,
+    );
+    const warnings: string[] = [];
+    const sealed = () => {
+      throw Error('publication sealed');
+    };
+    await withHoistedAltScreen(
+      {
+        ...opts(h, true),
+        privateExits,
+        terminating: () => true,
+        writeOut: sealed,
+        writeErr: sealed,
+        emergencyWarning: (line) => {
+          warnings.push(line);
+        },
+      },
+      () => Promise.resolve({ summaryText: 'Done', errorText: 'Summary' }),
+    );
+    expect(warnings).toEqual(['Shutdown unconfirmed.\n']);
+  });
+
+  it('preserves the original failure when termination has sealed publication', async () => {
+    const h = harness();
+    const privateExits = new PrivateExitReport();
+    privateExits.observe(
+      [{ kind: 'abandoned', runId: 'private', line: 'Shutdown unconfirmed.' }],
+      undefined,
+    );
+    const warnings: string[] = [];
+    await expect(
+      withHoistedAltScreen(
+        {
+          ...opts(h, true),
+          privateExits,
+          terminating: () => true,
+          emergencyWarning: (line) => {
+            warnings.push(line);
+            throw Error('closed');
+          },
+        },
+        () => Promise.reject(Error('failed exit')),
+      ),
+    ).rejects.toThrow('failed exit');
+    expect(warnings).toEqual(['Shutdown unconfirmed.\n']);
+    expect(h.errs).toEqual([]);
+  });
+  it('publishes private shutdown warnings on the primary buffer even on a failed exit', async () => {
+    const h = harness();
+    const privateExits = new PrivateExitReport();
+    await expect(
+      withHoistedAltScreen({ ...opts(h, true), privateExits }, () => {
+        privateExits.observe(
+          [{ kind: 'abandoned', runId: 'private', line: 'Shutdown unconfirmed.' }],
+          undefined,
+        );
+        return Promise.reject(Error('failed exit'));
+      }),
+    ).rejects.toThrow('failed exit');
+    expect(h.errs).toEqual(['Shutdown unconfirmed.\n']);
+    expect(h.events.indexOf('err:Shutdown unconfirmed.\n')).toBeGreaterThan(
+      h.events.indexOf('write:' + EXIT_SEQ),
+    );
+  });
   it('a rebuild-failure errorText is emitted via writeErr AFTER the alt-exit — on the PRIMARY buffer (Step-4b-3 fix)', async () => {
     const h = harness();
     const msg = 'could not start a new session … resume with `relavium chat-resume abc123`.\n';

@@ -148,6 +148,8 @@ export function takeMediaJobAdmission(job: MediaJobSubmission): BudgetAdmission 
  * `CostTracker` and `onAttempt`→event are the turn core's, never the host's (ADR-0038).
  */
 export interface AgentRunnerDeps {
+  readonly usageStop?: import('./money-durability.js').UsageStopPort;
+
   /** Optional closed incident facts (ADR-0234). No effect on turn settlement. */
   readonly onTurnFailure?: TurnFailureObserver;
   readonly adaptiveAttempt?: import('../tools/adaptive-workflow.js').AdaptiveAttemptGuard;
@@ -711,6 +713,9 @@ async function prepareDispatch(
             nodeId: node.id,
             emit: execution.emit,
             workflowTrace: true,
+            ...(execution.admitProviderRequest
+              ? { admitProviderRequest: execution.admitProviderRequest }
+              : {}),
             signal: execution.signal,
             registry: deps.registry,
             dispatchContext: makeAgentDispatchContext(execution, node.id, grantedToolIds, deps),
@@ -720,6 +725,7 @@ async function prepareDispatch(
             ...(execution.onToolStart === undefined ? {} : { onToolStart: execution.onToolStart }),
             ...(deps.adaptiveAttempt ? { adaptiveAttempt: deps.adaptiveAttempt } : {}),
             ...(preEgress === undefined ? {} : { preEgress }),
+            ...(deps.usageStop ? { usageStop: deps.usageStop } : {}),
             ...(money === undefined ? {} : { money }),
             ...(deps.resolvePrice === undefined ? {} : { resolvePrice: deps.resolvePrice }),
           }),
@@ -871,6 +877,9 @@ function buildChatTurnOutcome(
   // boolean beside it would be a second truth about the same thing that could drift from the first.
   outputSchema: object | undefined,
 ): ChatOutcome {
+  // An explicit provider block takes precedence over parsing any partial answer.
+  if (node.require_answer && result.stopReason === 'content_filter')
+    return failed('content_filter', 'The provider refused the required answer.', false);
   const tokensUsed = {
     input: result.usage.input,
     output: result.usage.output,
@@ -1018,6 +1027,9 @@ async function executeGenerativeMedia(
   // TOKEN estimate to zero — a generative call emits no tokens, so once generative pricing rows land the gate
   // must not add a spurious token addend on top of the media estimate. `outputModalities` is the validated
   // single modality (singleBilledModality), so the budget governor's media addend resolves the same rate.
+  const stopped = () =>
+    failed('validation', 'Spending stopped because usage is unresolved.', false);
+  if (deps.usageStop?.stopped()) return stopped();
   const gated = await acquireGenerativeAdmission(ctx.preEgress ?? deps.preEgress, {
     model: primary.model,
     provider: primary.provider.id,
@@ -1098,6 +1110,10 @@ async function executeGenerativeMedia(
       );
     }
 
+    if (deps.usageStop?.stopped()) {
+      disposition = { kind: 'not_invoked', reason: 'admission_refused' };
+      return stopped();
+    }
     let result: MediaGenResult;
     // **The submission gets the same hard race a chain attempt gets (`CR-21b`).** ADR-0082 §10 named this
     // gap rather than absorbing it: this call is not a poll, so ADR-0045's job deadline does not cover it,
@@ -1129,6 +1145,7 @@ async function executeGenerativeMedia(
         node.id,
         executionRetainer(ctx),
         submission,
+        deps.usageStop,
       );
       if (submitted.kind === 'refused') {
         if (submission.dispatched) admission?.settleAtReservedEstimate({ nodeId: node.id });
@@ -1139,6 +1156,10 @@ async function executeGenerativeMedia(
       const retentionFailure = mediaRetentionFailure(err);
       if (retentionFailure !== undefined) throw retentionFailure.error;
       if (!submission.entered) throw err;
+      if (!submission.dispatched && deps.usageStop?.stopped()) {
+        disposition = { kind: 'not_invoked', reason: 'admission_refused' };
+        return stopped();
+      }
       if (submission.dispatched && isOfficialMediaRefusal(err, primary))
         disposition = { kind: 'official_refusal', reason: 'pre_content_refusal' };
       return mapGenerateMediaError(err, primary, submission.dispatched);
@@ -1208,13 +1229,15 @@ async function executeGenerativeMedia(
           invocation,
           disposition.kind === 'incomplete' ? 'retired' : 'released',
         )
-      )
+      ) {
+        if (disposition.kind === 'incomplete') deps.usageStop?.hold();
         ctx.money.usageDisposition?.({
           nodeId: node.id,
           model: primary.model,
           invocation,
           disposition,
         });
+      }
     }
   }
 }
@@ -1639,6 +1662,7 @@ async function submitGenerativeMedia(
   nodeId: string,
   retainWork: import('@relavium/llm').FallbackChainOptions['retainWork'],
   submission: { entered: boolean; dispatched: boolean },
+  usageStop: AgentRunnerDeps['usageStop'],
 ): Promise<{ kind: 'ok'; result: MediaGenResult } | { kind: 'refused'; outcome: NodeOutcome }> {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- Compare exact method identity, then invoke with its receiver.
   const generateMedia = provider.generateMedia;
@@ -1693,6 +1717,7 @@ async function submitGenerativeMedia(
     submission.entered = true;
     return invokeMediaWithDispatch(provider, generateMedia, request, key, invocation, () => {
       if (closed || submission.dispatched) throw new Error('media submission is no longer open');
+      if (usageStop?.stopped()) throw new Error('media admission refused');
       submission.dispatched = true;
     });
   };

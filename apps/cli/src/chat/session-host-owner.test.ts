@@ -109,7 +109,10 @@ describe('actual session builder, persister and host cleanup ownership', () => {
         chainAttempt: 1,
         providerManaged: true as const,
       };
-      const complete = await usage.begin(draft);
+      await expect(usage.begin(draft)).rejects.toThrow('Durable usage');
+      const owner = usage.bindChild?.({ workerId: 'work-ledger', childRunId: 'child-ledger' });
+      if (!owner) throw new Error('Missing durable worker binding.');
+      const complete = await usage.begin(draft, { owner, assignment: 1 });
       expect(f.store.loadSessionCostBreakdown(f.built.sessionId).coverage.pendingInvocations).toBe(
         1,
       );
@@ -123,14 +126,17 @@ describe('actual session builder, persister and host cleanup ownership', () => {
         costMicrocents: 0,
         priced: false,
       });
-      const uncertain = await usage.begin(draft);
+      const uncertain = await usage.begin(draft, { owner, assignment: 2 });
       await usage.disposition({
         model: draft.model,
         nodeId: draft.nodeId,
         invocation: uncertain,
         disposition: { kind: 'incomplete', evidence: { kind: 'missing', reason: 'not_reported' } },
       });
-      const saved = f.store.loadSessionCostBreakdown(f.built.sessionId);
+      const saved = f.store.loadSessionCostBreakdown(f.built.sessionId, { includeWorkers: true });
+      expect(saved.workers?.rows).toMatchObject([
+        { childRunId: 'child-ledger', assignments: 2, unpricedCalls: 1, unknownCalls: 1 },
+      ]);
       expect(saved.totalCostMicrocents).toBe(0);
       expect(saved.rows).toEqual(
         expect.arrayContaining([

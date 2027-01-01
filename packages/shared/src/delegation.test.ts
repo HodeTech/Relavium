@@ -35,6 +35,18 @@ const SNAPSHOT = {
 } as const;
 
 describe('the standardized delegation I/O contract', () => {
+  it('can reopen aggregate usage beyond a single call limit', () => {
+    const snapshot = {
+      ...SNAPSHOT,
+      tokens: { input: 2 ** 53, output: 0 },
+      costMicrocents: 2 ** 53,
+    };
+    expect(DelegationSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+    expect(DelegationSnapshotSchema.safeParse({ ...snapshot, costMicrocents: 0.25 }).success).toBe(
+      false,
+    );
+  });
+
   it('accepts a bounded task with provenance-labelled context and literal files', () => {
     expect(
       DelegatedTaskInputSchema.parse({
@@ -267,6 +279,22 @@ describe('the read-only delegation floor', () => {
 });
 
 describe('an ephemeral specialist spec', () => {
+  it('requires a single explicit read tool only for a single-read assignment', () => {
+    const spec = { name: 'Reader', task: 'Report the title.', single_read: true };
+    for (const tools of [
+      undefined,
+      [],
+      ['shell'],
+      ['read_file', 'read_file'],
+      ['read_file', 'list_directory'],
+    ]) {
+      expect(EphemeralAgentSpecSchema.safeParse({ ...spec, tools }).success).toBe(false);
+    }
+    for (const tool of DELEGABLE_READ_TOOLS) {
+      expect(EphemeralAgentSpecSchema.safeParse({ ...spec, tools: [tool] }).success).toBe(true);
+    }
+    expect(EphemeralAgentSpecSchema.safeParse({ ...spec, single_read: false }).success).toBe(true);
+  });
   it('accepts a named task with an optional role and requested tools', () => {
     const parsed = EphemeralAgentSpecSchema.parse({
       name: 'Risk reviewer',

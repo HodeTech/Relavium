@@ -94,9 +94,10 @@ compatible legacy prefixes and the shared projection's trailing legacy context
 even when no later completed exchange exists; expose/reuse that projection support
 instead of copying its state machine into the UI. Omit tool-call preambles, tool rows,
 reasoning and crash remnants (a user message with structural rows and no terminal row); a retained interrupted turn is
-shown, as described below. An explicit empty assistant final remains
-an empty answer entry and counts toward the restore budget; it has no invented
-usage or stop-reason line. Preserve legacy bare-user prefix/trailing-context
+shown, as described below. An explicit empty assistant final counts toward the restore budget.
+With saved finish metadata a notice occupies its place. Without it the
+entry stays empty. Never infer usage or cause. A warning after partial
+text takes another display entry. See [recovery](#incomplete-answers-and-unconfirmed-usage). Preserve legacy bare-user prefix/trailing-context
 identities wherever the existing reconstruction preserves them, without counting
 them as additional completed turns. A final unanswered user still rolls back.
 
@@ -349,6 +350,15 @@ The [tool filesystem contract](../shared-core/built-in-tools.md#filesystem-permi
 
 A session **binds one agent for its whole lifetime** — there is no mid-session *agent* switching ([agent-session-spec.md](../contracts/agent-session-spec.md#what-a-session-is-and-is-not)). The **model** is switchable: **`/models`** performs a host-side **[reseat](#model-reseat-models)**, which starts a **new `AgentSession` instance** bound to the chosen model (2.5.G, [ADR-0059](../../decisions/0059-cli-mid-session-model-reseat.md)) — each instance still has exactly one model.
 
+In Home's `/agents`, the rightmost column shows whether each definition
+is ready or invalid. Highlight a file to see its location, provider,
+model, declared effort and tool count, or the reason it could not load.
+In a chat, `/agent` shows the current model and effort. **Coordination
+in this chat** lists which workers the agent can start, whether workers
+can relay questions and which workflow tools the current mode offers.
+**Tools and instructions** shows the session's tool access and the
+start of its system prompt.
+
 - `--agent <ref>` names the `.agent.yaml` (path or `.relavium/` id). If omitted, the chat-mode default applies.
 - the model and `fallback_chain` come from that agent, exactly as a workflow `agent` node resolves them; the same fallback chain a workflow uses applies to a chat turn.
 - For fresh chats without an authored selection, follow the [model selection order](../shared-core/provider-and-model-resolution.md#selection-order). The [configuration reference](../contracts/config-spec.md) defines the `[chat]` defaults for model, filesystem scope, command allowlist and conversation limits.
@@ -415,6 +425,33 @@ For price changes and request limits, review the selected connection in
 `/models`. If a charge remains unconfirmed, compare `/cost` with the
 provider account before sending again. Check any earlier tool effects too.
 
+## Inspect a partial group
+
+If a reply requests too many tool calls, check the requested and allowed
+counts when present. No call in that reply started. Check Activity and
+the [worker results](../contracts/delegation-io.md#one-read-per-assignment)
+for earlier replies before asking for the missing work. On resume the
+marker preserves the refusal. It grants no permission to retry.
+
+If the assistant stopped after the first group, automatic worker
+updates cannot start the rest. In Activity count distinct worker IDs,
+then check which assignments completed. A worker seen in both status
+and a notification still counts once. A directory listing cut short
+counts as a tool call but leaves a single-read assignment incomplete.
+If you want the missing work, request only those positions and choose
+smaller targets for incomplete reads.
+
+The worker inspector separates requested effort and token limits from
+the terminal stop reason and the adapter's recorded effort and output
+cap. Missing observations stay unknown. An omitted setting does not
+confirm a provider default. A request is no proof of provider behavior. A pending
+review shows the reader position and the last observed phase. Inspect an
+attempt for elapsed milliseconds from the local review start. Up to 48
+transitions per attempt stay in memory. Invocation is a client observation.
+A sum of durations across concurrent readers is not elapsed time. Stopping
+can take time while readers return and usage settles. Inspect the pending
+work before closing or starting a replacement.
+
 ## The multi-turn loop
 
 Between turns both chat hosts offer [`/settings`](settings.md) for operator preferences and effective limits.
@@ -447,7 +484,9 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 | `/agent` | Show the **agent this chat is bound to**, read-only ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §3): its id and name (and that it is the built-in chat agent, when it is), the **provider and model the session runs on now** (a `/models` reseat builds a new session, so it shows the new pair), the temperature, the **session's current reasoning effort** (the tier the footer shows, which `/effort` and the `/models` effort step change on the session and never in the definition; where the definition declares another the row adds `(declared: …)`, as in `high (declared: medium)`, and `not set` means no tier), the tool grant as the definition declares it and the first 240 characters of the system prompt (scrubbed whole before the cut, as the `/agents` page does). **Two facts come from the host, not from the definition.** A declared tool this chat's host does not wire (the model is never offered it: a question tool where no one can answer a card, a delegate wired nowhere) is **marked `(not available in this chat)` after its name**, and the list then leads with how many are offered (`7 of 9 offered: read_file, …`); a grant the host wires whole shows no mark and no count, and the grant itself is never changed, only marked. In the popup the list wraps between names and nothing is left out; the plain chat's notice, which must fit its lines, cuts *offered* names (one `…` for each run) before it leaves out a mark, and never splits a name from its mark over two lines. The marks combine current host wiring with the ordinary turn filter for this mode. For example, Plan hides authored search and HTTP, writes and commands. Auto hides authored HTTP. Runtime Web tools appear separately. The Exa label points to `/permissions` for route management. A tool listed here still needs live authorization when called. A **`File` row** (after the name) gives the label of the file the agent was read from, **relative to the working directory and never absolute**, cut from the front when it is long so the file's name stays; it is shown for a chat started with `relavium chat --agent <ref>` or from the Home's `c` on an agent's page, and not for the built-in agent, a resumed session, or a chat after `/clear` or a `/models` reseat, which hold the definition and not the file. Nothing else of the definition is shown: no absolute path, no full prompt, no key. An interactive chat (standalone or in the Home) opens it as a **report popup** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §1, §10; MVP-11 unit 4, which replaced the docked sheet; unit 8 removed the sheet's slot): one scrollable page with one field to a row, nothing cut (a long tool list or prompt head wraps where the sheet cut with `…`), `[c]` copies the page, `Esc` or `Ctrl+C` closes it, and every other key and a paste are dropped; below 80×24 a note replaces it. The view is made afresh each time the popup opens. A plain, `--json` or one-shot chat has no popup and prints the same fields as a notice on stderr, never on the `--json` stream. It takes no argument and reads and writes nothing. |
 | `/workflows` | List the project's discovered workflows + agents (the disk catalog) (**2.5.C S4**): on an interactive chat as a scrollable **report popup** (an invalid entry is flagged and never dropped; `[c]` copies, `Esc` closes; [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §10), on a plain, `--json` or one-shot chat as a **notice**. A project-less cwd is reported, not an error. This is the chat's own command: the bare Home's `/workflows` is the [catalogue popup](home.md#workflows-the-workflows-popup-mvp-11-unit-8-2026-11-27) with a detail step. |
 | `/context` | Review [workspace sources](instruction-files.md#12-context-the-status-segment-the-doctor-init) and local Undo history. Select a row and press Enter for details. Press `r` to reload guidance or `t` to withdraw an approval where available. |
-| `/cost` | Show the session's spend as a **report popup** on an interactive chat (a **notice** on a plain, `--json` or one-shot chat) — the total, then a **per-model breakdown** (**2.5.C S4**; the breakdown is **2.6.C**, [ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md)). Read from `history.db`, not from memory, so a **resumed** session shows the whole session's models and not just this process's. A `$0` row with real tokens is flagged *price unknown* — an unpriced model is not a free one. A model carrying a **conservative budget commitment** ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §1/§4 — money a provider may already have billed for an attempt that returned no trustworthy usage) shows it as *estimated, possibly billed*, **excluded from recorded spend**; a commitment made before any completed call on that model reads `(no completed call)` rather than claiming `0 calls`. That is what explains a `$0.0000` session whose next turn the cap refuses. The interactive report groups the total, input and output, cache use, models, context and budgets. Chat and worker limits share a single line when all four are off and strict pricing is disabled. Press `c` to copy the report. In the popup `[r]` is offered only while a releasable estimate is held and goes to a confirmation line answered by `Ctrl+Y` (a typed `/cost --release` opens on that line); a persistent step then names what was released. Chat-only. |
+| `/spawn <agent> <task>` | [Review a catalog worker](#start-or-steer-a-worker) in the current chat. |
+| `/tell <worker> <message>` | Review an addressed follow-up for a direct worker. Find its full ID in `/activity`. |
+| `/cost` | Show the session's spend as a **report popup** on an interactive chat (a **notice** on a plain, `--json` or one-shot chat) — the total, then a **per-model breakdown** (**2.5.C S4**; the breakdown is **2.6.C**, [ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md)). Read from `history.db`, not from memory, so a **resumed** session shows the whole session's models and not just this process's. A `$0` row with real tokens is flagged *price unknown* — an unpriced model is not a free one. A model carrying a **conservative budget commitment** ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §1/§4 — money a provider may already have billed for an attempt that returned no trustworthy usage) shows it as *estimated, possibly billed*, **excluded from recorded spend**; a commitment made before any completed call on that model reads `(no completed call)` rather than claiming `0 calls`. That is what explains a `$0.0000` session whose next turn the cap refuses. The interactive report groups the total, input and output, cache use, models, workers, context and budgets. The Workers section numbers each branch and shows up to 200 visible workers with their direct contributions, including cache tokens. A position such as `1.2` means the second visible child of worker 1 in this report. Match the worker reference in Activity. These amounts are already in the chat total. An older charge can lack a [worker association](../shared-core/database-schema.md#child-attribution). Chat and worker limits share a single line when all four are off and strict pricing is disabled. Press `c` to copy the report. In the popup `[r]` is offered only while a releasable estimate is held and goes to a confirmation line answered by `Ctrl+Y` (a typed `/cost --release` opens on that line); a persistent step then names what was released. Chat-only. |
 | `/cost --receipts` | Review the conversation's open USD receipts, also available with `[v]` in the cost popup. Compare the UTC time, provider, route, model and amount with the original account's billing history. Each local reference identifies a record in this conversation. A pending dispatch or unknown outcome shows the reserved estimate. A measured receipt awaiting session accounting shows the charge. Contact the provider when the records disagree. This report is read-only and sends no request. `/cost --release` cannot remove these holds or authorize a retry. See [ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md). |
 | `/mode [name]` | Switch the chat **mode** — `ask` / `plan` / `accept-edits` / `auto` (**2.5.E**, below); bare interactive `/mode` opens the [mode popup](#the-mode-popup-mvp-11-unit-8-2026-11-27): one list, where `Enter` uses a mode in this chat and `[s]` saves it as the startup default. In idle Home it configures startup only ([home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)). `Shift+Tab` cycles current modes without saving. |
 | `/thinking` | Show / hide the collapsible **reasoning ("thinking") panel** (**2.5.H**; also `Ctrl+T`). A pure UI-view toggle (no session/engine effect); the panel is only rendered while the model is actually streaming reasoning. Default collapsed. Chat-only. |
@@ -467,6 +506,64 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 | `/clear` | Start a fresh chat after one [departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md). Keep the bound agent grant, resolve the configured starting mode and start new turn, usage and cost totals. Saved messages and totals remain with the previous chat in history. Use `/resume` on Home to find it. Unavailable on the bare Home and in plain and JSON streams. |
 
 An unrecognized `/…` command — or an **undeclared argument** on a known one (`/exit now`) — prints a one-line, secret-free notice and the prompt returns. A command may accept flags (`/doctor --deep`) or a single positional value (`/mode plan`); the `/` palette runs the bare form, so a flag/value is opt-in by typing it. The idle footer surfaces `/ for commands` at an empty prompt (2.5.C S6). In a TTY, **Ctrl+C** is the interrupt keymap's, not `/cancel`'s: the `ink` REPL runs in raw mode, so the kernel does not raise SIGINT and the REPL handles the key itself — the first press interrupts, clears or arms, and only a second press inside the arming window ends the session ([the interrupt keymap](#the-interrupt-keymap--mvp-4-adr-0115)).
+
+### Incomplete answers and unconfirmed usage
+
+A length stop can leave a plausible but unfinished answer. A tool can
+finish without a final reply. Interactive chat retains the warning on
+resume when the saved turn includes a finish reason. A blank answer
+does not establish a cause. Check `/activity` for returned work and
+`/details` for effects. Check `/cost` before continuing. Automatic
+worker delivery pauses on an incomplete reply. A fresh successful
+user turn with reply text can resume it.
+
+You can ask “Give only the missing rows from available evidence,
+without tools.” This is a new paid request. A prompt cannot enforce
+permissions. Review the active tools and sharing scope first. If
+evidence is missing, review a separate read of just the affected
+source. Keep any independent check outstanding until it returns.
+
+In Settings, turn on **Stop on unknown usage** for subsequent chats.
+The global file offers the same control.
+Set `stop_on_unknown_usage = true` in global `[preferences]` before
+opening chat to stop further model starts when usage is uncertain
+([ADR-0298](../../decisions/0298-stop-chat-spending-on-unknown-usage.md)).
+Already dispatched calls can settle. Inspect `/cost --receipts` and
+the provider account. Reopening checks saved usage again, including
+unsettled invocations. An estimate release cannot confirm usage.
+The default is off. Standalone workflows have separate accounting.
+An earlier CLI can reject even a saved `false`. Follow
+[compatibility and rollback](commands.md#compatibility-and-rollback)
+before changing builds.
+
+### Start or steer a worker
+
+Open a conversation in Home or interactive `relavium chat`. With the
+parent idle, type `/spawn reader Compare the release notes`. Replace
+`reader` with an agent ID from `/workflows`. The palette can also open a
+field for the ID and request. Enter a single line with a task of up to
+1,000 UTF-16 code units. Remove attachments first. File mentions stay
+literal. A worker may read a file through its own approved tools.
+
+Check the recipient, routes, tool ceiling, limits and full task.
+The assignment and result can reach the parent model. Worker calls
+and another parent turn may cost money. Activity and the conversation
+can retain approved excerpts. Use Ctrl+Y once the whole review is
+visible and unlocked. Ctrl+N or Esc cancels. A changed catalog,
+connection or permission requires another review. Use a shorter
+request or a taller terminal if the card cannot fit. The command itself
+stays out of input recall and the parent transcript.
+
+For a direct worker, use `/tell work-… Check the last row`, replacing
+`work-…` with its exact live ID. Check the assignment revision and
+retained context. A running worker can receive one reviewed message
+at its next turn boundary. It expires five minutes after entering
+the queue. Check `/activity` to distinguish a queued instruction from
+one sent. Stop the worker there to cancel pending work. Use the
+question card for an answer. Follow the existing continuation review
+for a one-assignment grant. A historical entry cannot receive messages.
+Both commands require the corresponding
+[delegation permission](../contracts/delegation-io.md#operator-requests).
 
 ## The transcript grid (MVP-11 unit 9, 2026-11-27)
 
@@ -502,16 +599,22 @@ Your sent messages and the agent's replies wrap at **84 cells** or the available
 whichever is smaller. On a wide terminal, the prompt, tool rows and notices can use the
 full content column. See [ADR-0220](../../decisions/0220-use-shared-terminal-roles-and-a-readable-content-grid.md).
 
-Below 28 columns the grid first narrows the margin to keep sixteen columns available for text. Each margin takes `floor((columns − 16) / 2)` columns, with a minimum of zero. A full-screen mark needs room in the margin. The `›` and `>` marks fit from 22 columns and `note` fits from 26. Inline places the word above the text when the margin cannot fit the word and a space. Below five columns new inline entries wait for enough width to show the longest role. While a suspended terminal reports zero or an invalid width, the transcript waits and the controls keep an 80-column grid.
+Below 28 columns the grid first narrows the margin to keep sixteen columns available for text. Each margin takes `floor((columns − 16) / 2)` columns, with a minimum of zero. A full-screen mark needs room in the margin. The `›` and `>` marks fit from 22 columns, `note` fits from 26 and `agent` fits from 28. Inline places the word above the text when the margin cannot fit the word and a space. Below five columns new inline entries wait for enough width to show the longest role. While a suspended terminal reports zero or an invalid width, the transcript waits and the controls keep an 80-column grid.
 
 ### The speaker marker
 
-Who spoke is told in the margin, and **a row's mark is data the host sets, never a character of the row's text**: each row carries a role from a closed set (your turn, a tool call, a model switch, a reply, a notice), the host sets it from what the entry is, and the margin cell is drawn from the role alone. No string a model or a person wrote can stand where a mark does; a reply row that begins with `›` is text in the content column.
+Who spoke is told in the margin, and **a row's mark is data the host sets, never a character of the row's text**: each row carries a role from a closed set (your turn, a tool call, a model switch, a reply, an agent update, a notice), the host sets it from what the entry is, and the margin cell is drawn from the role alone. No string a model or a person wrote can stand where a mark does; a reply row that begins with `›` is text in the content column.
 
 - **Your message** starts with a bold `›` in the full-screen margin (`>` without colour), followed by two spaces. Only the first visual row is bold. Continuation rows use normal weight.
 - **A reply** is plain and unmarked: its margin is blank (the inline renderer's word is below).
 - **Tool calls** use `▸` (`->` without colour) in the margin. The text gives the tool name, outcome and any available target or change count. An arrow introduces a visible target. With colour enabled, routine tool names and targets use the palette's secondary grey at normal intensity. The outcome keeps its own colour and word. During a paid search and after a successful response, the search details and `May use credits` use the same grey. This includes `No matches`. Warnings such as a search limit, denied calls, failures and uncertain outcomes keep full contrast. Long rows wrap under the first line. Omitted calls have their own count. See [tool groups](#selection-copy-and-the-documents).
-- **Notices** start with `note` in the margin. With colour enabled, [informational notes](#selection-copy-and-the-documents) use the palette's secondary grey with faint intensity for both the margin and the one-line text. Other notices keep a dim margin and normal foreground text. The host gives the question record its own `›` and the model switch its own `⇄` (`<->` in plain form) on the first row of each line that carries that lead.
+- **Agent updates** use `agent` in the full-screen margin. With colour enabled,
+  the label and the entire message use the same faint secondary grey as an
+  informational note. This includes the live worker count, refusals, `/spawn`
+  and `/tell` receipts and [expanded child events](#delegated-work-in-chat).
+  Restored automatic deliveries keep the label when a structured record
+  confirms their origin. Ambiguous legacy deliveries keep the `note` label.
+- **General notices** start with `note` in the margin. With colour enabled, [informational notes](#selection-copy-and-the-documents) use the palette's secondary grey with faint intensity for both the margin and the one-line text. Other notices keep a dim margin and normal foreground text. The host gives the question record its own `›` and the model switch its own `⇄` (`<->` in plain form) on the first row of each line that carries that lead.
 
 ### Wrapping and blank rows
 
@@ -536,7 +639,7 @@ A sheet's rule and key rows and a popup keep their own geometry ([ADR-0147](../.
 
 ### The inline renderer's words
 
-The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form. It shows `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on ordinary notices and model switches. The words are a closed set of plain ASCII, so they read the same in every terminal and locale. They stand at the margin's first column with at least one blank column before the content or on their own line. The person's `you` is bold in the accent. A wrapped row hangs under the text.
+The inline renderer, the accessible mode, draws the same rows with the margin in its **word** form. It shows `you` on the first row of the person's turn (and of the question record), `agent` on the first row of a reply, `tool` on each call's row and `note` on ordinary notices, agent updates and model switches. The words are a closed set of plain ASCII, so they read the same in every terminal and locale. They stand at the margin's first column with at least one blank column before the content or on their own line. The person's `you` is bold in the accent. A wrapped row hangs under the text.
 
 ```text
 you   Add the VAT to total() and keep the rounding as it is
@@ -584,7 +687,7 @@ file is removed when the launcher exits. See [ADR-0262](../../decisions/0262-bro
 - **A drag selection** (full-screen) copies **the content a person sees**: no margin mark and no `> `, because the rows' text is content only. The highlight covers the text and never the margin; a press in the margin starts at the first column of the text. A separator row copies as an empty line.
 - **Tool groups** collect two or more consecutive routine successes in one turn. Full screen shows a heading such as `4 tool calls · collapsed · /details`. Keep exceptions visible. Consecutive workflow receipts in a turn have a separate [summary](../../decisions/0255-keep-compact-chat-views-separate-from-execution.md). It counts accepted requests separately from completed runs, failures, refusals, denials and unknown outcomes. A pending confirmation, omission, reviewed action, uncovered write or actionable failure stays separate. Inline prints individual calls in order.
 - **Informational notes** use one row in full-screen chat. This includes reasoning panel and effort updates, mode information, the startup notice for an available reviewer, first workspace context receipt, automatic compaction and restored summaries. The CLI measures the full text against the available content width. A note that fits appears in full, without a control. Longer notes start closed with a short heading. Resizing the terminal rechecks the fit. Approval requests, reviewer decisions, failures and warnings stay visible. Restored summaries keep omission counts and advice to check effects. Restrictions on retained context appear separately when the history note is closed.
-- **Reading a longer note** works without colour. Click the heading to expand it and click again to collapse it. While following new replies, the view stays at the bottom if the expanded note fits. If the heading would scroll away, the view pauses while you read. Closing the note at the bottom resumes following unless you scrolled away. For keyboard access, open `/details` when idle, select the note with Up or Down and press `t`. When the expanded preview exceeds the list, the last row points back to the complete note in chat. This works even outside the chat viewport. Press Esc to return. With mouse reporting disabled and less than 80 columns or 24 rows, the complete text stays visible because Details needs a larger terminal. Inline output and the transcript document keep the original notice.
+- **Reading a longer note** works without colour. Click the heading to expand it and click again to collapse it. While following new replies, the view stays at the bottom if the expanded note fits. If the heading would scroll away, the view pauses while you read. Closing the note at the bottom resumes following unless you scrolled away. For keyboard access, open `/details` when idle, select the note with Up or Down and press `t`. When the expanded preview exceeds the list, the last row points back to the complete note in chat. This works even outside the chat viewport. Press Esc to return. With mouse reporting disabled and less than 80 columns or 24 rows, the complete text stays visible because Details needs a larger terminal. Inline output and the transcript document keep the original notice. Grouped [child activity](#delegated-work-in-chat) has its own summary. Inline scrollback points to the event list because a printed count cannot update. The transcript document retains the individual events.
 - **Keyboard inspection** works in both renderers. Open `/details`, select a group with Up or Down and press `t` to expand it. Press `t` on a member to collapse the group. The full-screen transcript follows that choice. `Enter` on a collapsed group opens the first available preview. Expand first to choose a particular call. `Details expired` means the preview is unavailable. `Esc` from a preview opened in the list returns to the list. With mouse reporting, you can also click the heading or a retained call in an expanded group.
 - **Text commands** use the sanitized transcript held by the current view. `/copy`, `/edit` and `/scrollback` omit the screen margin, extra gaps and visual wrapping. Your message begins with `> `. A model line beginning with `> ` can look the same in flat text. The local reader also identifies the speaker separately. A reply can include its summary and recovery hint. Up to four structural tool summaries share a line. Folding a group changes neither this text nor saved history. `/copy-last` excludes tool rows, notices and statistics.
 - **Inline history** starts a new view after a model switch, tool refresh or session recovery. A notice names the boundary when you use any of the four commands. Earlier messages may still be in terminal scrollback. The commands never fetch additional saved messages. Use `relavium chat export` for the saved session.
@@ -838,6 +941,18 @@ Since [ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-fre
 stopped it` / `it failed (<code>)` / `a tool call was refused and the turn ended` / `it reached a limit on tool use`,
 where an assistant answer would be; it restores no argument, target, diff or result, and counts as two entries in the
 restore budget (the user line and the dim row), like a completed turn.
+With verified response counts the row identifies the blocked reply, its
+requested and allowed call counts and that none of its calls ran. Older
+markers keep the generic limit message. Earlier calls retain their receipts.
+
+A fresh width refusal reports the earlier recorded calls and OK results
+when the turn supplies them. The direct worker ledger, when present,
+counts registered and ongoing workers at the time of the stop. That
+snapshot can include earlier turns. It cannot establish progress toward a
+number in the prompt. Check Activity and any outstanding usage before
+continuing. Ask for smaller groups within the available capacity and
+reconcile worker IDs before repeating a launch. See [direct assignments](../contracts/delegation-io.md#one-read-per-assignment).
+
 Historical unavailable preview/detail content is labelled unavailable, never
 reconstructed from text. This needs no new history payload or migration.
 
@@ -1041,8 +1156,11 @@ If the model finishes without text or tool activity, Home and standalone
 chat show a notice with the turn summary. The notice identifies an output
 limit or content filter when the provider reports one. Whitespace alone
 counts as empty. The notice stays in the live view and its `/copy` text.
-It creates no saved assistant message and triggers no retry. A tool-only
-turn keeps its tool rows.
+The notice stays out of model history. A tool-only turn keeps its
+tool rows. A missing final reply leaves a worker assignment incomplete.
+Read earlier reports explicitly in Activity. A held chat declines new
+worker assignments and follow-ups, including previously queued work.
+See [recovery](#incomplete-answers-and-unconfirmed-usage).
 
 ### Reasoning & live-turn feedback (2.5.H)
 
@@ -1248,6 +1366,12 @@ The draft and waiting messages live in memory. An armed second interrupt and abr
 **Signals are not keystrokes.** A SIGINT from outside the process (`kill -INT`, or a terminal's `Ctrl-C` while raw mode is off) keeps its process-control meaning: the first one ends a chat session cooperatively (abort, persist, exit 4) and a second force-exits. That includes the plain and `--json` drivers, where the first SIGINT **reaches the turn in flight** — pinned by a test in `commands/chat.test.ts` — and not only the reader. A SIGINT during a `/scrollback` or `/edit` hatch is still dropped (raw mode is off there, so a keyboard `Ctrl-C` is a real SIGINT). The exit `4` is a standalone chat's (and the plain and `--json` drivers'); the **Home** (the invocation-backed host that owns the terminal and hosts the in-Home chat) takes an external SIGINT through its own signal lifecycle and ends with `130`, the chat's `4` being consumed by the Home's mode loop ([home.md](home.md#signal-lifecycle--exit-codes), [commands.md](commands.md#exit-codes)). On a Windows console raw mode may deliver `Ctrl-C` as a signal instead of a key; the manual recipe is [windows-interrupt-evidence.md](../../runbooks/windows-interrupt-evidence.md).
 
 ## The continue checkpoint — MVP-4 ([ADR-0136](../../decisions/0136-a-turn-asks-to-continue-at-a-checkpoint-instead-of-dying-at-a-ceiling.md))
+
+In an interactive turn without a hard tool-round limit, three identical
+local reads with the same result can prompt one suggestion to narrow the
+range or directory. A new range or changed result resets the count.
+The suggestion stays on the local notice channel. It cannot end a turn
+or change its correction budget.
 
 With a configured continue interval, the standalone chat and the Home’s chat **pause before the next tool round and ask**. A configured hard tool-round cap takes priority. The limits, their defaults and bounds, and the engine's contract are canonical in [config-spec.md](../contracts/config-spec.md#chat-limits) and [agent-session-spec.md](../contracts/agent-session-spec.md#within-turn-limits-and-the-checkpoint); this section is the surface. Nothing happens while the card is open: no provider call, lease or admission is held, so an unanswered checkpoint is a stopped spend, and there is no timeout. The turn's elapsed time and the footer duration exclude the wait, which the card's rule shows as its clock ([the frame](#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27)); a card's own legend says what `Esc` does in a box.
 
@@ -1638,8 +1762,13 @@ validation. Previewing does not need a project destination. It cannot publish or
 execute. An interactive chat can explicitly **Keep privately** and reopen its
 own retained definitions; Plan may inspect and retain a draft in memory but
 cannot keep it on disk. The existing project workflow authoring action remains
-separate. Private launch, result attachment and managed library publication/launch
-are not activated by this increment. See [artifact custody and qualified admission](artifact-custody.md) for the retained draft and protected-run contracts.
+separate. For an eligible reviewed private draft, **Run temporarily** opens
+a new review of the exact invocation. Check or stop live work in
+`/activity`. Return to `/author` → **Private work** in the original chat
+for delivery, continuation or cleanup. Inspect the result locally or
+explicitly review a single attachment for a fresh instruction. See
+[attended private execution](artifact-custody.md#attended-private-execution)
+for qualified builds, billing, retention and reader limits.
 
 Generated drafts allow inline, manually launched text workflows, ordinary data
 inputs and the read-only project tools named in the ADR. They refuse effectful
@@ -1668,6 +1797,396 @@ The first successful new-chat exchange can offer a transient `/export` tip
 only when the queue is empty. Turn it off in `/settings terminal` (Workflow
 export hint). It is a notification, not a transcript message.
 
+### Review and rehearse a workflow
+
+Open [Agents & budgets](settings.md#agents--budgets) in Settings. Enable
+**Workflow examples**. To test locally, also enable **Rehearse workflow
+examples**. To compare results, enable **Compare workflow runs**.
+The switches are independent of model access and file approvals.
+Reopen `/create` or `/author` after changing them.
+
+A [required answer](../contracts/workflow-yaml-spec.md#agent-node)
+stops the workflow on a missing or incomplete reply. Review the schema
+and verify the records independently before relying on it. An example
+or private draft without that check can still finish with an empty
+answer. Do not trust a promise in the prompt as a delivery check.
+
+Compare the declared limit and its source with the last recorded
+adapter settings for each agent. Details can show a stop reason and
+delivery status on a single unambiguous attempt. An omitted adapter
+setting leaves the provider default unverified. Older runs, repeated
+attempt numbers and runs without receipt details may show unknowns.
+Check charges before starting fresh work.
+
+1. Choose **Review and rehearse a workflow**. With rehearsal disabled
+   the label is **Review a workflow**. Compare three pairs of supplied
+   counts or require two approvals. Give the new workflow a short ID.
+   You can also open a project workflow by ID to inspect its graph.
+2. Read the outcome and exclusions. For the count example, A is 5
+   against 5, B is 21 against 12 and C is 0 against 0. B is the only
+   difference. The check needs all six inputs, including zeros.
+   The result describes the supplied data alone.
+3. Inspect the graph, YAML and synthetic examples. Choose one example
+   or all and explicitly confirm rehearsal. A local test uses controlled
+   inputs, a temporary engine and simulated decisions. It makes no
+   model or tool call. A passing subset leaves untested cases open.
+4. Review the destination and content. Long previews show the current
+   page, total and remaining pages. Use **Go to page** in long optional
+   reports. Required reviews take you through each page before
+   **Finish reading**. Confirm **Save workflow** separately.
+   To keep the tests as well, review and confirm **Save examples**.
+   Neither choice overwrites a file or launches a run. A refused or
+   failed second save leaves the first file in place. Check both
+   destinations before retrying an interrupted save.
+5. Choose **Review a workflow with saved examples** to reopen both.
+   Only the [portable profiles](../contracts/workflow-cases.md) support
+   these tests. Rehearse again after an edit. Use **Compare two examples**
+   to check `baseline` against `change-bl`. B now compares 12 with 12.
+   In `omit-cl` a missing input should prevent a start. For a revision
+   choose **Compare another saved workflow** after a full pass.
+   The first page shows how many steps need review. Follow the
+   list to see why each step is included. A fresh rehearsal submits
+   each admitted example to the full graph, even when no steps are
+   flagged. A missing required input prevents that example from starting.
+   An added or removed check changes the obligations. If a pair starts
+   or stops requiring independent readings, review both producers and
+   the dependent checks even if the values did not change. See
+   [historical comparison](../contracts/workflow-cases.md#historical-comparison).
+6. Launch the saved definition separately through [Run](home.md#running-a-workflow-run-mvp-8-step-3-increment-5a-2026-11-23).
+   Supply new inputs. For the example use `al`, `ar`, `bl`, `br`, `cl`
+   and `cr`. Running never imports the example file. A real approval
+   belongs to its own pending run and gate.
+
+**Starting from a completed review.** In a chat with an eligible live
+review, choose **Narrow the completed release review** or **Narrow the
+completed comparison**. Review what will be left out. Only the question
+can travel. Discovery, project instructions, live roles, peer decisions
+and the selection of new checks stay in the original review. The
+procedure needs six fresh counts. It has no optional chat context,
+model recipients or tools. Accept **Use three new pairs** to
+start with the same public examples as above. Declining leaves the
+original review intact. This is separate from exporting a conversation.
+
+**Other starters.** Choose **Create a comparison with human review**
+for a regular workflow that pauses once if any of the three pairs
+differ. A rejection can still finish the run. Read the actual decision
+in the result. **Create a read-only CI check** compares two supplied
+public status codes for one platform. It cannot collect logs or fix
+a build. Both starters use the ordinary review and launch path.
+
+**Comparing past runs.** Choose **Compare two finished project runs**.
+With only comparison enabled choose **Compare workflow history**.
+Paste two full IDs from History. The first version reads ordinary local
+1.0 histories of the same workflow in this project. It excludes marked,
+private, composed, exported and incomplete histories. The display
+compares recorded definitions and attempts. It does not show stored
+inputs or infer why a result changed. See the [eligibility checks](../contracts/workflow-cases.md#historical-comparison).
+
+## Compare supplied values
+
+In either chat, press **Ctrl+Down** to inspect Activity without
+submitting a draft or answering a decision. Use a fresh press.
+An open popup or another foreground choice can hold focus. Close it
+and try again. If the terminal intercepts this key, use `/activity`
+between turns. Return to the original card to review its current
+choices. A withdrawn card cannot answer another worker's question.
+
+In a foreground chat with worker controls, open `/activity`,
+choose **Agents** and then **Compare supplied values**. This
+works in Home and standalone chat. Type one row or paste a table
+with one row per line. For example, compare two release measurements.
+
+```text
+api latency v1 ms 40 43
+api retries v1 count 2 2
+```
+
+The fields are section, member, version, unit, expected integer and
+observed integer. Use a unique member name for each row. Press Enter
+to check the table locally. In this example latency differs and retries
+match. Only the supplied versions were checked. The table stays out
+of your conversation. If a row is refused, correct it and paste the
+complete table again. See the [table limits](../contracts/delegation-io.md#attended-comparison).
+
+### Check totals or a queue locally
+
+Type `@help` in **Compare supplied values** to see the formats.
+These checks use the supplied rows alone. They start no readers.
+Keep LF or CRLF when pasting. If a terminal sent bare carriage
+returns, preserve line feeds and paste the entire table again.
+
+For assigned records, put a key you checked independently under
+`@source`. Give the ID, assigned reader, version and expected decision
+for **each** record, including exclusions. Case and leading zeroes count.
+Use the actual worker's identity when recording a return. Omit `@final`
+to check coverage before a summary, or omit `@observed` to check just a
+list. An omitted section stays unchecked.
+
+```text
+@coverage 2
+@source
+L02 west v3 include
+L18 east v3 exclude
+@observed
+L18 east v3 exclude
+L02 west v3 include
+@final 1
+L02
+```
+
+Enter the reported count and one included ID per line in source order.
+For no matches use `@final 0` and a line containing `[]`. Check any
+dispute against the records before proceeding. A matching final list can
+still hide a missing observation. No check authorizes action.
+
+For one additive series, put the number of rows after `@totals`.
+Optionally give all three claimed totals in expected, observed and
+net order. Append an optional signed change to each ordinary row.
+
+```text
+@totals 2 7 7 0
+store d01 v1 items 3 5 +2
+store d02 v1 items 4 2 -2
+```
+
+Both rows differ. The net is zero. The result retains the supplied
+order, computes observed minus expected exactly and flags disputed
+columns and changes. Check the summary for the presence of totals
+and the number of supplied changes. The count cannot detect a substituted member.
+Check the identities and versions against your source.
+
+For the repair queue, supply the number of tickets and places, then
+the three tables in order. Each header counts as line 1 of its table.
+
+```text
+@queue 3 1
+@tickets
+a 80 3
+b 90 2
+c 80 5
+@stock
+a 1
+b 1
+c 2
+@checks
+a clear
+b clear
+b failed
+c clear
+@review
+a eligible 2 2
+b unknown - 3,4
+c eligible 1 5
+```
+
+Tickets give ID, score and age in days. Stock gives ID and parts.
+One or more parts and only clear inspections qualify. Zero parts
+or a failed inspection without conflicting records excludes a ticket.
+Pending, absent or conflicting inspections leave eligibility unknown
+when parts are available. Sort by highest score, oldest age, then
+ascending ID. Here c comes before a. The two records for b disagree.
+
+Omit the entire `@review` section for a calculation. To check a
+review, list every ticket with status, rank and all inspection line
+numbers separated by commas. Use `-` for no rank or no record.
+The summary distinguishes a calculation without a review from a
+check of the supplied review entries.
+A missing stock row, count mismatch, incomplete or inconsistent
+review or too few eligible tickets holds the cutoff. No place is
+allocated. See the [limits](../contracts/delegation-io.md#local-table-checks).
+
+### Independent readings in an enabled pilot
+
+Additional readers and a final check by the chat model each require
+an enabled host. Both are off by default. A local result is available
+without sending rows to either. If readers are available, select
+**Initial readings only** or name a single row eligible for another
+reading if its first reader reports an omission. Review each page
+including the model, limits and maximum charge. Press Enter and
+then Ctrl+Y to confirm. The extra reading needs its own review
+before the group starts. Cancel and select initial readings only
+to proceed without it.
+
+Return to **Agents** to inspect the active comparison. Gaps and
+disputes appear first. When a checked difference appears, select it
+with the arrow keys and press Enter to inspect both readings while
+other readers continue. Routine progress updates can appear together.
+**Pause new readers** lets started readers continue. **Pause spending** also blocks calls they have yet to send.
+The clock keeps running under either pause. Use **Stop comparison**
+to cancel outstanding work. Calls already sent can still incur costs.
+Closing the view leaves work running.
+
+A separate final check, when offered, sends the entire reviewed
+table, including gaps, to the chat model. Review the unresolved
+rows by name, the exact input and the extra cost before confirming.
+Approve before the displayed UTC cutoff. From approval the check has
+30 seconds, including route preparation and pauses. **Pause model
+check spending** holds an unsent call. **Resume model check spending**
+rechecks the original permission and time. **Stop model check** cancels
+outstanding work. Activity shows the active check's UTC cutoff and
+pause state. A request already sent can still settle and cost money.
+If a last-moment pause prevents a safe handoff, review a fresh proposal
+after a confirmed local refusal. An uncertain send cannot be repeated.
+An unverified reply leaves the original reader results in place. Declining keeps the local view. Agreement
+on a partial result leaves missing readings unresolved. Expiry,
+closing the chat or discarding the result removes live evidence.
+Withdrawing access removes the details of the check. Its settlement
+status and charge remain visible. Wait for settlement before dismissing it.
+Use `/cost` to inspect charges. See [one root check](../contracts/delegation-io.md#root-review-of-a-comparison).
+
+### Integration review in an enabled pilot
+
+An isolated coding host can attach an existing root editor to
+**Activity → Agents → Integration review**. The regular CLI has no
+switch for attaching one. The page shows the baseline, operator edits,
+known failures, recommendations, conflicting evidence, consumers,
+proposed revisions and the required checks. Read the full proposal
+before recording agreement. Leaving the page records no decision.
+Repeated evidence from one source counts once. A more severe report
+updates the recorded severity. Each proposed edit needs a supporting
+finding for that exact change. A conflict alone cannot supply one.
+Pending publication remains pending until the original owner confirms
+the effect. The [editing
+host](../shared-core/tool-registry.md) compares the actual approved
+file or command at dispatch. The editor must be able to count every
+relevant input change, including each temporary edit and restoration.
+Only the approved publication can advance that count by one while the
+receipt is pending. Any extra change during publication or verification
+invalidates the claim even if the bytes are restored. A new candidate
+needs a fresh review.
+
+Recording agreement grants no edit, command or publication rights.
+Each tool uses its existing permission and environment checks. Read
+the outcome per file. Reconcile a missing or uncertain operation
+through its original owner before doing anything else. A changed
+candidate invalidates test claims. A denied command stays denied.
+Use [undo](#6-undo-in-a-session) only for covered file edits. A
+command cannot be reversed by restoring a file. The [evidence
+requirements](../../decisions/0293-bind-integration-evidence-to-one-reviewed-candidate.md)
+apply in both chat hosts.
+
+### Release review in an enabled pilot
+
+The host must separately enable this fixed, read-only procedure
+and supply the original collection. It is off by default.
+In either chat open **Activity → Agents → Release review**.
+Check the original values, destination, price, maximum readers
+and [selection rule](../contracts/delegation-io.md#release-selection).
+Each reader compares the first two integers and accounts for all
+five original values. The source pair must agree before launch.
+A difference in a comparison needs an independent recheck.
+
+Read all pages. Press Enter and then Ctrl+Y to confirm, or Esc
+to leave. The offer lasts up to 30 minutes. The five-minute
+work and live inspection window starts at approval. A pause
+keeps the same deadline. Closing the popup leaves work running.
+Open the same row to inspect individual readings or see the gaps.
+When another gap takes priority, returning from a detail keeps the
+selection on the inspected attempt while it remains available.
+A labelled repeat of a held decision key still belongs to Activity
+even when another key moves the selection or closes the view. Release the key
+and press it again to act on the restored card. Terminals without
+key event labels have only a short repeat guard.
+
+- Pause new readers to let active readers finish. Pause new
+  spending to hold further requests too. Sent requests can
+  still incur charges. Known charges can appear before the
+  reader closes. Deliberate pre-dispatch waiting pauses the
+  reader's active work timer. The original deadline still applies.
+- To move a section up, choose **Pause new readers** and wait for
+  active readers to finish. Choose **Prioritize** beside a later
+  ready section. Review the old and proposed order and the remaining
+  allowance. After reading all pages press Enter, then Ctrl+Y to
+  confirm. Esc cancels. Resume before the displayed cutoff. It leaves
+  time for the remaining readers and can precede the live inspection
+  deadline. A spending or section pause can block active readers.
+  Check those holds before waiting. Resuming can incur charges.
+  Use **Stop remaining work** to cancel. One move per
+  rotation is available. Sections already served wait for the next
+  rotation. Sections already served keep their earlier places. Choose
+  **Resume starts** separately. A spending pause still applies.
+  Moving a section cannot change which findings need a recheck.
+- If the opening review lists **Optional test measurements**, the
+  displayed maximum includes a hold for two extra readers. To use it,
+  choose **Pause new readers** before selection ends. Choose **Add
+  tests and a blind review**. You can preview while readers finish.
+  Reopen the proposal after delivery. Check all five values, the
+  recipient, charges and revised time to resume. Read all pages, then
+  press Enter and Ctrl+Y. Esc leaves the scope unchanged. A confirmed
+  addition keeps earlier results, charges, order and pauses. Resume
+  separately. Both readers must verify the measurements. They receive
+  the same task without each other's conclusions. This option is
+  live only. An unused reservation ends when the option closes.
+- Pause or stop a single section to leave its siblings working.
+  Match the number beside the action to the section in the reviewed
+  inventory. It stays the same even if titles look alike or a stopped
+  section leaves the action list. Once the section has no remaining
+  work its stop action disappears. A late confirmation cannot
+  stop completed work or a replacement in a new generation.
+  A missing comparison can delay the distribution of spare
+  rechecks. Stop remaining work to cancel the entire release.
+- Review a replacement only for an eligible unresolved reading.
+  While the progress or readings view is open, a short notice
+  flags a gap or a replacement decision. Open the cost row to
+  compare unused starts with the new limit. Check the extra
+  allowance for one reader and the maximum for all remaining
+  work together. Approve a replacement before the displayed
+  cutoff. It leaves time for the remaining work and comes
+  before live inspection ends. Esc
+  leaves the gap open and the existing limit in place.
+  Review a partial answer to see the exact omissions.
+  Accepting those omissions ends this review with gaps.
+- If Activity reports **cost uncertain**, the amount shown covers
+  known charges only. Check `/cost` and the provider's usage records
+  before trying again. Stopping work cannot retract a sent request.
+  **Recorded calls** may exclude sent requests that have no receipt.
+  The warning can appear while readers close. If live inspection
+  expires, Activity shows zero time left and the counts of unresolved
+  sections, undecided checks and unchecked differences. Wait for
+  readers to close before starting another review. Check saved
+  history for any pending work.
+
+**Local history.** Choose **Release review** to keep readings
+only for the live review. If available, **Release review with
+history · fixed scope only** also lets you keep original values, versions,
+readers, results and gaps in unencrypted local session history.
+Read the storage terms. Press Enter and Ctrl+Y to allow storage,
+then read the launch summary and press Enter and Ctrl+Y again
+to start work. Esc before launch cancels both decisions.
+
+Saved results expire within 24 hours. Cleanup can wait until the
+next writable open if the app is closed. An interruption can leave
+pending or missing results. Only committed eligible results count.
+If a write fails during the review, Activity keeps a storage warning
+after the live view closes. Check Saved reviews for gaps and
+`/cost` for outstanding charges before attempting another review.
+
+In an enabled host reopen the original chat and choose
+**Activity → Agents → Saved reviews**. Inspect coverage, individual
+positions, recorded spend and unresolved attempts. This local
+view cannot resume work or establish current source versions.
+No model request is needed. To remove evidence, first dismiss
+the live review. Select a position and press **d** or choose
+**Remove this review**. Check all the positions affected, press
+Enter and confirm with Ctrl+Y. Esc leaves the evidence in place.
+Removal is permanent. The usage ledger stays with the chat.
+See [local recovery](../contracts/delegation-io.md#recoverable-review).
+
+## Wait for workers
+
+Open `/activity` and choose **Agents** in Home or `relavium chat`.
+Under **Actions**, choose **Wait for … direct workers** to follow the direct workers
+running on this page for up to 30 seconds. You can close the sheet
+and type while they run. A question still follows the usual answer
+path. The clock continues while you answer.
+
+To finish watching early, open **Agents** again and choose
+**Leave wait** at the top. Workers keep running. Leaving and reaching
+the time limit both preserve any draft. A notice at the end of a wait
+counts the results ready for inspection. Check the worker rows for
+gaps. Use a separate stop action to interrupt a worker. See the
+[delivery contract](../contracts/delegation-io.md#status-and-control).
+
 ## Review and use a worker result
 
 Open `/activity` and choose **Agents**. Inspect a worker to see its
@@ -1687,7 +2206,10 @@ at most Ask otherwise. Changes to the recipient, worker revision or
 session can make an attachment unavailable.
 
 **Earlier in this session** can offer **Read recorded result** or a
-summary. The journal cannot attach a report or restart its worker.
+summary. Space folds or expands a recorded branch. A surviving child
+stays visible if its parent summary has expired or was removed. A label
+such as `L2` identifies its original depth. The journal cannot attach
+a report or restart its worker.
 See [how delivery works](../contracts/delegation-io.md#delivery-to-the-parent).
 
 ## Hosted workflow activity in chat
@@ -1698,6 +2220,13 @@ inline runs and the workflow already owned by the Home
 ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
 Both Home and standalone chat add an [Offline tab](offline-tools.md#review-and-recovery)
 for this chat host's recent private jobs, package transfers and file reviews.
+
+In **Workflows**, highlight an inline run to preview its status and
+elapsed time. A paused project holds new tasks and remains open.
+Cost stays pending until the run settles. For a shortened
+history entry, read the notice and the count of retained nodes. That
+count covers only the records available for inspection.
+
 Type `/activity` or use the palette's Inspect group. With a live worker or
 workflow in the dock you can also press `Down` on an empty composer. It also opens **while a
 turn runs** as an inspection; only the saved-workflow watch/stop action waits
@@ -1711,7 +2240,8 @@ opens the selected item and `[r]` refreshes the live lists. Press `[s]` to
 review stopping a live worker or a saved run, or to stop an inline run.
 On any tab, press Up on the first selectable row to return to chat
 once you reach the first page. The Workflows tab names the current run
-or the last settled leg. Find older saved runs in Home. A launch still
+or the last settled leg. It counts current inline runs by status
+and keeps earlier runs separate. Find older saved runs in Home. A launch still
 uses the normal reviewed definition, inputs and separate run confirmation.
 An inline run opens its generated definition, node status and bounded
 output. Check recorded spend after the run settles.
@@ -1906,6 +2436,12 @@ new team. Saving does not start a run. Open `/run` in the Home to
 choose the saved file, enter a fresh goal and one instruction for
 each assignment, then confirm the run. Each task supplies a text
 `report` to its successors. The run checks the current connection.
+Keep working in chat when a one-use model choice, narrower source
+access, optional work or an earlier conversation is essential.
+The fixed file cannot carry these restrictions or change the
+requested effort to make a task eligible. For a completed project review
+still held in this chat, open **Read detail** in Activity to check why
+the fixed workflow is unavailable.
 
 Use **Release context** to forget the selected idle reviewer’s
 conversation. Check the run, reviewer and recipient. **Cancel** keeps
@@ -1943,6 +2479,23 @@ Check the actual assignment and usage in Activity.
   for the usual preview lifetime. Refusals, errors and stops stay visible. Full-screen chat
   updates the first launch line in place. Inline chat prints the final count once when the
   turn ends or stops. Restored **Delegation calls** report dispatches with unknown acceptance.
+  **With fewer tools** means the host omitted some requested tools. The
+  worker did start. Inspect its grant in `/activity`.
+- Consecutive child starts and completions share a collapsed **Nested agents**
+  row of up to 64 events. One worker can appear in both the started and
+  completed counts. If a finished worker takes another assignment, its next
+  completion counts as a follow-up. A refusal stays visible between groups.
+  The host identifies the live worker limit when it can confirm the cause.
+  Failures, stops and questions stay visible.
+  In full screen the muted `agent` margin marks these notices. Click the
+  heading to expand or collapse the parent and child names. With the keyboard,
+  open `/details` when idle, select the group and press `t`. Use the arrows
+  to inspect individual events. Press `t` on any event to close the group.
+  New events keep the selected call in place. If you scroll up in chat, the
+  header signals updates even when the same group grows.
+  In native scrollback look for **Agent activity** beside `note`. The inline
+  speaker label `agent` still identifies a reply.
+  Below 80×24 without mouse capture, enlarge the terminal to open `/details`.
 - `delegation_status` inspects workers and can wait up to 30 s for one or several; `delegation_control`
   queues a labelled follow-up, answers a worker's pending question, or stops a worker. A follow-up and an
   answer are data, never approval.
@@ -1975,8 +2528,27 @@ Check the actual assignment and usage in Activity.
   seen** to acknowledge the current alert. This leaves the result, delivery
   and any pending question unchanged.
 - Press `Down` on an empty composer to open [Activity](#hosted-workflow-activity-in-chat).
-  In **Agents**, press Space on a branch to fold or expand it. Press `Enter`
-  to inspect the selected worker. Choose **Assignment**, **Chat flow** or
+  In **Agents**, press Space on a branch to fold or expand it.
+  When you open the list with more than eight current workers, ordinary
+  branches start folded. An open branch stays open as workers arrive.
+  Branches needing attention can open automatically.
+- **1/2 finished** means one of the branch's two descendants has finished.
+  Finished counts include failures and stops. Calls and
+  the rightmost status belong to the worker on that row. The selection
+  preview shows its task, effort, cost and available delivery details.
+  A child identifies its parent and adds a short reference when names
+  are ambiguous or the parent is outside the page.
+- Press `n` on a live worker row to move to the next waiting question
+  or unresolved alert on the current page. The search wraps. A folded
+  branch stands in for its hidden workers. Jumping leaves alerts and
+  questions untouched. The shortcut is available when there is another
+  matching row. Check beside the tabs or the preview title for the key.
+  Acknowledged failures still show their status. They leave the issue
+  cycle when no question or alert remains. Look under **Actions** for
+  available commands.
+- Press `Enter` to inspect a worker. The summary keeps the task and
+  recorded usage in view as you move through the menu.
+  Choose **Assignment**, **Chat flow** or
   **Result** to read the available details. **Children** opens the branch.
   The chat flow includes messages, tool calls and results, relayed questions
   and answers, and host notices. With mouse capture, the wheel scrolls a

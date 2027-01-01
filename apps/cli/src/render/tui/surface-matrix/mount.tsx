@@ -48,6 +48,8 @@ export interface InkMount {
 }
 
 export interface MountOptions {
+  /** Use the host's real frame limit for timed display trials. */
+  readonly maxFps?: number;
   readonly kittyKeyboard?: KittyKeyboardOptions;
   /** A test-only hook on every chunk the terminal receives (the mutation tests break a property with it). */
   readonly tamper?: ((chunk: string) => string) | undefined;
@@ -110,7 +112,7 @@ export function mountInk(
     ...(options.kittyKeyboard === undefined ? {} : { kittyKeyboard: options.kittyKeyboard }),
     alternateScreen: variant.renderer === 'alt',
     // The cadence is not what the matrix measures; the smallest throttle keeps a poll from waiting on a timer.
-    maxFps: 1000,
+    maxFps: options.maxFps ?? 1000,
     onRender: () => {
       printedRows += printedStaticRows(probe?.parentNode);
     },

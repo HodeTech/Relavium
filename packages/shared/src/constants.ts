@@ -8,19 +8,21 @@
  *   variant); tests pin the two in lock-step so they never drift.
  */
 
-/** The workflow/agent YAML schema version this package targets. */
+/** Default for new workflows and exports. Existing files keep their declared version. */
 export const SCHEMA_VERSION = '1.0';
-export type SchemaVersion = typeof SCHEMA_VERSION;
+export const WORKFLOW_SCHEMA_VERSIONS = [SCHEMA_VERSION, '1.1'] as const;
+export type SchemaVersion = (typeof WORKFLOW_SCHEMA_VERSIONS)[number];
 
 /**
  * Host-only admission contract identities (ADR-0195, ADR-0196).
  * Version 1 denotes the unqualified staging contract; version 2 is reserved
- * for text/data. Another profile must receive its own explicitly assigned
+ * for text/data, version 3 for interactive authored composition. Another profile must receive its own explicitly assigned
  * version. Neither value alone proves execution qualification.
  */
 export const CATALOG_ADMISSION_VERSIONS = {
   staging: 1,
   textData: 2,
+  composition: 3,
 } as const;
 export type CatalogAdmissionVersion =
   (typeof CATALOG_ADMISSION_VERSIONS)[keyof typeof CATALOG_ADMISSION_VERSIONS];
@@ -30,7 +32,9 @@ export function isWritableCatalogAdmissionVersion(
   value: unknown,
 ): value is CatalogAdmissionVersion {
   return (
-    value === CATALOG_ADMISSION_VERSIONS.staging || value === CATALOG_ADMISSION_VERSIONS.textData
+    value === CATALOG_ADMISSION_VERSIONS.staging ||
+    value === CATALOG_ADMISSION_VERSIONS.textData ||
+    value === CATALOG_ADMISSION_VERSIONS.composition
   );
 }
 
@@ -432,11 +436,7 @@ export type MediaScopeKind = (typeof MEDIA_SCOPE_KINDS)[number];
 export const MEDIA_AUTHZ_SCOPE_KINDS = ['session', 'workspace'] as const;
 export type MediaAuthzScopeKind = (typeof MEDIA_AUTHZ_SCOPE_KINDS)[number];
 
-/**
- * The eight **authored** YAML node types (workflow-yaml-spec.md v1.0). The richer
- * canvas-component / engine-enum taxonomy (which adds `tool`, `loop`, `subworkflow`)
- * is reconciled in node-types.md; these eight are the user-authored surface.
- */
+/** Authored types through 1.1. Only 1.1 can declare a subworkflow. */
 export const WORKFLOW_NODE_TYPES = [
   'input',
   'agent',
@@ -446,13 +446,14 @@ export const WORKFLOW_NODE_TYPES = [
   'parallel',
   'merge',
   'output',
+  'subworkflow',
 ] as const;
 export type WorkflowNodeType = (typeof WORKFLOW_NODE_TYPES)[number];
 
 /**
  * The eleven **engine** node types (node-types.md §"engine enum") — the runtime taxonomy the
  * engine executes and the `node:started` run event carries. It differs from the authored set
- * above: `parallel`/`merge` expand to `fan_out`/`fan_in`, and `tool`/`loop`/`subworkflow` are
+ * above: `parallel`/`merge` expand to `fan_out`/`fan_in`, and `tool`/`loop` are
  * engine-only. node-types.md is the canonical home for the taxonomy.
  */
 export const ENGINE_NODE_TYPES = [

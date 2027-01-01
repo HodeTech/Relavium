@@ -8,7 +8,8 @@ Part of [reference/](../README.md).
 
 | File | Contract |
 |------|----------|
-| [workflow-yaml-spec.md](workflow-yaml-spec.md) | The canonical `.relavium.yaml` workflow file format (v1.0) — nodes, edges, triggers, inputs. |
+| [workflow-yaml-spec.md](workflow-yaml-spec.md) | The canonical `.relavium.yaml` workflow file format (v1.0 / v1.1) — nodes, edges, triggers, inputs. |
+| [workflow-cases.md](workflow-cases.md) | Optional local comparison and decision cases, rehearsal and evidence. |
 | [agent-yaml-spec.md](agent-yaml-spec.md) | The `.agent.yaml` agent definition — model, provider, system prompt, retry, fallback chain. |
 | [delegation-io.md](delegation-io.md) | Task and result schemas and the delegated worker lifecycle. |
 | [agent-session-spec.md](agent-session-spec.md) | The `AgentSession` runtime contract — the agent-first entry point: lifecycle, message shape, context, and the export-to-workflow contract. |

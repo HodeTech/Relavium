@@ -1,14 +1,20 @@
+import { z } from 'zod';
 /**
  * The first end-to-end child-session delivery (Phase 2.6.N): a settled read-only worker's bounded result
  * reaches the PARENT MODEL at a safe boundary, as host-delivered data with a transcript notice, without the
  * person typing anything. The child is a real `AgentSession` built by the delegated factory; its lifecycle
  * is also covered by `delegation/host.test.ts`.
  */
+import { randomUUID } from 'node:crypto';
 import {
+  closeSync,
   existsSync,
+  fstatSync,
+  openSync,
   readFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -19,13 +25,17 @@ import { join } from 'node:path';
 
 import {
   createClient,
+  createEffectJournalPort,
+  createEffectJournalStore,
   createSessionStore,
   createSessionUsageStore,
   runMigrations,
   type DbClient,
   type SessionStore,
 } from '@relavium/db';
-import type { LlmRequest, StreamChunk } from '@relavium/llm';
+import { buildServerToolDefs } from '@relavium/mcp';
+import { checkReviewLimit } from '@relavium/core';
+import { priceModel, type LlmRequest, type StreamChunk } from '@relavium/llm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildOutbound, withSubmittedFileTouches } from '../render/tui/attachments.js';
@@ -36,6 +46,8 @@ import { createFsPathPolicy } from '../engine/tool-host/fs-policy.js';
 import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { loadSessionActivity } from '../chat/session-activity.js';
+import { createAskUserPort } from '../chat/ask-user-port.js';
+import { ApprovalCache } from '../chat/chat-mode.js';
 import { buildChatSession } from '../chat/session-host.js';
 import { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
@@ -44,6 +56,8 @@ import { createDelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { FATAL_TERMINATION_MS } from '../process/invocation-registry.js';
+import { queueDraft, releaseQueuedDrafts } from '../render/tui/queue-host.js';
+import { settleQueueTurn } from '../render/tui/type-ahead-queue.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import {
   FULLSCREEN_TRANSCRIPT_BOUND,
@@ -51,6 +65,8 @@ import {
 } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
 import { projectFixture } from '../chat/adaptive-fixture.test-support.js';
+import { restoreSessionTranscript } from '../chat/restored-transcript.js';
+import { deliveryBaseline } from './coordination-delivery.test-support.js';
 import { createChatLineHandler } from './chat.js';
 
 let cwd: string;
@@ -95,19 +111,28 @@ async function openChat(
   racing = false,
   withdrawn = false,
   launches?: {
+    readonly namespace?: string;
+    readonly childBuilder?: typeof buildChatSession;
+    readonly questions?: boolean;
+    readonly maxActive?: number;
     readonly adaptive?: boolean;
+    readonly review?: import('../render/tui/native-prompt-channel.js').NativeChordPort['chord'];
     readonly workOwner?: SessionWorkOwner;
     readonly rootTools?: string[];
     readonly inline: boolean;
     readonly cap?: number;
+    readonly spending?: number;
+    readonly shortChat?: boolean;
     readonly compact?: 'off' | 'low';
     readonly children: ReturnType<typeof scriptedResolver>;
   },
   interactiveReports = false,
   modelCatalog?: import('./chat.js').ChatModelsPort,
 ) {
+  const suffix = launches?.namespace ? '-' + launches.namespace : '';
   let childSequence = 0;
   const delegation = createDelegationPort();
+  const questions = launches?.questions ? createAskUserPort() : undefined;
   let accepted: number | undefined = AUTO_RISKS_VERSION;
   const acceptance = createAutoAcceptance({ initial: accepted, read: () => accepted });
   const authority = new StartingModeAuthority(
@@ -116,6 +141,7 @@ async function openChat(
     acceptance,
   );
   const built = await buildChatSession({
+    ...(questions ? { askUser: questions.delegate } : {}),
     ...(interactiveReports ? { noticeSurface: 'tui' as const } : {}),
     ...(withdrawn ? { startingMode: authority.explicit('auto') } : {}),
     operatorHomeDir: home,
@@ -126,6 +152,8 @@ async function openChat(
     instructions: noInstructions,
     chat: {
       ...resolveConfig({}).chat,
+      ...(launches?.shortChat ? { maxTurns: 1, maxToolTurns: 1 } : {}),
+      ...(launches?.spending === undefined ? {} : { maxCostMicrocents: launches.spending }),
       defaultProvider: 'openai',
       defaultModel: 'gpt-6.1-terra',
       reasoningEffort: launches?.compact ?? 'max',
@@ -148,7 +176,7 @@ async function openChat(
     projectConfigDir: undefined,
     providers,
     now: Date.now,
-    uuid: () => 'sess-delivery',
+    uuid: () => 'sess-delivery' + suffix,
     delegation: delegation.delegates,
   });
   const chat = createChatStore(
@@ -156,6 +184,7 @@ async function openChat(
     undefined,
     launches?.inline === false ? FULLSCREEN_TRANSCRIPT_BOUND : INLINE_TRANSCRIPT_BOUND,
   );
+  questions?.bind(chat);
   let row = 0;
   const persister = createSessionPersister({
     usageStore: createSessionUsageStore(client.db),
@@ -170,7 +199,7 @@ async function openChat(
     agent: built.agent,
     context: built.context,
     now: Date.now,
-    uuid: () => `row-delivery-${String((row += 1))}`,
+    uuid: () => `row-delivery-${String((row += 1))}${suffix}`,
   });
   const { createNativePromptChannel } = await import('../render/tui/native-prompt-channel.js');
   const { io } = captureIo();
@@ -186,24 +215,26 @@ async function openChat(
       doctorProbes: { keychain: () => undefined, config: () => undefined, toolHost: {} },
       delegation: {
         port: delegation,
+        ...(launches?.maxActive === undefined ? {} : { maxActive: launches.maxActive }),
         buildSession: createDelegationSessionFactory({
           parentUsage: built.delegatedUsage,
-          buildSession: buildChatSession,
+          buildSession: launches?.childBuilder ?? buildChatSession,
           cwd,
           projectConfigDir: undefined,
           homeDir: home,
           providers: launches?.children ?? providers,
           chat: {
             ...resolveConfig({}).chat,
+            ...(launches?.shortChat ? { maxTurns: 1, maxToolTurns: 1 } : {}),
             ...(launches?.compact ? { autoCompact: true, compactThreshold: 0.001 } : {}),
           },
           now: Date.now,
-          uuid: () => 'child-delivery-' + String(++childSequence),
+          uuid: () => 'child-delivery-' + String(++childSequence) + suffix,
         }),
         projectConfigDir: launches ? join(cwd, '.relavium') : undefined,
         homeDir: home,
         providers,
-        parentMaxCostMicrocents: undefined,
+        parentMaxCostMicrocents: launches?.spending,
         ...(launches?.cap === undefined ? {} : { childMaxTotalTokens: launches.cap }),
       },
     },
@@ -211,6 +242,23 @@ async function openChat(
       io: { ...io, stdoutIsTty: true, stdinIsTty: true },
       global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
       ...(modelCatalog ? { notesFlow: createNativePromptChannel().flow } : {}),
+      ...(launches?.review
+        ? {
+            notesFlow: {
+              ...createNativePromptChannel().flow,
+              chord: launches.review,
+              select: async (input) => {
+                await launches.review?.({
+                  message: input.message,
+                  details: input.details ?? [],
+                  allow: 'next',
+                  deny: 'cancel',
+                });
+                return 'next';
+              },
+            },
+          }
+        : {}),
       surface: launches?.inline === true ? 'standalone-chat' : 'home-chat',
     },
   );
@@ -222,6 +270,12 @@ async function openChat(
     persister,
     policies,
     handler,
+    savedAnswers: () =>
+      store
+        .loadMessages(built.sessionId)
+        .filter((row) => row.role === 'assistant')
+        .flatMap((row) => row.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))),
+    savedWorkerIds: () => loadSessionActivity(client.db, built.sessionId).workers.map((w) => w.id),
     withdraw: () => {
       accepted = undefined;
     },
@@ -237,7 +291,125 @@ async function openChat(
   };
 }
 
+it.each(
+  [true, false].flatMap((inline) => [899_999_999, 900_000_000].map((spent) => ({ inline, spent }))),
+)(
+  'counts durable nested spend of $spent at root launch before repaint · inline $inline',
+  async ({ inline, spent }) => {
+    const sent = vi.fn();
+    const { delegation, built, persister, close } = await openChat(
+      scriptedResolver([], 'openai'),
+      false,
+      false,
+      {
+        inline,
+        spending: 1_000_000_000,
+        children: scriptedResolver([textTurn('ok')], 'openai', sent),
+      },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const usage = built.delegatedUsage;
+      const lead = usage?.bindChild?.({ workerId: 'work-lead', childRunId: 'lead' });
+      if (!lead || !usage) throw Error('Missing lead owner');
+      const nested = usage.bindChild?.({
+        workerId: 'work-reader',
+        childRunId: 'reader',
+        parent: lead,
+      });
+      if (!nested) throw Error('Missing nested owner');
+      const draft = { model: built.agent.model, nodeId: 'worker', round: 0, chainAttempt: 1 };
+      for (const [owner, costMicrocents] of [
+        [lead, 450_000_000],
+        [nested, spent - 450_000_000],
+      ] as const) {
+        const invocation = await usage.begin(draft, { owner, assignment: 1 });
+        await usage.record({
+          nodeId: draft.nodeId,
+          model: draft.model,
+          invocation,
+          attemptNumber: 1,
+          inputTokens: 10,
+          outputTokens: 5,
+          costMicrocents,
+          priced: true,
+        });
+      }
+      expect(store.loadSessionCostBreakdown(built.sessionId).totalCostMicrocents).toBe(spent);
+      expect(built.governor?.realizedCostMicrocents).toBe(spent);
+      const launch = await delegation.delegates.delegateTask({ name: 'reader', task: 'inspect' });
+      if (spent === 900_000_000) {
+        expect(launch).toMatchObject({
+          status: 'refused',
+          reason: 'The chat budget is nearly spent; delegated work cannot start now.',
+        });
+        expect(sent).not.toHaveBeenCalled();
+      } else expect(launch.status).toBe('accepted');
+    } finally {
+      await close();
+    }
+  },
+);
+
 describe('delegated result delivery into the parent chat', () => {
+  it('leaves a standalone dependency wait without suppressing delivery', async () => {
+    const children = scriptedResolver([textTurn('Settled after leaving')], 'openai');
+    const worker = children.resolveProvider('openai');
+    if (!worker) throw new Error('missing child transport');
+    const release = latch();
+    const send = worker.stream.bind(worker);
+    const sent = vi.spyOn(worker, 'stream').mockImplementation((...args) => {
+      const chunks = send(...args);
+      return (async function* () {
+        await release.promise;
+        yield* chunks;
+      })();
+    });
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver([textTurn('Received')], 'openai', (request) =>
+      requests.push(request),
+    );
+    const { delegation, built, persister, handler, close } = await openChat(
+      providers,
+      false,
+      true,
+      { inline: true, children },
+      true,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Source',
+        task: 'Summarize',
+        tools: [],
+      });
+      if (launch.status !== 'accepted') throw new Error(launch.reason);
+      await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+      const id = launch.worker.id;
+      const owner = handler.reports?.activity?.delegations?.operator;
+      const wait = owner?.wait;
+      if (!wait || !owner) throw new Error('missing standalone controls');
+      expect(wait.start([{ id, revision: 1 }])).toBe(true);
+      const current = wait.current();
+      if (!current) throw new Error('missing wait');
+      expect(wait.leave(current.token)).toBe(true);
+      expect(owner.worker(id)?.status).toBe('running');
+      release.resolve();
+      await vi.waitFor(() => expect(owner.delivery?.(id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0]?.messages.at(-1))).toContain('Settled after leaving');
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect(wait.current()).toBeUndefined();
+    } finally {
+      release.resolve();
+      await close();
+    }
+  });
+
   it.each(['chat', 'home'] as const)(
     'retains a failed tree close until the finite exit deadline (%s)',
     async (surface) => {
@@ -603,6 +775,154 @@ it.each([true, false])(
   },
 );
 
+it.each([
+  'exact',
+  'none',
+  'twice',
+  'later',
+  'missing',
+  'unterminated',
+  'length',
+  'partial list length',
+  'partial list blank',
+  'partial list',
+  'partial search',
+  'duplicate',
+  'missing end',
+  'duplicate end',
+  'late delta',
+  'invalid json',
+  'extra final',
+  'filtered',
+])('checks a real isolated single read · %s', async (mode) => {
+  const partialList = mode.startsWith('partial list');
+  const tool = partialList
+    ? 'list_directory'
+    : mode === 'partial search'
+      ? 'search_files'
+      : 'read_file';
+  if (partialList) {
+    for (let n = 0; n < 201; n++) writeFileSync(join(cwd, 't' + n), 'file');
+  }
+  const read = (id: string): [string, string, unknown] => [
+    id,
+    tool,
+    mode === 'partial search'
+      ? { path: '.', pattern: 'original' }
+      : { path: partialList ? '.' : mode === 'missing' ? 'missing.txt' : 'one.txt' },
+  ];
+  writeFileSync(
+    join(cwd, 'one.txt'),
+    mode === 'partial search' ? 'original' + 'x'.repeat(8192) : 'original',
+  );
+  const calls: LlmRequest[] = [];
+  const provider = scriptedResolver(
+    [
+      workerToolRound([
+        'launch',
+        'delegate_task',
+        {
+          name: 'Inspector',
+          task: 'Read one.txt exactly once',
+          tools: [tool],
+          single_read: true,
+        },
+      ]),
+      textTurn('requested'),
+      textTurn('received'),
+    ],
+    'openai',
+  );
+  const rounds: StreamChunk[][] = [];
+  if (mode === 'twice') rounds.push(workerToolRound(read('a'), read('b')));
+  else if (mode !== 'none') rounds.push(workerToolRound(read('a')));
+  if (mode === 'later') rounds.push(workerToolRound(read('b')));
+  const reply: StreamChunk[] = [
+    {
+      type: 'text_delta',
+      text: mode === 'filtered' ? 'work-00000000-0000-0000-0000-000000000000' : 'received original',
+    },
+  ];
+  if (mode === 'partial list blank') reply.length = 0;
+  if (mode === 'duplicate')
+    rounds[0]?.splice(1, 0, { type: 'tool_call_start', id: 'a', name: tool });
+  if (mode === 'missing end') rounds[0]?.splice(2, 1);
+  if (mode === 'duplicate end') rounds[0]?.splice(3, 0, { type: 'tool_call_end', id: 'a' });
+  if (mode === 'late delta')
+    rounds[0]?.splice(3, 0, { type: 'tool_call_delta', id: 'a', argsJsonDelta: ' ' });
+  if (mode === 'invalid json')
+    rounds[0]?.splice(1, 1, { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{' });
+  if (mode === 'extra final') reply.push(...workerToolRound(read('b')).slice(0, -1));
+  if (mode !== 'unterminated')
+    reply.push({
+      type: 'stop',
+      stopReason: mode === 'length' || mode === 'partial list length' ? 'length' : 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 5 } },
+      requestEvidence: { effort: 'omitted', outputTokens: 333 },
+    });
+  rounds.push(reply);
+  const { built, handler, persister, close } = await openChat(provider, false, true, {
+    inline: true,
+    children: scriptedResolver(rounds, 'openai', (request) => calls.push(request)),
+  });
+  try {
+    persister.start();
+    built.session.start();
+    await handler.processLine('Create one worker to read one.txt exactly once.');
+    const host = handler.delegationHost;
+    await vi.waitFor(
+      () => expect(host?.list()[0]?.status).toBe(mode === 'exact' ? 'completed' : 'failed'),
+      { timeout: 3000 },
+    );
+    const worker = host?.list()[0];
+    if (!worker || !host) throw Error('Missing worker');
+    expect(worker.grant).toMatchObject({ granted: [tool], relay: false, remainingDepth: 0 });
+    expect(calls[0]?.tools?.map((t) => t.name)).toEqual([tool]);
+    const [status] = await host.status([worker.id], 0);
+    if (status?.status !== 'ok') throw Error('Missing worker status');
+    if (['duplicate', 'missing end', 'duplicate end', 'late delta', 'invalid json'].includes(mode))
+      expect(calls).toHaveLength(1);
+    if (mode === 'extra final') expect(calls).toHaveLength(2);
+    if (mode === 'partial search')
+      expect(
+        z
+          .object({
+            result: z.object({
+              matches: z.tuple([
+                z.object({
+                  content: z.string().includes('original'),
+                  omittedBytes: z.number().positive(),
+                }),
+              ]),
+            }),
+          })
+          .safeParse(toolOutput(calls[1], 'a')).success,
+      ).toBe(true);
+    if (partialList) {
+      expect(worker.error).toContain('Directory listing cut short');
+      expect(status.worker.error).toBe(worker.error);
+      expect(toolOutput(calls[1], 'a')).toMatchObject({ result: { truncated: true } });
+      if (mode === 'partial list length') expect(worker.error).toContain('output limit');
+      if (mode === 'partial list blank') expect(worker.error).toContain('without a final reply');
+    }
+    if (mode === 'exact') {
+      const attempts = host.operator.attempts?.(worker.id);
+      expect(attempts).toHaveLength(2);
+      expect(attempts?.[0]?.stopReason).toBe('tool_use');
+      expect(attempts?.[1]).toMatchObject({
+        stopReason: 'stop',
+        controls: { effort: 'omitted', outputTokens: 333 },
+      });
+      expect(attempts?.[1]?.maxTokens).toBe(calls[1]?.maxTokens);
+    }
+    if (mode === 'exact') expect(status?.result).toContain('received original');
+    else expect(status?.result).toBeUndefined();
+    expect((await host.save(worker.id, 'project')).status).toBe('refused');
+  } finally {
+    await close();
+  }
+});
+
 it.each([true, false])(
   'an empty status read allows the first worker in the same turn (inline %s)',
   async (inline) => {
@@ -840,6 +1160,341 @@ it.each(['restricted', 'recheck', 'changed'] as const)(
   },
 );
 
+it.each([false, true])(
+  'keeps an early stop at ten launches with nine complete reads · inline %s',
+  async (inline) => {
+    mkdirSync(join(cwd, 'large'));
+    mkdirSync(join(cwd, 'small'));
+    for (let i = 0; i < 201; i++) writeFileSync(join(cwd, 'large', 'item-' + i), 'entry');
+    writeFileSync(join(cwd, 'small', 'one.txt'), 'one');
+    const requests: LlmRequest[] = [];
+    const group = (start: number) =>
+      Array.from({ length: 10 }, (_, offset): [string, string, unknown] => [
+        'launch-' + (start + offset),
+        'delegate_task',
+        {
+          name: 'reader-' + (start + offset),
+          task: 'List the assigned directory once.',
+          tools: ['list_directory'],
+          single_read: true,
+        },
+      ]);
+    const rounds = [
+      workerToolRound(...group(0)),
+      textTurn('Waiting for reports.'),
+      workerToolRound(...group(10)),
+      workerToolRound(['substitute', 'list_directory', { path: 'large' }]),
+      workerToolRound(['observe', 'delegation_status', {}]),
+      ...Array.from({ length: 11 }, () => textTurn('Reported.')),
+    ];
+    const parent = scriptedResolver(rounds, 'openai', (r) => requests.push(r), {
+      parallelToolCalls: true,
+    });
+    let started = 0;
+    const { built, handler, persister, close } = await openChat(parent, false, true, {
+      inline,
+      children: parent,
+      maxActive: 20,
+      childBuilder: async (options) => {
+        const n = started++;
+        return buildChatSession({
+          ...options,
+          providers: scriptedResolver(
+            [
+              workerToolRound([
+                'dir-' + n,
+                'list_directory',
+                { path: n === 0 ? 'large' : 'small' },
+              ]),
+              textTurn('Done.'),
+            ],
+            'openai',
+          ),
+        });
+      },
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('Start 20 workers with one tool call each.');
+      const host = handler.delegationHost;
+      if (!host) throw Error('No host');
+      await vi.waitFor(
+        () => {
+          expect(requests.length).toBeGreaterThanOrEqual(6);
+          expect(host.list().filter((w) => w.status === 'completed')).toHaveLength(9);
+          expect(
+            host
+              .list()
+              .every((w) => ['sent', 'returned'].includes(host.delivery(w.id, 1)?.state ?? '')),
+          ).toBe(true);
+        },
+        { timeout: 8000 },
+      );
+      expect(started).toBe(10);
+      expect(new Set(host.list().map((w) => w.id)).size).toBe(10);
+      expect(
+        host
+          .list()
+          .filter((w) => w.status === 'failed')
+          .map((w) => w.error),
+      ).toEqual([expect.stringContaining('Directory listing cut short')]);
+      for (const request of requests.slice(2))
+        expect(request.tools?.map((t) => t.name)).toEqual(['delegation_status']);
+      for (const [id] of group(10))
+        expect(toolOutput(requests[3], id)).toMatchObject({ isError: true });
+      expect(toolOutput(requests[4], 'substitute')).toMatchObject({ isError: true });
+      const observation = toolOutput(requests[5], 'observe');
+      expect(observation).toMatchObject({ type: 'tool_result' });
+      expect(observation).not.toMatchObject({ isError: true });
+      const rows = z
+        .object({
+          result: z.array(
+            z.object({
+              status: z.literal('ok'),
+              worker: z.object({ id: z.string() }),
+            }),
+          ),
+        })
+        .parse(observation).result;
+      expect(rows.map((row) => row.worker.id).sort()).toEqual(
+        host
+          .list()
+          .map((w) => w.id)
+          .sort(),
+      );
+      const before = requests.length;
+      rounds.splice(
+        before,
+        rounds.length,
+        workerToolRound(['manual', 'list_directory', { path: 'small' }]),
+        workerToolRound(['read-again', 'delegation_status', {}]),
+        workerToolRound([
+          'forward',
+          'delegate_task',
+          { name: 'Extra', task: 'Forward reports', tools: [] },
+        ]),
+        textTurn('One file.'),
+      );
+      await handler.processLine('List the small directory yourself. Read the reports again.');
+      expect(JSON.stringify(requests[before]?.messages)).toContain('Earlier single-read');
+      expect(toolOutput(requests[before + 2], 'read-again')).not.toMatchObject({ isError: true });
+      expect(toolOutput(requests[before + 3], 'forward')).toMatchObject({ isError: true });
+      expect(JSON.stringify(toolOutput(requests[before + 3], 'forward'))).toContain(
+        'No approval is waiting',
+      );
+      expect(requests[before]?.tools?.some((t) => t.name === 'list_directory')).toBe(true);
+      expect(toolOutput(requests[before + 1], 'manual')).toMatchObject({
+        result: { entries: [expect.objectContaining({ name: 'one.txt' })] },
+      });
+      expect(started).toBe(10);
+    } finally {
+      await close();
+    }
+  },
+  20000,
+);
+
+it.each([
+  { inline: false, wait: false, width: 10 },
+  { inline: true, wait: false, width: 10 },
+  { inline: true, wait: true, width: 10 },
+  { inline: false, wait: true, width: 1 },
+])(
+  'returns twenty distinct single reads · inline $inline wait $wait width $width',
+  async ({ inline, wait, width }) => {
+    const reports = Array.from(
+      { length: 20 },
+      (_, i) => 'read-marker-' + String(i).padStart(2, '0') + '-end',
+    );
+    const roots: LlmRequest[] = [];
+    const children: LlmRequest[] = [];
+    const requests = reports.map((report, i): [string, string, unknown] => {
+      const path = 'row-' + i + '.txt';
+      writeFileSync(join(cwd, path), report);
+      return [
+        'direct-' + i,
+        'delegate_task',
+        {
+          name: 'examiner-' + i,
+          task: 'Read ' + path + ' and return the exact contents.',
+          single_read: true,
+          tools: ['read_file'],
+        },
+      ];
+    });
+    const launches = [];
+    for (let start = 0; start < requests.length; start += width)
+      launches.push(workerToolRound(...requests.slice(start, start + width)));
+    const root = scriptedResolver(
+      [
+        ...launches,
+        ...(wait ? [workerToolRound(['collect', 'delegation_status', { wait_ms: 5000 }])] : []),
+        textTurn('Awaiting receipts.'),
+        ...reports.map(() => textTurn('Recorded.')),
+      ],
+      'openai',
+      (r) => roots.push(r),
+      { parallelToolCalls: width > 1 },
+    );
+    let builtCount = 0;
+    const { built, handler, persister, close } = await openChat(root, false, true, {
+      inline,
+      children: root,
+      maxActive: 20,
+      childBuilder: async (options) => {
+        const n = builtCount++;
+        const payload = reports[n];
+        if (!payload) throw Error('unexpected extra worker');
+        return buildChatSession({
+          ...options,
+          providers: scriptedResolver(
+            [
+              workerToolRound(['read-' + n, 'read_file', { path: 'row-' + n + '.txt' }]),
+              textTurn(payload),
+            ],
+            'openai',
+            (r) => children.push(r),
+          ),
+        });
+      },
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine(
+        '20 alt ajan oluştur. Her biri tek bir araç çağrısıyla kendi satırını okuyup sonucunu döndürsün.',
+      );
+      const host = handler.delegationHost;
+      if (!host) throw Error('Missing host');
+      const list = host.list();
+      expect(new Set(list.map((row) => row.id)).size).toBe(20);
+      await vi.waitFor(
+        () => expect(host.list().filter((row) => row.status === 'completed')).toHaveLength(20),
+        { timeout: 8000 },
+      );
+      await vi.waitFor(
+        () => {
+          const consumed = JSON.stringify(roots.at(-1)?.messages ?? []);
+          expect(reports.filter((report) => consumed.includes(report))).toEqual(reports);
+          for (const worker of list) {
+            if (wait) expect(host.delivery(worker.id, 1)?.state).toBe('returned');
+            else expect(host.operator.delivery?.(worker.id, 1)).toContain('frame saved');
+          }
+        },
+        { timeout: 8000 },
+      );
+      const deliveries = await host.status(
+        list.map((row) => row.id),
+        0,
+      );
+      expect(
+        deliveries.map((row) => (row.status === 'ok' ? row.result : undefined)).sort(),
+      ).toEqual(reports);
+      expect(children).toHaveLength(40);
+      for (const [i, report] of reports.entries()) {
+        expect(
+          children.filter((r) => JSON.stringify(toolOutput(r, 'read-' + i) ?? '').includes(report)),
+        ).toHaveLength(1);
+      }
+      expect(roots[0]?.tools?.find((t) => t.name === 'delegate_task')?.description).toContain(
+        '16 tool calls',
+      );
+      const initial = roots[0];
+      expect(initial?.system).toContain('NEXT tool round of the SAME user turn');
+      expect(initial?.system).toContain('one call per reply on single-call routes');
+      expect(initial?.system).toContain('Only when the user requests 20 additional workers');
+      expect(initial?.system).toContain('delegation_status with bounded wait_ms');
+      const description = (id: string) => initial?.tools?.find((t) => t.name === id)?.description;
+      expect(description('delegate_task')).toContain('same user turn, before reading reports');
+      expect(description('delegate_task')).toContain('Automatic returns cannot start new work');
+      expect(description('invoke_agent')).toContain(
+        'consecutive tool rounds in the same user turn',
+      );
+      expect(roots[1]?.tools?.some((t) => t.name === 'delegate_task')).toBe(true);
+      const receipt = toolOutput(roots[1], 'direct-0');
+      expect(receipt).toMatchObject({ result: { status: 'accepted' } });
+      expect(JSON.stringify(receipt)).toContain('before reading reports or ending this turn');
+      if (wait) {
+        expect(roots).toHaveLength(launches.length + 2);
+        const collected = z
+          .object({
+            result: z.array(z.object({ status: z.literal('ok'), result: z.string() })),
+          })
+          .parse(toolOutput(roots.at(-1), 'collect'));
+        expect(collected.result.map((item) => item.result).sort()).toEqual(reports);
+      } else {
+        expect(JSON.stringify(roots[3]?.messages)).toContain('Count each worker ID once');
+        expect(roots.length).toBeGreaterThanOrEqual(6);
+        for (const request of roots.slice(3))
+          expect(request.tools?.map((tool) => tool.name)).toEqual(['delegation_status']);
+      }
+    } finally {
+      await close();
+    }
+  },
+  15000,
+);
+
+it.each([false, true])(
+  'retains discovery but dispatches no part of a wide reply · inline %s',
+  async (inline) => {
+    const sent: LlmRequest[] = [];
+    const requests = Array.from({ length: 20 }, (_, i): [string, string, unknown] => [
+      'rejected-' + i,
+      'delegate_task',
+      {
+        name: 'Reader',
+        task: 'Private rejected task ' + i,
+        tools: ['read_file'],
+        single_read: true,
+      },
+    ]);
+    const provider = scriptedResolver(
+      [workerToolRound(['prior', 'list_directory', { path: '.' }]), workerToolRound(...requests)],
+      'openai',
+      (r) => sent.push(r),
+    );
+    const { built, handler, persister, close } = await openChat(provider, false, true, {
+      inline,
+      children: provider,
+      maxActive: 20,
+    });
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine(
+        'benim için 20 subagent oluşturur musun? hepsi birer tool call yapıp sonucu geri dönsün',
+      );
+      expect(sent).toHaveLength(2);
+      const discovery = toolOutput(sent[1], 'prior');
+      expect(discovery).toMatchObject({ type: 'tool_result', toolCallId: 'prior' });
+      expect(discovery).not.toMatchObject({ isError: true });
+      expect(handler.delegationHost?.list()).toHaveLength(0);
+      const messages = store.loadMessages(built.sessionId);
+      expect(messages.at(-1)?.interruption).toEqual({
+        reason: 'turn_limit',
+        responseLimit: { requested: 20, allowed: 16 },
+      });
+      expect(messages.filter((m) => m.role === 'tool')).toHaveLength(1);
+      expect(JSON.stringify(messages)).not.toContain('Private rejected task');
+      const restored = restoreSessionTranscript({
+        messages,
+        memory: undefined,
+        transcriptBound: inline ? INLINE_TRANSCRIPT_BOUND : FULLSCREEN_TRANSCRIPT_BOUND,
+        readDisplay: () => new Map(),
+      });
+      expect(JSON.stringify(restored)).toContain(
+        inline
+          ? 'reply blocked (20 calls, limit 16). None ran.'
+          : '20 tool calls (limit 16) · none from that reply ran',
+      );
+    } finally {
+      await close();
+    }
+  },
+);
+
 function launchRound(count: number, refuse = false): StreamChunk[] {
   const chunks: StreamChunk[] = [{ type: 'text_delta', text: 'Started 77 workers · /activity' }];
   for (let i = 0; i < count + Number(refuse); i++) {
@@ -945,6 +1600,9 @@ it.each([true, false])(
         const request = requests.at(-1);
         expect(request?.system).not.toContain('Project workflow instructions for this turn');
         expect(request?.tools?.some((tool) => tool.name === name)).toBe(true);
+        expect(request?.tools?.find((tool) => tool.name === name)?.description).toContain(
+          '16 tool calls',
+        );
       }
       await handler.processLine('Delegate two independent workers to review these reports.');
       expect(requests).toHaveLength(3);
@@ -1037,6 +1695,343 @@ it.each([true, false])(
   },
 );
 
+function nestedReaderLaunch(id: string): [string, string, unknown] {
+  return [
+    id,
+    'delegate_task',
+    { name: id, task: 'Read both files and report.', tools: ['read_file'] },
+  ];
+}
+
+const workerReceipt = z.object({
+  result: z.object({
+    status: z.literal('accepted'),
+    worker: z.object({ id: z.string() }),
+  }),
+});
+
+function groupSettled(request: LlmRequest, probe: number, ids: string[]) {
+  const page = z.object({
+    result: z.object({
+      contexts: z.array(
+        z.object({
+          id: z.string(),
+          status: z.string(),
+        }),
+      ),
+    }),
+  });
+  const rows = ['p3-', 'p4-'].flatMap(
+    (name) => page.parse(toolOutput(request, name + probe)).result.contexts,
+  );
+  return ids.every((id) => rows.some((row) => row.id === id && row.status === 'completed'));
+}
+
+function checkNestedReports(collections: Map<string, LlmRequest>) {
+  expect(collections.size).toBe(10);
+  for (const [id, request] of collections) {
+    const answer = z
+      .object({
+        result: z.array(z.object({ status: z.literal('ok'), result: z.string() })).length(2),
+      })
+      .parse(toolOutput(request, 'collect'));
+    const reports = answer.result.map((row) => row.result);
+    expect(reports).toContain('Both sources for ' + id + '-left');
+    expect(reports).toContain('Both sources for ' + id + '-right');
+  }
+}
+
+function nestedLeadScript(id: string) {
+  return [
+    workerToolRound(nestedReaderLaunch(id + '-left'), nestedReaderLaunch(id + '-right')),
+    workerToolRound(['collect', 'delegation_status', { wait_ms: 5000 }]),
+    textTurn('Summary from ' + id),
+  ];
+}
+
+it.each([
+  { inline: true, staggered: false },
+  { inline: false, staggered: false },
+  { inline: true, staggered: true },
+  { inline: false, staggered: true },
+])(
+  'starts ten leads after direct reads without forwarding old results · inline $inline staggered $staggered',
+  async ({ inline, staggered }) => {
+    writeFileSync(join(cwd, 'a.txt'), 'first');
+    writeFileSync(join(cwd, 'b.txt'), 'second');
+    const roots: LlmRequest[] = [];
+    const leadCollections = new Map<string, LlmRequest>();
+    const leafRequests: LlmRequest[] = [];
+    const direct = Array.from({ length: 20 }, (_, i): [string, string, unknown] => [
+      'old-' + i,
+      'delegate_task',
+      { name: 'old-' + i, task: 'Read once', single_read: true, tools: ['read_file'] },
+    ]);
+    const next = Array.from({ length: 10 }, (_, i): [string, string, unknown] => [
+      'lead-' + i,
+      'delegate_task',
+      {
+        name: 'lead-' + i,
+        task: 'Only coordinate two readers, then summarize.',
+        tools: ['delegate_task', 'delegation_status', 'read_file'],
+      },
+    ]);
+    const rootScripts = [
+      workerToolRound(...direct.slice(0, 10)),
+      workerToolRound(...direct.slice(10)),
+      workerToolRound(['old-status', 'delegation_status', { wait_ms: 5000 }]),
+      textTurn('Private old answer.'),
+      workerToolRound(...(staggered ? next.slice(0, 5) : next)),
+    ];
+    const collected: string[] = [];
+    let probe = 0;
+    let checking = false;
+    function progress() {
+      checking = true;
+      probe++;
+      if (probe > 12) throw new Error('No settled lead group');
+      // Twenty old roots precede these five leads on pages of eight.
+      rootScripts.push(
+        workerToolRound(
+          ['p3-' + probe, 'delegation_status', { view: 'contexts', page: 3 }],
+          ['p4-' + probe, 'delegation_status', { view: 'contexts', page: 4 }],
+        ),
+      );
+    }
+    const root = scriptedResolver(
+      rootScripts,
+      'openai',
+      (r) => {
+        roots.push(r);
+        if (roots.length < 6 || toolOutput(r, 'final-status')) return;
+        if (checking) {
+          checking = false;
+          if (groupSettled(r, probe, collected))
+            rootScripts.push(workerToolRound(...next.slice(5)));
+          else progress();
+          return;
+        }
+        for (const [id] of next.slice(collected.length)) {
+          const item = workerReceipt.safeParse(toolOutput(r, id));
+          if (item.success) collected.push(item.data.result.worker.id);
+        }
+        if (staggered && collected.length === 5) return progress();
+        rootScripts.push(
+          workerToolRound([
+            'final-status',
+            'delegation_status',
+            { ids: collected, wait_ms: 10000 },
+          ]),
+          textTurn('Summaries received.'),
+        );
+      },
+      { parallelToolCalls: true },
+    );
+    const { built, handler, persister, chat, close } = await openChat(root, false, true, {
+      inline,
+      children: root,
+      ...(staggered ? {} : { maxActive: 30 }),
+      childBuilder: async (options) => {
+        const id = options.agent?.id;
+        if (!id) throw new Error('Missing worker identity');
+        if (options.singleRead)
+          return buildChatSession({
+            ...options,
+            providers: scriptedResolver(
+              [
+                workerToolRound(['one', 'read_file', { path: 'a.txt' }]),
+                textTurn('Previous marker ' + id),
+              ],
+              'openai',
+            ),
+          });
+        const lead = options.agent?.tools?.includes('delegate_task');
+        const scripts = lead
+          ? nestedLeadScript(id)
+          : [
+              workerToolRound(['left', 'read_file', { path: 'a.txt' }]),
+              workerToolRound(['right', 'read_file', { path: 'b.txt' }]),
+              textTurn('Both sources for ' + id),
+            ];
+        return buildChatSession({
+          ...options,
+          providers: scriptedResolver(
+            scripts,
+            'openai',
+            (r) => {
+              if (!lead) leafRequests.push(r);
+              else if (toolOutput(r, 'collect')) leadCollections.set(id, r);
+            },
+            { parallelToolCalls: true },
+          ),
+        });
+      },
+    });
+    // Model a short planning delay. The planner only sees tool responses.
+    if (staggered) {
+      const provider = root.resolveProvider('openai');
+      if (!provider) throw new Error('Missing planner');
+      const stream = provider.stream.bind(provider);
+      vi.spyOn(provider, 'stream').mockImplementation((...args) => {
+        const chunks = stream(...args);
+        if (!checking) return chunks;
+        return (async function* () {
+          await new Promise<void>((resolve) => setTimeout(resolve, 500));
+          yield* chunks;
+        })();
+      });
+    }
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('Start 20 workers, one read each.');
+      expect(JSON.stringify(roots[3]?.messages)).toContain('Previous marker');
+      expect(handler.delegationHost?.list().filter((w) => w.status === 'completed')).toHaveLength(
+        20,
+      );
+      await handler.processLine(
+        'Şimdi 10 üst ajan başlat, her biri ikişer alt ajan oluştursun. Alt ajanlar iki okuma yapıp üstlerine iletsin.',
+      );
+      const request = JSON.stringify(roots[4]?.messages);
+      expect(request).toContain('Earlier single-read');
+      expect(request).not.toContain('Private old answer');
+      expect(JSON.stringify(roots.slice(4))).not.toContain('Previous marker');
+      checkNestedReports(leadCollections);
+      expect(JSON.stringify([...leadCollections.values(), ...leafRequests])).not.toContain(
+        'Previous marker',
+      );
+      expect(new Set(collected).size).toBe(10);
+      const tree = handler.delegationHost?.operator.snapshot().workers ?? [];
+      const leaves = tree.filter((w) => w.depth === 2);
+      expect(leaves).toHaveLength(20);
+      expect(new Set(leaves.map((w) => w.id)).size).toBe(20);
+      const notices = chat.getSnapshot().state.transcript.filter((row) => row.role === 'notice');
+      const groups = notices.filter((row) => row.nested);
+      expect(groups.reduce((n, row) => n + (row.nested?.started ?? 0), 0)).toBe(20);
+      expect(groups.reduce((n, row) => n + (row.nested?.completed ?? 0), 0)).toBe(20);
+      expect(groups.length).toBeLessThan(10);
+      expect(notices.some((row) => row.text.includes('its result will be delivered'))).toBe(false);
+      expect(
+        leaves.every((w) => w.calls === 2 && w.successes === 2 && w.status === 'completed'),
+      ).toBe(true);
+      expect(leafRequests).toHaveLength(60);
+      const finals = leafRequests.filter((request) => toolOutput(request, 'right'));
+      expect(finals).toHaveLength(20);
+      for (const request of finals) {
+        expect(JSON.stringify(toolOutput(request, 'left'))).toContain('first');
+        expect(JSON.stringify(toolOutput(request, 'right'))).toContain('second');
+      }
+      expect(
+        leafRequests.every((r) => r.tools?.length === 1 && r.tools[0]?.name === 'read_file'),
+      ).toBe(true);
+      const parents = new Set(leaves.map((w) => w.parentId));
+      expect(parents.size).toBe(10);
+      for (const parent of parents)
+        expect(leaves.filter((w) => w.parentId === parent)).toHaveLength(2);
+      for (const [id] of next)
+        expect(JSON.stringify(roots.at(-1)?.messages)).toContain('Summary from ' + id);
+      expect(JSON.stringify(roots.at(-1)?.messages)).not.toContain('Both sources for');
+    } finally {
+      await close();
+    }
+  },
+  30000,
+);
+
+it.each([
+  { status: true, observe: true },
+  { status: false, observe: false },
+  { status: false, observe: true },
+])(
+  'restricts a nested single-read return to the lead grant · status $status observe $observe',
+  async ({ status, observe }) => {
+    const refused = !status && observe;
+    writeFileSync(join(cwd, 'one.txt'), 'nested source');
+    const roots: LlmRequest[] = [];
+    const leads: LlmRequest[] = [];
+    const readers: LlmRequest[] = [];
+    const parent = scriptedResolver([textTurn('Reviewed.')], 'openai', (r) => roots.push(r));
+    const lead = scriptedResolver(
+      [
+        workerToolRound([
+          'child',
+          'delegate_task',
+          {
+            name: 'Reader',
+            task: 'Read one.txt',
+            tools: ['read_file'],
+            single_read: true,
+          },
+        ]),
+        textTurn('Waiting for the result.'),
+        workerToolRound(['substitute', 'read_file', { path: 'one.txt' }]),
+        ...(observe ? [workerToolRound(['observe', 'delegation_status', {}])] : []),
+        textTurn('Lead reviewed.'),
+      ],
+      'openai',
+      (r) => leads.push(r),
+    );
+    const reader = scriptedResolver(
+      [workerToolRound(['actual', 'read_file', { path: 'one.txt' }]), textTurn('Child reviewed.')],
+      'openai',
+      (r) => readers.push(r),
+    );
+    let builds = 0;
+    const { delegation, built, persister, handler, close } = await openChat(parent, false, true, {
+      inline: true,
+      children: lead,
+      childBuilder: async (options) =>
+        buildChatSession({
+          ...options,
+          providers: builds++ === 0 ? lead : reader,
+        }),
+    });
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['read_file', 'delegate_task', ...(status ? ['delegation_status'] : [])],
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      await vi.waitFor(() => expect(roots).toHaveLength(1), { timeout: 5000 });
+      expect(builds).toBe(2);
+      expect(readers).toHaveLength(2);
+      expect(JSON.stringify(toolOutput(readers[1], 'actual'))).toContain('nested source');
+      expect(leads[0]?.tools?.map((t) => t.name)).toContain('read_file');
+      expect(JSON.stringify(leads[2]?.messages)).toContain('Child reviewed.');
+      for (const request of leads.slice(2))
+        expect(request.tools?.map((t) => t.name) ?? []).toEqual(
+          status ? ['delegation_status'] : [],
+        );
+      expect(toolOutput(leads[3], 'substitute')).toMatchObject({ isError: true });
+      if (status)
+        expect(toolOutput(leads[4], 'observe')).toMatchObject({
+          result: [{ status: 'ok', worker: { status: 'completed' } }],
+        });
+      else if (refused) {
+        expect(leads).toHaveLength(4);
+        expect(handler.delegationHost?.list()[0]?.error).toContain(
+          'delegation_status` is not granted',
+        );
+      }
+      expect(roots[0]?.tools?.map((t) => t.name)).toContain('read_file');
+      if (refused) expect(JSON.stringify(roots[0]?.messages)).not.toContain('Lead reviewed.');
+      else expect(JSON.stringify(roots[0]?.messages)).toContain('Lead reviewed.');
+      expect(JSON.stringify(roots[0]?.messages)).not.toContain('Child reviewed.');
+      const tree = handler.reports?.activity?.delegations?.operator?.snapshot();
+      expect(tree?.workers).toMatchObject([
+        { id: launch.worker.id, depth: 1, status: refused ? 'failed' : 'completed' },
+        { parentId: launch.worker.id, depth: 2, status: 'completed', calls: 1, successes: 1 },
+      ]);
+    } finally {
+      await close();
+    }
+  },
+  10000,
+);
+
 it.each([true, false])(
   'inspects a nested worker without reading a model result (inline %s)',
   async (inline) => {
@@ -1078,6 +2073,11 @@ it.each([true, false])(
       false,
       { inline, children },
     );
+    const origins: string[] = [];
+    const detach = built.handle.subscribe((event) => {
+      if (event.type === 'cost:updated' && event.delegated)
+        origins.push(event.childRunId ?? 'missing');
+    });
     try {
       persister.start();
       built.session.start();
@@ -1108,6 +2108,23 @@ it.each([true, false])(
         descendants: { finished: 1 },
       });
       expect(child).toMatchObject({ parentId: lead.id, depth: 2, turns: 1 });
+      const usage = createSessionUsageStore(client.db);
+      const sessionId = built.sessionId;
+      const first = usage.loadChildCosts({ sessionId })?.rows;
+      expect(first).toMatchObject([{ workerId: lead.id, depth: 1, pendingInvocations: 0 }]);
+      const outer = first?.[0];
+      if (!outer) throw new Error('Missing lead usage');
+      const second = usage.loadChildCosts({ sessionId, parentChildRunId: outer.childRunId })?.rows;
+      expect(second).toMatchObject([
+        { workerId: child.id, depth: 2, calls: 1, pendingInvocations: 0 },
+      ]);
+      const inner = second?.[0];
+      if (!inner) throw new Error('Missing nested usage');
+      expect(inner.childRunId).not.toBe(outer.childRunId);
+      expect(origins.filter((id) => id === inner.childRunId)).toHaveLength(1);
+      expect(origins.filter((id) => id === outer.childRunId)).toHaveLength(outer.calls);
+      expect(origins).toHaveLength(requests.length);
+      expect(outer.calls + inner.calls).toBe(requests.length);
       const earlier = loadSessionActivity(client.db, built.sessionId);
       expect(earlier.damaged).toBe(0);
       expect(tree.contextStatus?.(child.id)).toBe('idle');
@@ -1158,6 +2175,7 @@ it.each([true, false])(
       }
       expect(requests).toHaveLength(count);
     } finally {
+      detach();
       await close();
     }
   },
@@ -1168,6 +2186,7 @@ it.each([
   ['length', '', 'output limit'],
   ['content_filter', 'Partial observation', 'content filter'],
   ['error', 'Partial reply', 'provider error'],
+  ['stop', '   ', 'without a final reply'],
 ] as const)(
   'keeps an incomplete worker reply out of reviewed results (%s, "%s")',
   async (stopReason, text, cause) => {
@@ -1200,26 +2219,293 @@ it.each([
       await vi.waitFor(() => expect(tree.delivery?.(id, 1)).toContain('frame saved'), {
         timeout: 3000,
       });
-      const status = { status: 'failed', resultAvailable: !!text };
+      const status = { status: 'failed', resultAvailable: !!text.trim() };
       expect(tree.worker(id)).toMatchObject(status);
       expect(tree.worker(id)?.error).toContain(cause);
       const report = tree.result(id);
       if (report.status !== 'ok') throw new Error('missing result');
-      expect(report.result).toBe(text || undefined);
+      expect(report.result).toBe(text.trim() ? text : undefined);
       expect(report.truncated).not.toBe(true);
       const preview = tree.attachment.preview(id, 1);
       expect('reason' in preview && preview.reason).toContain('completed');
       const earlier = loadSessionActivity(client.db, built.sessionId);
       expect(earlier.workers).toMatchObject([status]);
       expect(earlier.workers[0]?.error).toContain(cause);
-      expect(earlier.workerResults.get(id)).toBe(text || undefined);
+      expect(earlier.workerResults.get(id)).toBe(text.trim() ? text : undefined);
       expect(requests).toHaveLength(2);
       const sent = JSON.stringify(requests[1]?.messages);
       expect(sent).toContain('Status: failed');
       expect(sent).toContain(cause);
       expect(sent).toContain('The worker did not complete');
-      if (text) expect(sent).toContain(text);
+      if (text.trim()) expect(sent).toContain(text);
     } finally {
+      await close();
+    }
+  },
+);
+
+it.each([false, true])(
+  '2.7.C keeps the refusal through reassignment, return and automatic queue · standalone %s',
+  async (inline) => {
+    const service = 'mcp_github_pr_view';
+    const target = { repository: 'example/project', number: 42 };
+    const { defs } = buildServerToolDefs('github', [
+      {
+        name: 'pr_view',
+        description: 'Inspect a pull request.',
+        inputSchema: {
+          type: 'object',
+          properties: { repository: { type: 'string' }, number: { type: 'integer' } },
+          required: ['repository', 'number'],
+        },
+      },
+    ]);
+    const receiver = vi.fn(() =>
+      Promise.resolve({
+        content: [{ type: 'text' as const, text: 'Controlled response' }],
+        isError: false,
+      }),
+    );
+    const connected = vi
+      .spyOn(await import('../mcp/attached-client.js'), 'connectAttachedMcp')
+      .mockResolvedValue({
+        capability: { call: receiver },
+        toolDefs: defs,
+        toolIdsByServer: new Map([['github', [service]]]),
+        childPids: [],
+        skipped: [],
+        availableToolIds: () => new Set([service]),
+        attachmentObservations: () => [],
+        refreshToolDiscovery: () => Promise.resolve(),
+        close: () => Promise.resolve(),
+      });
+    const child: LlmRequest[] = [];
+    const requests: LlmRequest[] = [];
+    const children = scriptedResolver([textTurn('No eligible service tool.')], 'openai', (q) =>
+      child.push(q),
+    );
+    const providers = scriptedResolver(
+      ['first', 'returned', 'automatic', 'manual'].flatMap((id) => [
+        workerToolRound([id, service, target]),
+        textTurn('Finished ' + id),
+      ]),
+      'openai',
+      (q) => requests.push(q),
+    );
+    try {
+      const { built, persister, chat, handler, delegation, close } = await openChat(
+        providers,
+        false,
+        false,
+        { inline, children },
+        true,
+      );
+      const result = (index: number) => JSON.stringify(requests[index]?.messages.at(-1));
+      const approval = () => vi.waitFor(() => expect(chat.getSnapshot().approval).toBeDefined());
+      try {
+        persister.start();
+        built.session.start();
+        const journal = createEffectJournalStore(client.db, { uuid: randomUUID, now: Date.now });
+        built.attachEffectJournal((correlation) =>
+          createEffectJournalPort(journal, correlation, {
+            providerAttempt: 1,
+            toolCallId: 'session',
+          }),
+        );
+        const first = handler.processLine('Read pull request 42 in example/project.');
+        await approval();
+        chat.answerApproval({ outcome: 'reject' });
+        await first;
+        expect(requests[0]?.tools?.map((t) => t.name)).toEqual(
+          expect.arrayContaining(['run_command', service]),
+        );
+        expect(receiver).not.toHaveBeenCalled();
+        const launch = await delegation.delegates.delegateTask({
+          name: 'Reader',
+          task: 'Read pull request 42 in example/project.',
+          tools: ['run_command', service],
+        });
+        if (launch.status !== 'accepted') throw Error(launch.reason);
+        expect(launch.worker.grant?.granted).toEqual([]);
+        await vi.waitFor(() => expect(requests).toHaveLength(4), { timeout: 3000 });
+        expect(child).toHaveLength(1);
+        expect(child[0]?.tools ?? []).toEqual([]);
+        expect(result(2)).toContain('No eligible service tool.');
+        expect(result(3)).toContain('wait for a new instruction');
+        expect(receiver).not.toHaveBeenCalled();
+        const deliver = (manual: boolean) =>
+          new Promise<void>((resolve, reject) => {
+            if (!queueDraft(chat, 'Use the service for the same lookup.', [], true))
+              throw Error('Queue refused');
+            chat.updateQueue((state) => settleQueueTurn(state, true));
+            if (
+              !releaseQueuedDrafts({
+                store: chat,
+                reader: undefined,
+                manual,
+                canRelease: () => true,
+                canCommit: () => true,
+                recordHistory: vi.fn(),
+                onError: reject,
+                submit: (...args) => {
+                  const pending = handler.processLine(...args);
+                  resolve(pending);
+                  return pending;
+                },
+              })
+            )
+              throw Error('Queue held');
+          });
+        await deliver(false);
+        expect(requests).toHaveLength(6);
+        expect(result(5)).toContain('wait for a new instruction');
+        expect(receiver).not.toHaveBeenCalled();
+        const manual = deliver(true);
+        await approval();
+        expect(receiver).not.toHaveBeenCalled();
+        chat.answerApproval({ outcome: 'approve', scope: 'once' });
+        await manual;
+        expect(receiver).toHaveBeenCalledOnce();
+        expect(requests).toHaveLength(8);
+        expect(result(7)).toContain('Controlled response');
+      } finally {
+        await close();
+      }
+    } finally {
+      connected.mockRestore();
+    }
+  },
+);
+
+function projectModelCatalog(network: () => Promise<never>): import('./chat.js').ChatModelsPort {
+  return {
+    boundModel: 'gpt-6.1-terra',
+    refresh: network,
+    refreshIfStale: network,
+    refreshNative: network,
+    load: () => ({
+      entries: [
+        {
+          provider: 'openai',
+          modelId: 'gpt-6.1-terra',
+          alias: 'local',
+          displayName: 'Parent',
+          priceKnown: false,
+          pricingSource: 'none',
+          deprecated: false,
+          available: true,
+          effortTiers: ['low', 'max'],
+          toolsQualified: true,
+        },
+      ],
+      refreshedAt: undefined,
+    }),
+    captureConnection: () => () => true,
+    changePreference: () => 'invalid',
+  };
+}
+
+it.each(
+  (['auto', 'accept-edits', 'ask', 'plan'] as const).flatMap((mode) =>
+    [true, false].map((inline) => ({ inline, mode })),
+  ),
+)(
+  'guards automatic, attached and adaptive turns through the next ordinary send · $mode standalone $inline',
+  async ({ inline, mode }) => {
+    const requests: LlmRequest[] = [];
+    const parent = scriptedResolver(
+      ['Seen', 'Reviewed', 'Plan', 'Ordinary'].map((answer) => textTurn(answer)),
+      'openai',
+      (q) => requests.push(q),
+    );
+    const children = scriptedResolver([textTurn('CONTROLLED_REPORT')], 'openai');
+    const network = vi.fn(() => Promise.reject(Error('Unexpected refresh')));
+    const { built, persister, chat, handler, delegation, policies, close } = await openChat(
+      parent,
+      false,
+      true,
+      { inline, adaptive: true, children },
+      true,
+      projectModelCatalog(network),
+    );
+    const cards: boolean[] = [];
+    const stop = chat.subscribe(() => {
+      const card = chat.getSnapshot().approval;
+      if (card)
+        queueMicrotask(() => {
+          if (chat.getSnapshot().approval === card) {
+            cards.push(card.cacheable);
+            chat.answerApproval({ outcome: 'reject' });
+          }
+        });
+    });
+    try {
+      persister.start();
+      built.session.start();
+      expect(handler.onModeChange(mode)).toBe(true);
+      const grants = handler.commandApprovals;
+      if (!(grants instanceof ApprovalCache)) throw Error('Missing cache');
+      grants.rememberAlways('write_file');
+      const turns: unknown[] = [];
+      const send = built.session.sendMessage.bind(built.session);
+      vi.spyOn(built.session, 'sendMessage').mockImplementation(async (...args) => {
+        // Probe the host's selected policy at turn entry. No write is dispatched.
+        const policy = policies.mock.calls.at(-1)?.[0];
+        const preview = { path: 'status.txt' };
+        const decision = await policy?.confirm?.({
+          toolId: 'write_file',
+          action: 'fs_write',
+          preview,
+          unredactedPreview: preview,
+        });
+        turns.push([policy?.hostLabel, decision?.outcome]);
+        return send(...args);
+      });
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Source',
+        task: 'Summarize',
+        tools: [],
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const operator = handler.reports?.activity?.delegations?.operator;
+      const picker = operator?.attachment;
+      if (!picker) throw Error('Missing picker');
+      const id = launch.worker.id;
+      await vi.waitFor(() => expect(operator.delivery?.(id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      const view = picker.preview(id, 1);
+      if ('reason' in view) throw Error(view.reason);
+      expect(picker.attach(view)).toEqual({ ok: true });
+      const chips = chat.getSnapshot().resultChips;
+      if (!chips) throw Error('Missing report');
+      const text = 'Explain the result.';
+      await chips.submit({
+        text,
+        display: text,
+        source: { text },
+        sent: vi.fn(),
+        pause: vi.fn<() => void>(),
+      });
+      await handler.processLine(
+        'Run an adaptive project review. Inspect the repository, split the reviews by topic and combine the findings.',
+      );
+      await handler.processLine('What time was the report received?');
+      expect(turns).toEqual([
+        ...Array.from({ length: 3 }, () => [mode === 'plan' ? 'plan' : 'ask', 'reject']),
+        [mode, mode === 'plan' ? 'reject' : 'approve'],
+      ]);
+      expect(cards).toEqual(mode === 'plan' ? [] : [false, false, false]);
+      expect(requests).toHaveLength(4);
+      for (const q of requests.slice(0, 2))
+        expect(JSON.stringify(q.messages.at(-1))).toContain('CONTROLLED_REPORT');
+      expect(requests[2]?.system).toContain('Project workflow instructions for this turn');
+      expect(requests[3]?.system).not.toContain('Project workflow instructions for this turn');
+      expect(chat.getSnapshot().mode).toBe(mode);
+      expect(grants.isAlways('write_file')).toBe(true);
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      stop();
       await close();
     }
   },
@@ -1511,7 +2797,7 @@ describe.each([false, true])('worker conversation on the inline host %s', (inlin
     }
   });
 
-  it.each(['direct', 'catalog', 'none', 'window', 'cap', 'turn'])(
+  it.each(['direct', 'catalog', 'none', 'window', 'cap', 'overshoot', 'turn'])(
     'checks %s continuity after an unrelated parent message',
     async (mode) => {
       const catalog = mode === 'catalog' || mode === 'none' || mode === 'window';
@@ -1557,7 +2843,7 @@ describe.each([false, true])('worker conversation on the inline host %s', (inlin
       const { delegation, built, persister, handler, close } = await openChat(root, false, false, {
         children: child,
         inline,
-        ...(mode === 'cap' ? { cap: 84 } : {}),
+        ...(mode === 'cap' || mode === 'overshoot' ? { cap: mode === 'cap' ? 84 : 83 } : {}),
       });
       const { delegates } = delegation;
       try {
@@ -1586,7 +2872,8 @@ describe.each([false, true])('worker conversation on the inline host %s', (inlin
         const subsequent = (n: number) =>
           delegates.delegationControl({ action: 'send', id, message: 'FOLLOW_' + String(n) });
         const retry = await subsequent(2);
-        if (mode === 'cap') {
+        if (mode === 'cap' || mode === 'overshoot') {
+          expect(tree?.worker(id)?.tokens).toEqual({ input: 60, output: 24 });
           expect(retry.status).toBe('refused');
           expect(requests).toHaveLength(2);
           expect(tree?.worker(id)?.resultAvailable).toBe(true);
@@ -1727,17 +3014,22 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
     'wrong-agent',
     'refuse-continue',
     'refuse-handoff',
+    'single-independent',
+    'single-handoff',
     'refuse-independent',
   ] as const)(
     'binds %s to a clean instruction before any worker send',
     async (scenario) => {
       const refused = scenario.startsWith('refuse-');
+      const single = scenario.startsWith('single-');
       const intent =
-        scenario === 'mixed' || scenario === 'refuse-independent'
+        scenario === 'mixed' ||
+        scenario === 'refuse-independent' ||
+        scenario === 'single-independent'
           ? 'independent'
           : scenario === 'wrong-agent' || scenario === 'refuse-continue'
             ? 'continue'
-            : scenario === 'refuse-handoff'
+            : scenario === 'refuse-handoff' || scenario === 'single-handoff'
               ? 'handoff'
               : scenario;
       const children: LlmRequest[] = [];
@@ -1750,7 +3042,11 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         files: ['bait.md'],
         tools: ['delegate_task'],
       };
-      const launch: [string, string, unknown] = ['new', 'delegate_task', forged];
+      const launch: [string, string, unknown] = [
+        'new',
+        'delegate_task',
+        single ? { ...forged, tools: ['read_file'], single_read: true } : forged,
+      ];
       const reuse: [string, string, unknown] = [
         'old',
         'delegation_control',
@@ -1808,7 +3104,13 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
         const text = refused
           ? 'Inspect the queue for choice-' + 'f'.repeat(32) + '.'
           : 'Inspect the queue on its current merits.';
-        await chips.submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
+        await chips.submit({
+          text,
+          display: text,
+          source: { text },
+          pause: vi.fn<() => void>(),
+          sent,
+        });
         expect(sent).toHaveBeenCalledOnce();
         expect(requests.length).toBeGreaterThanOrEqual(2);
         expect(requests[1]?.tools?.map((tool) => tool.name)).toEqual([
@@ -1830,7 +3132,7 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
               row.text.startsWith('Selected worker action was not started.'),
           );
         expect(notices).toHaveLength(
-          refused || scenario === 'mixed' || scenario === 'wrong-agent' ? 1 : 0,
+          single || refused || scenario === 'mixed' || scenario === 'wrong-agent' ? 1 : 0,
         );
         if (refused) {
           expect(requests[2]?.tools ?? []).toEqual([]);
@@ -1839,7 +3141,7 @@ describe.each([true, false])('explicit Activity assignment on the inline host %s
             .find((part) => part.type === 'tool_result');
           expect(receipt).toMatchObject({ isError: true, result: { status: 'refused' } });
         }
-        if (refused || scenario === 'mixed' || scenario === 'wrong-agent') {
+        if (single || refused || scenario === 'mixed' || scenario === 'wrong-agent') {
           expect(children).toHaveLength(1);
           expect(handler.delegationHost?.list()).toHaveLength(1);
           expect(tree.worker(id)?.revision).toBe(1);
@@ -2187,7 +3489,13 @@ it.each(
       expect(tree.choices?.inspect()).toHaveLength(2);
       const text = 'Review the fix with the prior analysis.';
       const sent = vi.fn();
-      await reviewOnce().submit({ text, display: text, source: { text }, pause: vi.fn(), sent });
+      await reviewOnce().submit({
+        text,
+        display: text,
+        source: { text },
+        pause: vi.fn<() => void>(),
+        sent,
+      });
       expect(sent).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(workers).toHaveLength(2));
       expect(workers[1]).toMatchObject({ model, reasoningEffort: effort });
@@ -2404,31 +3712,7 @@ it.each(
     for (let i = 0; i < count; i++)
       writeFileSync(join(folder, 'area' + String(i) + '.txt'), 'area' + String(i));
     const network = vi.fn(() => Promise.reject(new Error('Unexpected refresh')));
-    const modelCatalog: import('./chat.js').ChatModelsPort = {
-      boundModel: 'gpt-6.1-terra',
-      refresh: network,
-      refreshIfStale: network,
-      refreshNative: network,
-      load: () => ({
-        entries: [
-          {
-            provider: 'openai',
-            modelId: 'gpt-6.1-terra',
-            alias: 'local',
-            displayName: 'Parent',
-            priceKnown: false,
-            pricingSource: 'none',
-            deprecated: false,
-            available: true,
-            effortTiers: ['low', 'max'],
-            toolsQualified: true,
-          },
-        ],
-        refreshedAt: undefined,
-      }),
-      captureConnection: () => () => true,
-      changePreference: () => 'invalid',
-    };
+    const modelCatalog = projectModelCatalog(network);
     const { built, chat, handler, persister, close } = await openChat(
       resolver,
       false,
@@ -2780,7 +4064,13 @@ it.each(
         if (earlier) writeFileSync(join(cwd, 'area0.txt'), 'Changed after review');
         const text = 'Check this report.';
         const sent = vi.fn();
-        await chips.submit({ text, display: text, source: { text }, sent, pause: vi.fn() });
+        await chips.submit({
+          text,
+          display: text,
+          source: { text },
+          sent,
+          pause: vi.fn<() => void>(),
+        });
         expect(sent).toHaveBeenCalledTimes(earlier ? 0 : 1);
         expect(requests).toHaveLength(before + (earlier ? 0 : 1));
         if (!earlier) {
@@ -2810,7 +4100,7 @@ it.each(
             display: 'Review the report again',
             source: undefined,
             sent,
-            pause: vi.fn(),
+            pause: vi.fn<() => void>(),
           });
           expect(sent).toHaveBeenCalledTimes(2);
           const repeat = JSON.stringify(requests.at(-1)?.messages);
@@ -2832,9 +4122,13 @@ it.each(
             return verify(signal);
           });
           const prior = requests.length;
-          await chat
-            .getSnapshot()
-            .resultChips?.submit({ text, display: text, source: { text }, sent, pause: vi.fn() });
+          await chat.getSnapshot().resultChips?.submit({
+            text,
+            display: text,
+            source: { text },
+            sent,
+            pause: vi.fn<() => void>(),
+          });
           expect(check).toHaveBeenCalledOnce();
           expect(requests).toHaveLength(prior);
           check.mockRestore();
@@ -2845,4 +4139,614 @@ it.each(
     }
   },
   20000,
+);
+
+deliveryBaseline(
+  (providers, children, inline, maxActive) =>
+    openChat(providers, false, false, { inline, children, maxActive }),
+  workerToolRound,
+  latch,
+);
+
+it.each([true, false])(
+  'launches and continues only through an addressed operator review (inline %s)',
+  async (inline) => {
+    const dir = join(cwd, '.relavium', 'agents');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'reader.agent.yaml'),
+      [
+        'id: reader',
+        'provider: openai',
+        'model: gpt-6.1-terra',
+        'system_prompt: Check the supplied result.',
+        'tools: [list_agents]',
+        'limits: {max_turns: 6, max_tool_turns: 4}',
+      ].join('\n'),
+    );
+    const turns: LlmRequest[] = [];
+    const reviews: string[] = [];
+    let allow = false;
+    let prior: string[] = [];
+    const root = {
+      ...scriptedResolver([textTurn('parent response'), textTurn('second response')], 'openai'),
+      captureConnection: () => () => true,
+    };
+    const children = scriptedResolver(
+      [
+        workerToolRound(['one', 'list_agents', {}]),
+        workerToolRound(['two', 'list_agents', {}]),
+        textTurn('worker response'),
+        textTurn('next response'),
+      ],
+      'openai',
+      (request) => turns.push(request),
+    );
+    const { handler, persister, built, chat, close } = await openChat(
+      root,
+      false,
+      false,
+      {
+        inline,
+        shortChat: true,
+        rootTools: ['invoke_agent', 'delegation_control', 'delegation_status', 'list_agents'],
+        children,
+        review: (question) => {
+          prior.push(...(question.details ?? []));
+          if (question.allow === 'next') return Promise.resolve('allow');
+          reviews.push(prior.join(' '));
+          prior = [];
+          return Promise.resolve(allow ? 'allow' : 'deny');
+        },
+      },
+      true,
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const request = '/spawn reader Compare changed files';
+      await handler.processLine(request);
+      expect(reviews).toHaveLength(1);
+      expect(reviews[0]).toContain('Compare changed files');
+      expect(reviews[0]).toContain('parent');
+      expect(turns).toHaveLength(0);
+      expect(handler.delegationHost?.list()).toHaveLength(0);
+      allow = true;
+      await handler.processLine(request);
+      await vi.waitFor(() => expect(handler.delegationHost?.list()[0]?.status).toBe('completed'), {
+        timeout: 3000,
+      });
+      const id = handler.delegationHost?.list()[0]?.id;
+      if (!id) throw new Error('Missing worker');
+      await vi.waitFor(() => expect(chat.getSnapshot().state.status).not.toBe('running'));
+      expect(reviews).toHaveLength(2);
+      expect(reviews[1]).toMatch(/Turns 6 . Tool rounds per turn 4/u);
+      expect(turns).toHaveLength(3);
+      await handler.processLine('/tell ' + id + ' Check the last row');
+      expect(reviews[2]).toContain(id);
+      expect(reviews[2]).toMatch(/Turns 6 . Tool rounds per turn 4/u);
+      await vi.waitFor(() => expect(turns).toHaveLength(4));
+      expect(JSON.stringify(turns[3]?.messages)).toContain('Check the last row');
+      expect(handler.delegationHost?.list()).toHaveLength(1);
+      const receipts = chat
+        .getSnapshot()
+        .state.transcript.filter((entry) => entry.role === 'notice' && entry.agentActivity)
+        .map((entry) => entry.text);
+      expect(receipts).toContain('Starting ' + id + ' · /activity');
+      expect(receipts).toContain('Sent to ' + id + ' · /activity');
+      expect(JSON.stringify(store.loadMessages(built.sessionId))).not.toContain('/spawn reader');
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.each(
+  [true, false].flatMap((inline) => [true, false].map((corrected) => ({ inline, corrected }))),
+)(
+  'compares local verification with a single high-effort task choice (inline $inline, corrected $corrected)',
+  async ({ inline, corrected }) => {
+    const model = 'gpt-5.4';
+    const excluded = 'gpt-5.4-mini';
+    const cap = 1_000_000_000;
+    const premise = {
+      member: 'rules',
+      version: 'v1',
+      profile: 'local',
+      subject: 'duration',
+      unit: 's',
+      clause: 'local duration < 10 s',
+    };
+    const { clause: span, ...fields } = premise;
+    const wrong = { ...fields, span, operator: '<=', threshold: 10, passes: true };
+    const expected = { ...fields, span, operator: '<', threshold: 10, passes: false };
+    const packet = JSON.stringify({ premise, probe: 10, disputed: wrong });
+    const workers: LlmRequest[] = [];
+    const parents: LlmRequest[] = [];
+    const inquire = (id: string) =>
+      workerToolRound([
+        id,
+        'delegation_status',
+        {
+          view: 'models',
+          inquiry: { purpose: 'worker', tools: false, effort: 'high', review: true },
+        },
+      ]);
+    const scripts = [inquire('discover'), inquire('select')];
+    const parent = scriptedResolver(scripts, 'openai', (request) => {
+      parents.push(request);
+      if (parents.length !== 3) return;
+      const item = toolOutput(request, 'select');
+      const result = item?.type === 'tool_result' ? item.result : undefined;
+      const models: unknown[] =
+        result && typeof result === 'object' && 'models' in result && Array.isArray(result.models)
+          ? result.models
+          : [];
+      expect(models).toEqual([expect.objectContaining({ model })]);
+      const option = models[0];
+      if (!option || typeof option !== 'object' || !('choice' in option))
+        throw new Error('No approved reviewer');
+      scripts.push(
+        workerToolRound([
+          'check',
+          'delegate_task',
+          {
+            name: 'Boundary',
+            task: packet,
+            tools: [],
+            choice: { key: option.choice, effort: 'high' },
+          },
+        ]),
+        textTurn('Started'),
+        textTurn('Reviewed'),
+      );
+    });
+    const refresh = vi.fn(() => Promise.reject(new Error('Unexpected network access')));
+    const { built, chat, handler, close, persister } = await openChat(
+      parent,
+      false,
+      true,
+      {
+        inline,
+        spending: cap,
+        children: scriptedResolver(
+          [textTurn(JSON.stringify(corrected ? expected : wrong))],
+          'openai',
+          (request) => workers.push(request),
+        ),
+      },
+      true,
+      {
+        boundModel: 'gpt-6.1-terra',
+        refresh,
+        refreshIfStale: refresh,
+        refreshNative: refresh,
+        load: () => ({
+          entries: [model, excluded].map((modelId) => ({
+            provider: 'openai',
+            modelId,
+            displayName: modelId,
+            available: true,
+            effortTiers: ['high'],
+            priceKnown: true,
+            pricingSource: 'catalog',
+            pricing: priceModel(modelId),
+            deprecated: false,
+          })),
+          refreshedAt: undefined,
+        }),
+        changePreference: () => 'invalid',
+        captureConnection: () => () => true,
+      },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const costs = () => store.loadSessionCostBreakdown(built.sessionId);
+      // A host-side check needs neither an independent reader nor a new grant.
+      expect(checkReviewLimit(premise, 10, wrong)).toEqual({ state: 'contradicted' });
+      expect(checkReviewLimit(premise, 10, expected)).toMatchObject({
+        state: 'verified',
+        passes: false,
+      });
+      expect(costs().totalCostMicrocents).toBe(0);
+      expect(workers).toHaveLength(0);
+      expect(parents).toHaveLength(0);
+      expect(priceModel(excluded).inputPerMtokMicrocents).toBeLessThan(
+        priceModel(model).inputPerMtokMicrocents,
+      );
+      const consent = vi.spyOn(chat, 'requestInstructionConsent').mockImplementation((request) => {
+        const review = request.modelReview;
+        if (!review) throw new Error('Missing review');
+        const selected = review.options.findIndex((option) => option.title === model);
+        expect(selected).toBeGreaterThanOrEqual(0);
+        expect(review.options.some((option) => option.title === excluded)).toBe(true);
+        review.decision([selected], parents.length === 1 ? 'discover' : 'task', 'high');
+        return Promise.resolve('approve');
+      });
+      await handler.processLine('Check the local duration rule independently. ' + packet);
+      expect(consent).toHaveBeenCalledTimes(2);
+      expect(workers).toHaveLength(1);
+      expect(workers[0]).toMatchObject({ model, reasoningEffort: 'high' });
+      expect(JSON.stringify(workers[0]?.messages)).toContain('local duration < 10 s');
+      expect(refresh).not.toHaveBeenCalled();
+      const reader = handler.delegationHost?.list()[0];
+      const tree = handler.reports?.activity?.delegations?.operator;
+      if (!tree || !reader) throw new Error('Missing reviewer');
+      await vi.waitFor(() => expect(tree.delivery?.(reader.id, 1)).toContain('frame saved'), {
+        timeout: 3000,
+      });
+      expect(tree.attempts?.(reader.id)).toMatchObject([
+        { effort: 'high', model, provider: 'openai', revision: 1 },
+      ]);
+      expect(tree.choices?.inspect()).toHaveLength(0);
+      expect(tree.attachment?.preview(reader.id, 1, 'handoff')).toHaveProperty('reason');
+      const report = tree.result(reader.id);
+      if (report.status !== 'ok' || !report.result || report.truncated)
+        throw new Error('Incomplete reviewer response');
+      const actual: unknown = JSON.parse(report.result);
+      expect(checkReviewLimit(premise, 10, actual)).toEqual(
+        corrected
+          ? { state: 'verified', operator: '<', threshold: 10, passes: false }
+          : { state: 'contradicted' },
+      );
+      // The scripted requests each return ten input and five output tokens.
+      const expectedCost = (id: string) => {
+        const rate = priceModel(id);
+        return Math.round(
+          (rate.inputPerMtokMicrocents * 10 + rate.outputPerMtokMicrocents * 5) / 1_000_000,
+        );
+      };
+      expect(parents).toHaveLength(5);
+      const ledger = costs();
+      expect(ledger.rows).toHaveLength(2);
+      expect(ledger.rows.find((row) => row.model === model)).toMatchObject({
+        callCount: 1,
+        costMicrocents: expectedCost(model),
+      });
+      expect(ledger.rows.find((row) => row.model === 'gpt-6.1-terra')).toMatchObject({
+        callCount: 5,
+        costMicrocents: 5 * expectedCost('gpt-6.1-terra'),
+      });
+      expect(ledger.totalCostMicrocents).toEqual(
+        expectedCost(model) + 5 * expectedCost('gpt-6.1-terra'),
+      );
+      expect(ledger.totalCostMicrocents).toBeLessThanOrEqual(cap);
+      expect(ledger.coverage).toMatchObject({
+        unverified: false,
+        pendingInvocations: 0,
+        unknownCalls: 0,
+      });
+    } finally {
+      await close();
+    }
+  },
+  12000,
+);
+
+it.each([
+  { inline: true, peer: true },
+  { inline: false, peer: true },
+  { inline: false, peer: false },
+])(
+  'preserves independent work after retiring a nested question · inline $inline peer $peer',
+  async ({ inline, peer }) => {
+    const question = {
+      questions: [
+        {
+          header: 'Path',
+          question: 'Which way?',
+          multiSelect: false,
+          options: [
+            { label: 'Left', description: 'First' },
+            { label: 'Right', description: 'Second' },
+          ],
+        },
+      ],
+    };
+    const ask = () => workerToolRound(['ask', 'ask_user', question]);
+    const root: LlmRequest[] = [];
+    const providers = scriptedResolver([ask(), textTurn('root summary')], 'openai', (request) =>
+      root.push(request),
+    );
+    const base = scriptedResolver([], 'openai');
+    const provider = base.resolveProvider('openai');
+    if (!provider) throw Error('Missing test provider');
+    const held = latch();
+    const requests: string[] = [];
+    const children: typeof base = {
+      ...base,
+      resolveProvider: () => ({
+        ...provider,
+        stream: async function* (request) {
+          const last = JSON.stringify(request.messages.at(-1));
+          requests.push(last);
+          if (requests.length === 1)
+            yield* workerToolRound(
+              [
+                'left',
+                'delegate_task',
+                {
+                  name: 'Asker',
+                  task: 'Need a direction',
+                  context: 'leaf-question',
+                  tools: ['ask_user'],
+                },
+              ],
+              ...(peer
+                ? [
+                    [
+                      'right',
+                      'delegate_task',
+                      {
+                        name: 'Reader',
+                        task: 'Return a finding',
+                        context: 'leaf-independent',
+                        tools: [],
+                      },
+                    ] satisfies [string, string, unknown],
+                  ]
+                : []),
+            );
+          else if (last.includes('leaf-question')) yield* ask();
+          else if (last.includes('leaf-independent')) {
+            await held.promise;
+            yield* textTurn('Reader independent finding');
+          } else if (last.includes('Which way?')) yield* ask();
+          else if (last.includes('Reader independent finding'))
+            yield* textTurn('Separate finding collected');
+          else yield* textTurn('Collecting');
+        },
+      }),
+    };
+    const { delegation, built, persister, handler, chat, close } = await openChat(
+      providers,
+      false,
+      false,
+      { inline, questions: true, children, maxActive: 3 },
+    );
+    try {
+      persister.start();
+      built.session.start();
+      const launch = await delegation.delegates.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['ask_user', 'delegate_task', 'delegation_control'],
+      });
+      if (launch.status !== 'accepted') throw Error(launch.reason);
+      const tree = handler.reports?.activity?.delegations?.operator;
+      if (!tree) throw Error('Missing tree');
+      const status = () => tree.snapshot().workers.map((w) => [w.name, w.status]);
+      await vi.waitFor(() => expect(chat.getSnapshot().question).toBeDefined(), { timeout: 3000 });
+      const asker = tree.snapshot().workers.find((w) => w.name === 'Asker');
+      const stop = asker && tree.previewStop(asker.id);
+      if (!stop) throw Error('Missing stop');
+      expect(tree.confirmStop(stop)).toBe('requested');
+      await vi.waitFor(() => expect(chat.getSnapshot().question).toBeUndefined());
+      held.resolve();
+      if (peer)
+        await vi.waitFor(() => expect(status()).toContainEqual(['Reader', 'completed']), {
+          timeout: 2000,
+        });
+      await vi.waitFor(
+        () => expect(status()).toContainEqual(['Lead', peer ? 'completed' : 'failed']),
+        { timeout: 2000 },
+      );
+      expect(requests.filter((s) => s.includes('Which way?'))).toHaveLength(1);
+      expect(requests.filter((s) => s.includes('Reader independent finding'))).toHaveLength(
+        peer ? 1 : 0,
+      );
+      expect(
+        root.filter((r) => JSON.stringify(r.messages.at(-1)).includes('Which way?')),
+      ).toHaveLength(1);
+    } finally {
+      held.resolve();
+      await close();
+    }
+  },
+);
+
+it.each(['question', 'stream', 'delayed stream'] as const)(
+  'stops one chat during a %s and settles its late charge without closing the other root',
+  async (stage) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const base = scriptedResolver([], 'openai');
+    const provider = base.resolveProvider('openai');
+    if (!provider) throw Error('Missing provider');
+    const held = latch();
+    const unrelated = latch();
+    const inFlight: LlmRequest[] = [];
+    const completed: string[] = [];
+    const rootRequests: LlmRequest[] = [];
+    const ask = () =>
+      workerToolRound([
+        'ask',
+        'ask_user',
+        {
+          questions: [
+            {
+              header: 'Path',
+              question: 'Which way?',
+              multiSelect: false,
+              options: [
+                { label: 'Left', description: 'First' },
+                { label: 'Right', description: 'Second' },
+              ],
+            },
+          ],
+        },
+      ]);
+    const descriptors = new Map<string, number>();
+    const closed: string[] = [];
+    const open = (name: 'first' | 'second') =>
+      openChat(
+        scriptedResolver(
+          name === 'first' ? [ask()] : [textTurn('Collected')],
+          'openai',
+          (request) => {
+            if (name === 'second') rootRequests.push(request);
+          },
+        ),
+        false,
+        false,
+        {
+          inline: name === 'first',
+          namespace: name,
+          childBuilder: async (options) => {
+            const built = await buildChatSession(options);
+            const path = join(cwd, name);
+            const fd = openSync(path, 'wx');
+            descriptors.set(name, fd);
+            return {
+              ...built,
+              closeOutputStore: async () => {
+                await built.closeOutputStore?.();
+                closed.push(name);
+                closeSync(fd);
+                descriptors.delete(name);
+                rmSync(path);
+              },
+            };
+          },
+          questions: true,
+          children: {
+            ...base,
+            resolveProvider: () => ({
+              ...provider,
+              stream: async function* (request) {
+                inFlight.push(request);
+                try {
+                  if (name === 'second') {
+                    await unrelated.promise;
+                    yield* textTurn('Other finding');
+                  } else if (stage === 'question') {
+                    yield* ask();
+                  } else {
+                    yield { type: 'text_delta', text: 'partial' };
+                    await held.promise;
+                    yield stop();
+                  }
+                } finally {
+                  completed.push(name);
+                }
+              },
+            }),
+          },
+        },
+      );
+    const first = await open('first');
+    const second = await open('second');
+    const finished = vi.fn();
+    const detach = second.built.handle.subscribe((event) => {
+      if (event.type === 'session:turn_completed') finished();
+    });
+    try {
+      for (const root of [first, second]) {
+        root.persister.start();
+        root.built.session.start();
+        const result = await root.delegation.delegates.delegateTask({
+          name: 'Reader',
+          task: 'Inspect',
+          tools: ['ask_user'],
+        });
+        expect(result.status).toBe('accepted');
+        await vi.waitFor(() => expect(inFlight).toHaveLength(root === first ? 1 : 2));
+      }
+      if (stage === 'question')
+        await vi.waitFor(() => expect(first.chat.getSnapshot().question).toBeDefined());
+      expect(second.chat.getSnapshot().question).toBeUndefined();
+      const usage = first.built.delegatedUsage;
+      const owner = usage?.bindChild?.({ workerId: 'late', childRunId: 'late-reader' });
+      if (!usage || !owner) throw Error('Missing first ledger');
+      const model = first.built.agent.model;
+      const invocation = await usage.begin(
+        { model, nodeId: 'reader', round: 0, chainAttempt: 1 },
+        { owner, assignment: 1 },
+      );
+      const receipt = {
+        model,
+        nodeId: 'reader',
+        invocation,
+        attemptNumber: 1,
+        inputTokens: 17,
+        outputTokens: 11,
+        costMicrocents: 12345,
+        priced: true,
+      };
+      const stopping = first.handler.closeDelegations();
+      first.built.session.cancel();
+      await vi.waitFor(() => {
+        if (stage === 'question') expect(first.chat.getSnapshot().question).toBeUndefined();
+        else expect(inFlight[0]?.signal?.aborted).toBe(true);
+      });
+      expect(inFlight[1]?.signal?.aborted).toBe(false);
+      let outstanding: number | undefined;
+      if (stage === 'delayed stream') {
+        await vi.advanceTimersByTimeAsync(3100);
+        await stopping;
+        const coverage = store.loadSessionCostBreakdown(first.built.sessionId).coverage;
+        outstanding = coverage.pendingInvocations + coverage.unknownCalls;
+      }
+      held.resolve();
+      await stopping;
+      await vi.waitFor(() => expect(closed).toEqual(['first']));
+      const fd = descriptors.get('second');
+      if (fd === undefined) throw Error('Missing second descriptor');
+      expect(fstatSync(fd).isFile()).toBe(true);
+      expect(readdirSync(cwd)).toEqual(['second']);
+      const total = () => store.loadSessionCostBreakdown(first.built.sessionId).totalCostMicrocents;
+      const before = total();
+      await usage.record(receipt);
+      await usage.record(receipt);
+      expect(total()).toBe(before + 12345);
+      unrelated.resolve();
+      await vi.waitFor(() => expect(finished).toHaveBeenCalledTimes(1));
+      expect(rootRequests).toHaveLength(1);
+      expect(JSON.stringify(rootRequests[0]?.messages)).toContain('Other finding');
+      expect(inFlight).toHaveLength(2);
+      const costs = createSessionUsageStore(client.db);
+      const rows = (sessionId: string) => costs.loadChildCosts({ sessionId })?.rows;
+      expect(
+        rows(first.built.sessionId)?.find((r) => r.childRunId === owner.childRunId),
+      ).toMatchObject({
+        calls: 1,
+        costMicrocents: 12345,
+        pendingInvocations: 0,
+      });
+      const rate = priceModel(model);
+      const paid = Math.round(
+        (rate.inputPerMtokMicrocents * 10 + rate.outputPerMtokMicrocents * 5) / 1_000_000,
+      );
+      expect(paid).toBeGreaterThan(0);
+      const one = { calls: 1, pendingInvocations: 0, costMicrocents: paid, unknownCalls: 0 };
+      expect(
+        rows(first.built.sessionId)?.filter((r) => r.childRunId !== owner.childRunId),
+      ).toMatchObject([one]);
+      expect(rows(second.built.sessionId)).toMatchObject([one]);
+      expect(store.loadSessionCostBreakdown(second.built.sessionId).totalCostMicrocents).toBe(
+        2 * paid,
+      );
+      expect(before).toBe((stage === 'question' ? 2 : 1) * paid);
+      expect(total()).toBe(before + 12345);
+      if (stage === 'delayed stream') expect(outstanding).toBe(2);
+    } finally {
+      held.resolve();
+      unrelated.resolve();
+      detach();
+      try {
+        await first.close();
+        await second.close();
+      } finally {
+        for (const fd of descriptors.values()) closeSync(fd);
+      }
+    }
+    expect(closed).toEqual(['first', 'second']);
+    expect(descriptors.size).toBe(0);
+    expect(completed).toEqual(['first', 'second']);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(readdirSync(cwd)).toEqual([]);
+    client.sqlite.close();
+    expect(client.sqlite.open).toBe(false);
+    expect(readdirSync(join(home, '.relavium'))).toEqual(['history.db']);
+  },
 );

@@ -309,9 +309,9 @@ test('secrets workload corrections retain independent complete-count and reader-
   for (const [id, file, expectedTests] of [
     ['run-dispatch-stdin-forwarding', 'apps/cli/src/commands/dispatch.test.ts', 33],
     ['run-commander-diagnostic-projection', 'apps/cli/src/run.test.ts', 50],
-    ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 87],
-    ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 87],
-    ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 79],
+    ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 101],
+    ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 101],
+    ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 91],
     ['export-command-review-notice', 'apps/cli/src/commands/chat-export.test.ts', 20],
     // Seventeen interruption-disclosure and five denial-printer cases extend 143; MVP-4's chat `/permissions` cases and the chat-mode wiring take it to 171; MVP-8 step 3's /workflows case takes it to 172; MVP-8 step 5 and its follow-ups (the /agent, /agents, /import and /pricing entries and the typed-word rule) take it to 185; MVP-6's delegation, activity and authoring cases take it to 201.
     // PR #106 adds five provider-selection and restored-chat cases.
@@ -322,8 +322,8 @@ test('secrets workload corrections retain independent complete-count and reader-
     ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 52],
     ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 52],
     // PR #108 adds two plain chat cases for the bounded provider diagnostics.
-    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 231],
-    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 231],
+    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 232],
+    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 232],
     ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 28],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);
@@ -402,7 +402,7 @@ test('secrets workload corrections retain independent complete-count and reader-
     ].map((id) => [id, ['packages/core/src/tools/bounding.test.ts'], 235]),
     ['url-nested-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
     ['url-journal-ambiguity', ['packages/core/src/tools/url-credentials.test.ts'], 45],
-    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 161],
+    ['core-unsettled-refusal', ['packages/core/src/tools/registry.test.ts'], 165],
     ...[
       'diagnostic-joined-before-masking',
       'diagnostic-joined-original-boundary',

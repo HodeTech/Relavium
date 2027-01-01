@@ -211,12 +211,14 @@ export function createRunHandle(
 export function createClosedRunHandle(
   runId: string,
   eventConsumption: EventConsumption = 'iterated',
+  recovered?: RunEvent,
 ): RunHandle {
   const primary = new BoundedEventStream<RunEvent>(
     DEFAULT_STREAM_CAPACITY,
     undefined,
     eventConsumption,
   );
+  if (recovered) primary.push(recovered);
   primary.close();
   const departure = Promise.resolve<RunDeparture>(
     Object.freeze({ kind: 'closed', moneyDurability: 'durable', effectNeedsAttention: false }),
@@ -228,16 +230,12 @@ export function createClosedRunHandle(
     cancel: () => undefined,
     depart: () => departure,
     whenConsumersReady: () => Promise.resolve(),
-    // A closed stream buffers nothing and throttles nobody, so the ceiling is reported as the default and
-    // the depth as zero. Stated rather than omitted: a producer awaiting this handle is told "go ahead",
-    // which is right — there is no consumer left to protect.
-    highWaterMark: DEFAULT_STREAM_CAPACITY,
-    bufferedCount: 0,
-    // The run terminated in a PRIOR process and its terminal is in the persisted log — that is what makes
-    // this handle closed at all. Reporting anything else would be a guess about a write we did not make.
+    // Only a terminal first committed during this recovery is delivered.
+    highWaterMark: primary.highWaterMark,
+    get bufferedCount() {
+      return primary.bufferedCount;
+    },
     durability: () => 'durable',
-    // The terminal is in the PERSISTED log, not in this process — re-delivering a closed handle re-emits
-    // nothing, so there is no code to report. A caller that needs it reads `relavium logs <runId>`.
-    terminalError: () => undefined,
+    terminalError: () => (recovered?.type === 'run:failed' ? recovered.error.code : undefined),
   };
 }

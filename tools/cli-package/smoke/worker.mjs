@@ -174,6 +174,7 @@ async function exerciseInstalledSmoke({ packageRoot, supportRoot, artifactSha256
     const Database = require('better-sqlite3');
     const context = {
       root,
+      packageRoot,
       Database,
       cli,
       environment,

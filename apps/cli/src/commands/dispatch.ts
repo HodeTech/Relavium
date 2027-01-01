@@ -327,20 +327,23 @@ export function buildAgentRunArgs(input: CommandInput): AgentRunCommandArgs {
   };
 }
 
-/** `gate <runId>` — a missing runId is a clean invocation fault (a bare `gate` without the `list` subcommand). */
+/** Only the private operator inventory accepts an omitted run outside gate list. */
 export function buildGateArgs(input: CommandInput): GateCommandArgs {
   const runId = optPositional(input, 0);
-  if (runId === undefined) {
+  const closePrivate = optString(input.options['closePrivate']);
+  if (runId === undefined && !closePrivate) {
     throw new CliError(
       'invalid_invocation',
-      '`relavium gate` requires a <runId> (or use `relavium gate list`).',
+      '`relavium gate` requires a <runId> (or use `relavium gate list` or `relavium gate --close-private <sessionId>`).',
     );
   }
   const comment = optString(input.options['comment']);
   const inputValue = optString(input.options['input']);
   const gate = optString(input.options['gate']);
   return {
-    runId,
+    runId: runId ?? '',
+    ...(closePrivate !== undefined ? { closePrivate } : {}),
+    ...(boolFlag(input.options['closeTree']) ? { closeTree: true } : {}),
     approve: boolFlag(input.options['approve']),
     reject: boolFlag(input.options['reject']),
     secretStdin: boolFlag(input.options['secretStdin']),

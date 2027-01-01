@@ -140,6 +140,9 @@ later turn on the same model. Absence of the field cannot establish a
 title request. The [durable association](../shared-core/database-schema.md#title-requests)
 governs attribution after a restart. No event includes an excerpt or name.
 
+See [child and nested-run attribution](#child-and-nested-run-attribution)
+for the optional origin of a delegated receipt or a child workflow.
+
 Persisted session hosts publish one `cost:updated` after the direct actual writer acknowledges.
 Its amount, unpriced-call count and coverage come from one atomic durable breakdown, including
 historical receipts settled since construction or resume. Pending/disposition and session lifecycle
@@ -196,8 +199,8 @@ export type RunEvent =
 | `type` | Meaning | Key payload fields |
 | --- | --- | --- |
 | `run:started` | A run began. | `workflowId` (the `workflows.id` **UUID** FK, not the authored slug — [ADR-0022](../../decisions/0022-run-references-workflow-by-uuid.md)), `inputs` (secret-typed inputs **masked** — see [Security](#security-credential-boundaries-and-sensitive-content)), `executionMode: 'local' \| 'cloud' \| 'managed'` |
-| `run:admission_contract` | First owned durable event (sequence 1) for an attested run; strict replay checks its position and event version; the CLI resume path separately compares admission metadata with the persisted run row. See [ADR-0195](../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md). | `version` (positive safe integer; 1 = staging, 2 = initial text/data, future profiles use distinct versions); no authority or credential payload |
-| `run:dispatch_blocked` | Durable v2 admission hold; no fabricated human gate or media job. Records the affected unentered work and immutable continuation basis. | `reason: 'catalog_unavailable' \| 'route_changed' \| 'authority_changed'`, `nodes: [{ nodeId, nextAttemptNumber, deadlineAt? }]` (1–512 distinct node IDs) |
+| `run:admission_contract` | First owned durable event (sequence 1) for an attested run; strict replay checks its position and event version; the CLI resume path separately compares admission metadata with the persisted run row. See [ADR-0195](../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md). | `version` (positive safe integer; 1 = staging, 2 = initial text/data, 3 = reviewed composition, future profiles use distinct versions); no authority or credential payload |
+| `run:dispatch_blocked` | Durable text-profile admission hold; no fabricated human gate or media job. Records the affected unsent work and immutable continuation basis. | `reason: 'catalog_unavailable' \| 'route_changed' \| 'authority_changed'`, `nodes: [{ nodeId, nextAttemptNumber, deadlineAt?, startedSequenceNumber? }]` (1–512 distinct node IDs) |
 | `run:dispatch_released` | Exact current-writer transition from the durable hold, under the lease and append guard. Continue preserves retry evidence; abandonment and cancellation are one transaction. | `blockedSequenceNumber`, `disposition: 'continue' \| 'abandon'` |
 | `node:started` | A node began executing. | `nodeId`, `nodeType`, `attemptNumber?` (1-based; absent ⇒ attempt 1, present + >1 ⇒ a node-retry re-dispatch — 1.S) |
 | `agent:token` | A streaming LLM token from an agent node. | `nodeId`, `token`, `model` |
@@ -223,6 +226,25 @@ export type RunEvent =
 | `run:failed` | The run failed. | `error: {code, message, retryable, nodeId?, correlationId?}` (`code` is an [`ErrorCode`](#error-code-taxonomy); `nodeId` is the root-cause node; `correlationId` joins to the internal log — ADR-0036), `partialOutputs`, `cumulativeCostMicrocents?` (the run-wide running total at failure — the durable fail-cost for a **paid media job** a sibling node's failure abandoned, whose lone estimate addend is folded just before this terminal _after_ the root-cause `node:failed` snapshot, 2.S/D-GC [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §5; mirrors `run:cancelled` and the `run:completed` counterpart `totalCostMicrocents`) |
 | `run:cancelled` | The run was cancelled. | `cumulativeCostMicrocents?` (the run-wide running total at cancellation — the durable fail-cost for a **paid media job** pending at the cancel, whose lone estimate addend is folded just before this terminal, 2.S/D-GC [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §5; the `run:completed` counterpart is `totalCostMicrocents`) |
 | `cost:attempt_settled` | **One settled provider attempt's REALIZED charge, made durable** ([ADR-0076](../../decisions/0076-durable-per-attempt-realized-cost-ledger.md)) — the realized twin of `budget:estimate_committed`, emitted from the same callback and joined at the same barriers ([ADR-0077](../../decisions/0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md)). It exists because `cost:updated` is streamed and never persisted, so before this event a crash mid-agent-loop discarded every charge since the last node boundary — and the resumed run spent it AGAIN, against a cap understated by exactly that amount. **RUN-ONLY** (`runId` always, never `sessionId`), unlike `cost:updated` and unlike its estimate twin: the session path already records the same per-attempt increment into `session_costs` synchronously (ADR-0070 + `#W15-4`), so it needs no arm here. **Scope:** it covers the provider attempts of an AGENT TURN. A media job's realized cost (ADR-0045 §5) does **not** emit one and does not need to — it is already durable through the `node:completed` / `node:failed` / `run:*` cumulative snapshots. And no cost event of any kind makes a TOOL EFFECT idempotent; that is a separate decision about a separate failure. | `nodeId`, `model`, `attemptNumber` (**required**, 1-based within-chain — optional on `cost:updated` only because that event predates this one and has historical rows; a per-attempt ledger row that cannot say which attempt it is, is not a ledger), `inputTokens`, `outputTokens`, optional `cacheReadTokens` and `cacheWriteTokens`, `costMicrocents` (**this attempt's delta**, not a cumulative — `0` is reachable for an unpriced or genuinely free model; a delta a restoring reader must **never sum** — see the fold rule below), `cumulativeCostMicrocents` (the run-wide total **after** this attempt — a durable ABSOLUTE total, and one of the inputs a restoring reader takes `Math.max` over; the fold rule below is the canonical statement), `priced` (**required**, same reason as `attemptNumber`: without it `costMicrocents: 0` with real tokens cannot distinguish *could not price* from *genuinely free*, which is the ambiguity a ledger exists to remove) |
+
+Under [ADR-0285](../../decisions/0285-resume-a-started-private-attempt-before-provider-entry.md)
+a private v2 hold may identify the original `node:started` by its positive
+`startedSequenceNumber`. In that case `nextAttemptNumber` is the number of
+that same attempt. The original deadline, dispatch count and joined proof
+of non-entry must survive restoration. Omission retains the unstarted
+dispatch meaning. A release that survives an interruption is consumed
+once. Separately confirmed cancellation after release appends only
+`run:cancelled`.
+
+The [v3 composition profile](../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+uses the same proof for an unsent text attempt. A release before a
+new start survives a crash under its exact recorded sequence. Recheck
+the complete tree and all live owners before dispatch. A pending
+subworkflow rejoins its bound child. A failed sibling or another
+unfinished start without a safe continuation prevents further work.
+When the durable budget authorization precedes a missing display
+event, derive the original question from the frozen allowance and
+deadline. Reconstructing the question writes no event.
 
 A failed managed command can carry `managedCommandAttention` on its tool result even when the turn is cancelled.
 Its optional `progress` has the observed exit code, number of confirmed writes, whether a later write needs verification, and the publication and cleanup states. It carries no paths or command output. The operator can see what needs inspection before repeating the command.
@@ -261,10 +283,12 @@ event shape under `--json` ([ADR-0139](../../decisions/0139-a-workflow-run-is-ho
 The [event bus](../../../packages/core/src/engine/event-bus.ts) defaults
 `includeAttemptEvidence` to true. Home and interactive runs can persist
 this evidence. The CLI sets the option to false when preparing a workflow
-run or resumption under `--json`. Only then does the bus omit the field
-before persistence and delivery. The NDJSON renderer serializes the event
-it receives. Consequently `logs --json` can replay evidence already recorded
-by another surface.
+run or resumption under `--json`. The bus omits the field from live
+delivery and normally from persistence. A completed [required answer](workflow-yaml-spec.md#agent-node)
+retains its validated receipt in history even then. A later owner needs
+the receipt before applying a decision. The NDJSON renderer serializes
+the projected event. `logs --json` replays stored events and can show
+this receipt or evidence already recorded by another surface.
 [The closed schema](../../../packages/shared/src/run-event.ts) carries
 the processing stage and what was observed at the model boundary.
 
@@ -685,7 +709,7 @@ export type SessionEvent =
   | SessionStartedEvent       // 'session:started'   — { agentRef, model, context }
   | SessionContextLoadedEvent // 'session:context_loaded' — context counts
   | SessionTurnStartedEvent   // 'session:turn_started'   — a user message began an assistant turn
-  | SessionTurnCompletedEvent // 'session:turn_completed' — { stopReason, tokensUsed, toolHistory?, interruption?, error? }; `interruption?: { reason, code? }` (ADR-0119, implemented as MVP-3c) is set exactly when the engine retained an aborted/failed/denied/`turn_limit` turn — the persister writes the interruption row iff it is present; stopReason is the SESSION superset (the 5 LLM StopReasons + 'aborted' — the EA7 mid-turn abort, ADR-0057)
+  | SessionTurnCompletedEvent // 'session:turn_completed' — { stopReason, tokensUsed, toolHistory?, interruption?, error? }; `interruption?: { reason, code?, responseLimit?: { requested, allowed } }` (ADR-0119, implemented as MVP-3c) is set exactly when the engine retained an aborted/failed/denied/`turn_limit` turn — the persister writes the interruption row iff it is present; stopReason is the SESSION superset (the 5 LLM StopReasons + 'aborted' — the EA7 mid-turn abort, ADR-0057)
   | SessionUndoAppliedEvent   // session:undo_applied, counts from a user revert
   | SessionCancelledEvent     // 'session:cancelled' — cancel() was called; the session ends (terminal). NOT a mid-turn abort (EA7), which keeps the session alive — see session:turn_completed{stopReason:'aborted'}.
   | SessionExportedEvent      // 'session:exported'  — { workflowPath } (chat-to-workflow export)
@@ -695,6 +719,12 @@ export type SessionEvent =
   | SessionCompactedEvent     // 'session:compacted' — { reason:SessionCompactionReason, summary, keptMessageCount, keptTurnCount?, tokensBefore, tokensAfter, tokensUsed } (ADR-0062: model-summarised compaction; tokensUsed is the summarization spend, accounted to the session budget)
   | SessionTrimmedEvent;      // 'session:trimmed'   — { reason:'manual'|'auto-fallback', keptMessageCount, keptTurnCount?, droppedMessageCount } (ADR-0062: deterministic history trim, no LLM call, no cost; the view surfaces the auto-fallback trim)
 ```
+
+For CLI session NDJSON only, project the optional verified width pair
+as `responseLimit` on the outer `session:turn_completed` event. Keep
+`interruption` at `{ reason, code? }` for strict older clients. Omit
+the counts on all other stops. The in-process event and stored marker
+use the nested pair in the [session contract](agent-session-spec.md#interrupted-turns--adr-0119).
 
 `SessionCompactionReason` is `manual | auto-threshold | pre-send | overflow-recovery`.
 All compaction/trim events are side events, never stream terminals. The engine opens
@@ -713,6 +743,10 @@ owns operation policy. Only successful `session:compacted` and deterministic `se
 write append-only boundary markers; pending users are excluded from `keptTurnCount`. A trim
 fallback follows an ordinary failed after-turn operation and is distinct from its failed-moment
 terminal. Budget refusal and cancellation never trigger it.
+
+The optional interruption on `session:turn_completed` can carry a verified
+response width. Follow the [retained marker](agent-session-spec.md#interrupted-turns--adr-0119)
+for its exact shape. No rejected arguments enter this marker.
 
 A turn that **fails** (a provider error, a rate limit, an exhausted budget cap) still emits `session:turn_completed` with an `error?: { code, message, retryable, correlationId? }` — the same closed [`ErrorCode`](#error-code-taxonomy) taxonomy and secret-free correlation id as run events (ADR-0036) — so a surface can render the failure rather than a silent stall. On such a failure `tokensUsed` carries the turn's **real accumulated usage** — non-zero when a provider had already engaged before the failure (e.g. a tool round or a later turn that then failed), and zero when the failure was pre-egress (a no-plan-entries / budget-pause / hard-cap block engaged no provider); EA2, [ADR-0055](../../decisions/0055-cli-host-capability-seam-tool-environment-factory.md). When the engine **retains** the turn — one the provider had accepted (it returned content) that ended by the abort or a classified error ([ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)) — the event also carries `interruption`, the user's message stays in the transcript and the persister writes one interruption row; every other failed turn is rolled back as before. A **cancellation** is distinct: it emits `session:cancelled` (not `turn_completed`) and the in-flight user message is rolled back from the transcript, so a cancelled turn leaves no partial assistant turn behind (see [agent-session-spec.md](agent-session-spec.md)). A **mid-turn abort** (ADR-0057 EA7, the `Esc` interrupt) is distinct from BOTH: it settles **one** `session:turn_completed` with `stopReason: 'aborted'` and **no** `error` (it is user-initiated, not a failure), and **keeps the session alive** (→ idle); a turn the provider had already accepted (returned content) is **retained** as an interrupted turn (`interruption: { reason: 'aborted' }`, [ADR-0119](../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md)), while an abort before the provider returned anything rolls its pending user message back (the rules are in the session spec's *Not retained* list) — it is **not** `session:cancelled` (the session continues). `'aborted'` is a session-only stop-reason (the `@relavium/llm` `StopReason` stays its five values).
 
@@ -760,6 +794,25 @@ Historical contexts containing `variables` remain readable. See the
 [session contract](agent-session-spec.md#named-invocation-data-mvp-6-step-3) for projection and lifetime.
 
 **The session stream (`SessionHandle`, 1.W).** A session is **long-lived across turns**, so — unlike a run's exactly-one-terminal `RunHandle` — the `SessionHandle.events` async-iterable stays **open across turns**: `session:turn_completed` is a per-turn boundary, **not** a stream terminal. The stream closes **only** on `session:cancelled` (the session's sole terminal); `session:exported` is a side event (1.Z), never a terminal. The bus assigns the **per-session** `sequenceNumber` — a monotonic counter keyed on `sessionId`, independent of any run's `runId` counter on the same shared bus (ADR-0036 "one bus, two namespaces") — with the **same** gap-detection / resync rule as a run. `AgentSession` (1.V) emits *envelope-free* drafts through its injected `SessionEventSink`; 1.W's `createSessionEventSink` attaches the `sessionId` and the bus stamps the `sequenceNumber` + `timestamp` at the one authoritative translation point. The bus's validation gate accepts both families via the combined `RunOrSessionEventSchema` (`@relavium/shared`). `agent:file_patch_proposed` is **run-only** (it carries `runId`, emitted by the `AgentRunner` workflow adapter — not the shared turn core), so it is **not** part of a session stream; `createSessionEventSink` drops it defensively at the seam. By contrast, `agent:token` / `agent:reasoning` (EA6), `agent:approval_requested` (ADR-0057 EA3/EA5) are dual-envelope events the chat session path emits, so the sink **carries** them (they are not run-only). `budget:estimate_committed` (ADR-0074 §2) is dual-envelope and the sink carries it too, and the session governor emits it when a conservative commitment is retained. `cost:usage_pending` and `cost:usage_disposition` ([ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md)) are dual-envelope and belong to the exported `SessionStreamHandleEvent` union for both iteration and subscription. Their session host publishes only after the SQLite usage writer acknowledges the corresponding mutation. `cost:coverage_started` remains a run-only production event: a session establishes its coverage basis in SQLite rows. `cost:attempt_settled` ([ADR-0076](../../decisions/0076-durable-per-attempt-realized-cost-ledger.md)) is **run-only like `agent:file_patch_proposed`**. The session supplies the same turn-core money port, but its host acknowledges the direct `session_costs` writer and publishes `cost:updated` rather than a run-only ledger event ([ADR-0070](../../decisions/0070-durable-per-model-session-cost-attribution.md), [ADR-0077](../../decisions/0077-realized-cost-ledger-uses-the-conservative-commitment-barrier.md)). The [session publication contract](#event-envelope) above governs the amount/coverage tuple and ACK before the next egress (`#W15-4`).
+
+### Child and nested-run attribution
+
+[ADR-0280](../../decisions/0280-correlate-delegated-costs-and-nested-workflow-runs.md)
+adds two optional display fields, each a nonempty identifier of at most 256
+characters. A delegated session `cost:updated` can name the producing
+`childRunId`. It requires `delegated: true`, an invocation and a distinct
+root `sessionId`. A forwarded receipt keeps its original child. A title
+or workflow charge cannot carry this field. An older unlabelled charge
+has no known child. Resolve outstanding usage through the
+[child association](../shared-core/database-schema.md#child-attribution).
+
+Only a nested run's `run:*` lifecycle events can name its immediate
+`parentRunId`, distinct from the child's `runId`. Keep each stream's
+sequence and accounting separate. Keep parent run identifiers out of
+session and strict usage envelopes. The owning store and reader must
+both support the relationship before emission. A display reader can omit this field.
+Continuation requires compatible durable parentage and a matching
+dispatch attempt. Event text alone cannot establish either.
 
 ## Workflow governance and reserved events
 
@@ -1019,3 +1072,20 @@ An adopted catalog view is checked when the host resolves and admits work.
 There is no public `session:catalog_changed` event. Catalog and provider
 content cannot supply approval events. Raw credentials, price files and
 provider response bodies stay outside the event stream.
+
+### Composition ownership
+
+[Admission version 3](../../decisions/0283-compose-authored-workflows-under-the-root-run.md)
+keeps a separate sequence per run. Each child carries its immediate
+`parentRunId` on lifecycle events. Match a gate decision to the run,
+node and pending gate id. A child wait does not create a human gate.
+For a quoted tree allowance, `limitingRunIds` identifies the one to
+four distinct owners that require approval for this same dispatch.
+An owner outside the path cannot spend it. An ordinary allowance
+omits the list. Replay still requires the [durable assignment](../shared-core/database-schema.md#workflow-composition).
+
+On a composed run, `run:paused.pendingChildRunIds` names parked direct
+children. The aggregate can have zero human gates. Reopen the root
+to reach those waits. Do not manufacture a gate id or replay a question
+from a display event. After a terminal, a final usage disposition can
+retire the exact outstanding v3 invocation once. It cannot reopen work.

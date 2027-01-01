@@ -1038,6 +1038,7 @@ workflow:
                 results.push(event.error?.code ?? event.stopReason);
             });
             try {
+              child.bindWorkerUsage('work-' + randomUUID(), () => 1);
               child.session.start();
               await child.session.sendMessage('hello');
               expect(results).toEqual([expected]);

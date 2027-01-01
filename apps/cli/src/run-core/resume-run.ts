@@ -1,3 +1,12 @@
+import {
+  pendingPrivateRelease,
+  assertPrivateTerminalClear,
+  restorePrivateReview,
+  verifyPrivateOwner,
+  type PrivateResumeReview,
+  type PrivateDispatchRequest,
+} from './private-resume.js';
+import { privateAdmissionChecks, type PrivateTextRunPreparation } from './prepare-run.js';
 import { tryReconcile } from '../history/reconcile-warning.js';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -79,6 +88,7 @@ import {
 import { assertBudgetDecision, resumeCommandBase, selectBudgetGate } from '../gate/budget.js';
 import { assertDecisionFitsGateType } from '../gate/decision.js';
 import { acquireNativeResource } from '../process/acquire-native-resource.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import { CliError } from '../process/errors.js';
 import type { CliIo } from '../process/io.js';
 import {
@@ -87,6 +97,7 @@ import {
 } from '../process/native-process-owner.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
+import { relaviumRunCommand } from '../render/run-command-text.js';
 import { redactSourceExcerpt, sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
@@ -167,6 +178,7 @@ function isExistingDirectory(path: string): boolean {
 async function resumeOrFail(
   engine: WorkflowEngine,
   params: Parameters<WorkflowEngine['resumeFromCheckpoint']>[0],
+  conflict: () => string,
 ): Promise<RunHandle> {
   try {
     return await engine.resumeFromCheckpoint(params);
@@ -176,6 +188,8 @@ async function resumeOrFail(
       // process is running this gate right now; the caller should retry shortly, not conclude the command
       // was malformed. Every other engine-state refusal is a permanent invocation fault.
       const code = isTransientEngineStateError(err) ? 'run_owned_elsewhere' : 'invalid_invocation';
+      if (code === 'run_owned_elsewhere' && params.gateId)
+        throw new CliError(code, conflict(), { cause: err });
       throw new CliError(code, `cannot resume run ${params.runId}: ${err.message}`, {
         cause: err,
       });
@@ -269,6 +283,8 @@ export interface ResumeRunHost {
  * ([ADR-0139](../../../../docs/decisions/0139-a-workflow-run-is-hosted-inside-the-home.md) §1, §2).
  */
 export interface ResumeRunPorts {
+  /** Only a live, attended chat owner can supply this review. */
+  readonly privateReview?: PrivateResumeReview;
   /** Open the history database. The host's `captureClose` custody applies, exactly as for any native resource. */
   readonly openDb: (captureClose: (close: () => void) => void) => {
     readonly db: Db;
@@ -360,7 +376,7 @@ type ResumeKeys = ReturnType<NonNullable<ResumeRunDeps['resolveKeys']>>;
  * what it acquires is registered in `resources` for the host to release.
  */
 export async function resumeRun(
-  request: ResumeRunRequest,
+  request: ResumeRunRequest | PrivateDispatchRequest,
   deps: ResumeRunDeps,
   host: ResumeRunHost,
   ports: ResumeRunPorts,
@@ -377,7 +393,10 @@ export async function resumeRun(
     resources,
     nativeProcesses: nativeProcessesForInvocation(lifetime.invocation),
   };
-  const reviewed = request.kind === 'media' ? undefined : request.reviewedGate;
+  const reviewed =
+    request.kind === 'media' || request.kind === 'private-dispatch'
+      ? undefined
+      : request.reviewedGate;
   const checkReviewedGate = () => {
     if (
       reviewed &&
@@ -394,7 +413,23 @@ export async function resumeRun(
   await yieldImmediate();
   const parked = loadParkedRun(ctx, reviewed);
   const { db, workflow, snapshot } = parked;
-  const disposition = decideResume(parked, request, ctx);
+  const hold =
+    request.kind === 'private-dispatch' ? parked.checkpoint.pendingDispatchHold : undefined;
+  const released = request.kind === 'private-dispatch' && pendingPrivateRelease(parked.checkpoint);
+  if (
+    request.kind === 'private-dispatch' &&
+    (!ports.privateReview ||
+      parked.liveLease ||
+      (!released && (!hold || hold.sequenceNumber !== ports.privateReview.lastSequenceNumber)))
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'Inspect the current private suspension before continuing.',
+    );
+  const disposition: ResumeDisposition =
+    request.kind === 'private-dispatch'
+      ? { kind: 'proceed', answer: undefined }
+      : decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
 
   // Unmarked CLI history identifies the job, but cannot prove the account.
@@ -414,24 +449,25 @@ export async function resumeRun(
   const rejectsBudget =
     answer?.request.kind === 'budget' && answer.request.decision.decision === 'rejected';
   const admission = verifyResumeCatalogContract(snapshot, parked.checkpoint, rejectsBudget);
-  // This build can read the new contract, but has not qualified the dispatch
-  // path (original authority, route custody and scheduler-time admission).
-  // Do not silently fall back to legacy execution for an attested history.
-  if (!rejectsBudget && admission === 'candidate-aware')
+  // Only the originating chat can carry the exact private receipt through
+  // scheduler admission. No legacy fallback for an attested history.
+  const privateText = ports.privateReview
+    ? restorePrivateReview(ctx, parked, ports.privateReview, request, rejectsBudget)
+    : undefined;
+  if (!rejectsBudget && admission === 'candidate-aware' && !privateText)
     throw new CliError(
       'invalid_invocation',
-      'This run requires a build with verified admission continuation. The run remains parked.',
+      'Reopen the originating chat and use /author → Private work. The run remains parked.',
     );
-  const inputs = await resolveSecretInputs(
-    parseInputs(snapshot.inputJson, runId),
-    request,
-    ports,
-    resumeInvocation,
-  );
+  const frozenInputs = parseInputs(snapshot.inputJson, runId);
+  const inputs =
+    ports.privateReview || request.kind === 'private-dispatch'
+      ? frozenInputs
+      : await resolveSecretInputs(frozenInputs, request, ports, resumeInvocation);
   lifetime.checkpoint();
   // A budget rejection is fatal and dispatches no agent: it needs no provider key and no tool server. A media continue DOES dispatch
   // (it polls the job's provider and runs what follows), so it resolves exactly what a gate answer resolves.
-  const keys = rejectsBudget ? undefined : deps.resolveKeys?.(db);
+  const keys = rejectsBudget || privateText ? undefined : deps.resolveKeys?.(db);
   lifetime.checkpoint();
   const resolver = retainModelPlans(
     deps.providers ?? keys?.providers ?? createProviderResolver(deps.io.env),
@@ -480,7 +516,7 @@ export async function resumeRun(
   const skipAgents =
     unavailable === undefined ? undefined : unavailableWorkflowAgents(workflow, unavailable);
   const mcpRuntime =
-    skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
+    !privateText && skipAgents !== undefined && workflowDeclaresMcp(workflow, skipAgents)
       ? await connectResumeMcp(ctx, {
           workflow,
           saveToRoot,
@@ -491,6 +527,7 @@ export async function resumeRun(
       : undefined;
 
   const engine = await buildResumeEngine(ctx, {
+    privateText,
     parked,
     saveToRoot,
     wiring,
@@ -509,14 +546,23 @@ export async function resumeRun(
   lifetime.checkpoint();
   // THE COMMIT POINT (H1): the last checkpoint is behind us and the engine is next, so nothing may stop the leg between the two.
   ports.commit?.();
-  const handle = await resumeOrFail(engine, {
-    runId,
-    eventConsumption: 'iterated',
-    workflow,
-    inputs,
-    // A media continue names neither: the engine then re-attaches the parked jobs and refuses a run that also waits on a gate.
-    ...(answer === undefined ? {} : { gateId: answer.gateId, decision: answer.request.decision }),
-  });
+  const handle = await resumeOrFail(
+    engine,
+    {
+      runId,
+      eventConsumption: 'iterated',
+      workflow,
+      inputs,
+      ...(hold === undefined ? {} : { dispatchHoldSequenceNumber: hold.sequenceNumber }),
+      ...(privateText?.approvalCeiling === undefined
+        ? {}
+        : { approvalCeilingMicrocents: privateText.approvalCeiling }),
+      ...(released ? { releasedDispatchSequenceNumber: parked.checkpoint.lastSequenceNumber } : {}),
+      // A media continue names neither: the engine then re-attaches the parked jobs and refuses a run that also waits on a gate.
+      ...(answer === undefined ? {} : { gateId: answer.gateId, decision: answer.request.decision }),
+    },
+    () => ownershipChanged(parked, ctx),
+  );
   lifetime.adoptHandle(handle);
   return { kind: 'resumed', engine, handle, db, mediaCasRoot: wiring.media.casRoot };
 }
@@ -577,6 +623,12 @@ function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): ParkedRun {
       );
     // Even an unknown-version budget rejection must prove row/event agreement.
     verifyResumeCatalogContract(row, current, true);
+    if (ports.privateReview) {
+      verifyPrivateOwner(opened.db, ports.privateReview, id, current.lastSequenceNumber);
+      // The second load is under the lease, after the ordinary reconcile pass.
+      if (admissionSequence !== undefined && !current.pendingDispatchHold)
+        assertPrivateTerminalClear(ports.privateReview, id);
+    }
     // The first read selects the leg; the engine subsequently loads under its
     // lease. A changed checkpoint can change a budget rejection into ordinary
     // continuation. A marked leg cannot switch to fresh dispatch.
@@ -667,6 +719,18 @@ function decideResume(
   }
   if (selection.kind === 'idempotent') {
     // A doubled decision (run finished / gate already resolved) — a clean no-op, NOT a double-advance.
+    const others = parked.checkpoint.pendingGates;
+    if (
+      request.kind !== 'media' &&
+      others.length &&
+      parked.checkpoint.runStatus === 'paused' &&
+      (ctx.deps.noticeSurface === 'tui' ||
+        (!ctx.deps.global.json && interactiveReport(ctx.deps.io)))
+    )
+      return {
+        kind: 'settled',
+        message: selection.message + '. ' + gateProgress(ctx, parked.checkpoint, parked.liveLease),
+      };
     return { kind: 'settled', message: selection.message };
   }
 
@@ -676,7 +740,8 @@ function decideResume(
     const message =
       request.kind === 'media'
         ? MEDIA_RESUME_REFUSALS.liveLease
-        : gateOwnerNotice(parked.liveLease);
+        : gateProgress(ctx, parked.checkpoint, parked.liveLease);
+    if (request.kind !== 'media') throw new GateOwnedBeforeSubmission(message);
     throw new CliError('run_owned_elsewhere', message);
   }
 
@@ -836,6 +901,7 @@ async function connectResumeMcp(
 async function buildResumeEngine(
   ctx: ResumeContext,
   input: {
+    readonly privateText: PrivateTextRunPreparation | undefined;
     readonly parked: ParkedRun;
     readonly saveToRoot: string;
     readonly wiring: MediaEngineWiring;
@@ -847,6 +913,25 @@ async function buildResumeEngine(
   const { parked, saveToRoot, wiring, mcpRuntime, providers } = input;
   const { db, store, checkpointer } = parked;
   lifetime.checkpoint();
+  function resumeAccess() {
+    if (input.privateText) return privateAdmissionChecks(input.privateText, providers, db);
+    if (parked.snapshot.catalogAdmissionVersion !== null) return {};
+    // 2.5.A (ADR-0055): wire the SAME read+write fs + process ToolHost the `relavium run` path wires, jailed
+    // to the ORIGINAL run's project root (`saveToRoot` — the original `runs.project_root` when it still exists
+    // on this machine, else the resumer's cwd, exactly like the `save_to` root) at the resolved `fs_scope`. So a
+    // tool-using agent node on the FAR side of a human gate reads/writes the ORIGINAL project context
+    // (checkpoint/resume parity), not the gate caller's directory, and not `tool_unavailable`.
+    return {
+      toolEnv: {
+        operatorHomeDir: host.homeDir,
+        workspaceDir: saveToRoot,
+        commandIsolation: host.config.chat.commandIsolation,
+        extraInstructionPaths: host.config.instructions.extraFiles,
+        fsScopeTier: host.config.fsScope ?? 'sandboxed',
+        ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+      },
+    } as const;
+  }
   // The ADR-0065 §2 user-pricing overlay (2.5.G S10) — read from the SAME durable `history.db`, so the resumed
   // workflow's post-gate continuation enforces `budget.max_cost_microcents` on a user-priced model exactly like
   // the original `run` did (pre-egress + realized). Without it a gated run would silently uncap that model on the
@@ -902,19 +987,7 @@ async function buildResumeEngine(
     onLegacyMediaJobHold: lifetime.notification((nodeIds: readonly string[]) => {
       deps.io.writeErr(legacyMediaJobHoldNotice(nodeIds));
     }),
-    // 2.5.A (ADR-0055): wire the SAME read+write fs + process ToolHost the `relavium run` path wires, jailed
-    // to the ORIGINAL run's project root (`saveToRoot` — the original `runs.project_root` when it still exists
-    // on this machine, else the resumer's cwd, exactly like the `save_to` root) at the resolved `fs_scope`. So a
-    // tool-using agent node on the FAR side of a human gate reads/writes the ORIGINAL project context
-    // (checkpoint/resume parity), not the gate caller's directory, and not `tool_unavailable`.
-    toolEnv: {
-      operatorHomeDir: host.homeDir,
-      workspaceDir: saveToRoot,
-      commandIsolation: host.config.chat.commandIsolation,
-      extraInstructionPaths: host.config.instructions.extraFiles,
-      fsScopeTier: host.config.fsScope ?? 'sandboxed',
-      ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-    },
+    ...resumeAccess(),
     host: createCliHost(store, {
       operatorHomeDir: host.homeDir,
       checkpointer,
@@ -1026,13 +1099,76 @@ function readLiveLease(db: Db, runId: string, nowMs: number): RunLeaseSummary | 
 
 // Keep the holder and retry guidance a gate answer gets on losing the
 // engine's acquire (ADR-0079). Use the same snapshot as the early refusal.
+// Only the pre-dispatch lease check can attest that no answer was sent.
+export class GateOwnedBeforeSubmission extends CliError {
+  constructor(message: string) {
+    super('run_owned_elsewhere', message);
+  }
+}
+
 // A lease can renew, so this is the time to check again, not a promise.
-function gateOwnerNotice(lease: RunLeaseSummary): string {
+// A snapshot is advisory. Another process may already be advancing it.
+// A lost lease never licenses a replay and no draft or answer is echoed.
+function gateProgress(ctx: ResumeContext, checkpoint?: CheckpointState, lease?: RunLeaseSummary) {
+  const refresh = 'Refresh with ' + relaviumRunCommand('status', ctx.runId) + '.';
+  const pending = checkpoint?.pendingGates;
+  const shown = pending
+    ?.slice(0, 4)
+    .map(
+      (gate) =>
+        (gate.isBudgetGate ? 'budget ' : 'gate ') +
+        (/^[a-zA-Z0-9_.:-]{1,160}$/u.test(gate.gateId)
+          ? redactSourceExcerpt(gate.gateId)
+          : '(see run)'),
+    );
+  const state = pending?.length
+    ? 'Pending at last check (' +
+      pending.length +
+      ') · ' +
+      shown?.join(', ') +
+      (pending.length > 4 ? ' …' : '') +
+      '.'
+    : 'Verify which decisions remain.';
+  if (ctx.deps.noticeSurface === 'tui') {
+    const count = pending ? ` · ${pending.length} pending` : '';
+    return [
+      `Refresh /workflows${count}.`,
+      lease ? gateOwnerNotice(lease, true) : undefined,
+      state,
+      'Answer only a gate still pending.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
+  return [
+    lease ? gateOwnerNotice(lease) : undefined,
+    state,
+    refresh,
+    'Answer only a gate still pending.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function ownershipChanged(parked: ParkedRun, ctx: ResumeContext) {
+  const notice = 'Run ownership changed. ';
+  try {
+    return parked.db.transaction(() => {
+      const lease = readLiveLease(parked.db, ctx.runId, Date.now());
+      return notice + gateProgress(ctx, readHistoryCheckpoint(parked.store, ctx.runId), lease);
+    });
+  } catch {
+    return notice + gateProgress(ctx);
+  }
+}
+
+function gateOwnerNotice(lease: RunLeaseSummary, compact = false): string {
   const owner = /^[a-zA-Z0-9_-]{1,64}$/u.test(lease.ownerId)
     ? ` (held by ${redactSourceExcerpt(lease.ownerId)})`
     : '';
   const seconds = Math.max(0, Math.ceil((lease.expiresAt - Date.now()) / 1000));
-  return `another process owns this run${owner} — retry once it finishes or check again in ${String(seconds)}s.`;
+  if (compact) return `another process owns this run. Check again in ${String(seconds)}s.${owner}`;
+  return `another process owns this run${owner} — check again in ${String(seconds)}s or when it finishes.`;
 }
 
 function pendingList(pending: readonly { readonly gateId: string }[]): string {
