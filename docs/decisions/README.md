@@ -359,6 +359,7 @@ four days after ADR-0220 was recorded.
 | 0304 | [Separate completed direct reads from new assignments](0304-separate-completed-direct-reads-from-new-assignments.md) | Accepted | 2027-01-01 |
 | 0305 | [Read a pinned set through one local view](0305-read-a-pinned-set-through-one-local-view.md) | Accepted | 2027-01-01 |
 | 0306 | [Keep template reads from activating skipped routes](0306-keep-template-reads-from-activating-skipped-routes.md) | Accepted | 2027-01-01 |
+| 0307 | [Budget extra reader time at claim](0307-budget-extra-reader-time-at-claim.md) | Accepted | 2027-01-01 |
 
 ## Creating a new ADR
 
