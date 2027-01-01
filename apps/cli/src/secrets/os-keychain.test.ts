@@ -7,6 +7,15 @@ import { createOsKeychainStore } from './os-keychain.js';
 const native = vi.hoisted(() => {
   const construct = vi.fn<(service: string, account: string) => void>();
   const get = vi.fn<() => string | null>();
+  const read = vi.fn<(signal: AbortSignal) => Promise<string | undefined>>();
+  class AsyncEntry {
+    constructor(service: string, account: string) {
+      construct(service, account);
+    }
+    getPassword(signal: AbortSignal) {
+      return read(signal);
+    }
+  }
   const set = vi.fn<(secret: string) => void>();
   const remove = vi.fn<() => boolean>();
   class Entry {
@@ -23,9 +32,9 @@ const native = vi.hoisted(() => {
       return remove();
     }
   }
-  return { Entry, construct, get, set, remove };
+  return { Entry, AsyncEntry, read, construct, get, set, remove };
 });
-vi.mock('@napi-rs/keyring', () => ({ Entry: native.Entry }));
+vi.mock('@napi-rs/keyring', () => ({ Entry: native.Entry, AsyncEntry: native.AsyncEntry }));
 
 const ACCOUNT = 'opaque-account-Q72';
 const SECRET = '  opaque-value-P91\r\n';
@@ -125,8 +134,48 @@ describe('OS keychain bridge (ADR-0019, Wave 2 Step 3)', () => {
   beforeEach(() => {
     native.construct.mockReset();
     native.get.mockReset().mockReturnValue(null);
+    native.read.mockReset();
     native.set.mockReset();
     native.remove.mockReset().mockReturnValue(false);
+  });
+
+  it('reads presence without propagating a value or a native error', async () => {
+    const store = createOsKeychainStore('synthetic-service');
+    const signal = new AbortController().signal;
+    const failure = hostileFailure(true);
+    native.read
+      .mockResolvedValueOnce(SECRET)
+      .mockResolvedValueOnce('')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(failure.value);
+    const read = () => store.display?.read(ACCOUNT, signal);
+    await expect(read()).resolves.toBe('present');
+    await expect(read()).resolves.toBe('absent');
+    await expect(read()).resolves.toBe('absent');
+    await expect(read()).resolves.toBe('unavailable');
+    expect(failure.reads()).toBe(0);
+    expect(native.construct).toHaveBeenCalledWith('synthetic-service', ACCOUNT);
+    expect(native.read).toHaveBeenCalledWith(signal);
+    expect(native.get).not.toHaveBeenCalled();
+  });
+
+  it('drops late reads on cancellation, mutation or attempted deletion through another store', async () => {
+    const store = createOsKeychainStore();
+    const writer = createOsKeychainStore();
+    const controller = new AbortController();
+    native.read.mockResolvedValue(SECRET);
+    const read = () => store.display?.read(ACCOUNT, controller.signal);
+    const rotated = read();
+    writer.set(ACCOUNT, SECRET);
+    await expect(rotated).resolves.toBeUndefined();
+    const deleted = read();
+    writer.delete(ACCOUNT);
+    await expect(deleted).resolves.toBeUndefined();
+    const cancelled = read();
+    controller.abort();
+    await expect(cancelled).resolves.toBeUndefined();
+    await expect(read()).resolves.toBeUndefined();
+    expect(native.read).toHaveBeenCalledTimes(3);
   });
 
   it('constructs entries lazily per operation and forwards default service, account and verbatim secret', () => {

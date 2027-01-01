@@ -10,6 +10,7 @@ import type { ProviderResolver } from '../engine/providers.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { assembleToolEnv } from '../engine/tool-host/assemble.js';
 import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
+import { displayPresence } from '../secrets/display-presence.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import type { McpAttachmentObservation } from '../mcp/attached-client.js';
@@ -82,6 +83,7 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
   const deployment = inputs.modelDeployment;
   const display = inputs.display;
   const wiredTools = inputs.wiredTools;
+  let reachability: ReturnType<typeof displayPresence> | undefined;
   return {
     ...(wiredTools && inputs.noticeSurface === 'tui'
       ? {
@@ -177,6 +179,24 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
         }),
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.
     globalArtifacts: () => globalArtifactsNotice(inputs.operatorHomeDir, inputs.noticeSurface),
+    ...(inputs.noticeSurface === 'tui' && (!inputs.keychain || inputs.keychain.display)
+      ? {
+          quickKeychain: async (signal: AbortSignal) => {
+            if (!reachability) {
+              const display = (inputs.keychain ?? createOsKeychainStore()).display;
+              if (!display) return false;
+              reachability = displayPresence(display);
+            }
+            const status = await reachability(
+              DOCTOR_KEYCHAIN_PROBE,
+              'reachability',
+              signal,
+              () => true,
+            );
+            return !signal.aborted && (status === 'present' || status === 'absent');
+          },
+        }
+      : {}),
     keychain: () => {
       // Reachability only: read a never-set account. `null` ⇒ reachable; a `KeychainUnavailableError` ⇒ down.
       const store = inputs.keychain ?? createOsKeychainStore();

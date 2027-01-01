@@ -127,6 +127,148 @@ describe('the quick tier (ADR-0148 §8)', () => {
     expect(confinement.mock.calls).toEqual([[false], [false]]);
   });
 
+  it('uses metadata only in the quick display, retaining independent deep consent checks', async () => {
+    const r = doctorRig();
+    const seam = stubResolver({ keys: {}, providers: {} });
+    const sampleForDisplay = vi.fn(() =>
+      Promise.resolve(
+        () =>
+          ({
+            status: 'usable',
+            source: { kind: 'keychain', label: 'OS keychain' },
+            keychainHealth: 'available',
+          }) as const,
+      ),
+    );
+    const probes = stubProbes(
+      { ...seam.resolver, sampleForDisplay },
+      { quickKeychain: () => Promise.resolve(true) },
+    );
+    r.open({ probes });
+    r.show();
+    await settleWork();
+    expect(r.words()).toContain('4 of 4 providers have a key');
+    expect(sampleForDisplay).toHaveBeenCalledTimes(4);
+    expect(probes.keychainReads()).toBe(0);
+    expect(seam.availability).not.toHaveBeenCalled();
+    r.clock.advance(600);
+    r.press('d');
+    await settleWork();
+    expect(seam.availability).toHaveBeenCalledTimes(4);
+    expect(sampleForDisplay).toHaveBeenCalledTimes(4);
+    expect(seam.keyFor).not.toHaveBeenCalled();
+  });
+
+  it('drops a late sample and never substitutes an earlier positive on an async failure', async () => {
+    const r = doctorRig();
+    const seam = stubResolver({ keys: {}, providers: {} });
+    const sampleForDisplay = vi.fn(() => {
+      r.clock.advance(DOCTOR_PRESENCE_BOUND_MS + 1);
+      return Promise.resolve(
+        () =>
+          ({
+            status: 'usable',
+            source: { kind: 'keychain', label: 'OS keychain' },
+            keychainHealth: 'available',
+          }) as const,
+      );
+    });
+    const checkedKeys = vi.fn();
+    const probes = stubProbes(
+      { ...seam.resolver, sampleForDisplay },
+      { quickKeychain: () => Promise.reject(new Error(KEY)) },
+    );
+    r.open({ probes, checkedKeys, cachedKeys: () => [{ id: 'anthropic', usable: true }] });
+    r.show();
+    await settleWork();
+    expect(r.words()).toContain('Connection status unavailable');
+    expect(r.words()).not.toContain(KEY);
+    expect(sampleForDisplay).toHaveBeenCalledOnce();
+    expect(checkedKeys).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(seam.availability).not.toHaveBeenCalled();
+  });
+
+  it('finishes with an unchecked result at the deadline if the OS read ignores cancellation', async () => {
+    const r = doctorRig();
+    const timeout = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+    const held = hanging();
+    const token = {};
+    const read = vi.fn(async () => {
+      await held.promise;
+      return 'present' as const;
+    });
+    const get = vi.fn(() => KEY);
+    const resolver = createProviderResolver(
+      {},
+      {
+        get,
+        set: vi.fn(),
+        delete: () => false,
+        display: { generation: () => token, read },
+      },
+    );
+    const checkedKeys = vi.fn();
+    r.open({ probes: stubProbes(resolver), checkedKeys });
+    r.show();
+    await settleWork();
+    expect(read).toHaveBeenCalledOnce();
+    expect(deadline).toHaveBeenCalledWith(DOCTOR_PRESENCE_BOUND_MS);
+    timeout.abort();
+    await settleWork();
+    expect(r.words()).toContain('Connection status unavailable');
+    expect(checkedKeys).toHaveBeenCalledExactlyOnceWith(undefined);
+    held.release();
+    await settleWork();
+    expect(get).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledOnce();
+    expect(checkedKeys).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a quick observation on close and starts afresh on reopen even if native work is still in flight', async () => {
+    const r = doctorRig();
+    const held = hanging();
+    const signals: AbortSignal[] = [];
+    const token = {};
+    const resolver = createProviderResolver(
+      {},
+      {
+        get: () => {
+          throw new Error('unexpected sync read');
+        },
+        set: vi.fn(),
+        delete: () => false,
+        display: {
+          generation: () => token,
+          read: async (_account, signal) => {
+            signals.push(signal);
+            await held.promise;
+            return 'present';
+          },
+        },
+      },
+    );
+    const checkedKeys = vi.fn();
+    r.open({ probes: stubProbes(resolver), checkedKeys });
+    r.show();
+    await settleWork();
+    expect(signals).toHaveLength(1);
+    r.clock.advance(600);
+    r.press('', ESC);
+    expect(signals[0]?.aborted).toBe(true);
+    r.open({ probes: stubProbes(resolver), checkedKeys });
+    r.show();
+    await settleWork();
+    r.clock.advance(600);
+    expect(signals).toHaveLength(2);
+    r.press('', ESC);
+    expect(signals[1]?.aborted).toBe(true);
+    held.release();
+    await settleWork();
+    expect(checkedKeys).not.toHaveBeenCalled();
+    expect(signals).toHaveLength(2);
+  });
+
   it('reads nothing while it opens or is drawn: every read happens in the work it starts, one at a time', async () => {
     const r = doctorRig();
     const seam = stubResolver({ keys: { anthropic: KEY }, providers: {} });

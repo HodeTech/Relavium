@@ -160,6 +160,8 @@ export async function checkGitRead(
 /** The injected probes the checks run over — fast tier always; the `--deep` async probes only when present. */
 export interface DoctorProbes {
   readonly keychain: () => void;
+  /** Value-free quick display only. A timeout or unavailable store reports no reachability. */
+  readonly quickKeychain?: (signal: AbortSignal) => Promise<boolean>;
   readonly config: () => void;
   readonly toolHost: ToolHost;
   readonly globalArtifacts?: () => string | undefined;

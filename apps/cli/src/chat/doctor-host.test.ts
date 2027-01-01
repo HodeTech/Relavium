@@ -223,6 +223,36 @@ describe('assembleDoctorProbes', () => {
     expect(probes.assignments?.().detail).toContain('operator-reviewed authoring');
   });
 
+  it('probes quick reachability asynchronously, independently from the text report', async () => {
+    const token = {};
+    const get = vi.fn(() => null);
+    const read = vi.fn<NonNullable<KeychainStore['display']>['read']>().mockResolvedValue('absent');
+    const keychain: KeychainStore = {
+      get,
+      set: vi.fn(),
+      delete: vi.fn(() => false),
+      display: { generation: () => token, read },
+    };
+    const probes = assembleDoctorProbes({
+      noticeSurface: 'tui',
+      cwd: '/tmp/x',
+      resolver,
+      keychain,
+    });
+    expect(read).not.toHaveBeenCalled();
+    const signal = new AbortController().signal;
+    expect(await probes.quickKeychain?.(signal)).toBe(true);
+    read.mockResolvedValueOnce('unavailable');
+    expect(await probes.quickKeychain?.(signal)).toBe(false);
+    expect(read.mock.calls.map(([id]) => id)).toEqual([
+      'doctor:reachability-probe',
+      'doctor:reachability-probe',
+    ]);
+    expect(get).not.toHaveBeenCalled();
+    probes.keychain();
+    expect(get).toHaveBeenCalledOnce();
+  });
+
   it('builds every probe as a CLOSURE — no keychain read / config load / connect at construction', () => {
     const keychain: KeychainStore = {
       get: vi.fn(() => null),

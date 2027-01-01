@@ -438,3 +438,135 @@ describe('MVP-2 value-free availability and independent keychain health', () => 
     ).toThrow(fault);
   });
 });
+
+describe('quick Doctor native availability', () => {
+  const signal = new AbortController().signal;
+  const probe = () => {
+    const token = {};
+    return {
+      generation: () => token,
+      read: vi.fn<NonNullable<KeychainStore['display']>['read']>().mockResolvedValue('present'),
+    };
+  };
+
+  it('never authorizes a send from an advisory observation', async () => {
+    const display = probe();
+    const get = vi.fn(() => null);
+    const resolver = createProviderResolver({}, { ...fakeKeychain(get), display });
+    const [a, b] = await Promise.all([
+      resolver.sampleForDisplay?.('openai', signal),
+      resolver.sampleForDisplay?.('openai', signal),
+    ]);
+    expect(display.read).toHaveBeenCalledTimes(1);
+    const result = a?.();
+    expect(result).toEqual({
+      status: 'usable',
+      source: { kind: 'keychain', label: 'OS keychain' },
+      keychainHealth: 'available',
+    });
+    expect(b?.()).toEqual(result);
+    expect(a?.()).toBeUndefined();
+    expect(get).not.toHaveBeenCalled();
+    expect(() => resolver.keyFor('openai')).toThrow('no API key');
+    expect(get).toHaveBeenCalledOnce();
+  });
+
+  it('resolves the current environment and policy independently for each waiter', async () => {
+    const display = probe();
+    display.read.mockResolvedValue('unavailable');
+    const policy = createStandardEnvKeyPolicy();
+    const env: Record<string, string> = { OPENAI_API_KEY: first };
+    const resolver = createProviderResolver(
+      env,
+      { ...fakeKeychain(), display },
+      { standardEnvPolicy: policy },
+    );
+    const sampleForDisplay = resolver.sampleForDisplay;
+    if (!sampleForDisplay) throw new Error('missing display reader');
+    const [blocked, allowed, unavailable, relavium] = await Promise.all(
+      Array.from({ length: 4 }, () => sampleForDisplay('openai', signal)),
+    );
+    expect(display.read).toHaveBeenCalledOnce();
+    expect(blocked?.()).toMatchObject({
+      status: 'present-standard-not-allowed',
+      keychainHealth: 'unavailable',
+    });
+    policy.allowForInvocation('openai');
+    expect(allowed?.()).toMatchObject({ status: 'usable', source: { kind: 'standard-env' } });
+    env['OPENAI_API_KEY'] = '';
+    expect(unavailable?.()).toEqual({ status: 'unavailable', keychainHealth: 'unavailable' });
+    env['RELAVIUM_OPENAI_API_KEY'] = second;
+    const result = relavium?.();
+    expect(result).toMatchObject({ status: 'usable', source: { kind: 'relavium-env' } });
+    expect(JSON.stringify(result)).not.toContain(second);
+  });
+
+  it.each([
+    { nativeBindingRevision: 2 },
+    { nativeBindingPending: true as const },
+    { baseUrl: 'https://example.test/' },
+    { isActive: false },
+    { apiKeyKeychainRef: 'invalid' },
+    { id: 'another-id' },
+  ])('withdraws the sample on a changed binding %j', async (patch) => {
+    const display = probe();
+    const original = {
+      ...row('openai', 'https://api.openai.com/v1'),
+      nativeBindingRevision: 1,
+      apiKeyKeychainRef: 'openai:default',
+    };
+    let record: ProviderRecord = original;
+    const resolver = createProviderResolver(
+      { RELAVIUM_OPENAI_API_KEY: first },
+      { ...fakeKeychain(), display },
+      {
+        providerStore: { list: () => [record], get: () => record },
+      },
+    );
+    const [control, sample] = await Promise.all([
+      resolver.sampleForDisplay?.('openai', signal),
+      resolver.sampleForDisplay?.('openai', signal),
+    ]);
+    expect(control?.()?.status).toBe('usable');
+    const pending = resolver.sampleForDisplay?.('openai', signal);
+    await Promise.resolve();
+    record = { ...original, ...patch };
+    expect((await pending)?.()).toBeUndefined();
+    expect(sample?.()).toBeUndefined();
+  });
+
+  it('never labels a disabled registration as an interrupted replacement', async () => {
+    const display = probe();
+    const record = { ...row('openai', 'https://api.openai.com/v1'), isActive: false };
+    const resolver = createProviderResolver(
+      {},
+      { ...fakeKeychain(), display },
+      {
+        providerStore: { list: () => [record], get: () => record },
+      },
+    );
+    const sample = await resolver.sampleForDisplay?.('openai', signal);
+    expect(sample?.()).toBeUndefined();
+    expect(display.read).not.toHaveBeenCalled();
+  });
+
+  it('refuses to mask interrupted changes with an environment credential or a synchronous read', async () => {
+    const display = probe();
+    const get = vi.fn(() => first);
+    const record = {
+      ...row('openai', 'https://api.openai.com/v1'),
+      nativeBindingPending: true as const,
+    };
+    const resolver = createProviderResolver(
+      { RELAVIUM_OPENAI_API_KEY: first },
+      { ...fakeKeychain(get), display },
+      {
+        providerStore: { list: () => [record], get: () => record },
+      },
+    );
+    const sample = await resolver.sampleForDisplay?.('openai', signal);
+    expect(sample?.()).toMatchObject({ status: 'repair-required' });
+    expect(get).not.toHaveBeenCalled();
+    expect(display.read).not.toHaveBeenCalled();
+  });
+});

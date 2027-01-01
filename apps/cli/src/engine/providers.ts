@@ -1,3 +1,4 @@
+import { displayPresence } from '../secrets/display-presence.js';
 import { incident } from '../diagnostics/source.js';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Db } from '@relavium/db';
@@ -143,6 +144,11 @@ export interface ProviderResolver {
   readonly hasKey?: (id: ProviderId) => boolean;
   /** Value-free observation. Sample on opening/key changes, never during rendering. */
   readonly availability?: (id: ProviderId) => ProviderKeyAvailability;
+  /** Quick Doctor only. Read the single-use sample at publication to reject stale bindings. */
+  readonly sampleForDisplay?: (
+    id: BuiltInProviderId,
+    signal: AbortSignal,
+  ) => Promise<() => ProviderKeyAvailability | undefined>;
   /**
    * Is this provider talking to its OWN API, or to a custom `base_url`
    * ([ADR-0071](../../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §7)?
@@ -1118,6 +1124,12 @@ export function createProviderResolver(
         };
       }
     }
+    return resolveEnvironment(id, keychainHealth);
+  };
+  const resolveEnvironment = (
+    id: BuiltInProviderId,
+    keychainHealth: KeychainHealth,
+  ): { readonly key?: string; readonly observation: ProviderKeyAvailability } => {
     const relaviumName = providerKeyEnvVar(id);
     const fromEnv = env[relaviumName];
     if (fromEnv !== undefined && fromEnv !== '') {
@@ -1163,6 +1175,7 @@ export function createProviderResolver(
   const binding = (id: BuiltInProviderId) => {
     const row = registration(id);
     return {
+      reference: row?.apiKeyKeychainRef,
       identity: JSON.stringify([
         id,
         row?.id,
@@ -1175,6 +1188,46 @@ export function createProviderResolver(
         row?.nativeBindingPending !== true &&
         (row?.apiKeyKeychainRef === undefined ||
           (row.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision !== 0)),
+    };
+  };
+  // This metadata path is disjoint from every synchronous permission,
+  // credential and recipient check. A local change token cannot observe
+  // an external OS edit, so even a current sample is advisory only.
+  const display = keychain?.display;
+  let presence: ReturnType<typeof displayPresence> | undefined;
+  const sampleForDisplay: NonNullable<ProviderResolver['sampleForDisplay']> = async (
+    id,
+    signal,
+  ) => {
+    if (!display || signal.aborted || !isBuiltInLlmProviderId(id) || !endpointCurrent(id))
+      return () => undefined;
+    const generation = display.generation();
+    const snapshot = binding(id);
+    const valid = () => {
+      if (signal.aborted || generation !== display.generation() || !endpointCurrent(id))
+        return false;
+      const current = binding(id);
+      return snapshot.identity === current.identity && snapshot.reference === current.reference;
+    };
+    if (!snapshot.active)
+      return () =>
+        valid() && interrupted(id)
+          ? { status: 'repair-required', keychainHealth: 'unknown' }
+          : undefined;
+    const revision = JSON.stringify([snapshot.identity, snapshot.reference]);
+    presence ??= displayPresence(display);
+    let sample = await presence(keychainAccount(id), revision, signal, valid);
+    return () => {
+      const status = sample;
+      sample = undefined;
+      if (status === undefined || !valid()) return;
+      if (status === 'present')
+        return {
+          status: 'usable',
+          source: { kind: 'keychain', label: 'OS keychain' },
+          keychainHealth: 'available',
+        };
+      return resolveEnvironment(id, status === 'absent' ? 'available' : 'unavailable').observation;
     };
   };
   // A fresh adapter (for example an auxiliary call after reconfiguration)
@@ -1336,6 +1389,7 @@ export function createProviderResolver(
     },
     hasKey: (id) => resolveKey(id).key !== undefined,
     availability: (id) => resolveKey(id).observation,
+    ...(display ? { sampleForDisplay } : {}),
     ...(options.credentialSurface === undefined
       ? {}
       : { credentialSurface: options.credentialSurface }),

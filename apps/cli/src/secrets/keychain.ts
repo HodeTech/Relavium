@@ -41,7 +41,17 @@ export interface NativeProviderKeyClaim {
   readonly close: () => void;
 }
 
+/** Advisory status only. No credential, grant or permission to send. */
+export interface KeychainDisplay {
+  readonly generation: () => object;
+  readonly read: (
+    account: string,
+    signal: AbortSignal,
+  ) => Promise<'present' | 'absent' | 'unavailable' | undefined>;
+}
+
 export interface KeychainStore {
+  readonly display?: KeychainDisplay;
   /** Required for native credential mutations. Read-only and other service backends can omit this. */
   claimBuiltIn?: (provider: BuiltInProviderId) => Promise<NativeProviderKeyClaim | undefined>;
   /** The secret for `account`, or `null` when no entry exists. Throws {@link KeychainUnavailableError} on a backend failure. */
