@@ -473,8 +473,11 @@ export class WorkerChoices {
       catalogModel(witness.modelId)?.provider === witness.provider
         ? catalog.load('connected', witness.provider)
         : catalog.load('connected');
+    // A single witness compares one identity. Keep all its duplicates
+    // for ambiguity detection, and leave discovery pages untouched.
+    const target = witness && identity(witness);
     return page.entries
-      .filter((entry) => !entry.hidden)
+      .filter((entry) => !entry.hidden && (target === undefined || identity(entry) === target))
       .map((picker) => {
         // Worker grants compare the operational facts, never picker-only labels.
         const entry = { ...picker };

@@ -155,3 +155,52 @@ it('requires a dedicated scope and refuses ordinary paths, globs and ranges with
   }
   expect(input.counts()).toMatchObject({ logical: 0, physical: 0 });
 });
+
+it('lets the original reader check each slot once without trusting a decorated host', async () => {
+  const counts: number[] = [];
+  for (const wrap of [false, true]) {
+    const { scope, fs, live, input, reader } = setup();
+    const batch = releaseBatch(scope);
+    const view = batch.bind({ fs: wrap ? { ...fs } : fs }).fs;
+    if (!view) throw Error('Missing view');
+    const result = await view.readFile(batch.filename, {});
+    expect(result.content).toBe(JSON.stringify(reader.originals));
+    expect(input.counts()).toMatchObject({ logical: 5, physical: 5 });
+    counts.push(live.mock.calls.length);
+  }
+  // The extra six full guards in the decorated path each check the
+  // live reader on both sides of the member permission callbacks.
+  expect(counts[1]).toBe((counts[0] ?? 0) + 12);
+});
+
+it('checks a decorated reader before invoking any external read', async () => {
+  const { scope, fs, live } = setup();
+  const readFile = vi.fn(fs.readFile);
+  const batch = releaseBatch(scope);
+  const view = batch.bind({ fs: { ...fs, readFile } }).fs;
+  if (!view) throw Error('Missing view');
+  live.mockReturnValue(false);
+  await expect(view.readFile(batch.filename, {})).rejects.toThrow();
+  expect(readFile).not.toHaveBeenCalled();
+});
+
+it.each(['revoke', 'abort'])(
+  'withholds the native set on final publication · %s',
+  async (fault) => {
+    const { scope, input, allowed, live } = setup();
+    const controller = new AbortController();
+    const batch = releaseBatch(scope);
+    const view = batch.bind(scope.host).fs;
+    if (!view) throw Error('Missing view');
+    allowed.mockImplementation(() => {
+      if (scope.observations().length === 5) {
+        if (fault === 'abort') controller.abort();
+        else live.mockReturnValue(false);
+      }
+      return true;
+    });
+    await expect(view.readFile(batch.filename, {}, controller.signal)).rejects.toThrow();
+    expect(input.counts().physical).toBe(5);
+    expect(batch.usable()).toBe(false);
+  },
+);

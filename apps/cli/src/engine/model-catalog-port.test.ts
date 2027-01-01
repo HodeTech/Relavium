@@ -102,6 +102,7 @@ describe('createModelCatalogPort', () => {
     }
   });
   it('revalidates the inherited native account without sampling unrelated providers', () => {
+    const endpoint = vi.fn(() => undefined);
     let connected = true;
     let revision = 0;
     const keyFor: ProviderResolver['keyFor'] = (provider) => {
@@ -114,6 +115,7 @@ describe('createModelCatalogPort', () => {
       providers: {
         ...resolver(true),
         keyFor: probe,
+        endpointBaseIdentity: endpoint,
         availability: () => ({ status: 'missing', keychainHealth: 'available' }),
         captureConnection: () => {
           const captured = revision;
@@ -137,9 +139,11 @@ describe('createModelCatalogPort', () => {
       if ('reason' in route) throw new Error(route.reason);
       const before = port.load('connected').entries;
       expect(before.some((entry) => entry.provider !== 'deepseek')).toBe(true);
+      endpoint.mockClear();
       expect(port.load('connected', 'deepseek').entries).toEqual(
         before.filter((entry) => entry.provider === 'deepseek'),
       );
+      expect(endpoint.mock.calls).toEqual([['deepseek']]);
       probe.mockClear();
       expect(route.valid()).toBe(true);
       expect(route.returns()).toBe(true);

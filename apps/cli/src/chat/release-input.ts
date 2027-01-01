@@ -9,6 +9,15 @@ import { reviewGrant } from './review-grant.js';
 import { ReviewReads } from './review-reads.js';
 import { captureSuppliedReview, type ReviewSourceOwner } from './review-source.js';
 
+// Bind the exact immutable pair, not a grant result. A decorated read
+// may call out before the scope checks authority and needs its own guard.
+type ReaderFs = NonNullable<ToolHost['fs']>;
+const guardedReaders = new WeakMap<object, ReaderFs>();
+
+export function guardsReleaseRead(scope: object, fs: ReaderFs) {
+  return guardedReaders.get(scope) === fs;
+}
+
 /** Only the independently supplied original collection can satisfy a read.
  * Never substitute a workspace read or reuse a previous reader's receipt. */
 export function releaseInput(
@@ -111,52 +120,52 @@ export function releaseInput(
       // No receipt or route decision crosses from one lease to another.
       const current = () => live() && permitted(lease) && live();
       const unavailable = () => Promise.reject(new Error('Unavailable release observation.'));
-      const host: ToolHost = {
-        fs: {
-          writeFile: unavailable,
-          listDirectory: unavailable,
-          readFile: (path, options, signal) => {
-            const item = allowed.get(path);
-            if (
-              !item ||
-              signal?.aborted ||
-              options.glob ||
-              options.range ||
-              seen.has(path) ||
-              !current()
-            ) {
-              invalid = true;
-              return unavailable();
-            }
-            seen.add(path);
-            const handle = reads.observe(item.member, { reader: lease, current: live });
-            const member = handle && reads.view(handle, lease);
-            if (
-              !handle ||
-              !member ||
-              member.version !== item.version ||
-              member.text !== JSON.stringify(item) ||
-              !current()
-            )
-              return unavailable();
-            successful.push(item);
-            return Promise.resolve({
-              content: member.text,
-              mimeType: 'application/json',
-              sizeBytes: Buffer.byteLength(member.text),
-              lastModified: '1970-01-01T00:00:00.000Z',
-            });
-          },
+      const fs: ReaderFs = {
+        writeFile: unavailable,
+        listDirectory: unavailable,
+        readFile: (path, options, signal) => {
+          const item = allowed.get(path);
+          if (
+            !item ||
+            signal?.aborted ||
+            options.glob ||
+            options.range ||
+            seen.has(path) ||
+            !current()
+          ) {
+            invalid = true;
+            return unavailable();
+          }
+          seen.add(path);
+          const handle = reads.observe(item.member, { reader: lease, current: live });
+          const member = handle && reads.view(handle, lease);
+          if (
+            !handle ||
+            !member ||
+            member.version !== item.version ||
+            member.text !== JSON.stringify(item) ||
+            !current()
+          )
+            return unavailable();
+          successful.push(item);
+          return Promise.resolve({
+            content: member.text,
+            mimeType: 'application/json',
+            sizeBytes: Buffer.byteLength(member.text),
+            lastModified: '1970-01-01T00:00:00.000Z',
+          });
         },
       };
-      return {
-        host,
+      const scope = Object.freeze({
+        host: { fs: Object.freeze(fs) },
         current,
         paths: [...allowed.keys()],
         observations: () => successful.slice(),
         omission: () => !invalid && successful.length === 4 && current(),
         complete: () => !invalid && seen.size === 5 && successful.length === 5 && current(),
-      };
+      });
+      guardedReaders.set(scope, fs);
+      return scope;
     },
   });
 }

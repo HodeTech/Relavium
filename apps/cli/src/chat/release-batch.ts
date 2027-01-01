@@ -1,5 +1,5 @@
 import type { ToolHost } from '@relavium/core';
-import type { ReleaseInput } from './release-input.js';
+import { guardsReleaseRead, type ReleaseInput } from './release-input.js';
 
 type Scope = ReturnType<ReleaseInput['scope']>;
 // The @ prefix cannot occur in an original member identifier.
@@ -22,6 +22,7 @@ export function releaseBatch(scope: Scope) {
     bind(host: ToolHost | undefined): ToolHost {
       const fs = host?.fs;
       if (!fs) return unavailable();
+      const guarded = guardsReleaseRead(scope, fs);
       return {
         fs: {
           listDirectory: () => Promise.reject(new Error('No directory access.')),
@@ -32,18 +33,22 @@ export function releaseBatch(scope: Scope) {
               return unavailable();
             }
             used = true;
-            const current = () => !invalid && !signal?.aborted && scope.current();
+            const open = () => !invalid && !signal?.aborted;
+            // Original readFile, complete and omission each synchronously
+            // check the live owner on both sides of the member grants.
+            const ready = () => open() && (guarded || scope.current()) && open();
             const slots = [];
             let count = 0;
             for (const original of paths) {
-              if (!current()) return unavailable();
+              if (!ready()) return unavailable();
               let text: string;
               try {
                 text = (await fs.readFile(original, {}, signal)).content;
               } catch {
                 // A revoked read or one with an ambiguous receipt is never
                 // an ordinary missing slot. Do not publish a partial view.
-                if (!current() || scope.observations().length !== count) return unavailable();
+                if (!open() || !scope.current() || scope.observations().length !== count)
+                  return unavailable();
                 slots.push(null);
                 continue;
               }
@@ -56,7 +61,8 @@ export function releaseBatch(scope: Scope) {
                 return unavailable();
               slots.push(observation);
             }
-            if (!current() || !(scope.complete() || scope.omission())) return unavailable();
+            if (!ready() || !(scope.complete() || scope.omission()) || !open())
+              return unavailable();
             const content = JSON.stringify(slots);
             delivered = true;
             return {

@@ -286,6 +286,7 @@ export function permitsPublishedRouteModel(
 }
 
 interface PublishedBuiltInInput {
+  readonly connectedOnly?: boolean;
   readonly presentation?: 'picker' | 'inventory';
   readonly roster: PublishedModelRoster;
   readonly observations: readonly ModelCatalogListing[];
@@ -380,6 +381,9 @@ export function projectPublishedBuiltInModels(
     const provider = definition.id;
     if (!isBuiltInLlmProviderId(provider)) continue;
     const keyed = input.keyedProviders?.has(provider) ?? true;
+    // Alias suppression is provider-local. Skip only entire unconnected
+    // providers, never individual pins or hidden rows within one.
+    if (input.connectedOnly && !keyed) continue;
     const endpoint = input.endpointBaseIdentity?.(provider);
     const matchesEndpoint = matchesNativeEndpoint(definition, provider, endpoint);
     if (provider === 'anthropic' && input.presentation === 'picker' && endpoint !== undefined)

@@ -185,6 +185,7 @@ export function createModelCatalogPort(params: {
           ? []
           : projectPublishedBuiltInModels({
               presentation: 'picker',
+              connectedOnly: scope === 'connected',
               roster,
               observations,
               invocation,
