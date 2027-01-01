@@ -1,0 +1,616 @@
+issue_key,rule,type,severity,path,line,category,open_at_f63dd2cf2,current_line
+AaLIwQO-R5sjccwFhmTx,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/flow.ts,179,Control flow,yes,179
+AaLIwQO-R5sjccwFhmTy,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/flow.ts,192,Control flow,yes,192
+AaLIwQO-R5sjccwFhmTz,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/flow.ts,287,Control flow,yes,287
+AaLIwQO-R5sjccwFhmT0,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/flow.ts,1229,Control flow,yes,1229
+AaLIwQO-R5sjccwFhmT1,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/flow.ts,1267,Control flow,yes,1267
+AaLIwQO-R5sjccwFhmT2,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/flow.ts,2045,Control flow,yes,2045
+AaLLYTXUqibVOgJAKikW,typescript:S2871,BUG,CRITICAL,apps/cli/src/authoring/portable-procedure.test-support.ts,82,Ordering,no,
+AaLLYTXUqibVOgJAKikX,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/portable-procedure.test-support.ts,132,Diagnostics,no,
+AaLNnx8H9buwqwsAGEd5,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/portable-procedure.test-support.ts,155,Diagnostics,no,
+AaLIwQPkR5sjccwFhmUX,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-activity.ts,86,Control flow,yes,86
+AaLIwQPkR5sjccwFhmUY,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,100,Control flow,no,
+AaLIwQPkR5sjccwFhmUZ,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-activity.ts,161,Control flow,yes,162
+AaLIwQPkR5sjccwFhmUa,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,176,Control flow,no,
+AaLIwQPkR5sjccwFhmUb,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-activity.ts,297,Control flow,yes,305
+AaLIwQPkR5sjccwFhmUc,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,323,Control flow,no,
+AaLIwQPkR5sjccwFhmUd,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,325,Control flow,no,
+AaLIwQPkR5sjccwFhmUe,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,327,Control flow,no,
+AaLIwQPkR5sjccwFhmUf,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,329,Control flow,no,
+AaLIwQPkR5sjccwFhmUg,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,331,Control flow,no,
+AaLIwQPkR5sjccwFhmUh,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,333,Control flow,no,
+AaLIwQPkR5sjccwFhmUi,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,335,Control flow,no,
+AaLIwQPkR5sjccwFhmUj,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,337,Control flow,no,
+AaLIwQPkR5sjccwFhmUk,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,388,Control flow,no,
+AaLIwQPkR5sjccwFhmUl,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-activity.ts,458,Control flow,no,
+AaLIwQPkR5sjccwFhmUm,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-activity.ts,504,Control flow,yes,522
+AaLIwQPZR5sjccwFhmUB,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/authoring/private-agent.ts,211,Guards,yes,211
+AaLIwQOWR5sjccwFhmTj,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-delivery.ts,88,Control flow,yes,88
+AaLIwQOJR5sjccwFhmTi,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-drafts.ts,140,Control flow,yes,140
+AaLIwQPmR5sjccwFhmUn,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-pr.test-support.ts,71,Control flow,yes,71
+AaLIwQOqR5sjccwFhmTu,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-preview.ts,28,Control flow,yes,28
+AaLNnx7d9buwqwsAGEd4,typescript:S6353,CODE_SMELL,MINOR,apps/cli/src/authoring/private-preview.ts,37,Parsing,no,
+AaLIwQOqR5sjccwFhmTv,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-preview.ts,60,Control flow,yes,60
+AaLIwQPxR5sjccwFhmUp,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-run-source.ts,434,Control flow,yes,434
+AaLIwQPxR5sjccwFhmUq,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-run-source.ts,456,Control flow,yes,456
+AaLIwQPxR5sjccwFhmUr,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-run-source.ts,572,Control flow,yes,572
+AaLIwQPdR5sjccwFhmUC,typescript:S6353,CODE_SMELL,MINOR,apps/cli/src/authoring/private-work-flow.ts,18,Parsing,no,
+AaLIwQPdR5sjccwFhmUD,typescript:S6353,CODE_SMELL,MINOR,apps/cli/src/authoring/private-work-flow.ts,18,Parsing,no,
+AaLIwQPdR5sjccwFhmUE,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-work-flow.ts,139,Control flow,yes,139
+AaLIwQPWR5sjccwFhmT5,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/authoring/private-work.ts,122,Guards,yes,122
+AaLIwQPWR5sjccwFhmT6,typescript:S1121,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-work.ts,222,Ordering,no,
+AaLIwQPWR5sjccwFhmT7,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/authoring/private-work.ts,235,Guards,no,
+AaLIwQPWR5sjccwFhmT8,typescript:S1121,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-work.ts,310,Ordering,no,
+AaLIwQPWR5sjccwFhmT9,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/private-work.ts,412,Control flow,yes,413
+AaLIwQPWR5sjccwFhmT-,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-work.ts,431,Control flow,yes,432
+AaLIwQPWR5sjccwFhmT_,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-work.ts,433,Control flow,yes,434
+AaLIwQPXR5sjccwFhmUA,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/private-work.ts,559,Control flow,no,
+AaLLYTXfqibVOgJAKikY,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/procedure-comparison.ts,25,Control flow,yes,25
+AaLLYTXfqibVOgJAKikZ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/procedure-comparison.ts,78,Control flow,no,
+AaLIwQOpR5sjccwFhmTo,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/procedure-flow.ts,33,Control flow,yes,33
+AaLIwQOpR5sjccwFhmTp,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/procedure-flow.ts,214,Control flow,no,
+AaLIwQOpR5sjccwFhmTq,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/procedure-flow.ts,217,Control flow,no,
+AaLIwQOpR5sjccwFhmTr,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/procedure-flow.ts,231,Control flow,yes,232
+AaLIwQOpR5sjccwFhmTs,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/procedure-flow.ts,387,Control flow,yes,388
+AaLIwQOpR5sjccwFhmTt,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/procedure-flow.ts,410,Control flow,no,
+AaLIwQPSR5sjccwFhmT3,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/procedure-preview.ts,8,Control flow,yes,8
+AaLIwQPSR5sjccwFhmT4,typescript:S7778,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-preview.ts,40,Local structure,no,
+AaLIwQPfR5sjccwFhmUF,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/procedure-rehearsal.ts,47,Control flow,yes,47
+AaLIwQPfR5sjccwFhmUG,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/procedure-rehearsal.ts,74,Control flow,yes,74
+AaLIwQPfR5sjccwFhmUH,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,157,Guards,no,
+AaLIwQPfR5sjccwFhmUI,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/procedure-rehearsal.ts,160,Control flow,yes,160
+AaLIwQPfR5sjccwFhmUJ,typescript:S7750,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,180,Local structure,no,
+AaLIwQPfR5sjccwFhmUK,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,203,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUL,typescript:S7722,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,218,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUM,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,218,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUN,typescript:S7722,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,230,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUO,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,230,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUP,typescript:S7722,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,234,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUQ,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,234,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUR,typescript:S7722,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,237,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUS,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,237,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUT,typescript:S7722,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,245,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUU,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,245,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUV,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,262,Diagnostics,no,
+AaLIwQPfR5sjccwFhmUW,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/authoring/procedure-rehearsal.ts,288,Diagnostics,no,
+AaLIwQPnR5sjccwFhmUo,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/authoring/repeat-question.ts,29,Guards,no,
+AaLLYTXIqibVOgJAKikV,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/run-comparison-pauses.ts,55,Control flow,yes,55
+AaLIwQOZR5sjccwFhmTk,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/run-comparison.ts,48,Control flow,yes,48
+AaLIwQOZR5sjccwFhmTl,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/run-comparison.ts,131,Control flow,yes,131
+AaLOeAh4a0Za5D1wm-d-,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/run-comparison.ts,304,Control flow,no,
+AaLIwQOZR5sjccwFhmTm,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/authoring/run-comparison.ts,319,Control flow,yes,319
+AaLIwQOZR5sjccwFhmTn,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/authoring/run-comparison.ts,329,Control flow,yes,329
+AaLLYTMgqibVOgJAKij8,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-check.ts,162,Clocks,yes,162
+AaLIwQFFR5sjccwFhmS3,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-check.ts,240,Guards,yes,240
+AaLOeAa4a0Za5D1wm-d4,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-check.ts,245,Clocks,yes,245
+AaLIwQEQR5sjccwFhmSb,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-host.test.ts,475,Diagnostics,no,
+AaLIwQCHR5sjccwFhmSB,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-host.ts,107,Guards,no,
+AaLIwQCHR5sjccwFhmSC,typescript:S7503,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-host.ts,251,Lifetime,yes,251
+AaLIwQCHR5sjccwFhmSD,typescript:S7747,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-host.ts,300,Lifetime,yes,300
+AaLIwQCHR5sjccwFhmSE,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-host.ts,385,Guards,yes,385
+AaLLYTKWqibVOgJAKijq,typescript:S7747,CODE_SMELL,MINOR,apps/cli/src/chat/comparison-run.ts,233,Lifetime,yes,233
+AaLIwQCMR5sjccwFhmSG,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/comparison-run.ts,280,Control flow,yes,280
+AaLIwQCMR5sjccwFhmSH,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/comparison-run.ts,418,Control flow,yes,418
+AaLIwQCMR5sjccwFhmSI,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/comparison-run.ts,503,Control flow,yes,503
+AaLIwQCMR5sjccwFhmSJ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/comparison-run.ts,584,Control flow,yes,584
+AaLLYTKWqibVOgJAKijr,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/comparison-run.ts,632,Control flow,yes,632
+AaLIwQCCR5sjccwFhmRv,typescript:S6353,CODE_SMELL,MINOR,apps/cli/src/chat/comparison.test-support.ts,25,Parsing,no,
+AaLIwQCCR5sjccwFhmRw,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/comparison.test-support.ts,39,Control flow,yes,39
+AaLIwQCCR5sjccwFhmRx,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/comparison.test-support.ts,58,Control flow,yes,58
+AaLIwQCCR5sjccwFhmRy,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/comparison.test-support.ts,74,Control flow,yes,74
+AaLIwQCCR5sjccwFhmRz,typescript:S4138,CODE_SMELL,MINOR,apps/cli/src/chat/comparison.test-support.ts,111,Contracts,yes,111
+AaLIwQCCR5sjccwFhmR0,typescript:S6353,CODE_SMELL,MINOR,apps/cli/src/chat/comparison.test-support.ts,194,Parsing,no,
+AaLIwQCCR5sjccwFhmR1,typescript:S6353,CODE_SMELL,MINOR,apps/cli/src/chat/comparison.test-support.ts,254,Parsing,no,
+AaLIwQFKR5sjccwFhmS7,typescript:S6353,CODE_SMELL,MINOR,apps/cli/src/chat/comparison.ts,13,Parsing,no,
+AaLIwQFKR5sjccwFhmS8,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/comparison.ts,32,Control flow,yes,32
+AaLIwQFKR5sjccwFhmS9,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/comparison.ts,125,Guards,yes,125
+AaLNnxy59buwqwsAGEd0,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/evidence-tools.ts,38,Control flow,yes,38
+AaLLYTKFqibVOgJAKijk,javascript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/fixtures/review-interruption.mjs,118,Diagnostics,no,
+AaLLYTKFqibVOgJAKijl,javascript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/fixtures/review-interruption.mjs,133,Diagnostics,no,
+AaLLYTKFqibVOgJAKijm,javascript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/fixtures/review-interruption.mjs,136,Diagnostics,no,
+AaLLYTKFqibVOgJAKijn,javascript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/fixtures/review-interruption.mjs,138,Diagnostics,no,
+AaLIwQCER5sjccwFhmR2,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,43,Diagnostics,no,
+AaLIwQCER5sjccwFhmR3,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,48,Diagnostics,no,
+AaLIwQCER5sjccwFhmR6,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,53,Diagnostics,no,
+AaLIwQCER5sjccwFhmR7,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,57,Diagnostics,no,
+AaLLYTKRqibVOgJAKijo,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,70,Diagnostics,no,
+AaLLYTKRqibVOgJAKijp,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,83,Diagnostics,no,
+AaLIwQCER5sjccwFhmR4,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,96,Diagnostics,no,
+AaLIwQCER5sjccwFhmR8,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,127,Diagnostics,no,
+AaLIwQCER5sjccwFhmR9,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,130,Diagnostics,no,
+AaLIwQCER5sjccwFhmR-,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,138,Diagnostics,no,
+AaLIwQCER5sjccwFhmR_,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,223,Diagnostics,no,
+AaLIwQCER5sjccwFhmSA,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/installed-driver.test-support.ts,234,Diagnostics,no,
+AaLIwQB_R5sjccwFhmRp,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/integration-editor.ts,67,Diagnostics,no,
+AaLIwQB_R5sjccwFhmRq,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/integration-editor.ts,70,Diagnostics,no,
+AaLIwQB_R5sjccwFhmRr,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/integration-editor.ts,140,Diagnostics,no,
+AaLIwQB_R5sjccwFhmRs,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/integration-editor.ts,199,Guards,yes,201
+AaLIwQB_R5sjccwFhmRt,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/integration-editor.ts,246,Control flow,yes,248
+AaLIwQB_R5sjccwFhmRu,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/integration-editor.ts,266,Guards,yes,268
+AaLIwQBkR5sjccwFhmRV,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/integration-host.ts,45,Guards,yes,45
+AaLIwQEuR5sjccwFhmSy,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/live-evidence.ts,130,Control flow,yes,130
+AaLIwQEuR5sjccwFhmSz,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/live-evidence.ts,441,Control flow,yes,456
+AaLIwQB4R5sjccwFhmRl,typescript:S7747,CODE_SMELL,MINOR,apps/cli/src/chat/release-host.ts,97,Lifetime,yes,97
+AaLIwQB4R5sjccwFhmRm,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/release-host.ts,106,Control flow,yes,106
+AaLIwQB4R5sjccwFhmRn,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/release-host.ts,140,Guards,no,
+AaLIwQEUR5sjccwFhmSe,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/chat/release-installed.test.ts,191,Diagnostics,no,
+AaLIwQEUR5sjccwFhmSf,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/chat/release-installed.test.ts,233,Diagnostics,no,
+AaLIwQEUR5sjccwFhmSg,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/chat/release-installed.test.ts,298,Diagnostics,no,
+AaLIwQFMR5sjccwFhmS-,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-reader.ts,69,Diagnostics,no,
+AaLIwQFMR5sjccwFhmS_,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-reader.ts,110,Control flow,yes,110
+AaLIwQFMR5sjccwFhmTA,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-reader.ts,142,Diagnostics,no,
+AaLIwQFMR5sjccwFhmTB,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-reader.ts,144,Diagnostics,no,
+AaLIwQC2R5sjccwFhmSS,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,74,Diagnostics,no,
+AaLIwQC2R5sjccwFhmST,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,96,Diagnostics,no,
+AaLIwQC2R5sjccwFhmSU,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,101,Diagnostics,no,
+AaLIwQC2R5sjccwFhmSV,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,107,Diagnostics,no,
+AaLIwQC2R5sjccwFhmSW,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,112,Diagnostics,no,
+AaLIwQC2R5sjccwFhmSX,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,114,Diagnostics,no,
+AaLIwQC2R5sjccwFhmSY,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,118,Diagnostics,no,
+AaLIwQC2R5sjccwFhmSZ,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-recovery.ts,134,Diagnostics,no,
+AaLLYTJvqibVOgJAKija,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,170,Diagnostics,no,
+AaLLYTJvqibVOgJAKijb,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-run.test-support.ts,176,Control flow,yes,176
+AaLLYTJvqibVOgJAKijc,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/release-run.test-support.ts,180,Control flow,yes,180
+AaLLYTJvqibVOgJAKijd,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/release-run.test-support.ts,181,Control flow,yes,181
+AaLLYTJvqibVOgJAKije,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,204,Diagnostics,no,
+AaLLYTJvqibVOgJAKijf,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,218,Diagnostics,no,
+AaLLYTJvqibVOgJAKijg,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,264,Diagnostics,no,
+AaLLYTJvqibVOgJAKijh,typescript:S4043,CODE_SMELL,MAJOR,apps/cli/src/chat/release-run.test-support.ts,275,Ordering,no,
+AaLIwQBnR5sjccwFhmRa,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,323,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRb,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,356,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRc,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,369,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRd,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,373,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRe,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,417,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRf,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,424,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRg,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,426,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRh,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,462,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRi,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-run.test-support.ts,469,Control flow,yes,469
+AaLIwQBnR5sjccwFhmRj,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test-support.ts,508,Diagnostics,no,
+AaLIwQBnR5sjccwFhmRk,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/release-run.test-support.ts,535,Control flow,no,
+AaLIwQEjR5sjccwFhmSu,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.test.ts,1716,Diagnostics,no,
+AaLLYTL0qibVOgJAKijs,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-run.ts,80,Control flow,yes,80
+AaLIwQEZR5sjccwFhmSh,typescript:S7059,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-run.ts,363,Lifetime,yes,363
+AaLIwQEZR5sjccwFhmSi,typescript:S7747,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,392,Lifetime,yes,392
+AaLLYTL0qibVOgJAKijt,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/release-run.ts,495,Control flow,yes,495
+AaLLYTL0qibVOgJAKiju,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/release-run.ts,495,Control flow,yes,495
+AaLLYTL0qibVOgJAKijv,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,530,Guards,no,
+AaLLYTL0qibVOgJAKijw,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,538,Clocks,yes,538
+AaLLYTL0qibVOgJAKijy,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,568,Guards,no,
+AaLLYTL0qibVOgJAKijz,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,607,Clocks,yes,607
+AaLLYTL0qibVOgJAKij0,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,640,Guards,yes,640
+AaLLYTL0qibVOgJAKij1,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,648,Guards,no,
+AaLLYTL0qibVOgJAKij2,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,655,Guards,yes,655
+AaLLYTL0qibVOgJAKij3,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,745,Clocks,yes,745
+AaLLYTL0qibVOgJAKij4,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,759,Clocks,yes,759
+AaLOeAaDa0Za5D1wm-d1,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,785,Clocks,yes,785
+AaLIwQEZR5sjccwFhmSk,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-run.ts,798,Control flow,yes,798
+AaLLYTL0qibVOgJAKij6,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,829,Clocks,yes,829
+AaLIwQEZR5sjccwFhmSl,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-run.ts,908,Control flow,yes,908
+AaLIwQEZR5sjccwFhmSm,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,965,Diagnostics,no,
+AaLIwQEZR5sjccwFhmSn,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,970,Diagnostics,no,
+AaLLYTL0qibVOgJAKij7,typescript:S1940,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,992,Clocks,yes,992
+AaLOeAaDa0Za5D1wm-d2,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/release-run.ts,1010,Control flow,yes,1010
+AaLIwQEZR5sjccwFhmSo,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,1018,Diagnostics,no,
+AaLIwQEZR5sjccwFhmSp,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,1028,Diagnostics,no,
+AaLIwQEZR5sjccwFhmSq,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,1042,Diagnostics,no,
+AaLOeAaDa0Za5D1wm-d3,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,1055,Diagnostics,no,
+AaLIwQEZR5sjccwFhmSr,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/release-run.ts,1061,Diagnostics,no,
+AaLIwQEZR5sjccwFhmSs,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/release-run.ts,1075,Control flow,yes,1075
+AaLIwQCoR5sjccwFhmSM,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/repl-info.ts,484,Control flow,yes,484
+AaLIwQCoR5sjccwFhmSN,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/repl-info.ts,508,Control flow,no,
+AaLIwQCoR5sjccwFhmSO,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/repl-info.ts,509,Control flow,no,
+AaLIwQCoR5sjccwFhmSP,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/repl-info.ts,511,Control flow,no,
+AaLIwQCOR5sjccwFhmSK,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/review-continuation.ts,63,Guards,no,
+AaLIwQCOR5sjccwFhmSL,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/review-continuation.ts,76,Guards,yes,76
+AaLIwQFOR5sjccwFhmTC,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-exchange.ts,106,Diagnostics,no,
+AaLIwQFOR5sjccwFhmTD,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-exchange.ts,109,Diagnostics,no,
+AaLLYTMkqibVOgJAKij-,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-guidance.ts,96,Diagnostics,no,
+AaLLYTMkqibVOgJAKij_,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/review-guidance.ts,199,Control flow,yes,199
+AaLIwQElR5sjccwFhmSv,typescript:S5843,CODE_SMELL,MAJOR,apps/cli/src/chat/review-intent.ts,31,Parsing,no,
+AaLIwQElR5sjccwFhmSw,typescript:S5843,CODE_SMELL,MAJOR,apps/cli/src/chat/review-intent.ts,47,Parsing,no,
+AaLIwQElR5sjccwFhmSx,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/review-intent.ts,52,Guards,no,
+AaLNnxyd9buwqwsAGEdr,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,167,Diagnostics,no,
+AaLNnxyd9buwqwsAGEds,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,171,Diagnostics,no,
+AaLNnxyd9buwqwsAGEdt,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,182,Diagnostics,no,
+AaLNnxyd9buwqwsAGEdu,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/review-method-trial.test-support.ts,259,Control flow,yes,259
+AaLNnxyd9buwqwsAGEdv,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,267,Diagnostics,no,
+AaLNnxyd9buwqwsAGEdw,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,273,Diagnostics,no,
+AaLNnxyd9buwqwsAGEdx,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,311,Diagnostics,no,
+AaLNnxyd9buwqwsAGEdy,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,336,Diagnostics,no,
+AaLNnxyd9buwqwsAGEdz,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-method-trial.test-support.ts,345,Diagnostics,no,
+AaLIwQERR5sjccwFhmSc,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/review-method.ts,102,Guards,no,
+AaLIwQERR5sjccwFhmSd,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/review-method.ts,108,Guards,yes,108
+AaLLYTKBqibVOgJAKijj,typescript:S8786,CODE_SMELL,MAJOR,apps/cli/src/chat/review-origin.test-support.ts,103,Parsing,no,
+AaLNnxvr9buwqwsAGEdl,typescript:S107,CODE_SMELL,MAJOR,apps/cli/src/chat/review-peer-trial.test-support.ts,17,Contracts,yes,17
+AaLNnxvr9buwqwsAGEdm,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/review-peer-trial.test-support.ts,94,Guards,yes,94
+AaLNnxvr9buwqwsAGEdn,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/review-peer-trial.test-support.ts,151,Control flow,yes,151
+AaLNnxvr9buwqwsAGEdo,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/chat/review-peer-trial.test-support.ts,197,Diagnostics,no,
+AaLNnxvr9buwqwsAGEdp,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/review-peer-trial.test-support.ts,221,Guards,no,
+AaLIwQEwR5sjccwFhmS0,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/review-proposal.ts,71,Control flow,yes,71
+AaLIwQEwR5sjccwFhmS1,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/review-proposal.ts,73,Guards,no,
+AaLIwQEwR5sjccwFhmS2,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/review-proposal.ts,129,Guards,no,
+AaLIwQFJR5sjccwFhmS5,typescript:S7737,CODE_SMELL,MINOR,apps/cli/src/chat/review-reads.ts,40,Local structure,no,
+AaLIwQFJR5sjccwFhmS6,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/chat/review-reads.ts,117,Guards,yes,119
+AaLIwQC1R5sjccwFhmSQ,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/review-recovery.ts,48,Guards,no,
+AaLIwQC1R5sjccwFhmSR,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/review-recovery.ts,300,Control flow,yes,300
+AaLIwQB6R5sjccwFhmRo,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/review-source.ts,61,Control flow,yes,61
+AaLLYTJ-qibVOgJAKiji,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/chat/review-source.ts,270,Guards,no,
+AaLIwQDwR5sjccwFhmSa,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/session-host.ts,1167,Control flow,yes,1167
+AaLNnxwS9buwqwsAGEdq,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/table-check.ts,98,Control flow,yes,98
+AaLOeAZHa0Za5D1wm-dz,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/table-check.ts,192,Control flow,no,
+AaLOeAZHa0Za5D1wm-d0,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/chat/table-check.ts,232,Control flow,no,
+AaLOknvvc0PjbH3PT9c5,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/chat/work-mandate.ts,233,Control flow,yes,233
+AaLOeAfPa0Za5D1wm-d8,typescript:S3863,CODE_SMELL,MINOR,apps/cli/src/commands/chat.ts,44,Diagnostics,no,
+AaLOeAfPa0Za5D1wm-d9,typescript:S3863,CODE_SMELL,MINOR,apps/cli/src/commands/chat.ts,404,Diagnostics,no,
+AaLNnx4J9buwqwsAGEd2,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/commands/chat.ts,4632,Control flow,yes,4631
+AaLNnx4J9buwqwsAGEd3,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/commands/chat.ts,4962,Control flow,yes,4961
+AaLIwQLAR5sjccwFhmTY,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/commands/chat.ts,5370,Control flow,yes,5369
+AaLIwQLAR5sjccwFhmTZ,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/commands/chat.ts,5968,Control flow,yes,5967
+AaLIwQMFR5sjccwFhmTa,typescript:S4043,CODE_SMELL,MAJOR,apps/cli/src/commands/coordination-delivery.test-support.ts,32,Ordering,no,
+AaLIwQMFR5sjccwFhmTb,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/commands/coordination-delivery.test-support.ts,88,Control flow,yes,88
+AaLIwQMFR5sjccwFhmTc,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/commands/coordination-delivery.test-support.ts,299,Control flow,yes,299
+AaLLYTU2qibVOgJAKikG,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/commands/coordination-delivery.test-support.ts,481,Control flow,yes,481
+AaLLYTU2qibVOgJAKikH,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/commands/coordination-delivery.test-support.ts,519,Control flow,no,
+AaLLYTU2qibVOgJAKikI,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/commands/coordination-delivery.test-support.ts,522,Control flow,no,
+AaLLYTU2qibVOgJAKikJ,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,598,Diagnostics,no,
+AaLLYTU2qibVOgJAKikK,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/commands/coordination-delivery.test-support.ts,623,Control flow,yes,625
+AaLLYTU2qibVOgJAKikL,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,635,Diagnostics,no,
+AaLLYTU2qibVOgJAKikM,typescript:S7753,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,655,Local structure,no,
+AaLLYTU2qibVOgJAKikN,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,661,Diagnostics,no,
+AaLLYTU2qibVOgJAKikO,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,668,Diagnostics,no,
+AaLLYTU2qibVOgJAKikP,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,696,Diagnostics,no,
+AaLLYTU2qibVOgJAKikQ,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,708,Diagnostics,no,
+AaLLYTU2qibVOgJAKikR,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,733,Diagnostics,no,
+AaLLYTU2qibVOgJAKikS,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/coordination-delivery.test-support.ts,735,Diagnostics,no,
+AaLLYTU2qibVOgJAKikT,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/commands/coordination-delivery.test-support.ts,742,Control flow,yes,744
+AaLLYTU2qibVOgJAKikU,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/commands/coordination-delivery.test-support.ts,747,Control flow,yes,749
+AaLIwQMjR5sjccwFhmTe,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/commands/drive.ts,522,Control flow,yes,522
+AaLIwQMjR5sjccwFhmTf,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/commands/drive.ts,524,Control flow,yes,524
+AaLLYTTJqibVOgJAKikF,javascript:S7723,CODE_SMELL,MINOR,apps/cli/src/commands/fixtures/gate-interruption.mjs,68,Diagnostics,no,
+AaLIwQHcR5sjccwFhmTK,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/delegation/coordination-trial.test.ts,909,Diagnostics,no,
+AaLIwQHcR5sjccwFhmTL,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/delegation/coordination-trial.test.ts,913,Diagnostics,no,
+AaLOkn6hc0PjbH3PT9c7,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/delivery-batch.ts,107,Control flow,yes,107
+AaLOkn6Jc0PjbH3PT9c6,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/delegation/host.ts,599,Control flow,no,
+AaLLYTSmqibVOgJAKikB,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,1036,Control flow,yes,1044
+AaLIwQIGR5sjccwFhmTQ,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,1238,Control flow,yes,1246
+AaLIwQIGR5sjccwFhmTR,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/delegation/host.ts,1352,Control flow,yes,1360
+AaLOeAdEa0Za5D1wm-d6,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,1440,Control flow,yes,1448
+AaLIwQIGR5sjccwFhmTS,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/delegation/host.ts,1679,Guards,yes,1695
+AaLIwQIGR5sjccwFhmTT,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,2011,Control flow,yes,2027
+AaLNnx149buwqwsAGEd1,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,2817,Control flow,yes,2845
+AaLLYTSmqibVOgJAKikC,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,2951,Control flow,yes,2979
+AaLLYTSmqibVOgJAKikD,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,3191,Control flow,yes,3219
+AaLLYTSmqibVOgJAKikE,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/host.ts,3234,Control flow,yes,3262
+AaLIwQHfR5sjccwFhmTN,typescript:S6397,CODE_SMELL,MAJOR,apps/cli/src/delegation/operator-request.ts,27,Parsing,no,
+AaLIwQHfR5sjccwFhmTM,typescript:S8786,CODE_SMELL,MAJOR,apps/cli/src/delegation/operator-request.ts,27,Parsing,no,
+AaLIwQHfR5sjccwFhmTO,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/delegation/operator-request.ts,32,Guards,no,
+AaLIwQHfR5sjccwFhmTP,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/operator-request.ts,47,Control flow,yes,45
+AaLLYTR9qibVOgJAKikA,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/delegation/report-history.ts,209,Control flow,yes,209
+AaLIwQIjR5sjccwFhmTW,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/delegation/report-selection.ts,100,Control flow,no,
+AaLIwQIjR5sjccwFhmTX,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/delegation/report-selection.ts,372,Control flow,yes,374
+AaLIwQIcR5sjccwFhmTU,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/delegation/reviewed-text-session.ts,66,Control flow,yes,66
+AaLIwQIcR5sjccwFhmTV,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/delegation/reviewed-text-session.ts,153,Control flow,yes,153
+AaLOeAdua0Za5D1wm-d7,typescript:S3626,CODE_SMELL,MINOR,apps/cli/src/delegation/single-read.ts,69,Guards,no,
+AaLIwQBhR5sjccwFhmRU,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/engine/build-engine.ts,195,Control flow,yes,195
+AaLIwQBSR5sjccwFhmRQ,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/engine/fixtures/review-retention-worker.ts,9,Diagnostics,no,
+AaLIwQBSR5sjccwFhmRR,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/engine/fixtures/review-retention-worker.ts,14,Diagnostics,no,
+AaLIwQBSR5sjccwFhmRS,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/engine/fixtures/review-retention-worker.ts,72,Diagnostics,no,
+AaLIwQBSR5sjccwFhmRT,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/engine/fixtures/review-retention-worker.ts,76,Diagnostics,no,
+AaLIwQGXR5sjccwFhmTG,typescript:S5906,CODE_SMELL,MINOR,apps/cli/src/home/composition-card.test.ts,83,Diagnostics,no,
+AaLIwQFQR5sjccwFhmTE,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/home/composition-card.ts,58,Control flow,yes,58
+AaLIwQFQR5sjccwFhmTF,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/home/composition-card.ts,96,Control flow,no,
+AaLIwQGlR5sjccwFhmTH,typescript:S3863,CODE_SMELL,MINOR,apps/cli/src/home/run-host.ts,1,Diagnostics,no,
+AaLIwQGlR5sjccwFhmTI,typescript:S3863,CODE_SMELL,MINOR,apps/cli/src/home/run-host.ts,49,Diagnostics,no,
+AaLOeAb8a0Za5D1wm-d5,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/home/run-host.ts,944,Control flow,yes,944
+AaLIwQGlR5sjccwFhmTJ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/home/run-host.ts,1409,Control flow,yes,1409
+AaLIwQAxR5sjccwFhmQ7,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/popups/activity-session.ts,851,Guards,yes,851
+AaLIwQAxR5sjccwFhmQ8,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/popups/activity-session.ts,942,Guards,yes,942
+AaLIwQAxR5sjccwFhmQ9,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/popups/activity-session.ts,954,Guards,yes,954
+AaLIwQAxR5sjccwFhmQ-,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/activity-session.ts,973,Control flow,yes,973
+AaLIwQAxR5sjccwFhmQ_,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/popups/activity-session.ts,1314,Guards,yes,1314
+AaLIwQAxR5sjccwFhmRA,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/activity-session.ts,1441,Control flow,yes,1441
+AaLIwP9xR5sjccwFhmQV,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/popups/activity-tree.ts,55,Guards,yes,55
+AaLIwP9xR5sjccwFhmQW,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/activity-tree.ts,298,Control flow,yes,298
+AaLNnxhS9buwqwsAGEdc,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/activity-tree.ts,342,Control flow,yes,342
+AaLNnxhT9buwqwsAGEdd,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/activity-tree.ts,361,Control flow,no,
+AaLNnxhT9buwqwsAGEde,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/activity-tree.ts,364,Control flow,no,
+AaLNnxhT9buwqwsAGEdf,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/activity-tree.ts,365,Control flow,no,
+AaLIwP-UR5sjccwFhmQX,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/authoring-session.ts,40,Control flow,no,
+AaLIwQAgR5sjccwFhmQs,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,52,Control flow,yes,52
+AaLIwQAgR5sjccwFhmQt,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,54,Control flow,yes,54
+AaLIwQAgR5sjccwFhmQu,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/comparison-session.ts,176,Control flow,yes,176
+AaLIwQAgR5sjccwFhmQv,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/comparison-session.ts,240,Control flow,yes,240
+AaLIwQAgR5sjccwFhmQw,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,244,Control flow,no,
+AaLIwQAgR5sjccwFhmQx,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,246,Control flow,no,
+AaLIwQAgR5sjccwFhmQy,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/comparison-session.ts,503,Control flow,yes,512
+AaLIwQAgR5sjccwFhmQz,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,513,Control flow,no,
+AaLIwQAgR5sjccwFhmQ0,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/comparison-session.ts,623,Control flow,no,
+AaLIwQAgR5sjccwFhmQ1,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,747,Control flow,no,
+AaLIwQAgR5sjccwFhmQ2,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,749,Control flow,no,
+AaLIwQAgR5sjccwFhmQ3,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,751,Control flow,no,
+AaLIwQAgR5sjccwFhmQ4,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,753,Control flow,no,
+AaLIwQAgR5sjccwFhmQ5,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/comparison-session.ts,755,Control flow,no,
+AaLIwQAgR5sjccwFhmQ6,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/comparison-session.ts,763,Control flow,yes,779
+AaLIwP_4R5sjccwFhmQd,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/operator-settings-session.ts,1760,Control flow,no,
+AaLIwP_AR5sjccwFhmQY,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/popup-host.ts,1340,Control flow,yes,1340
+AaLIwP_AR5sjccwFhmQZ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/popup-host.ts,1521,Control flow,yes,1521
+AaLIwP_AR5sjccwFhmQa,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/popup-host.ts,1529,Control flow,yes,1529
+AaLIwP_AR5sjccwFhmQb,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/popup-host.ts,1586,Control flow,yes,1586
+AaLIwP_AR5sjccwFhmQc,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/popup-host.ts,1599,Control flow,yes,1599
+AaLIwQBCR5sjccwFhmRB,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,13,Control flow,no,
+AaLIwQBCR5sjccwFhmRC,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/release-progress.ts,15,Control flow,no,
+AaLNnxt29buwqwsAGEdk,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,29,Control flow,no,
+AaLIwQBCR5sjccwFhmRD,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,31,Control flow,no,
+AaLIwQBCR5sjccwFhmRE,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,32,Control flow,no,
+AaLLYTI1qibVOgJAKijY,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,35,Control flow,no,
+AaLLYTI1qibVOgJAKijZ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,37,Control flow,no,
+AaLIwQBCR5sjccwFhmRG,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,39,Control flow,no,
+AaLIwQBCR5sjccwFhmRH,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,41,Control flow,no,
+AaLIwQBCR5sjccwFhmRI,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,43,Control flow,no,
+AaLIwQBCR5sjccwFhmRJ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,45,Control flow,no,
+AaLIwQBCR5sjccwFhmRK,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,47,Control flow,no,
+AaLIwQBCR5sjccwFhmRL,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,49,Control flow,no,
+AaLIwQBCR5sjccwFhmRM,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,202,Control flow,yes,208
+AaLIwQBCR5sjccwFhmRN,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-progress.ts,203,Control flow,yes,209
+AaLNnxtd9buwqwsAGEdg,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,56,Control flow,no,
+AaLIwQAaR5sjccwFhmQe,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,58,Control flow,no,
+AaLLYTB1qibVOgJAKijH,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,154,Control flow,yes,159
+AaLIwQAaR5sjccwFhmQf,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/release-session.ts,180,Control flow,no,
+AaLNnxtd9buwqwsAGEdh,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,187,Control flow,no,
+AaLIwQAaR5sjccwFhmQg,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,189,Control flow,no,
+AaLIwQAaR5sjccwFhmQh,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,191,Control flow,no,
+AaLNnxtd9buwqwsAGEdi,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,195,Control flow,no,
+AaLLYTB1qibVOgJAKijI,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,209,Control flow,no,
+AaLLYTB1qibVOgJAKijJ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,237,Control flow,no,
+AaLLYTB1qibVOgJAKijK,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,240,Control flow,no,
+AaLLYTB1qibVOgJAKijL,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,242,Control flow,no,
+AaLLYTB1qibVOgJAKijM,typescript:S7778,CODE_SMELL,MINOR,apps/cli/src/popups/release-session.ts,246,Local structure,no,
+AaLIwQAaR5sjccwFhmQi,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,316,Control flow,no,
+AaLLYTB1qibVOgJAKijN,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/release-session.ts,345,Control flow,yes,433
+AaLIwQAaR5sjccwFhmQj,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/release-session.ts,423,Control flow,yes,512
+AaLIwQAaR5sjccwFhmQk,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,431,Control flow,no,
+AaLLYTB1qibVOgJAKijO,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,434,Control flow,no,
+AaLLYTB1qibVOgJAKijP,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,436,Control flow,no,
+AaLIwQAaR5sjccwFhmQl,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,438,Control flow,no,
+AaLIwQAaR5sjccwFhmQm,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,440,Control flow,no,
+AaLIwQAaR5sjccwFhmQn,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,441,Control flow,no,
+AaLIwQAaR5sjccwFhmQo,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,444,Control flow,no,
+AaLIwQAaR5sjccwFhmQp,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/release-session.ts,641,Control flow,no,
+AaLLYTB1qibVOgJAKijQ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,691,Control flow,no,
+AaLLYTB1qibVOgJAKijR,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,694,Control flow,no,
+AaLLYTB1qibVOgJAKijS,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,696,Control flow,no,
+AaLLYTB1qibVOgJAKijT,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/release-session.ts,703,Control flow,yes,764
+AaLLYTB1qibVOgJAKijU,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/release-session.ts,736,Control flow,yes,797
+AaLNnxtd9buwqwsAGEdj,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,763,Control flow,no,
+AaLLYTB1qibVOgJAKijV,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,765,Control flow,no,
+AaLLYTB1qibVOgJAKijW,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,767,Control flow,no,
+AaLIwQAaR5sjccwFhmQr,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,785,Control flow,no,
+AaLLYTB1qibVOgJAKijX,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/release-session.ts,787,Control flow,no,
+AaLIwQBGR5sjccwFhmRO,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/popups/review-history-session.ts,145,Control flow,yes,145
+AaLIwQBPR5sjccwFhmRP,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/popups/worker-inspector.ts,76,Control flow,yes,76
+AaLIwP6KR5sjccwFhmQB,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,121,Control flow,no,
+AaLIwP6KR5sjccwFhmQC,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,124,Control flow,no,
+AaLIwP6KR5sjccwFhmQD,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/render/tui/agents-panel.tsx,294,Control flow,no,
+AaLIwP6KR5sjccwFhmQE,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,306,Control flow,no,
+AaLIwP6KR5sjccwFhmQF,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,319,Control flow,no,
+AaLIwP6KR5sjccwFhmQG,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,319,Control flow,no,
+AaLIwP6KR5sjccwFhmQH,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,327,Control flow,no,
+AaLIwP6KR5sjccwFhmQI,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,336,Control flow,no,
+AaLIwP6KR5sjccwFhmQJ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/agents-panel.tsx,353,Control flow,no,
+AaLIwP6bR5sjccwFhmQK,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/render/tui/final-summary.ts,108,Control flow,yes,108
+AaLIwPrdR5sjccwFhmP-,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/render/tui/home-controller.ts,4521,Control flow,yes,4521
+AaLIwPrdR5sjccwFhmP_,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/render/tui/home-controller.ts,5796,Control flow,yes,5796
+AaLIwP8jR5sjccwFhmQL,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/render/tui/integration-report.ts,7,Control flow,no,
+AaLIwP8jR5sjccwFhmQM,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,17,Control flow,no,
+AaLIwP8jR5sjccwFhmQN,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,19,Control flow,no,
+AaLIwP8jR5sjccwFhmQO,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,21,Control flow,no,
+AaLIwP8jR5sjccwFhmQP,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,23,Control flow,no,
+AaLIwP8jR5sjccwFhmQQ,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,25,Control flow,no,
+AaLIwP8jR5sjccwFhmQR,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,27,Control flow,no,
+AaLIwP8jR5sjccwFhmQS,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,29,Control flow,no,
+AaLIwP8jR5sjccwFhmQT,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/render/tui/integration-report.ts,31,Control flow,no,
+AaLIwP8kR5sjccwFhmQU,typescript:S7723,CODE_SMELL,MINOR,apps/cli/src/render/tui/integration-report.ts,46,Diagnostics,no,
+AaLIwP4QR5sjccwFhmQA,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/render/tui/native-prompt-channel.ts,836,Control flow,yes,836
+AaLOeAKda0Za5D1wm-dy,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/render/tui/run-failure.ts,31,Control flow,yes,31
+AaLIwQQiR5sjccwFhmUx,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/run-core/composition-close.ts,55,Guards,yes,55
+AaLIwQQiR5sjccwFhmUy,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/run-core/composition-close.ts,81,Control flow,yes,81
+AaLIwQQiR5sjccwFhmUz,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/run-core/composition-close.ts,158,Control flow,yes,158
+AaLIwQQiR5sjccwFhmU0,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/run-core/composition-close.ts,160,Control flow,yes,160
+AaLIwQQ9R5sjccwFhmU9,typescript:S4323,CODE_SMELL,MINOR,apps/cli/src/run-core/composition-prompts.ts,25,Local structure,no,
+AaLIwQQgR5sjccwFhmUu,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/run-core/composition-review.ts,65,Control flow,yes,65
+AaLIwQQgR5sjccwFhmUv,typescript:S7778,CODE_SMELL,MINOR,apps/cli/src/run-core/composition-review.ts,124,Local structure,no,
+AaLOeAjAa0Za5D1wm-eA,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/run-core/composition-review.ts,155,Control flow,yes,157
+AaLIwQQgR5sjccwFhmUw,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/run-core/composition-review.ts,203,Control flow,yes,205
+AaLIwQQ5R5sjccwFhmU3,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/run-core/composition-run.ts,117,Guards,no,
+AaLIwQQ5R5sjccwFhmU4,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/run-core/composition-run.ts,146,Control flow,yes,145
+AaLIwQQ5R5sjccwFhmU5,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/run-core/composition-run.ts,178,Control flow,yes,177
+AaLIwQQ5R5sjccwFhmU6,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/run-core/composition-run.ts,390,Guards,no,
+AaLIwQQ5R5sjccwFhmU7,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/run-core/composition-run.ts,502,Guards,no,
+AaLIwQQkR5sjccwFhmU1,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/run-core/private-close.ts,35,Control flow,yes,35
+AaLIwQQkR5sjccwFhmU2,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/run-core/private-close.ts,60,Guards,yes,60
+AaLIwQQ7R5sjccwFhmU8,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/run-core/private-resume.ts,100,Control flow,yes,100
+AaLIwQQeR5sjccwFhmUs,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/run-core/resume-run.ts,378,Control flow,yes,378
+AaLIwQQeR5sjccwFhmUt,typescript:S6582,CODE_SMELL,MINOR,apps/cli/src/run-core/resume-run.ts,423,Guards,yes,423
+AaLOeAi-a0Za5D1wm-d_,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/run-core/resume-run.ts,1126,Control flow,yes,1126
+AaLIwQN0R5sjccwFhmTh,typescript:S3776,CODE_SMELL,CRITICAL,apps/cli/src/workflows/catalog.ts,804,Control flow,yes,804
+AaLIwQNgR5sjccwFhmTg,typescript:S3358,CODE_SMELL,MAJOR,apps/cli/src/workflows/composition-files.ts,66,Control flow,yes,66
+AaLIwQeBR5sjccwFhmXH,typescript:S3358,CODE_SMELL,MAJOR,packages/authoring/src/effective-workflow.ts,20,Control flow,yes,20
+AaLIwQeBR5sjccwFhmXI,typescript:S3358,CODE_SMELL,MAJOR,packages/authoring/src/effective-workflow.ts,22,Control flow,yes,22
+AaLIwQd9R5sjccwFhmXE,typescript:S3776,CODE_SMELL,CRITICAL,packages/authoring/src/procedure-review.ts,72,Control flow,yes,72
+AaLIwQd_R5sjccwFhmXG,typescript:S5906,CODE_SMELL,MINOR,packages/authoring/src/workflow-cases.test.ts,26,Diagnostics,no,
+AaLIwQeDR5sjccwFhmXJ,typescript:S3358,CODE_SMELL,MAJOR,packages/authoring/src/workflow-cases.ts,30,Control flow,no,
+AaLIwQeDR5sjccwFhmXK,typescript:S3776,CODE_SMELL,CRITICAL,packages/authoring/src/workflow-cases.ts,34,Control flow,yes,36
+AaLIwQcmR5sjccwFhmW8,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/dag.ts,1029,Control flow,yes,1029
+AaLNnyCm9buwqwsAGEd6,typescript:S107,CODE_SMELL,MAJOR,packages/core/src/engine/agent-runner.ts,1657,Contracts,yes,1657
+AaLNnyHi9buwqwsAGEd_,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/agent-session.ts,1310,Control flow,yes,1310
+AaLOeAr7a0Za5D1wm-eM,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/agent-turn.ts,986,Control flow,yes,986
+AaLOeAr7a0Za5D1wm-eN,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/agent-turn.ts,1451,Control flow,yes,1451
+AaLIwQboR5sjccwFhmWk,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/budget-governor.ts,770,Control flow,yes,770
+AaLIwQboR5sjccwFhmWl,typescript:S6671,CODE_SMELL,MAJOR,packages/core/src/engine/budget-governor.ts,1041,Lifetime,yes,1041
+AaLIwQboR5sjccwFhmWm,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/budget-governor.ts,1047,Control flow,yes,1047
+AaLIwQcER5sjccwFhmWp,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/checkpoint.ts,703,Control flow,yes,703
+AaLIwQcER5sjccwFhmWq,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/checkpoint.ts,726,Control flow,yes,726
+AaLIwQV0R5sjccwFhmVv,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/child-artifacts.ts,120,Control flow,yes,120
+AaLIwQVxR5sjccwFhmVs,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/composition-lane.ts,97,Guards,no,
+AaLIwQVxR5sjccwFhmVt,typescript:S6671,CODE_SMELL,MAJOR,packages/core/src/engine/composition-lane.ts,156,Lifetime,yes,155
+AaLIwQVxR5sjccwFhmVu,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/composition-lane.ts,178,Control flow,yes,177
+AaLIwQV2R5sjccwFhmVw,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/composition.ts,240,Control flow,yes,240
+AaLNnyEp9buwqwsAGEd7,typescript:S6353,CODE_SMELL,MINOR,packages/core/src/engine/declared-tables.ts,11,Parsing,no,
+AaLNnyEp9buwqwsAGEd8,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/declared-tables.ts,56,Control flow,yes,56
+AaLNnyEp9buwqwsAGEd9,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/declared-tables.ts,142,Control flow,yes,142
+AaLNnyEp9buwqwsAGEd-,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/declared-tables.ts,194,Control flow,yes,194
+AaLOeAqEa0Za5D1wm-eG,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/declared-tables.ts,237,Control flow,yes,237
+AaLOeAqEa0Za5D1wm-eH,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/declared-tables.ts,302,Control flow,yes,302
+AaLOeAqEa0Za5D1wm-eI,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/declared-tables.ts,304,Control flow,yes,304
+AaLOeAqEa0Za5D1wm-eJ,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/declared-tables.ts,316,Control flow,yes,316
+AaLOeAqEa0Za5D1wm-eK,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/declared-tables.ts,321,Control flow,yes,321
+AaLOeAq5a0Za5D1wm-eL,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/deliverable.ts,188,Guards,no,
+AaLOeApwa0Za5D1wm-eD,typescript:S7784,CODE_SMELL,MINOR,packages/core/src/engine/engine.ts,500,Contracts,yes,505
+AaLIwQXwR5sjccwFhmV7,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/engine.ts,640,Control flow,yes,645
+AaLIwQXwR5sjccwFhmV8,typescript:S1940,CODE_SMELL,MINOR,packages/core/src/engine/engine.ts,658,Clocks,yes,663
+AaLIwQXwR5sjccwFhmV9,typescript:S4323,CODE_SMELL,MINOR,packages/core/src/engine/engine.ts,736,Local structure,no,
+AaLIwQXwR5sjccwFhmV-,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/engine.ts,2660,Control flow,yes,2662
+AaLIwQXwR5sjccwFhmV_,typescript:S1940,CODE_SMELL,MINOR,packages/core/src/engine/engine.ts,2681,Clocks,yes,2683
+AaLIwQXwR5sjccwFhmWA,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/engine.ts,3535,Guards,no,
+AaLIwQXwR5sjccwFhmWB,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/engine.ts,3792,Control flow,yes,3791
+AaLIwQXwR5sjccwFhmWC,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/engine.ts,4441,Control flow,yes,4440
+AaLOeApwa0Za5D1wm-eE,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/engine.ts,4868,Control flow,yes,4867
+AaLOeApwa0Za5D1wm-eF,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/engine.ts,7644,Control flow,yes,7643
+AaLIwQXwR5sjccwFhmWD,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/engine.ts,8131,Control flow,yes,8130
+AaLIwQXwR5sjccwFhmWE,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/engine.ts,8200,Control flow,yes,8199
+AaLIwQXwR5sjccwFhmWF,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/engine.ts,8221,Control flow,yes,8220
+AaLIwQX-R5sjccwFhmWG,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/integration-review.ts,247,Guards,yes,247
+AaLIwQX-R5sjccwFhmWH,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/integration-review.ts,343,Control flow,yes,343
+AaLIwQWVR5sjccwFhmVx,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/node-handlers/subworkflow.ts,36,Control flow,yes,36
+AaLIwQZFR5sjccwFhmWN,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/release-review.ts,256,Control flow,yes,256
+AaLLYTe6qibVOgJAKike,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/release-review.ts,301,Guards,no,
+AaLIwQZFR5sjccwFhmWO,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/release-review.ts,311,Guards,no,
+AaLIwQZFR5sjccwFhmWP,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/release-review.ts,445,Control flow,yes,445
+AaLIwQZFR5sjccwFhmWQ,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/release-review.ts,467,Control flow,yes,467
+AaLIwQZFR5sjccwFhmWR,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/release-review.ts,478,Control flow,yes,478
+AaLIwQZFR5sjccwFhmWS,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/release-review.ts,480,Control flow,yes,480
+AaLIwQZFR5sjccwFhmWT,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/release-review.ts,650,Control flow,yes,650
+AaLIwQbIR5sjccwFhmWi,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-admission.ts,72,Control flow,yes,72
+AaLIwQbIR5sjccwFhmWj,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-admission.ts,200,Control flow,yes,200
+AaLIwQZLR5sjccwFhmWd,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-audit.ts,19,Control flow,yes,19
+AaLIwQZLR5sjccwFhmWe,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/review-audit.ts,83,Guards,no,
+AaLIwQbyR5sjccwFhmWn,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-coverage.ts,217,Control flow,yes,217
+AaLIwQbyR5sjccwFhmWo,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-coverage.ts,219,Control flow,yes,219
+AaLIwQbGR5sjccwFhmWg,typescript:S5906,CODE_SMELL,MINOR,packages/core/src/engine/review-delivery.test.ts,248,Diagnostics,no,
+AaLIwQbGR5sjccwFhmWh,typescript:S5906,CODE_SMELL,MINOR,packages/core/src/engine/review-delivery.test.ts,249,Diagnostics,no,
+AaLLYTe-qibVOgJAKikf,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-delivery.ts,213,Guards,yes,213
+AaLIwQZJR5sjccwFhmWU,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-delivery.ts,227,Control flow,yes,227
+AaLIwQZJR5sjccwFhmWV,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-delivery.ts,351,Control flow,yes,351
+AaLIwQZJR5sjccwFhmWW,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-delivery.ts,372,Control flow,yes,372
+AaLLYTe-qibVOgJAKikg,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-delivery.ts,374,Control flow,yes,374
+AaLIwQZJR5sjccwFhmWY,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-delivery.ts,375,Control flow,yes,375
+AaLLYTe-qibVOgJAKikh,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-delivery.ts,378,Control flow,yes,378
+AaLIwQZJR5sjccwFhmWZ,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-delivery.ts,392,Guards,yes,392
+AaLIwQZJR5sjccwFhmWa,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-delivery.ts,412,Guards,yes,412
+AaLIwQZJR5sjccwFhmWb,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-delivery.ts,429,Control flow,yes,429
+AaLLYTe-qibVOgJAKiki,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-delivery.ts,449,Guards,yes,449
+AaLIwQcSR5sjccwFhmWy,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-exchange.ts,137,Control flow,yes,137
+AaLIwQcSR5sjccwFhmWz,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-exchange.ts,331,Guards,yes,331
+AaLIwQcSR5sjccwFhmW0,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-exchange.ts,428,Guards,yes,428
+AaLIwQcSR5sjccwFhmW1,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-exchange.ts,483,Control flow,yes,483
+AaLIwQcXR5sjccwFhmW7,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-funds.ts,78,Guards,no,
+AaLIwQcNR5sjccwFhmWr,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-grouping.ts,157,Control flow,yes,157
+AaLIwQcNR5sjccwFhmWs,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/review-grouping.ts,184,Guards,no,
+AaLIwQcNR5sjccwFhmWt,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-grouping.ts,297,Guards,yes,297
+AaLIwQcNR5sjccwFhmWu,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-grouping.ts,338,Guards,yes,338
+AaLIwQcNR5sjccwFhmWv,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-grouping.ts,360,Control flow,yes,360
+AaLIwQcNR5sjccwFhmWw,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-grouping.ts,362,Control flow,yes,362
+AaLIwQcNR5sjccwFhmWx,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-grouping.ts,364,Control flow,yes,364
+AaLLYTcmqibVOgJAKikb,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-pool.ts,175,Guards,no,
+AaLIwQWYR5sjccwFhmVz,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-pool.ts,193,Control flow,yes,192
+AaLLYTcmqibVOgJAKikc,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-pool.ts,224,Control flow,yes,223
+AaLIwQWYR5sjccwFhmV0,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-pool.ts,269,Guards,no,
+AaLLYTcmqibVOgJAKikd,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/review-pool.ts,369,Guards,no,
+AaLIwQWbR5sjccwFhmV1,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-premise.ts,12,Control flow,yes,12
+AaLIwQWbR5sjccwFhmV2,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-premise.ts,41,Control flow,yes,41
+AaLIwQWbR5sjccwFhmV5,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/review-premise.ts,121,Guards,no,
+AaLIwQWbR5sjccwFhmV6,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-premise.ts,126,Guards,yes,126
+AaLIwQZXR5sjccwFhmWf,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-record.ts,110,Control flow,yes,110
+AaLIwQZBR5sjccwFhmWK,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-recovery.ts,28,Control flow,yes,28
+AaLIwQZBR5sjccwFhmWL,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-recovery.ts,58,Control flow,yes,58
+AaLIwQZBR5sjccwFhmWM,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-recovery.ts,140,Control flow,yes,140
+AaLIwQYAR5sjccwFhmWI,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-route.ts,26,Control flow,yes,26
+AaLIwQYAR5sjccwFhmWJ,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/review-route.ts,66,Guards,no,
+AaLIwQcUR5sjccwFhmW2,typescript:S3626,CODE_SMELL,MINOR,packages/core/src/engine/review-verification.ts,39,Guards,no,
+AaLIwQcUR5sjccwFhmW3,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/engine/review-verification.ts,41,Control flow,yes,41
+AaLIwQcUR5sjccwFhmW4,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/engine/review-verification.ts,90,Control flow,no,
+AaLIwQcUR5sjccwFhmW5,typescript:S6353,CODE_SMELL,MINOR,packages/core/src/engine/review-verification.ts,126,Parsing,no,
+AaLIwQcUR5sjccwFhmW6,typescript:S6582,CODE_SMELL,MINOR,packages/core/src/engine/review-verification.ts,130,Guards,yes,134
+AaLIwQcqR5sjccwFhmW9,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/inspect-plan.ts,24,Control flow,yes,24
+AaLOeAt6a0Za5D1wm-eU,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/inspect-plan.ts,78,Control flow,yes,78
+AaLIwQcqR5sjccwFhmW-,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/inspect-plan.ts,122,Control flow,yes,122
+AaLOeAtva0Za5D1wm-eO,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/interpolation/bindings.ts,58,Control flow,yes,62
+AaLOeAtva0Za5D1wm-eP,typescript:S3358,CODE_SMELL,MAJOR,packages/core/src/interpolation/bindings.ts,65,Control flow,no,
+AaLOeAtva0Za5D1wm-eQ,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/interpolation/bindings.ts,120,Control flow,yes,124
+AaLOeAtva0Za5D1wm-eR,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/interpolation/bindings.ts,183,Control flow,yes,187
+AaLOeAtva0Za5D1wm-eS,typescript:S7721,CODE_SMELL,MAJOR,packages/core/src/interpolation/bindings.ts,296,Local structure,no,
+AaLOeAtva0Za5D1wm-eT,typescript:S3776,CODE_SMELL,CRITICAL,packages/core/src/interpolation/bindings.ts,299,Control flow,yes,300
+AaLIwQTZR5sjccwFhmVq,plsql:S1192,CODE_SMELL,CRITICAL,packages/db/drizzle/0067_session_child_attribution.sql,28,SQLite,yes,28
+AaLIwQTaR5sjccwFhmVr,plsql:S1192,CODE_SMELL,CRITICAL,packages/db/drizzle/0068_session_artifacts.sql,13,SQLite,yes,13
+AaLIwQTYR5sjccwFhmVp,plsql:S1192,CODE_SMELL,CRITICAL,packages/db/drizzle/0070_composition_runs.sql,30,SQLite,yes,30
+AaLIwQTYR5sjccwFhmVb,plsql:CreateOrReplaceCheck,CODE_SMELL,CRITICAL,packages/db/drizzle/0070_composition_runs.sql,40,SQLite,yes,40
+AaLIwQTYR5sjccwFhmVc,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,41,SQLite,yes,41
+AaLIwQTYR5sjccwFhmVd,plsql:CreateOrReplaceCheck,CODE_SMELL,CRITICAL,packages/db/drizzle/0070_composition_runs.sql,46,SQLite,yes,46
+AaLIwQTYR5sjccwFhmVe,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,47,SQLite,yes,47
+AaLIwQTYR5sjccwFhmVf,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,47,SQLite,yes,47
+AaLIwQTYR5sjccwFhmVg,plsql:CreateOrReplaceCheck,CODE_SMELL,CRITICAL,packages/db/drizzle/0070_composition_runs.sql,59,SQLite,yes,59
+AaLIwQTYR5sjccwFhmVh,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,60,SQLite,yes,60
+AaLIwQTYR5sjccwFhmVi,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,60,SQLite,yes,60
+AaLIwQTYR5sjccwFhmVj,plsql:CreateOrReplaceCheck,CODE_SMELL,CRITICAL,packages/db/drizzle/0070_composition_runs.sql,65,SQLite,yes,65
+AaLIwQTYR5sjccwFhmVk,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,66,SQLite,yes,66
+AaLIwQTYR5sjccwFhmVl,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,66,SQLite,yes,66
+AaLIwQTYR5sjccwFhmVm,plsql:CreateOrReplaceCheck,CODE_SMELL,CRITICAL,packages/db/drizzle/0070_composition_runs.sql,78,SQLite,yes,78
+AaLIwQTYR5sjccwFhmVn,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,79,SQLite,yes,79
+AaLIwQTYR5sjccwFhmVo,plsql:S1138,CODE_SMELL,MAJOR,packages/db/drizzle/0070_composition_runs.sql,79,SQLite,yes,79
+AaLIwQTXR5sjccwFhmVa,plsql:S1192,CODE_SMELL,CRITICAL,packages/db/drizzle/0072_guard_private_history.sql,8,SQLite,yes,8
+AaLIwQTVR5sjccwFhmVZ,plsql:S1192,CODE_SMELL,CRITICAL,packages/db/drizzle/0074_review_inspection.sql,10,SQLite,yes,10
+AaLIwQR9R5sjccwFhmVN,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/child-continuation.ts,75,Guards,no,
+AaLIwQTFR5sjccwFhmVV,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/composition-store.ts,154,Guards,yes,154
+AaLIwQTFR5sjccwFhmVW,typescript:S107,CODE_SMELL,MAJOR,packages/db/src/composition-store.ts,198,Contracts,yes,198
+AaLIwQTFR5sjccwFhmVX,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/composition-store.ts,198,Control flow,yes,198
+AaLIwQTFR5sjccwFhmVY,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/composition-store.ts,407,Control flow,yes,407
+AaLIwQRVR5sjccwFhmU-,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/fixtures/session-usage-query-guard.ts,46,Control flow,yes,46
+AaLIwQRwR5sjccwFhmVI,typescript:S2004,CODE_SMELL,CRITICAL,packages/db/src/history-archive-store.ts,538,Contracts,yes,538
+AaLIwQRYR5sjccwFhmU_,typescript:S3358,CODE_SMELL,MAJOR,packages/db/src/private-run-custody.ts,39,Control flow,yes,39
+AaLIwQRYR5sjccwFhmVA,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/private-run-custody.ts,46,Guards,yes,46
+AaLIwQRYR5sjccwFhmVB,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/private-run-custody.ts,191,Control flow,yes,191
+AaLIwQRYR5sjccwFhmVC,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/private-run-custody.ts,211,Guards,yes,211
+AaLIwQS6R5sjccwFhmVU,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/run-history-store.ts,1598,Control flow,yes,1598
+AaLLYTZeqibVOgJAKika,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/run-history-store.ts,2909,Control flow,yes,2909
+AaLIwQRbR5sjccwFhmVD,typescript:S3863,CODE_SMELL,MINOR,packages/db/src/session-artifacts.ts,6,Diagnostics,no,
+AaLIwQRbR5sjccwFhmVE,typescript:S3863,CODE_SMELL,MINOR,packages/db/src/session-artifacts.ts,9,Diagnostics,no,
+AaLIwQRbR5sjccwFhmVF,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/session-artifacts.ts,74,Guards,no,
+AaLIwQRbR5sjccwFhmVG,typescript:S7721,CODE_SMELL,MAJOR,packages/db/src/session-artifacts.ts,87,Local structure,no,
+AaLIwQRbR5sjccwFhmVH,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/session-artifacts.ts,192,Guards,yes,196
+AaLIwQR7R5sjccwFhmVJ,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/session-child-usage.ts,45,Guards,yes,45
+AaLIwQR7R5sjccwFhmVK,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/session-child-usage.ts,160,Guards,yes,160
+AaLIwQR7R5sjccwFhmVL,typescript:S1994,CODE_SMELL,CRITICAL,packages/db/src/session-child-usage.ts,203,Ordering,no,
+AaLIwQR7R5sjccwFhmVM,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/session-child-usage.ts,277,Control flow,yes,279
+AaLIwQSSR5sjccwFhmVO,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/session-review.ts,111,Guards,no,
+AaLIwQSSR5sjccwFhmVP,typescript:S6582,CODE_SMELL,MINOR,packages/db/src/session-review.ts,120,Guards,yes,171
+AaLIwQSSR5sjccwFhmVQ,typescript:S7721,CODE_SMELL,MAJOR,packages/db/src/session-review.ts,130,Local structure,no,
+AaLIwQSSR5sjccwFhmVR,typescript:S7721,CODE_SMELL,MAJOR,packages/db/src/session-review.ts,144,Local structure,no,
+AaLIwQSSR5sjccwFhmVS,typescript:S7721,CODE_SMELL,MAJOR,packages/db/src/session-review.ts,155,Local structure,no,
+AaLIwQSSR5sjccwFhmVT,typescript:S7721,CODE_SMELL,MAJOR,packages/db/src/session-review.ts,329,Local structure,no,
+AaLOeAkBa0Za5D1wm-eB,typescript:S3776,CODE_SMELL,CRITICAL,packages/db/src/session-store.ts,356,Control flow,yes,356
+AaLOeAlOa0Za5D1wm-eC,typescript:S3776,CODE_SMELL,CRITICAL,packages/llm/src/adapters/openai.ts,1348,Control flow,yes,1348
+AaLIwQdhR5sjccwFhmW_,typescript:S6582,CODE_SMELL,MINOR,packages/shared/src/run-suspension.ts,322,Guards,no,
+AaLIwQdhR5sjccwFhmXA,typescript:S1940,CODE_SMELL,MINOR,packages/shared/src/run-suspension.ts,528,Clocks,yes,528
+AaLIwQdhR5sjccwFhmXB,typescript:S3358,CODE_SMELL,MAJOR,packages/shared/src/run-suspension.ts,531,Control flow,yes,531
+AaLIwQeFR5sjccwFhmXL,javascript:S3776,CODE_SMELL,CRITICAL,tools/cli-package/smoke/coordination.mjs,104,Control flow,yes,104
+AaLIwQfGR5sjccwFhmXO,javascript:S7721,CODE_SMELL,MAJOR,tools/coordination-controls/pressure.mjs,45,Local structure,no,
+AaLIwQfGR5sjccwFhmXP,javascript:S7721,CODE_SMELL,MAJOR,tools/coordination-controls/pressure.mjs,51,Local structure,no,
+AaLIwQfGR5sjccwFhmXQ,javascript:S7723,CODE_SMELL,MINOR,tools/coordination-controls/pressure.mjs,142,Diagnostics,no,
+AaLIwQfGR5sjccwFhmXR,javascript:S3776,CODE_SMELL,CRITICAL,tools/coordination-controls/pressure.mjs,276,Control flow,yes,277
+AaLIwQfGR5sjccwFhmXS,javascript:S6582,CODE_SMELL,MINOR,tools/coordination-controls/pressure.mjs,409,Guards,no,
+AaLIwQfGR5sjccwFhmXT,javascript:S7723,CODE_SMELL,MINOR,tools/coordination-controls/pressure.mjs,426,Diagnostics,no,
+AaLIwQfIR5sjccwFhmXU,javascript:S7723,CODE_SMELL,MINOR,tools/coordination-controls/service.mjs,68,Diagnostics,no,
+AaLIwQfIR5sjccwFhmXV,javascript:S3776,CODE_SMELL,CRITICAL,tools/coordination-controls/service.mjs,74,Control flow,yes,74
+AaLIwQfIR5sjccwFhmXW,javascript:S7723,CODE_SMELL,MINOR,tools/coordination-controls/service.mjs,146,Diagnostics,no,
+AaLIwQfDR5sjccwFhmXM,javascript:S3358,CODE_SMELL,MAJOR,tools/db-sync/verify-held-predecessor.mjs,308,Control flow,yes,308
+AaLIwQfDR5sjccwFhmXN,javascript:S3358,CODE_SMELL,MAJOR,tools/db-sync/verify-held-predecessor.mjs,310,Control flow,yes,310

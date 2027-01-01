@@ -13,6 +13,8 @@ UAT findings to corrections, retests and the [open exit checks](remaining-action
 The [twenty-worker chat investigation](delegation-turn-limit.md) separates
 a response-width refusal from the earlier Home cleanup failure and
 [a later stop at ten](delegation-turn-limit.md#ten-starts-and-ten-refusals).
+The [PR 118 investigation](pr-118-review.md) covers two later chats,
+nested read access, transfer refusals and the original Sonar findings.
 The [installed recheck](qualification-results.md#installed-controls-for-the-second-chat)
 uses a clean local package and scripted replies.
 See the [two follow-up steps](implementation-plan.md#remaining-action-plan--2027-01-01),

@@ -3249,6 +3249,60 @@ passed. Two reviewers followed by two fresh reviewers reported no
 findings. This test-only correction followed the full workspace run.
 Remote CI has not established a pass for this change.
 
+### PR 118 · Independent assignments after direct reads
+
+See the [incident analysis and original Sonar ledger](pr-118-review.md).
+[ADR-0304](../../../decisions/0304-separate-completed-direct-reads-from-new-assignments.md)
+covers the projection and the nested tool checks. The decision was
+reviewed before implementation. The first code review found a gap in
+the lead collection assertions and an unrealistic timing assumption.
+At `10a6b5042` check the two reports per lead and both source reads,
+use context pages for progress and narrow the tool guidance.
+
+The second review distinguished automatic inheritance from an explicit
+choice or effort pin. At `c579fb8d9` qualify the guidance and cover
+the relevant prompt. A separate defensive review through `10a6b5042`
+found no contract violation. The subsequent change touched prompt
+guidance, its test and documentation. Two fresh reviewers reported
+no findings over `77b5fb414..c579fb8d9`. This review does not close
+the open qualification items.
+
+The integrated recheck exposed a prompt cost regression under shared
+budget pressure. See the [budget control](pr-118-review.md#shared-budget-regression).
+A fresh review through `97bbc9ef2` confirmed the compact instructions
+preserved the constraints. The unmodified adaptive transport tests also
+passed on isolated and full repeat. Their earlier three failures do
+not have an established cause. No timeout was increased.
+
+At `841ee6d93` address the two new keys from the
+[intermediate Sonar scan](pr-118-review.md#reanalysis-and-remaining-work).
+At `0cfb43055` preserve all four required direct-launch phrases.
+During the full recheck, the 20-section Home alternate-screen Stop
+test timed out moving from reader 3 to 4. The selected state had
+advanced, but the test did not check that the new frame was shown
+before the next key. Two isolated repeats passed. At `f63dd2cf2`
+wait for the matching painted selection before navigation and
+activation. Preserve all 16 cases, the blocked join, the small-screen
+key and the original deadlines. The isolated file passed again.
+This closes a test ordering gap. It does not establish the cause
+of the original lost input.
+
+**Final code verification at `f63dd2cf2`.** The six shared packages
+passed 15,527 tests with 13 skipped. After the CLI corrections, rerun
+the full CLI suite with `pnpm --dir apps/cli exec vitest run --maxWorkers=12 --minWorkers=1`.
+All 1,542 enabled files passed with 14 skipped. The CLI passed 40,702
+tests with 114 skipped, including all 247 delegation delivery cases
+among the passes. The combined totals are 56,229 passed and 127
+skipped. The focused repetitions are outside those totals. The
+earlier mixed workspace runs with failures remain diagnostic runs.
+
+Workspace lint, final changed-file lint, tool lint and type checks,
+workspace type checks, build, test isolation, engine dependencies,
+database sync, formatting, Markdown links, service and pressure
+controls passed. A fresh cumulative review found no issues after
+the last two corrections. The [code quality result](pr-118-review.md#reanalysis-and-remaining-work)
+is distinct from GitHub CI, live model and operator qualification.
+
 ### Maintainer review prompt
 
 ```text
