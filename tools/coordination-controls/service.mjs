@@ -219,3 +219,4 @@ for (const [chain, reverse] of [
     console.log(JSON.stringify({ chain, reverse, policy, equal, spread, cluster, stats }));
   }
 }
+assert.equal(expected.length, 0);
