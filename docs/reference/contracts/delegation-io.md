@@ -1066,6 +1066,18 @@ ledger and never refund attempts after a claim. At close join original
 requirements to usable observations and exact target checks independently
 of the selection list.
 
+Under [ADR-0305](../../decisions/0305-read-a-pinned-set-through-one-local-view.md)
+the foreground reader requests `@originals.json` once with `read_file`.
+This virtual name is local to one assignment. Its five slots follow the
+issued paths. Each original must pass its own grant and receipt checks.
+No range, glob, direct path or workspace fallback is available. A
+single unavailable read retains a null at its position. A failed tool
+round cannot buy a second request. The answer must identify the exact
+missing slot and declare `incomplete` even when both comparison values
+are present. Mismatched coverage and a wrong verdict are separate
+disputes. Neither permits replacement. A denied grant retires the
+reader. Preserve previous costs and the authorized read count.
+
 The release starts without a preapproved replacement. A post-launch
 failure may leave a terminal gap eligible for a separate root repair
 proposal. Bind this proposal to the settled occurrence, required

@@ -113,6 +113,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
   const scope = reader.sources.scope(lease, current);
   const paths = Object.freeze([...scope.paths]);
   const batch = releaseBatch(scope);
+  let tools = 0;
   const build = createDelegationSessionFactory({
     ...session,
     projectConfigDir: undefined,
@@ -132,7 +133,22 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
         get realizedCostMicrocents() {
           return budget.realizedCostMicrocents;
         },
-        preEgress: reader.preEgress,
+        preEgress: (info) => {
+          const context = info.allowanceQuoteContext;
+          const last = context?.route === 'text' ? context.request.messages.at(-1) : undefined;
+          if (last?.role === 'tool') {
+            const result = last.content[0];
+            if (
+              tools !== 1 ||
+              last.content.length !== 1 ||
+              result?.type !== 'tool_result' ||
+              result.isError ||
+              !batch.usable()
+            )
+              throw new Error('Release answer needs one verified set.');
+          }
+          return reader.preEgress(info);
+        },
       },
     },
   });
@@ -156,7 +172,6 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     if (!uncertain) reader.uncertain();
     uncertain = true;
   };
-  let tools = 0;
   let receiving = false;
   const off = child.handle.subscribe((event) => {
     if (event.type === 'agent:tool_call') tools++;

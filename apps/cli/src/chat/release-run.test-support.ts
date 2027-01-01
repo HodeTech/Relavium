@@ -87,6 +87,9 @@ function controls() {
     firstReported: '',
     ordered: false,
     wrongVerdict: false,
+    refusedPath: false,
+    duplicateBatch: false,
+    shiftGap: false,
     denyOnFifth: 0,
     denyInside: 0,
     denyGrant: '',
@@ -509,14 +512,17 @@ export function readerFixture(
           yield { type: 'text_delta', text: 'I will read the five supplied values.' };
         const part = request.messages.find((message) => message.role === 'user')?.content[0];
         if (part?.type !== 'text') throw new Error('No reader task');
-        const id = 'read-set';
-        yield { type: 'tool_call_start', id, name: 'read_file' };
-        yield {
-          type: 'tool_call_delta',
-          id,
-          argsJsonDelta: JSON.stringify({ path: '@originals.json' }),
-        };
-        yield { type: 'tool_call_end', id };
+        for (const id of policy.duplicateBatch ? ['read-set', 'again'] : ['read-set']) {
+          yield { type: 'tool_call_start', id, name: 'read_file' };
+          yield {
+            type: 'tool_call_delta',
+            id,
+            argsJsonDelta: JSON.stringify({
+              path: policy.refusedPath ? 'other.json' : '@originals.json',
+            }),
+          };
+          yield { type: 'tool_call_end', id };
+        }
         yield stop('tool_use');
         return;
       }
@@ -559,7 +565,12 @@ export function readerFixture(
             version: first?.version,
             values: Array.from(
               { length: 5 },
-              (_, i) => observations.find((item) => item.member.endsWith('-m' + i))?.value ?? null,
+              (_, i) =>
+                observations.find((item) =>
+                  item.member.endsWith(
+                    '-m' + (policy.shiftGap && verdict === 'incomplete' ? (i + 1) % 5 : i),
+                  ),
+                )?.value ?? null,
             ),
             verdict: policy.wrongVerdict ? 'different' : verdict,
           }),

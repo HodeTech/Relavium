@@ -72,7 +72,8 @@ function findingRows(
             'Missing read ' +
             first.firstMissingRead +
             ' · ' +
-            failedReads[0]
+            failedReads[0] +
+            (first.settlement?.dispute ? ' · ' + disputeLabel(first) : '')
           : disputeLabel(first)) +
         ' · ' +
         affected +

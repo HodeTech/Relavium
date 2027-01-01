@@ -76,6 +76,49 @@ it('decodes only explicit slots without borrowing an observed fact or moving a g
     expect(releaseAnswer(JSON.stringify(malformed), paths)).toBeUndefined();
 });
 
+it.each(['refusedPath', 'duplicateBatch'] as const)(
+  'does not buy an answer to a failed set read (%s)',
+  async (fault) => {
+    const { preview, policy, requests } = await rig(1);
+    policy[fault] = true;
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    await run.done;
+    const frame = run.inspect();
+    expect(requests).toHaveLength(1);
+    expect(frame.history[0]).toMatchObject({
+      state: 'disputed',
+      settlement: { requests: 1, dispute: 'report' },
+    });
+    expect(frame.microcents).toBeGreaterThan(0);
+    expect(frame.reads).toBe(fault === 'refusedPath' ? 0 : 5);
+    expect(frame.unknownExposure).toBe(false);
+    expect(run.repair()).toBeUndefined();
+  },
+);
+
+it.each(['coverage', 'verdict'])(
+  'explains a disputed one-slot gap in both views (%s)',
+  async (reason) => {
+    const { preview, policy } = await rig(1, 's0-c0-m4.json');
+    policy.ordered = true;
+    policy.wrongVerdict = reason === 'verdict';
+    policy.shiftGap = reason === 'coverage';
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    await run.done;
+    const frame = run.inspect();
+    expect(frame.history[0]?.settlement?.dispute).toBe(reason);
+    const explanation =
+      reason === 'verdict' ? 'expected an incomplete verdict' : 'Reported gap does not match';
+    expect(releaseAttempt(frame, 1)?.join(' ')).toContain(explanation);
+    expect(JSON.stringify(releaseProgress(frame).summary)).toContain(explanation);
+    expect(run.repair()).toBeUndefined();
+  },
+);
+
 it.each(['complete', 'gap', 'verdict'])(
   'checks ordered reader reports against actual independent reads (%s)',
   async (mode) => {
