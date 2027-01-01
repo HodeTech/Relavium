@@ -19,6 +19,14 @@ function refuse(
   throw new AuthoringError('Procedure review · ' + reason, { procedureIssue });
 }
 function admitted(text: string) {
+  try {
+    return parseProfile(text);
+  } catch (cause) {
+    if (cause instanceof AuthoringError && cause.procedureIssue) throw cause;
+    throw new AuthoringError('Cannot review this workflow.', { procedureIssue: 'profile', cause });
+  }
+}
+function parseProfile(text: string) {
   if (text.length > 262144 || utf8ByteLength(text) > 262144)
     refuse('Reduce the workflow below 256 KiB.');
   const parsed = detectAndParse(text, 'review', 'review.relavium.yaml');
