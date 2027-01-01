@@ -26,6 +26,7 @@ import type { NativeProcessController } from '../process/native-process-owner.js
 import { retainModelPlans } from '../engine/model-plan.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { sanitizeUntrusted } from '../render/sanitize.js';
+import { usageQualification } from '../render/usage-summary.js';
 
 /** A model-authored workflow that runs inside the parent turn: no gate, no secret, no effectful tool. */
 export interface InlineWorkflowInput {
@@ -440,7 +441,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       }
     }
   }
-  const { failure, ...usage } = store.summary();
+  const { failure, coverage, unpriced, ...usage } = store.summary();
   // The model, Activity and listener notices are public sinks. A storage
   // exception may contain database details or absolute paths.
   if (failure) costFailure = 'The conversation usage ledger could not be updated.';
@@ -468,11 +469,15 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     ? ''
     : ' Total cost is unverified. The amount includes known charges only.';
   const usageNote = accounting.usageComplete ? '' : ' Token counts are incomplete.';
+  const details = usageQualification(coverage);
+  if (unpriced) details.push('price unknown for recorded usage');
+  const receiptNote = details.length > 0 ? ` Receipts · ${details.join(' · ')}.` : '';
   const cleanupNote = departureFault ? ' Cleanup could not be confirmed.' : '';
   // A validation failure can cancel another node after dispatch. Its
   // unknown charge survives even when the initiating task fully settled.
   const failureSuffix =
     (accounting.costComplete ? '' : ' Total cost is unverified.') +
+    receiptNote +
     (accounting.costComplete || budgetStopped ? '' : ' Review /cost before retrying.') +
     cleanupNote;
   const deliveryNote = checkDelivery
@@ -488,7 +493,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
           completed === undefined
             ? 'was stopped because its cost could not be recorded'
             : 'completed, but its cost could not be recorded'
-        }: ${costFailure}${cleanupNote}`,
+        }: ${costFailure}${receiptNote}${cleanupNote}`,
       ...(completed || failed
         ? { partialOutputs: completed?.outputs ?? failed?.partialOutputs ?? {} }
         : {}),
@@ -503,7 +508,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       summary,
       ...accounting,
       durationMs: completed.durationMs,
-      note: `Inline workflow ${workflow.workflow.id} completed.${deliveryNote} Inspect its read-only run in /activity → Workflows.${costNote}${usageNote}${cleanupNote}`,
+      note: `Inline workflow ${workflow.workflow.id} completed.${deliveryNote} Inspect its read-only run in /activity → Workflows.${costNote}${usageNote}${receiptNote}${cleanupNote}`,
     };
   if ((aborted || isAborted()) && !failed && !paused && !budgetStopped && !timedOut)
     return {
@@ -549,6 +554,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     failureClass: 'local',
     reason:
       'The inline workflow ended without a terminal event. Total cost is unverified. Review /cost before retrying.' +
+      receiptNote +
       cleanupNote,
     summary,
     ...accounting,

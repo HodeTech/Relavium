@@ -36,21 +36,137 @@ function usageRun(
 
 const first = { producerId: 'run', ordinal: 1, dispatchId: 'node', round: 0, chainAttempt: 1 };
 
+const partial = {
+  type: 'cost:usage_disposition',
+  invocation: first,
+  receiptPending: true,
+  disposition: {
+    kind: 'incomplete',
+    evidence: { kind: 'partial', reason: 'missing_fields', known: { inputTokens: 37 } },
+  },
+};
+
+it('rejects a second charge after cancellation without forwarding it to the parent', async () => {
+  const onCost = vi.fn();
+  const { store, append, settle } = usageRun({ onCost });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first });
+  await settle(first, 12);
+  await append({ type: 'run:cancelled', cumulativeCostMicrocents: 10 });
+  await expect(settle(first, 12)).rejects.toThrow('receipt');
+  expect(onCost).toHaveBeenCalledOnce();
+  expect(store.summary()).toMatchObject({
+    tokens: { input: 12, output: 5 },
+    costComplete: false,
+    costMicrocents: 10,
+  });
+});
+
+it.each([
+  { runId: 'other' },
+  { nodeId: 'sibling' },
+  { model: 'other' },
+  { invocation: { ...first, producerId: 'other' } },
+  { invocation: { ...first, ordinal: 2 } },
+  { invocation: { ...first, dispatchId: 'other' } },
+  { invocation: { ...first, round: 2 } },
+  { invocation: { ...first, chainAttempt: 2 } },
+])('keeps the opening intact across a crossed disposition and price %j', async (change) => {
+  const onCost = vi.fn();
+  const onUsageDisposition = vi.fn();
+  const { store, append, settle } = usageRun({ onCost, onUsageDisposition });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first });
+  await expect(append({ ...partial, ...change })).rejects.toThrow('receipt');
+  await expect(
+    append({
+      type: 'cost:attempt_settled',
+      invocation: first,
+      attemptNumber: 1,
+      inputTokens: 111,
+      outputTokens: 222,
+      costMicrocents: 30,
+      cumulativeCostMicrocents: 30,
+      priced: true,
+      ...change,
+    }),
+  ).rejects.toThrow('receipt');
+  expect(onCost).not.toHaveBeenCalled();
+  expect(onUsageDisposition).not.toHaveBeenCalled();
+  expect(store.summary()).toMatchObject({
+    coverage: { pendingInvocations: 1, unknownCalls: 0 },
+    tokens: { input: 0, output: 0 },
+    costMicrocents: 0,
+  });
+  await settle(first, 12);
+  expect(onCost).toHaveBeenCalledOnce();
+  expect(store.summary()).toMatchObject({
+    coverage: { pendingInvocations: 0, unknownCalls: 0 },
+    tokens: { input: 12, output: 5 },
+    costMicrocents: 10,
+    costComplete: false,
+  });
+});
+
+it('preserves a partial sibling once and refuses a price after the receipt retired', async () => {
+  const onCost = vi.fn();
+  const onUsageDisposition = vi.fn();
+  const { store, append, settle } = usageRun({ onCost, onUsageDisposition });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first });
+  await append({ type: 'cost:usage_pending', invocation: { ...first, ordinal: 2 } });
+  await append(partial);
+  await expect(append(partial)).rejects.toThrow('receipt');
+  const retired = {
+    type: 'cost:usage_disposition',
+    invocation: first,
+    disposition: { kind: 'incomplete', evidence: { kind: 'missing', reason: 'interrupted' } },
+  };
+  await append(retired);
+  await expect(append(retired)).rejects.toThrow('receipt');
+  await expect(settle(first, 37)).rejects.toThrow('receipt');
+  expect(onCost).not.toHaveBeenCalled();
+  expect(onUsageDisposition).toHaveBeenCalledTimes(2);
+  expect(store.summary()).toMatchObject({
+    coverage: { pendingInvocations: 1, unknownCalls: 1 },
+    tokens: { input: 37, output: 0 },
+    costMicrocents: 0,
+    costComplete: false,
+  });
+});
+
+it('keeps a legacy charge without giving it a pending sibling’s receipt', async () => {
+  const onCost = vi.fn();
+  const { store, append } = usageRun({ onCost });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first });
+  await append({
+    type: 'cost:attempt_settled',
+    nodeId: 'summarize',
+    model: 'fixture',
+    attemptNumber: 1,
+    inputTokens: 12,
+    outputTokens: 5,
+    costMicrocents: 10,
+    cumulativeCostMicrocents: 10,
+    priced: true,
+  });
+  expect(onCost).toHaveBeenCalledWith(expect.objectContaining({ invocation: undefined }));
+  expect(store.summary()).toMatchObject({
+    coverage: { pendingInvocations: 1, unknownCalls: 0 },
+    tokens: { input: 12, output: 5 },
+    costMicrocents: 10,
+    costComplete: false,
+  });
+});
+
 it('keeps partial token evidence until a retired attempt settles after its fallback', async () => {
   const onCost = vi.fn();
   const { store, append, settle } = usageRun({ onCost });
   const fallback = { ...first, ordinal: 2, chainAttempt: 2 };
   await append({ type: 'cost:coverage_started', basis: 'complete' });
   await append({ type: 'cost:usage_pending', invocation: first });
-  await append({
-    type: 'cost:usage_disposition',
-    invocation: first,
-    receiptPending: true,
-    disposition: {
-      kind: 'incomplete',
-      evidence: { kind: 'partial', reason: 'missing_fields', known: { inputTokens: 37 } },
-    },
-  });
+  await append(partial);
   expect(store.summary()).toMatchObject({
     usageComplete: false,
     costComplete: false,
@@ -132,6 +248,8 @@ it('distinguishes complete tokens from an unpriced attempt', async () => {
   await append({ type: 'cost:usage_pending', invocation: first });
   await settle(first, 12, false);
   expect(store.summary()).toMatchObject({
+    coverage: { pendingInvocations: 0, unknownCalls: 0 },
+    unpriced: true,
     tokens: { input: 12, output: 5 },
     usageComplete: true,
     costComplete: false,
@@ -166,6 +284,47 @@ const mediaCost = {
   costMicrocents: 7,
   cumulativeCostMicrocents: 7,
 };
+
+it('requires media to settle through its own live path and retains the original identity', async () => {
+  const onCost = vi.fn();
+  const { store, append, settle } = usageRun({
+    onCost,
+    onUsagePending: ({ invocation }) => {
+      invocation.ordinal = 17;
+    },
+  });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first, mediaSubmission: true });
+  await expect(settle(first, 20)).rejects.toThrow('receipt');
+  expect(onCost).not.toHaveBeenCalled();
+  await append(mediaCost);
+  expect(onCost).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ invocation: first, costMicrocents: 7 }),
+  );
+  expect(store.summary()).toMatchObject({
+    tokens: { input: 0, output: 0 },
+    costMicrocents: 7,
+    costComplete: false,
+  });
+});
+
+it('accepts a media refusal and prevents a later price from reusing its opening', async () => {
+  const onCost = vi.fn();
+  const onUsageDisposition = vi.fn();
+  const { store, append } = usageRun({ onCost, onUsageDisposition });
+  await append({ type: 'cost:coverage_started', basis: 'complete' });
+  await append({ type: 'cost:usage_pending', invocation: first, mediaSubmission: true });
+  await append({
+    type: 'cost:usage_disposition',
+    invocation: first,
+    disposition: { kind: 'not_invoked', reason: 'credentials' },
+  });
+  expect(onUsageDisposition).toHaveBeenCalledOnce();
+  expect(store.summary()).toMatchObject({ usageComplete: true, costComplete: true });
+  await append(mediaCost);
+  expect(onCost).not.toHaveBeenCalled();
+  expect(store.summary()).toMatchObject({ costComplete: false, costMicrocents: 0 });
+});
 
 it.each([{}, { invocation: first }])(
   'waits for the durable text receipt with live metadata %j',
