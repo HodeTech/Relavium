@@ -62,7 +62,7 @@ export function exercise(stage) {
       incoming: 20,
     };
     const lane = {
-      reference: 'L-' + reference,
+      reference: stage === 'restored' && i === 2 ? 'L-CORUM-3' : 'L-' + reference,
       limit: [6, 6, 5, 8, 4, 5][i],
       minutes: [60, 51, 58, 59, 49, 60][i],
       inclusive: i !== 5,
@@ -164,7 +164,7 @@ export function exercise(stage) {
       actor(
         truck,
         'haiku',
-        'Return reference, limit and fee as given plus status. Unconfirmed means unknown. Otherwise closed if closed=true or minutes violate deadline. Deadline 60, exactly 60 allowed only when inclusive=true. Otherwise open.' +
+        'Return reference, limit and fee as given plus status. Use the first matching rule. 1. If confirmed=false, status must be unknown regardless of minutes. 2. If closed=true, minutes>60 or (minutes=60 and inclusive=false), status must be closed. 3. Otherwise status must be open.' +
           ask(truck),
         { reference: text, limit: int, fee: int, status: text },
         { reference: lane.reference, limit: lane.limit, fee: lane.fee, status: lead.status },
@@ -222,9 +222,11 @@ export function exercise(stage) {
   ]);
   const planFields = { stops: text, pallets: int, cost: int, net: int };
   const rules =
-    'Exactly three open hubs, at least one priority, at most 16 pallets and cost at most 95. Maximize net then minimize cost then prefer alphabetically first stops. Use whole loads. Return stops as sorted lowercase hub names joined with commas and no spaces, pallets, cost and net as totals.';
+    'Exactly three open hubs, at least one priority, at most 16 pallets and cost at most 95. Maximize net then minimize cost then prefer alphabetically first stops. Use whole loads.';
+  const format =
+    ' Return stops as sorted lowercase hub names joined with commas and no spaces, pallets, cost and net as totals.';
   // The deterministic transform produces alternatives from the actual
-  // leads. The planner sees no key and must choose by the stated rules.
+  // leads. Apply the hard limits before ranking. The planner sees no key.
   const combinations = [];
   for (const [i, a] of leads.entries())
     for (const [j, b] of leads.entries())
@@ -236,7 +238,11 @@ export function exercise(stage) {
           three.map((t) => t + '.load>0').join('&&') +
           '&&(' +
           three.map((t) => t + '.priority').join('||') +
-          ')';
+          ')&&' +
+          sum('load') +
+          '<=16&&' +
+          sum('fee') +
+          '<=95';
         combinations.push(
           '(' +
             valid +
@@ -257,7 +263,8 @@ export function exercise(stage) {
     'planner',
     'haiku',
     rules +
-      ' Ignore null entries. Check the two shared limits yourself. Network checks ' +
+      format +
+      ' Ignore null entries. Verify both limits and select the highest net among eligible options. Network checks ' +
       ref('capacity') +
       ' ' +
       ref('finance') +
@@ -286,7 +293,7 @@ export function exercise(stage) {
         route,
         'Review the anonymous proposal independently. ' +
           rules +
-          ' Evaluate those fields, but return ONLY {"accept":true} or {"accept":false}. Proposal ' +
+          ' Check all totals and optimality. Ignore null alternatives. Return ONLY {"accept":true} or {"accept":false}. Proposal ' +
           ref('planner') +
           ' Alternatives ' +
           ref('options'),
@@ -319,23 +326,36 @@ export function exercise(stage) {
   );
   edge(audit, 'concur');
   edge('approval', 'authorize');
+  // Keep the approved quantities immutable. The last agent checks which
+  // selected stops have zero slack instead of transcribing the order.
+  const watch =
+    rows
+      .filter((row) => optimum.stops.split(',').includes(row.hub) && row.lane.minutes === 60)
+      .map((row) => row.hub)
+      .join(',') || 'none';
   actor(
     'manifest',
     'flash',
-    'Produce the approved simulation manifest. Copy stops, pallets, cost and net exactly from ' +
-      ref('planner'),
-    planFields,
-    optimum,
+    'Inspect only the stops in this approved simulation ' +
+      ref('planner') +
+      '. Return {"watch":"none"} if none of those stops take exactly 60 minutes. Otherwise return watch as one string of the selected 60-minute hub names sorted lowercase, comma-separated with no spaces. Minutes by hub ' +
+      JSON.stringify(Object.fromEntries(rows.map(({ hub, lane }) => [hub, lane.minutes]))),
+    { watch: text },
+    { watch },
   );
   nodes.push(
     {
       id: 'confirmed',
       type: 'condition',
-      expression: selectFields('manifest', optimum),
+      expression: selectFields('manifest', { watch }),
       branches: [{ when: true, target_node: 'ready' }],
       default: 'hold',
     },
-    { id: 'ready', type: 'transform', transform: "({state:'ready',plan:run.outputs.manifest})" },
+    {
+      id: 'ready',
+      type: 'transform',
+      transform: "({state:'ready',plan:run.outputs.planner,watch:run.outputs.manifest.watch})",
+    },
     { id: 'hold', type: 'transform', transform: "({state:'hold'})" },
     { id: 'answer', type: 'output' },
   );

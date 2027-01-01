@@ -78,6 +78,7 @@ for (const stage of ['baseline', 'missing', 'restored'])
         ? { state: 'hold' }
         : {
             state: 'ready',
+            watch: stage === 'baseline' ? 'none' : 'ada',
             plan:
               stage === 'baseline'
                 ? { stops: 'corum,deniz,edirne', pallets: 16, cost: 79, net: 467 }
@@ -89,13 +90,36 @@ for (const stage of ['baseline', 'missing', 'restored'])
     equal(new Set(handed).size, handed.length);
   });
 
+test('a stale lane reference cannot confirm the restored snapshot', async () => {
+  const previous = exercise('missing').gold.lanecorum;
+  const current = exercise('restored').gold.lanecorum;
+  const { handed, gates, end } = await simulate(
+    'restored',
+    {
+      lanecorum: { ...current, reference: previous.reference },
+    },
+    'approved',
+  );
+  equal(end.type, 'run:completed');
+  deepStrictEqual(end.outputs.answer, { state: 'hold' });
+  equal(gates, 0);
+  equal(handed.length, 24);
+  ok(!handed.includes('planner'));
+});
+
 const { gold, plans } = exercise('baseline');
 for (const [name, fault, length] of [
+  ['overlooked lane closure', { lanefatsa: { ...gold.lanefatsa, status: 'open' } }, 24],
   ['wrong source', { ordersada: { ...gold.ordersada, reference: 'O-BURSA-1' } }, 24],
+  [
+    'excess pallets',
+    { planner: { stops: 'ada,corum,deniz', pallets: 18, cost: 94, net: 566 } },
+    27,
+  ],
   ['wrong tie or lower net', { planner: plans[1] }, 27],
   ['refused by auditor', { checkflash: { accept: false } }, 29],
   ['missing approval', undefined, 29],
-  ['changed final manifest', { manifest: plans[1] }, 30],
+  ['wrong deadline in final manifest', { manifest: { watch: 'fatsa' } }, 30],
   ['substituted totals', { capacity: { open: 5, pallets: 0 } }, 27],
 ]) {
   test('keeps the dispatch on hold for ' + name, async () => {
