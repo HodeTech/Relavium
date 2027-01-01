@@ -406,6 +406,107 @@ describe('interactive workflow ordering', () => {
 });
 
 describe('shared limits across revisions', () => {
+  it('forecasts a fresh revision only after the existing work is usable, without reserving it', () => {
+    const r = new AdaptiveRun(run, 0);
+    expect(r.nextReviewBudget()).toBeUndefined();
+    r.decide(start, 0, admission);
+    expect(r.nextReviewBudget()).toBeUndefined();
+    success(r);
+    const snapshot = r.observe(0);
+    expect(r.nextReviewBudget()).toEqual({ workerRequests: 27, oneReadRepairIncluded: true });
+    expect(r.observe(0)).toEqual(snapshot);
+    expect(r.pause(true)).toBe(true);
+    expect(r.nextReviewBudget()).toBeUndefined();
+    expect(r.pause(false)).toBe(true);
+    expect(revise(r, [task('job')]).accepted).toBe(true);
+    expect(r.nextReviewBudget()).toBeUndefined();
+    const token = claim(r);
+    expect(r.nextReviewBudget()).toBeUndefined();
+    success(r, token);
+    expect(r.nextReviewBudget()).toMatchObject({ workerRequests: 27 });
+    expect(join(r).accepted).toBe(true);
+    expect(r.nextReviewBudget()).toBeUndefined();
+    success(r);
+    expect(r.nextReviewBudget()).toBeUndefined();
+  });
+  it('counts the planner needed to request a revision against the current allowance', () => {
+    const r = launch();
+    for (let i = 0; i < 28; i++) expect(r.request(0, {}, 'planner')).toBe(true);
+    expect(r.nextReviewBudget()).toMatchObject({ workerRequests: 27 });
+    expect(r.request(0, {}, 'planner')).toBe(true);
+    expect(r.nextReviewBudget()).toEqual({ limitedBy: 'requests' });
+    expect(r.request(0, {}, 'planner')).toBe(false);
+  });
+  function withTwelveRequestsLeft() {
+    const r = launch();
+    for (let n = 0; n < 4; n++) {
+      for (let i = 0; i < 24; i++) expect(r.request(0, {}, 'planner')).toBe(true);
+      expect(revise(r, [task('job' + n)], 'update' + n).accepted).toBe(true);
+      success(r);
+    }
+    for (let i = 0; i < 20; i++) expect(r.request(0, {}, 'planner')).toBe(true);
+    expect(r.observe(0).requests).toBe(116);
+    return r;
+  }
+  it('allows for a new read and report after planning at the global boundary', () => {
+    const r = withTwelveRequestsLeft();
+    expect(r.nextReviewBudget()).toEqual({ workerRequests: 2, oneReadRepairIncluded: true });
+    for (let i = 0; i < 4; i++) expect(r.request(0, {}, 'planner')).toBe(true);
+    expect(r.nextReviewBudget()).toEqual({ workerRequests: 2, oneReadRepairIncluded: false });
+    expect(r.request(0, {}, 'planner')).toBe(true);
+    expect(r.nextReviewBudget()).toEqual({ limitedBy: 'requests' });
+    expect(r.observe(0).requests).toBe(121);
+  });
+  it('fits the forecast review, approved repair, synthesis, observation and final answer exactly', () => {
+    const r = withTwelveRequestsLeft();
+    const planner = () => expect(r.request(0, {}, 'planner')).toBe(true);
+    const readAndReport = () => {
+      const token = claim(r);
+      expect(r.request(0, {}, token)).toBe(true);
+      expect(r.request(0, {}, token)).toBe(true);
+      planner(); // observe
+      return token;
+    };
+    expect(r.nextReviewBudget()).toEqual({ workerRequests: 2, oneReadRepairIncluded: true });
+    planner();
+    expect(revise(r, [task('last')]).accepted).toBe(true);
+    r.settle(readAndReport(), { state: 'failed', reason: 'Incomplete' }, 0);
+    expect(r.nextReviewBudget()).toBeUndefined();
+    planner();
+    const repaired = r.decide(
+      {
+        run,
+        base: r.revision,
+        action: 'repair',
+        operation: 'again',
+        id: 'last',
+        attempt: 1,
+        instruction: 'Read and report',
+        reason: 'Missing evidence',
+      },
+      0,
+      { ...admission, reviewedRepair: true },
+    );
+    expect(repaired.accepted).toBe(true);
+    success(r, readAndReport());
+    planner();
+    expect(join(r).accepted).toBe(true);
+    const final = claim(r);
+    expect(r.request(0, {}, final)).toBe(true);
+    success(r, final);
+    expect(r.request(0, {}, 'observation')).toBe(true);
+    expect(r.request(0, {}, 'reply')).toBe(true);
+    expect(r.observe(0)).toMatchObject({ requests: 128, status: 'complete' });
+  });
+  it('distinguishes the final observation allowance and a held repair from worker requests', () => {
+    const r = launch();
+    const observe = (n: number) =>
+      r.decide({ action: 'observe', run, base: 1, after: 0, operation: 'op' + n }, 0, admission);
+    for (let n = 1; n < 28; n++) expect(observe(n).accepted).toBe(true);
+    expect(r.nextReviewBudget()).toEqual({ workerRequests: 27, oneReadRepairIncluded: false });
+    expect(observe(28).accepted).toBe(true);
+    expect(r.nextReviewBudget()).toEqual({ limitedBy: 'operations' });
+  });
   it('uses all remaining task slots and verifies cumulative evidence before a join', () => {
     const r = new AdaptiveRun(run, 0);
     r.decide(start, 0, admission);
@@ -417,6 +518,7 @@ describe('shared limits across revisions', () => {
     expect(revise(r, tasks).accepted).toBe(true);
     expect(revise(r, [task('extra')], 'extra').accepted).toBe(false);
     for (let i = 0; i < 14; i++) expect(r.settle(claim(r), full, 0)).toBe(true);
+    expect(r.nextReviewBudget()).toEqual({ limitedBy: 'tasks' });
     expect(join(r).accepted).toBe(true);
     expect(r.settle(claim(r), full, 0)).toBe(true);
     expect(r.observe(0).jobs).toHaveLength(cap.tasks);
@@ -429,6 +531,7 @@ describe('shared limits across revisions', () => {
         expect(revise(r, [entry], 'revision' + String(n)).accepted).toBe(true);
       if (n === cap.revisions - 1) {
         success(r);
+        expect(r.nextReviewBudget()).toEqual({ limitedBy: 'revisions' });
         expect(join(r).accepted).toBe(true);
         expect(revise(r, [entry], 'extra').accepted).toBe(false);
       }

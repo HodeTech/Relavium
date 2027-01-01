@@ -58,10 +58,11 @@ function obstacle(candidate: ReviewRoute, scope: ReviewRequirements) {
     return 'interpretation';
   if (kind === 'individual' && (assignments !== 1 || starts > 1)) return 'individual';
   if (kind === 'parallel') {
-    if (assignments < 2 || starts < assignments || scope.independentSections < 2)
+    if (assignments < 2 || starts < assignments || scope.independentSections === 0)
       return 'dependency';
-    // Additional attempts may be reserved for repair. Additional
-    // assignments need independent work or a required review count.
+    // An exact team can check one subject independently (ADR-0278).
+    // A voluntary split still needs separate work for each assignment.
+    // The reviewed candidate and the later admission own independence.
     if (scope.reviewers === undefined && assignments > scope.independentSections)
       return 'dependency';
     if (!candidate.independentJoin) return 'unchecked';

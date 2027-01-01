@@ -20,7 +20,8 @@ import { linkedWorkflowAction } from '../tools/adaptive-workflow.js';
 
 // Keep capacity for the planner, synthesis and final handoff. The same
 // reserve bounds the advice shown to the active planner.
-export const workerRequestReserve = 4;
+const plannerRequestReserve = 3;
+export const workerRequestReserve = plannerRequestReserve + 1;
 
 export interface AdaptiveAssignment {
   readonly id: string;
@@ -270,6 +271,48 @@ export class AdaptiveRun {
   get running() {
     return [...this.#running.keys()];
   }
+
+  /** Estimate the next optional revision from admissions, including reservations
+   * that never reached the provider. Never promise capacity over unfinished work.
+   * Each actual operation and request still goes through normal admission. */
+  nextReviewBudget() {
+    if (
+      this.#phase !== 'active' ||
+      this.#linked ||
+      !this.#plan ||
+      this.#running.size ||
+      this.#jobs.has('synthesis') ||
+      [...this.#jobs.values()].some((job) => job.state !== 'usable')
+    )
+      return;
+    const synthesis = Number(!!this.#plan.synthesis);
+    if (this.#jobs.size + synthesis >= cap.tasks) return { limitedBy: 'tasks' } as const;
+    const revisions = cap.revisions - this.#revision - synthesis;
+    if (revisions < 1) return { limitedBy: 'revisions' } as const;
+    // Revise, observe, join and an observation after any synthesis.
+    const operations = cap.operations - this.#ops.size - this.#invalid - (3 + synthesis);
+    if (operations < 0) return { limitedBy: 'operations' } as const;
+    // The planner must still be able to request the revision on the old
+    // counter. On the fresh one allow an observation before the join.
+    const current = this.#requests.get(this.#revision) ?? 0;
+    const oneRead = 2; // one tool round and one report
+    const available = cap.requests - this.#total - 2 - workerRequestReserve;
+    if (current + plannerRequestReserve >= cap.perRevision || available < oneRead)
+      return { limitedBy: 'requests' } as const;
+    // A single repair also needs a decision and observation. Do not
+    // count it as a second reviewer or waive separate approval.
+    const repair = 2 + oneRead;
+    const oneReadRepairIncluded =
+      revisions > 1 &&
+      operations >= 2 &&
+      this.#repaired.size < cap.repairs &&
+      available >= oneRead + repair;
+    const workerRequests = Math.min(
+      cap.perRevision - workerRequestReserve - 1,
+      available - (oneReadRepairIncluded ? repair : 0),
+    );
+    return { workerRequests, oneReadRepairIncluded } as const;
+  }
   #tick(now: number) {
     if (!Number.isFinite(now) || now < this.#now || now >= this.#deadline) this.stop('interrupted');
     this.#now = Math.max(this.#now, Number.isFinite(now) ? now : this.#deadline);
@@ -317,7 +360,7 @@ export class AdaptiveRun {
       if (owner === 'observation') return 1;
       if (task?.assignment.role === 'synthesis') return 2;
       if (task) return workerRequestReserve;
-      return 3;
+      return plannerRequestReserve;
     };
     const reserve = resolveReserve();
     if (

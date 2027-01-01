@@ -72,3 +72,16 @@ it('bounds optional splits by independent work and keeps explicit repetitions di
     chooseReviewRoute({ ...large, reviewers: 20, maximumStarts: 20 }, [split, one]).chosen,
   ).toBeUndefined();
 });
+
+it('keeps explicit independent checks of one subject without inventing work or a join', () => {
+  const repeated = { ...scope, independentSections: 1, reviewers: 2 };
+  const choose = (changes: Partial<ReviewRequirements>, route = parallel) =>
+    chooseReviewRoute({ ...repeated, ...changes }, [one, route]).chosen;
+  expect(choose({})).toEqual(parallel);
+  expect(choose({ independentSections: 0 })).toBeUndefined();
+  expect(choose({ maximumStarts: 1 })).toBeUndefined();
+  expect(choose({}, { ...parallel, independentJoin: false })).toBeUndefined();
+  expect(choose({}, { ...parallel, starts: 1 })).toBeUndefined();
+  expect(choose({}, { ...parallel, current: false })).toBeUndefined();
+  expect(choose({ reviewers: 1 })).toEqual(one);
+});
