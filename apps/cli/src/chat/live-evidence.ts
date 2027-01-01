@@ -310,6 +310,21 @@ export class LiveEvidence implements SessionOriginBinding {
     this.#selected = this.#selected ? this.intersect(this.#selected, scope) : scope;
     if (!this.#selected) throw new Error('Worker evidence unavailable.');
   }
+  #directRead?: (id: string, revision: number) => boolean;
+  bindDirectReads(settled: (id: string, revision: number) => boolean) {
+    this.#directRead = settled;
+  }
+  separateDirectReads(scope: SessionEvidenceScope): boolean {
+    return (
+      !!this.#directRead &&
+      this.work.user &&
+      !this.work.targeted &&
+      !this.work.textOnly &&
+      !this.work.adaptive &&
+      !this.grants.chatOnly &&
+      this.grants.onlyDirectReads(scope, this.#directRead)
+    );
+  }
   restricted(): boolean {
     return !!this.#selected && this.grants.restricted(this.#selected);
   }
@@ -388,7 +403,7 @@ export class LiveEvidence implements SessionOriginBinding {
     if (this.#notified) return;
     this.#notified = true;
     this.#notify(
-      'Some earlier worker evidence is unavailable to this connection. Open /activity to inspect recorded results.',
+      'Some earlier worker evidence is unavailable to this connection. View recorded results in /activity. This notice requires no approval.',
     );
   }
   inert(text: string): string {

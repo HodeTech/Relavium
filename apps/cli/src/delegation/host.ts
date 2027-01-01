@@ -580,6 +580,12 @@ function topicHint(text: string, fallback: string): string {
   return fallback;
 }
 
+function capacityNote(slots: DelegationTree['freeSlots'] | undefined) {
+  if (slots === undefined) return '';
+  if (slots === 'uncapped') return ' No live worker cap.';
+  return ' Free live slots now ' + String(slots) + ' (not reserved).';
+}
+
 function launchNote(
   source: DelegationSource,
   omitted: readonly string[],
@@ -593,12 +599,7 @@ function launchNote(
       ? 'The specialist inherits your primary provider and model.'
       : 'The worker uses the catalog agent’s model.';
   const prefix = selected ? 'This assignment uses the selected model and connection.' : inherited;
-  const capacity =
-    slots === undefined
-      ? ''
-      : slots === 'uncapped'
-        ? ' No live worker cap.'
-        : ' Free live slots now ' + String(slots) + ' (not reserved).';
+  const capacity = capacityNote(slots);
   const summary =
     prefix +
     capacity +
@@ -923,6 +924,13 @@ export class DelegationHost {
 
   bindEvidence(binding: LiveEvidence) {
     this.#parentEvidence = binding;
+    const tools = this.#options.parentTools;
+    if (!this.#depth && tools.includes('delegate_task') && tools.includes('delegation_status')) {
+      binding.bindDirectReads((id, revision) => {
+        const worker = this.#workers.get(id);
+        return !!worker?.singleRead && worker.settledOnce && worker.revision === revision;
+      });
+    }
     binding.grants.bind((entry, purpose, target, check) => {
       const inspect = inspectRoutes(check);
       if (this.#closed || this.#options.parentCurrent?.(inspect) === false) return false;
@@ -1468,6 +1476,14 @@ export class DelegationHost {
         fallbackSlug: `worker-${this.#options.uuid().slice(0, 8)}`,
         allowedTools: this.#childAllowedTools(),
       });
+      if (
+        this.#depth > 0 &&
+        spec.tools?.some(isDelegableReadTool) &&
+        !built.agent.tools?.some(isDelegableReadTool)
+      )
+        return refusal(
+          'No requested read tool is available to this lead. No reader started. Report the missing grant. Do not retry or substitute a text-only worker.',
+        );
       // Normalize through the same contract as invoke_agent, so `delegate_task` file references get the
       // absolute/`..`/home-alias and credential checks too.
       const task = normalizeDelegatedTask({
@@ -2596,6 +2612,18 @@ export class DelegationHost {
         (built.wiredTools?.length !== 1 || built.wiredTools[0] !== worker.singleRead.tool)
       )
         throw new CliError('invalid_invocation', 'The single read tool is unavailable.');
+      if (
+        this.#depth > 0 &&
+        worker.source === 'ephemeral' &&
+        worker.grant.selection === 'requested' &&
+        worker.grant.granted.some(isDelegableReadTool) &&
+        worker.wiredTools &&
+        !worker.wiredTools.some(isDelegableReadTool)
+      )
+        throw new CliError(
+          'invalid_invocation',
+          'None of the requested read tools were wired. No reader request was sent.',
+        );
       const usageOwner = built.bindWorkerUsage?.(
         worker.id,
         () => worker.revision,

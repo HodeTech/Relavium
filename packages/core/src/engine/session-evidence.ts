@@ -61,9 +61,13 @@ export interface LiveEvidence {
     provider: string,
     historyRead?: object,
   ): boolean;
+  /** ADR-0304. Applies only to authorized historical items. */
+  separateDirectReads?(scope: Scope): boolean;
   withheld(): void;
 }
 
+const directGap =
+  '[Earlier single-read results set aside. Do not assume their contents. Use delegation_status only if needed. Reading reports restricts later transfers.]';
 const gap = '[Earlier evidence withheld. Do not assume its contents.]';
 
 function refuse(): never {
@@ -162,14 +166,16 @@ export class EvidenceProjection {
     );
   }
 
-  #include(scope: Scope, historyRead: object): boolean {
+  #history(scope: Scope, historyRead: object): 'missing' | 'separate' | 'include' {
     if (!this.#allows(scope, historyRead)) {
       if (!this.#missing) this.archive.host.withheld();
       this.#missing = true;
-      return false;
+      return 'missing';
     }
+    if (this.purpose === 'turn' && this.archive.host.separateDirectReads?.(scope))
+      return 'separate';
     this.#scope = combine(this.#scope, scope, this.archive.host);
-    return true;
+    return 'include';
   }
 
   get missing(): boolean {
@@ -178,7 +184,14 @@ export class EvidenceProjection {
 
   message(slot: LlmMessage, historyRead: object): LlmMessage {
     const part = this.archive.messages.get(slot);
-    if (!part || !this.#include(restriction(part, this.archive.host), historyRead)) return slot;
+    if (!part) return slot;
+    const selection = this.#history(restriction(part, this.archive.host), historyRead);
+    if (selection === 'missing') return slot;
+    if (selection === 'separate') {
+      if (part.type === 'session_derivative') return textMessage('assistant', directGap);
+      const instruction = part.purpose === 'attachment' ? part.instruction + '\n\n' : '';
+      return textMessage('user', instruction + directGap);
+    }
     if (part.type === 'session_derivative') return textMessage('assistant', part.body);
     const frames = part.frames.map((frame) => frame.excerpt);
     if (part.purpose === 'attachment') frames.unshift(part.instruction);
@@ -187,7 +200,10 @@ export class EvidenceProjection {
 
   summary(slot: Untrusted<string>, historyRead: object): Untrusted<string> {
     const part = this.archive.summaries.get(slot);
-    return part && this.#include(part.scope, historyRead) ? markUntrusted(part.body) : slot;
+    if (!part) return slot;
+    const selection = this.#history(part.scope, historyRead);
+    if (selection === 'missing') return slot;
+    return markUntrusted(selection === 'separate' ? directGap : part.body);
   }
 
   get protected(): boolean {

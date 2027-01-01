@@ -141,11 +141,23 @@ its list.
 
 A transfer refusal happens before the delegate runs. The parent
 receives a fixed explanation for missing review or stale authority.
-Reading a model list cannot share a worker report. Keep required
-independent work pending. Inspect existing evidence in Activity,
-then review a fresh assignment using only its approved inputs.
+No approval is queued by this refusal. Activity can inspect recorded
+results and offer an eligible action for a selected worker. It cannot
+approve a refused batch. Keep required independent work pending.
+For independent work, a new chat can start with just the new brief.
 Switching modes cannot confer a grant. A second identical blocked
 transfer ends the turn under [ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md).
+
+Under [ADR-0304](../../decisions/0304-separate-completed-direct-reads-from-new-assignments.md),
+an ordinary new user turn with launch and status access in the live
+root chat can start independently after completed `single_read` work.
+The model sees a marker in place of historical reports, derived answers
+and summaries restricted only by those settled assignments. A summary
+can also contain unrelated material. The original stays in history.
+Use `delegation_status` to read available results when needed. This
+immediately reapplies transfer restrictions. Automatic turns, mixed
+restrictions, current attachments, explicit worker selections and chat-only
+network restrictions keep their existing checks.
 
 ## Status and control
 
@@ -554,6 +566,15 @@ reasoning requirements of a configurable connection.
 A requested tool outside the allowed set
 or the parent's grant is omitted. The launch note names omitted tools when
 they fit within 280 characters and otherwise gives their count.
+
+For a temporary reader under a lead, include the required reads in
+both grants. For example, give the lead `delegate_task`,
+`delegation_status` and `read_file` and its readers only `read_file`.
+The lead can also read. Check actual tool use independently.
+A nested temporary launch explicitly requesting reads is refused
+when none survive admission. Losing all remaining reads at wiring
+fails the worker before inference. An intentionally empty list still
+permits text-only work. The shared live capacity counts both levels.
 
 Under [ADR-0228](../../decisions/0228-keep-interactive-model-support-on-the-chat-deployment.md),
 the host keeps the root chat's selection separate from each worker's own

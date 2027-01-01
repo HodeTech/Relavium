@@ -91,6 +91,19 @@ export class EvidenceGrants {
   restricted(scope: SessionEvidenceScope) {
     return this.#entries.get(scope.audience)?.length !== 0;
   }
+  onlyDirectReads(
+    scope: SessionEvidenceScope,
+    settled: (id: string, revision: number) => boolean,
+  ): boolean {
+    const parts = this.#entries.get(scope.audience);
+    return (
+      !!parts?.length &&
+      parts.every(
+        ({ source, id, revision }) =>
+          (source === 'worker-result' || source === 'worker-tool') && settled(id, revision),
+      )
+    );
+  }
   disclosures(scope: SessionEvidenceScope | undefined) {
     if (!scope) return [];
     return (

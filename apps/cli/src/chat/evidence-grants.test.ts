@@ -1,6 +1,28 @@
 import { it, expect } from 'vitest';
 import { EvidenceGrants } from './evidence-grants.js';
 
+it('separates only known and settled direct reads at their exact revision', () => {
+  const g = new EvidenceGrants();
+  const settled = (id: string, revision: number) => id === 'one' && revision === 1;
+  const reader = { id: 'one', revision: 1, source: 'worker-result' as const };
+  const result = g.issue([reader]);
+  expect(g.onlyDirectReads(result, settled)).toBe(true);
+  expect(g.onlyDirectReads(g.issue([reader, { ...reader, source: 'worker-tool' }]), settled)).toBe(
+    true,
+  );
+  expect(g.onlyDirectReads(g.base, settled)).toBe(false);
+  expect(new EvidenceGrants().onlyDirectReads(result, settled)).toBe(false);
+  for (const other of [
+    { ...reader, id: 'other' },
+    { ...reader, revision: 2 },
+    { ...reader, source: 'worker-question' },
+    { ...reader, source: 'model-discovery' },
+    { ...reader, source: 'workflow-report' },
+    { ...reader, source: 'private-result' },
+  ] as const)
+    expect(g.onlyDirectReads(g.issue([reader, other]), settled)).toBe(false);
+});
+
 it('intersects every revision and purpose and never rehydrates historical labels', () => {
   const owner = new EvidenceGrants();
   const first = owner.issue([{ id: 'one', revision: 1, source: 'worker-result' }]);

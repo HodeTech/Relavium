@@ -78,7 +78,7 @@ export function denialResultText(
         (denialClass === 'transfer'
           ? 'No current transfer approval covers this evidence and destination.'
           : 'The evidence or recipient approval is no longer current.') +
-        ' Nothing was sent or changed by this action. Do not retry or suggest switching modes. Use only current results. Keep required independent review pending. Ask the operator to inspect Activity and review a fresh assignment.'
+        ' Nothing was sent or changed by this action. Do not retry or suggest switching modes. Use only current results. Keep required independent review pending. No approval is waiting for this action. Activity shows recorded results. For independent work the user can start a new chat with only the new instructions.'
       );
     case 'mode':
       return (

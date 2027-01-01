@@ -212,6 +212,7 @@ function rig(options?: {
   readonly questionTimeoutMs?: number;
   readonly hangFirstOnly?: boolean;
   readonly hangNestedOnly?: boolean;
+  readonly dropNestedTools?: boolean;
   readonly hangSecondTurnOnly?: boolean;
   readonly parentCurrent?: () => boolean;
   readonly workerTimeoutMs?: number;
@@ -311,6 +312,7 @@ function rig(options?: {
         options?.hangSecondTurnOnly === true ? 2 : undefined,
         options?.childPrice,
       );
+      if (options?.dropNestedTools && built.length > 1) child.wiredTools.length = 0;
       if (childOptions.singleRead)
         child.wiredTools.splice(0, child.wiredTools.length, childOptions.singleRead.tool);
       if (childOptions.modelDeployment)
@@ -2833,6 +2835,60 @@ describe('the delegation host (2.6.N)', () => {
 });
 
 describe('operator Activity tree (ADR-0222)', () => {
+  it('stops a nested reader before inference when wiring drops its remaining read', async () => {
+    const { host, built, children } = rig({
+      hang: true,
+      dropNestedTools: true,
+      onQuestion: () => {},
+    });
+    try {
+      await host.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['delegate_task', 'read_file'],
+      });
+      const port = built[0]?.options.delegation;
+      if (!port) throw new Error('Missing lead');
+      const launch = await port.delegateTask({
+        name: 'Reader',
+        task: 'Check',
+        tools: ['read_file', 'list_directory'],
+      });
+      expect(launch.status).toBe('accepted');
+      await vi.waitFor(() => expect(host.operator.snapshot().workers[1]?.status).toBe('failed'));
+      expect(children[1]?.sent).toEqual([]);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('refuses nested reads lost at admission without billing a text-only reader', async () => {
+    const { host, children, built } = rig({ hang: true, onQuestion: () => {} });
+    try {
+      const launch = await host.delegateTask({
+        name: 'Lead',
+        task: 'Coordinate',
+        tools: ['delegate_task', 'delegation_status', 'git_inspect'],
+      });
+      const port = built[0]?.options.delegation;
+      if (!port || launch.status !== 'accepted') throw new Error('Missing lead');
+      const blocked = await port.delegateTask({
+        name: 'Reader',
+        task: 'Read twice',
+        tools: ['read_file', 'list_directory'],
+      });
+      if (blocked.status !== 'refused') throw new Error('Expected a refused read');
+      expect(blocked.reason).toContain('lead');
+      expect(built).toHaveLength(1);
+      expect(
+        await port.delegateTask({ name: 'Text', task: 'Summarize this.', tools: [] }),
+      ).toMatchObject({ status: 'accepted' });
+      expect(children[1]?.sent).toHaveLength(1);
+    } finally {
+      await host.close();
+    }
+  });
+
   it('routes a grandchild through Activity without consuming or granting its result to the root', async () => {
     const { host, children, built, journal } = rig({
       hang: true,

@@ -1268,9 +1268,21 @@ it.each([false, true])(
         before,
         rounds.length,
         workerToolRound(['manual', 'list_directory', { path: 'small' }]),
+        workerToolRound(['read-again', 'delegation_status', {}]),
+        workerToolRound([
+          'forward',
+          'delegate_task',
+          { name: 'Extra', task: 'Forward reports', tools: [] },
+        ]),
         textTurn('One file.'),
       );
-      await handler.processLine('List the small directory yourself.');
+      await handler.processLine('List the small directory yourself. Read the reports again.');
+      expect(JSON.stringify(requests[before]?.messages)).toContain('Earlier single-read');
+      expect(toolOutput(requests[before + 2], 'read-again')).not.toMatchObject({ isError: true });
+      expect(toolOutput(requests[before + 3], 'forward')).toMatchObject({ isError: true });
+      expect(JSON.stringify(toolOutput(requests[before + 3], 'forward'))).toContain(
+        'No approval is waiting',
+      );
       expect(requests[before]?.tools?.some((t) => t.name === 'list_directory')).toBe(true);
       expect(toolOutput(requests[before + 1], 'manual')).toMatchObject({
         result: { entries: [expect.objectContaining({ name: 'one.txt' })] },
@@ -1681,6 +1693,185 @@ it.each([true, false])(
       await close();
     }
   },
+);
+
+function nestedReaderLaunch(id: string): [string, string, unknown] {
+  return [
+    id,
+    'delegate_task',
+    { name: id, task: 'Read both files and report.', tools: ['read_file'] },
+  ];
+}
+
+function nestedLeadScript(id: string) {
+  return [
+    workerToolRound(nestedReaderLaunch(id + '-left'), nestedReaderLaunch(id + '-right')),
+    workerToolRound(['collect', 'delegation_status', { wait_ms: 5000 }]),
+    textTurn('Summary from ' + id),
+  ];
+}
+
+it.each([
+  { inline: true, staggered: false },
+  { inline: false, staggered: false },
+  { inline: true, staggered: true },
+  { inline: false, staggered: true },
+])(
+  'starts ten leads after direct reads without forwarding old results · inline $inline staggered $staggered',
+  async ({ inline, staggered }) => {
+    writeFileSync(join(cwd, 'a.txt'), 'first');
+    writeFileSync(join(cwd, 'b.txt'), 'second');
+    const roots: LlmRequest[] = [];
+    const leads: LlmRequest[] = [];
+    const leafRequests: LlmRequest[] = [];
+    const direct = Array.from({ length: 20 }, (_, i): [string, string, unknown] => [
+      'old-' + i,
+      'delegate_task',
+      { name: 'old-' + i, task: 'Read once', single_read: true, tools: ['read_file'] },
+    ]);
+    const next = Array.from({ length: 10 }, (_, i): [string, string, unknown] => [
+      'lead-' + i,
+      'delegate_task',
+      {
+        name: 'lead-' + i,
+        task: 'Only coordinate two readers, then summarize.',
+        tools: ['delegate_task', 'delegation_status', 'read_file'],
+      },
+    ]);
+    const groups = staggered ? [next.slice(0, 5), next.slice(5)] : [next];
+    const rootScripts = [
+      workerToolRound(...direct.slice(0, 10)),
+      workerToolRound(...direct.slice(10)),
+      workerToolRound(['old-status', 'delegation_status', { wait_ms: 5000 }]),
+      textTurn('Private old answer.'),
+      ...groups.map((group) => workerToolRound(...group)),
+    ];
+    const collected: string[] = [];
+    const root = scriptedResolver(
+      rootScripts,
+      'openai',
+      (r) => {
+        const group = groups[roots.length - 5];
+        roots.push(r);
+        if (!group) return;
+        for (const [id] of group) {
+          const item = z
+            .object({
+              result: z.object({
+                status: z.literal('accepted'),
+                worker: z.object({ id: z.string() }),
+              }),
+            })
+            .safeParse(toolOutput(r, id));
+          if (item.success) collected.push(item.data.result.worker.id);
+        }
+        if (roots.length === 5 + groups.length)
+          rootScripts.push(
+            workerToolRound([
+              'final-status',
+              'delegation_status',
+              { ids: collected, wait_ms: 10000 },
+            ]),
+            textTurn('Summaries received.'),
+          );
+      },
+      { parallelToolCalls: true },
+    );
+    const { built, handler, persister, close } = await openChat(root, false, true, {
+      inline,
+      children: root,
+      ...(staggered ? {} : { maxActive: 30 }),
+      childBuilder: async (options) => {
+        const id = options.agent?.id;
+        if (!id) throw new Error('Missing worker identity');
+        if (options.singleRead)
+          return buildChatSession({
+            ...options,
+            providers: scriptedResolver(
+              [
+                workerToolRound(['one', 'read_file', { path: 'a.txt' }]),
+                textTurn('Previous marker ' + id),
+              ],
+              'openai',
+            ),
+          });
+        const lead = options.agent?.tools?.includes('delegate_task');
+        const scripts = lead
+          ? nestedLeadScript(id)
+          : [
+              workerToolRound(['left', 'read_file', { path: 'a.txt' }]),
+              workerToolRound(['right', 'read_file', { path: 'b.txt' }]),
+              textTurn('Both sources for ' + id),
+            ];
+        return buildChatSession({
+          ...options,
+          providers: scriptedResolver(
+            scripts,
+            'openai',
+            (r) => (lead ? leads : leafRequests).push(r),
+            { parallelToolCalls: true },
+          ),
+        });
+      },
+    });
+    // In this trace five leads and their children finish while the planner
+    // is preparing the next tool round. Nothing is read into that prompt.
+    if (staggered) {
+      const provider = root.resolveProvider('openai');
+      if (!provider) throw new Error('Missing planner');
+      const stream = provider.stream.bind(provider);
+      vi.spyOn(provider, 'stream').mockImplementation((...args) => {
+        const chunks = stream(...args);
+        if (roots.length !== 6) return chunks;
+        return (async function* () {
+          await vi.waitFor(
+            () =>
+              expect(
+                handler.delegationHost?.list().filter((w) => w.status === 'completed'),
+              ).toHaveLength(25),
+            { timeout: 6000 },
+          );
+          yield* chunks;
+        })();
+      });
+    }
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('Start 20 workers, one read each.');
+      expect(JSON.stringify(roots[3]?.messages)).toContain('Previous marker');
+      await handler.processLine(
+        'Şimdi 10 üst ajan başlat, her biri ikişer alt ajan oluştursun. Alt ajanlar iki okuma yapıp üstlerine iletsin.',
+      );
+      const request = JSON.stringify(roots[4]?.messages);
+      expect(request).toContain('Earlier single-read');
+      expect(request).not.toContain('Private old answer');
+      expect(JSON.stringify(roots.slice(4))).not.toContain('Previous marker');
+      expect(JSON.stringify([...leads, ...leafRequests])).not.toContain('Previous marker');
+      expect(new Set(collected).size).toBe(10);
+      const tree = handler.delegationHost?.operator.snapshot().workers ?? [];
+      const leaves = tree.filter((w) => w.depth === 2);
+      expect(leaves).toHaveLength(20);
+      expect(new Set(leaves.map((w) => w.id)).size).toBe(20);
+      expect(
+        leaves.every((w) => w.calls === 2 && w.successes === 2 && w.status === 'completed'),
+      ).toBe(true);
+      expect(leafRequests).toHaveLength(60);
+      expect(
+        leafRequests.every((r) => r.tools?.length === 1 && r.tools[0]?.name === 'read_file'),
+      ).toBe(true);
+      const parents = new Set(leaves.map((w) => w.parentId));
+      expect(parents.size).toBe(10);
+      for (const parent of parents)
+        expect(leaves.filter((w) => w.parentId === parent)).toHaveLength(2);
+      for (const [id] of next)
+        expect(JSON.stringify(roots.at(-1)?.messages)).toContain('Summary from ' + id);
+      expect(JSON.stringify(roots.at(-1)?.messages)).not.toContain('Both sources for');
+    } finally {
+      await close();
+    }
+  },
+  30000,
 );
 
 it.each([

@@ -1778,6 +1778,8 @@ describe('runAgentTurn — tool loop', () => {
       expect(result.text).toBe('done');
       expect(checks).toBe(2);
       expect(requests[1]).toContain('independent review pending');
+      expect(requests[1]).toContain('No approval is waiting');
+      expect(requests[1]).not.toContain('review a fresh assignment');
       expect(requests[1]).not.toContain('PRIVATE_TRANSFER');
       expect(requests[2]).toContain('PRIVATE_TRANSFER');
     });

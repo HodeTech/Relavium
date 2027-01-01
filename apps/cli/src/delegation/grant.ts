@@ -76,6 +76,13 @@ export function workerBoundaries(
       : 'No question relay is available.',
     'No writes, commands, MCP or network access. Only the supplied task context and permitted reads are available.',
   ];
+  if (tools.includes('delegate_task')) {
+    lines.push(
+      tools.some(isDelegableReadTool)
+        ? 'Children can only receive reads wired here. Grant each reader its required tools before collecting reports.'
+        : 'No read tools can be granted to children. Report missing access instead of starting readers.',
+    );
+  }
   const reasons = new Set(grant.omitted.map((omission) => omission.reason));
   if (reasons.has('not_granted')) lines.push('Some tools were unavailable to the parent.');
   if (reasons.has('not_requested')) lines.push('An explicit selection narrows this assignment.');
