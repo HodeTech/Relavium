@@ -2312,3 +2312,78 @@ describe('ADR-0244 title route isolation', () => {
     },
   );
 });
+it.each([
+  { text: false, second: 10 },
+  { text: true, second: 10 },
+  { text: true, second: 3 },
+])(
+  'closes the scoped lease on the last delivered evidence at abort ($text, $second)',
+  async ({ text, second }) => {
+    const controller = new AbortController();
+    const usage = (count: number) => ({
+      prompt_tokens: 16,
+      completion_tokens: count,
+      total_tokens: 16 + count,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens_details: { reasoning_tokens: 1 },
+    });
+    let pulls = 0;
+    const response = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(body) {
+            const first = ++pulls === 1;
+            const frame = first
+              ? { ...event(text ? { content: 'seen' } : {}, 'stop'), usage: usage(3) }
+              : { id: 'fixture-stream', model, choices: [], usage: usage(second) };
+            body.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'));
+            if (!first) controller.abort();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+    const scoped = heldRoute(() => Promise.resolve(response), false, 37);
+    const attempts: unknown[] = [];
+    const retained: Promise<unknown>[] = [];
+    const costTracker = new CostTracker();
+    const chain = new FallbackChain([{ provider: scoped.provider, model, maxAttempts: 1 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      costTracker,
+      beginUsageInvocation: () =>
+        Promise.resolve({
+          producerId: 'test',
+          ordinal: 1,
+          dispatchId: 'turn',
+          round: 0,
+          chainAttempt: 1,
+        }),
+      retainWork: (start) => {
+        const promise = start();
+        retained.push(promise);
+        return promise;
+      },
+      newAbortController: () => new AbortController(),
+      setTimer: () => () => undefined,
+      onAttempt: (record) => attempts.push(record),
+    });
+    const chunks = await collect(chain.stream({ ...request, signal: controller.signal }));
+    await Promise.allSettled(retained);
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+    expect(pulls).toBe(2);
+    expect(response.body?.locked).toBe(false);
+    const expected =
+      second === 3
+        ? { kind: 'complete', usage: { inputTokens: 16, outputTokens: 3 } }
+        : { kind: 'partial', reason: 'contradictory_fields' };
+    expect(attempts).toMatchObject([
+      { receiptPending: true, usage: { kind: 'missing' } },
+      { receiptFinal: true, usage: expected },
+    ]);
+    expect(scoped.finish).toHaveBeenCalledOnce();
+    expect(scoped.finish.mock.calls[0]).toMatchObject([{ kind: 'measured', usage: expected }]);
+    expect(costTracker.cumulativeCostMicrocents).toBe(second === 3 ? 37 : 0);
+  },
+);

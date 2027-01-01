@@ -1370,7 +1370,8 @@ export class FallbackChain {
     const scoped = info === undefined ? undefined : this.#scopedSpending.get(info);
     // A cancelled stream can still be suspended at a text yield. Settle its
     // delivered receipt before pricing the attempt, without another read.
-    if (record.providerInvoked) scoped?.finishDelivered?.();
+    // A pending read can still deliver a conflicting footer before it settles.
+    if (record.providerInvoked && !record.receiptPending) scoped?.finishDelivered?.();
     if (
       record.providerInvoked &&
       diagnostic.kind !== 'cancelled' &&
@@ -2528,6 +2529,8 @@ export class FallbackChain {
         reason: value === undefined ? 'interrupted' : 'invalid_fields',
       });
     }
+    if (record.preAttemptInfo !== undefined)
+      this.#scopedSpending.get(record.preAttemptInfo)?.finishDelivered?.();
     const { receiptPending, ...finalRecord } = record;
     void receiptPending;
     let folded: FoldedUsage;
