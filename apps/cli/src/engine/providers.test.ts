@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import {
   createProviderResolver,
+  assertRequiredProviderConnections,
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
   neededProviderIds,
@@ -230,6 +231,41 @@ ${OUTPUT}`,
     );
     expect(neededProviderIds(def)).toEqual(['anthropic', 'gemini']);
   });
+
+  it.each([false, true])(
+    'only preflights a branch with a real alternate route (explicit %s)',
+    (extra) => {
+      const def = parse(
+        `  agents:
+    - { id: reader, model: claude-haiku-4-5, provider: anthropic, system_prompt: Report }`,
+        `${INPUT}
+    - { id: choose, type: condition, expression: 'false', branches: [{ when: true, target_node: maybe }], default: out }
+    - { id: maybe, type: agent, agent_ref: reader, prompt_template: '{{run.outputs["start"] | json}}' }
+${OUTPUT}`,
+        `    - { from: start, to: choose }
+    - { from: maybe, to: out }
+${extra ? '    - { from: start, to: maybe }' : ''}`,
+      );
+      expect(neededProviderIds(def)).toEqual(extra ? ['anthropic'] : []);
+      const check = () =>
+        assertRequiredProviderConnections(
+          def,
+          new Map([
+            [
+              'maybe',
+              {
+                provider: 'anthropic',
+                model: 'claude-haiku-4-5',
+              },
+            ],
+          ]),
+          [],
+          'shell',
+        );
+      if (extra) expect(check).toThrow("Node 'maybe' cannot run.");
+      else expect(check).not.toThrow();
+    },
+  );
 
   it('preflights the target selected by every condition branch and its explicit default', () => {
     const def = parse(

@@ -804,6 +804,12 @@ function requiredAcrossBranches(
   plan: RunPlan,
   blocked: Map<string, RequiredConnection>,
 ): RequiredConnection | undefined {
+  // Index only mixed vertices. Follow each eligible edge at most once
+  // while preserving the authored order of blocked dependents.
+  const routes = new Map<string, ReadonlySet<string>>();
+  for (const vertex of plan.vertices.values()) {
+    if (vertex.routingDependencies) routes.set(vertex.id, new Set(vertex.routingDependencies));
+  }
   for (const id of plan.order.toReversed()) {
     const vertex = plan.vertices.get(id);
     if (vertex === undefined) continue;
@@ -826,7 +832,9 @@ function requiredAcrossBranches(
         }
       }
     } else if (required === undefined) {
-      const dependent = vertex.dependents.find((candidate) => blocked.has(candidate));
+      const dependent = vertex.dependents.find(
+        (candidate) => blocked.has(candidate) && (routes.get(candidate)?.has(id) ?? true),
+      );
       if (dependent !== undefined) required = blocked.get(dependent);
     }
     if (required === undefined) continue;
@@ -930,8 +938,8 @@ function unconditionallyReachableNodes(def: WorkflowDefinition): ReadonlySet<str
     if (
       (vertex.dependencies.length === 0 &&
         !(vertex.config.kind === 'agent' && vertex.config.resolvedAgent === undefined)) ||
-      vertex.dependencies.some(
-        (dependency) => reachable.has(dependency) && conditionAlwaysSelects(def, dependency, id),
+      (vertex.routingDependencies ?? vertex.dependencies).some(
+        (dependency) => reachable.has(dependency) && conditionAlwaysSelects(plan, dependency, id),
       )
     )
       reachable.add(id);
@@ -939,12 +947,8 @@ function unconditionallyReachableNodes(def: WorkflowDefinition): ReadonlySet<str
   return reachable;
 }
 
-function conditionAlwaysSelects(
-  def: WorkflowDefinition,
-  dependency: string,
-  target: string,
-): boolean {
-  const node = def.workflow.nodes.find((candidate) => candidate.id === dependency);
+function conditionAlwaysSelects(plan: RunPlan, dependency: string, target: string): boolean {
+  const node = plan.vertices.get(dependency)?.config.node;
   return (
     node?.type !== 'condition' ||
     (node.default === target && node.branches.every((branch) => branch.target_node === target))
