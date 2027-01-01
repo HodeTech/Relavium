@@ -241,6 +241,14 @@ test('an evening tie at both ceilings changes after one revised lane fee', async
     Object.keys(inputs).filter((k) => inputs[k] !== changed.inputs[k]),
     ['lanedeniz'],
   );
+  const originalLane = JSON.parse(inputs.lanedeniz);
+  equal(originalLane.reference, 'L-DENIZ-4');
+  equal(originalLane.fee, 29);
+  deepStrictEqual(JSON.parse(changed.inputs.lanedeniz), {
+    ...originalLane,
+    reference: 'L-DENIZ-5',
+    fee: 30,
+  });
   const winner = { stops: 'ada,bursa,deniz', pallets: 16, cost: 95, net: 617 };
   const revised = { stops: 'ada,deniz,fatsa', pallets: 15, cost: 79, net: 609 };
   deepStrictEqual(plans.slice(0, 2), [winner, { ...winner, stops: 'ada,corum,deniz' }]);
