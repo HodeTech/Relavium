@@ -1,0 +1,119 @@
+import { triage, assessment } from './engineering-triage.mjs';
+import { deepStrictEqual, equal, ok } from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  WorkflowEngine,
+  parseWorkflow,
+  createStandardNodeExecutor,
+  createExpressionSandbox,
+  createInMemoryHost,
+} from '../../packages/core/dist/index.js';
+import { defaultProviders, effortTiersFor } from '../../packages/llm/dist/index.js';
+
+const sandbox = await createExpressionSandbox();
+
+async function simulate(stage, team, decision, fault, effort) {
+  const { gold, workflow, inputs } = triage(stage, team, effort);
+  const replies = { ...gold };
+  if (fault) Object.assign(replies, fault);
+  const handed = [];
+  const models = defaultProviders();
+  const engine = new WorkflowEngine({
+    host: createInMemoryHost(),
+    executor: createStandardNodeExecutor({
+      sandbox,
+      agent: {
+        resolveProvider: (id) => ({
+          id,
+          supports: models[id].supports,
+          generate: () => {
+            throw Error('offline');
+          },
+          async *stream(request) {
+            const member = /You are ([a-z0-9]+) in/u.exec(request.system)?.[1];
+            ok(Object.hasOwn(replies, member));
+            handed.push(member);
+            yield { type: 'text_delta', text: JSON.stringify(replies[member]) };
+            yield {
+              type: 'stop',
+              stopReason: 'stop',
+              usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 6 } },
+            };
+          },
+        }),
+        resolveEffortTiers: effortTiersFor,
+        tools: [],
+        registry: {
+          has: () => false,
+          list: () => [],
+          dispatch: () => Promise.reject(Error('tools excluded')),
+        },
+        keyFor: () => 'offline-placeholder',
+        sleep: () => Promise.resolve(),
+        now: Date.now,
+      },
+    }),
+  });
+  const h = engine.start({ workflow: parseWorkflow(JSON.stringify(workflow)), inputs });
+
+  let end;
+  const results = {};
+  const merges = {};
+  const gates = [];
+  for await (const event of h.events) {
+    end = event;
+    if (event.type === 'node:completed') {
+      if (Object.hasOwn(gold, event.nodeId)) results[event.nodeId] = event.output;
+      if (event.nodeId.endsWith('join')) merges[event.nodeId] = event.output;
+    }
+    if (event.type === 'human_gate:paused') {
+      const verdict = assessment(gold, results).exact ? decision : 'rejected';
+      gates.push(verdict);
+      await engine.resume(h.runId, event.gateId, { decision: verdict, decidedBy: 'fixture-owner' });
+    }
+  }
+  equal((await h.depart()).kind, 'closed');
+  equal(end.type, 'run:completed', JSON.stringify(end.error));
+  deepStrictEqual(gates, [fault ? 'rejected' : decision]);
+  deepStrictEqual(handed.sort(), Object.keys(gold).sort());
+  if (team !== 'solo') {
+    for (const [i, name] of ['intake', 'quality', 'continuity', 'policy'].entries()) {
+      const ids = Object.keys(gold)
+        .filter((id) => /^n[0-9]/u.test(id))
+        .slice(i * 3, i * 3 + 3);
+      deepStrictEqual(
+        merges[name + 'join'],
+        ids.map((id) => replies[id]),
+      );
+    }
+  }
+  equal(end.outputs.answer.decision, gates[0]);
+}
+for (const effort of ['low', 'medium', 'high', 'max']) {
+  test('Flash effort ' + effort + ' keeps the same task and tool scope', () =>
+    simulate('original', 'panel', 'approved', undefined, effort),
+  );
+}
+for (const stage of ['original', 'redacted', 'corrected']) {
+  for (const team of ['solo', 'panel', 'mixed']) {
+    test(team + ' triage ' + stage, () => simulate(stage, team, 'approved'));
+  }
+}
+test('a wrong reader blocks acceptance even if both summaries match', () =>
+  simulate('original', 'mixed', 'approved', { n08: { action: 'resume', count: 100 } }));
+test('the owner can decline an accurate report', () => simulate('corrected', 'panel', 'rejected'));
+test('compare identical records and account for changed or missing proof', () => {
+  for (const [stage, blockers, gaps] of [
+    ['original', 9, 1],
+    ['redacted', 8, 2],
+    ['corrected', 8, 1],
+  ]) {
+    const { inputs, gold } = triage(stage, 'mixed');
+    const one = triage(stage, 'solo');
+    deepStrictEqual(one.inputs, inputs);
+    for (const [id, row] of Object.entries(one.gold.solo)) deepStrictEqual(row, gold[id]);
+    deepStrictEqual(gold.owner, { blockers, gaps });
+    equal(assessment(gold, {}).exact, false);
+    equal(assessment(gold, { ...gold, extra: true }).exact, false);
+  }
+});
