@@ -1,7 +1,7 @@
 import { requiresVerifiedChatPricing } from '../config/resolve.js';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { catalogModel, catalogPricing, type ProviderId } from '@relavium/llm';
+import { CATALOG_SNAPSHOT, catalogModel, catalogPricing, type ProviderId } from '@relavium/llm';
 import {
   effortTiersFor,
   effortMappings,
@@ -468,6 +468,8 @@ export class WorkerChoices {
       !witness.deployment &&
       this.#parent(witness) &&
       isBuiltInLlmProviderId(witness.provider) &&
+      Object.hasOwn(CATALOG_SNAPSHOT, witness.modelId) &&
+      CATALOG_SNAPSHOT[witness.modelId]?.provider === witness.provider &&
       catalogModel(witness.modelId)?.provider === witness.provider
         ? catalog.load('connected', witness.provider)
         : catalog.load('connected');
