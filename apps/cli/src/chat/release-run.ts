@@ -861,12 +861,9 @@ export class ReleaseRun {
   #resumeBefore(state: { running: number; ceiling: number; attempts: number }, extra = 0) {
     const waiting = state.ceiling - state.attempts + extra;
     const original = this.#port.resumeBefore(state.running + waiting);
-    if (
-      !state.running ||
-      this.#elapsed.size !== state.running ||
-      this.#active.size !== state.running
-    )
-      return original;
+    // The tree slot is released one microtask after settlement. Only
+    // the reader clocks change together with the running count.
+    if (!state.running || this.#elapsed.size !== state.running) return original;
     const after = this.#port.resumeBefore(waiting);
     if (after <= original) return original;
     let slowest = this.#port.readerMs;

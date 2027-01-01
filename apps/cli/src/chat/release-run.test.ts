@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ReleaseBook } from '@relavium/core';
 import { createClient, createSessionUsageStore } from '@relavium/db';
 import { compareCodeUnits } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
@@ -1041,6 +1042,54 @@ it('waits for a partial wave rather than spending elapsed time on a new reader',
     wall += 300000;
     release();
     await run.done;
+    clock.mockRestore();
+  }
+});
+it('keeps sibling time across settlement before the tree slot is released', async () => {
+  const { context, input, requests, policy } = await rig(1);
+  // The inspection inside settle must share its wall-clock tick with
+  // the remainder of that synchronous settlement.
+  const wall = context.host.now();
+  const preview = reviewRelease({ ...context, host: { ...context.host, now: () => wall } }, input);
+  if (!preview) throw Error('Missing offer');
+  let measured = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => measured);
+  let release = () => {};
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  policy.waitForRequest = async (n) => {
+    if (n > 2) await barrier;
+    return false;
+  };
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('No run');
+  cleanups.push(() => run.close());
+  const spy = vi.spyOn(ReleaseBook.prototype, 'settle');
+  let during: number | undefined;
+  try {
+    // One source has finished. Four comparisons are now in flight.
+    await vi.waitFor(() => expect(requests).toHaveLength(6));
+    spy.mockImplementationOnce(function (this: ReleaseBook, ...args) {
+      spy.mockRestore();
+      const result = this.settle(...args);
+      during = run.inspect().resumeBefore;
+      return result;
+    });
+    measured += 2000;
+    const before = run.inspect().resumeBefore;
+    release();
+    await run.done;
+    expect(during).toBe(before);
+    expect(run.inspect()).toMatchObject({
+      attempts: 10,
+      verified: 10,
+      complete: true,
+      reason: undefined,
+    });
+  } finally {
+    release();
+    spy.mockRestore();
     clock.mockRestore();
   }
 });
