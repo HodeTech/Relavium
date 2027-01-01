@@ -109,7 +109,7 @@ export function assessment(gold, received) {
 export function triage(stage, team, effort = 'off') {
   assert(['off', 'low', 'medium', 'high', 'max'].includes(effort));
   assert(['original', 'redacted', 'corrected'].includes(stage));
-  assert(['solo', 'panel', 'mixed'].includes(team));
+  assert(['solo', 'panel', 'mixed', 'four'].includes(team));
   const agents = [],
     nodes = [{ id: 'start', type: 'input' }],
     edges = [],
@@ -153,6 +153,41 @@ export function triage(stage, team, effort = 'off') {
     );
     connect(tail, 'solo');
     tail = 'solo';
+  } else if (team === 'four') {
+    nodes.push(
+      { id: 'fork', type: 'parallel', parallel_of: groups },
+      { id: 'join', type: 'merge', merge_strategy: 'concat' },
+    );
+    connect(tail, 'fork');
+    for (const [i, name] of groups.entries()) {
+      const assigned = ids.slice(3 * i, 3 * i + 3);
+      actor(
+        name,
+        ask +
+          'For each case, use its own options and counting unit. Check the action and count independently. If evidence is absent do not infer it. Return the three answers keyed by ID.\n' +
+          assigned.map((id) => id + ' {{inputs.' + id + '}}').join('\n'),
+        schema(fields(assigned, () => item)),
+        fields(assigned, (j) => facts[assigned[j]]),
+      );
+      connect('fork', name);
+      connect(name, 'join');
+    }
+    const lookups = ids.map((id, i) => 'run.outputs.' + groups[Math.floor(i / 3)] + '.' + id);
+    const entries = lookups.map((lookup, i) => ids[i] + ':' + lookup).join(',');
+    // Derive both totals from the delivered rows. Avoid asking additional
+    // reviewers to retype facts or to count the same labels again.
+    nodes.push({
+      id: 'summary',
+      type: 'transform',
+      transform:
+        '(()=>{const rows=[' +
+        lookups.join(',') +
+        '];return {report:{' +
+        entries +
+        '},blockers:rows.filter(r=>!["single","clear","resume","gap"].includes(r.action)).length,gaps:rows.filter(r=>r.action==="gap").length}})()',
+    });
+    connect('join', 'summary');
+    tail = 'summary';
   } else {
     for (const [i, name] of groups.entries()) {
       const members = ids.slice(3 * i, 3 * i + 3);
@@ -190,11 +225,14 @@ export function triage(stage, team, effort = 'off') {
     connect(tail, 'owner');
     tail = 'owner';
   }
-  const preview = team === 'solo' ? ['solo'] : [...ids, ...groups, 'owner'];
+  const preview =
+    team === 'four' ? ['summary'] : team === 'solo' ? ['solo'] : [...ids, ...groups, 'owner'];
   const selected =
-    team === 'solo'
-      ? 'run.outputs.solo'
-      : '{' + ids.map((id) => id + ':run.outputs.' + id).join(',') + '}';
+    team === 'four'
+      ? 'run.outputs.summary.report'
+      : team === 'solo'
+        ? 'run.outputs.solo'
+        : '{' + ids.map((id) => id + ':run.outputs.' + id).join(',') + '}';
   nodes.push(
     {
       id: 'review',
