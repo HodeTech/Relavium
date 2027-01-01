@@ -155,8 +155,15 @@ export function ownedResponseBody(body: ReadableStream<Uint8Array>, work: Provid
     {
       async pull(controller) {
         try {
-          const chunk = await reader.read();
           if (signal.aborted) {
+            controller.error(signal.reason);
+            await finish();
+            return;
+          }
+          // An abort may race an already delivered terminal receipt. Hand
+          // that buffer to the SDK, but never start another transport read.
+          const chunk = await reader.read();
+          if (signal.aborted && chunk.done) {
             controller.error(signal.reason);
             await finish();
           } else if (chunk.done) {

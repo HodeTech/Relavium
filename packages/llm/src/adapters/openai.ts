@@ -31,6 +31,7 @@ import {
 
 import {
   ProviderInvocationWork,
+  chatReceiptObserver,
   retiringStream,
   isProviderInvocationCancelled,
   captureInvocationOptions,
@@ -1506,7 +1507,12 @@ async function* streamChunks(
   }
   try {
     for await (const chunk of work === undefined ? sdkStream : work.ownIterator(sdkStream)) {
-      for (const out of foldNativeChatChunk(chunk, provider, state)) yield out;
+      const outputs = foldNativeChatChunk(chunk, provider, state);
+      // A terminal delta and its receipt may share one frame. Returning
+      // from the first yielded token must not discard that receipt.
+      if (state.sawTerminal && usage.evidence.kind !== 'missing')
+        chatReceiptObserver(options)?.(usage.evidence);
+      for (const out of outputs) yield out;
     }
   } catch (err) {
     yield {

@@ -835,6 +835,21 @@ it('checks elapsed time at dispatch even before a delayed expiry timer fires', a
     clock.mockRestore();
   }
 });
+it('reports a lost time window at confirmation without attributing it to money', async () => {
+  const { context, input, requests } = await rig(20);
+  const refused = vi.fn();
+  const now = Date.now();
+  const clock = vi.fn(() => now);
+  const offer = reviewRelease(
+    { ...context, host: { ...context.host, now: clock }, readReaderMs: () => 5471, refused },
+    input,
+  );
+  if (!offer) throw Error('No offer');
+  clock.mockReturnValueOnce(now).mockReturnValue(now + 37);
+  expect(offer.confirm(offer.view)).toBeUndefined();
+  expect(refused).toHaveBeenCalledExactlyOnceWith('time');
+  expect(requests).toHaveLength(0);
+});
 it('refuses a pilot reader allowance that cannot fit the entire group', async () => {
   const { context, input, requests } = await rig(20);
   const refused = vi.fn();
@@ -2695,7 +2710,7 @@ it.each(['early', 'middle', 'last'])(
     const views: ReturnType<typeof inspectReleaseGap>[] = [];
     // A held fifth read spans up to 194 further readers. Advance the
     // reader and display timers independently of the machine's speed.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     try {
       const preview = host.review();
       const run = preview && host.confirm(preview);

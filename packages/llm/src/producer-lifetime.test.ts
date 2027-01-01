@@ -1223,3 +1223,89 @@ it.each(['abort', 'return'] as const)(
     }
   },
 );
+
+it.each(['now', 'microtask', 'combined'] as const)(
+  'retains a usage frame already delivered at cancellation (%s)',
+  async (timing) => {
+    const caller = new AbortController();
+    const tracked = tracking();
+    const records: AttemptRecord[] = [];
+    let pulls = 0;
+    let cancels = 0;
+    const model = 'deepseek-flash';
+    const provider = createOpenAiAdapter({
+      providerId: 'deepseek',
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                pull(controller) {
+                  if (++pulls === 1 && timing !== 'combined') {
+                    controller.enqueue(
+                      eventLine({
+                        choices: [{ index: 0, delta: { content: 'seen' }, finish_reason: 'stop' }],
+                      }),
+                    );
+                    return;
+                  }
+                  controller.enqueue(
+                    eventLine({
+                      choices:
+                        timing === 'combined'
+                          ? [{ index: 0, delta: { content: 'private' }, finish_reason: 'stop' }]
+                          : [],
+                      usage: {
+                        prompt_tokens: 10,
+                        completion_tokens: 3,
+                        total_tokens: 13,
+                        prompt_cache_hit_tokens: 0,
+                        prompt_cache_miss_tokens: 10,
+                      },
+                    }),
+                  );
+                  if (timing === 'now') caller.abort();
+                  else queueMicrotask(() => caller.abort());
+                },
+                cancel() {
+                  cancels++;
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+    });
+    const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => 'offline-placeholder',
+      sleep: () => Promise.resolve(),
+      retainWork: tracked.retain,
+      onAttempt: (r) => records.push(r),
+      beginUsageInvocation: () =>
+        Promise.resolve({
+          producerId: 'reader',
+          ordinal: 1,
+          dispatchId: 'reader-dispatch',
+          round: 1,
+          chainAttempt: 1,
+        }),
+      newAbortController: () => new AbortController(),
+      setTimer: timer().set,
+    });
+    const events = await collect(c.stream({ ...request, model, signal: caller.signal }));
+    await until(() => tracked.pending.size === 0);
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+    expect(pulls).toBe(timing === 'combined' ? 1 : 2);
+    if (timing === 'combined') expect(events.map((event) => event.type)).toEqual(['error']);
+    expect(cancels).toBe(1);
+    expect(records).toMatchObject([
+      { receiptPending: true, usage: { kind: 'missing' } },
+      {
+        receiptFinal: true,
+        usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 3 } },
+      },
+    ]);
+    expect(records[0]?.invocation).toEqual(records[1]?.invocation);
+  },
+);

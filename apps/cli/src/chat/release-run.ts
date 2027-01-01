@@ -220,7 +220,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       return;
     const start = host.now();
     if (!Number.isSafeInteger(start) || start < now || start + duration(assignments) >= expires)
-      return;
+      return 'time' as const;
     return reserve({ provider, model, assignments, perRequest, retry: false }, renewal);
   };
 
@@ -302,6 +302,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         return;
       }
       const funds = quote(positions, expires, initial);
+      if (funds === 'time') return refuse('time');
       if (!funds) return refuse('budget');
       if (parent.usageStop?.stopped()) {
         funds.release();
@@ -325,7 +326,10 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         resumeBefore: (count) => expires - duration(count),
         recipient: plan.recipient,
         balance,
-        reserve: (count, renewal, reviewed) => quote(count, expires, reviewed, renewal),
+        reserve: (count, renewal, reviewed) => {
+          const next = quote(count, expires, reviewed, renewal);
+          return next === 'time' ? undefined : next;
+        },
         price,
         perRequest,
         deadline: expires,
