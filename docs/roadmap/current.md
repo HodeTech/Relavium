@@ -47,6 +47,9 @@ preserved correct results under shared error. Keep original-source
 checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
 at twenty completed in standalone chat and stalled in Home.
+The [operating limits study](phases/phase-2.7/uat-2/operating-limits.md)
+tracks the Home optimization, batch repair, outstanding usage,
+engineering probes and grading errors on development.
 [Post-merge qualification](phases/phase-2.7/remaining-action-plan.md#post-merge-order)
 includes a [new installed and live study](phases/phase-2.7/uat-2/recovery-and-dispatch.md).
 Both hosts passed a clean hundred, repair and controlled stop on

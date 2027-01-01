@@ -4,8 +4,11 @@
 
 ## Execution status
 
-The [operating limits follow-up](operating-limits.md) separates Home
-account checks, recovery, repair decisions and engineering evidence.
+The [operating limits follow-up](operating-limits.md) records the
+Home account checks, recovery and live four-omission repairs at 100
+positions on both hosts. Keep the withheld Home trial and the
+unresolved workflow charge. The project comparisons and blind
+controls remain development evidence.
 
 The [reader time and engineering study](reader-time-and-triage.md)
 records complete live 200-position reviews on both installed hosts,

@@ -250,3 +250,117 @@ test('project controls distinguish incomplete shortcuts from an equal-work speed
   );
   ok(interrupted.every((r) => r.appliedOnce === 300));
 });
+
+test('the installed controls cover both entry points and the native probe counts reconcile', () => {
+  const matrix = evidence('installed-operations');
+  equal(matrix.length, 32);
+  for (const source of ['9783f7910', '426b43b88']) {
+    for (const home of [false, true])
+      for (const repair of [false, true])
+        for (const size of [6, 20, 100, 200]) {
+          const selected = matrix.filter(
+            (r) => r.source === source && r.home === home && r.repair === repair && r.size === size,
+          );
+          equal(selected.length, 1);
+          if (size === 6) equal(selected[0].attempts, repair ? 7 : 6);
+          else ok(selected[0].elapsed > 0 && selected[0].elapsed <= 60_000);
+        }
+  }
+  const profiles = evidence('home-admission');
+  equal(profiles.length, 3);
+  const old = evidence('window-local').filter((row) => row.sample === 'timing');
+  for (const p of profiles) {
+    const prior = old.find((row) => p.host === row.host && p.size === row.size);
+    ok(p.complete && p.http === 0 && p.ms >= p.storeMs && p.storeMs > 0);
+    equal(prior.storeReads - p.storeReads, p.host === 'cli' ? 0 : p.size === 20 ? 2279 : 11373);
+  }
+});
+
+test('retain the two standalone timing investigations and their original results', () => {
+  const samples = evidence('installed-timing-rechecks');
+  const matrix = evidence('installed-operations');
+  equal(samples.length, 6);
+  for (const size of [20, 200]) {
+    const original = matrix.find(
+      (r) => r.source === '426b43b88' && !r.home && r.size === size && r.repair === (size === 20),
+    );
+    const baseline = size === 20 ? 2747 : 26078;
+    ok(original.elapsed > baseline * 1.25);
+    const rows = samples.filter((r) => r.size === size);
+    deepEqual(
+      rows.map((r) => r.source),
+      ['426b43b88', '426b43b88', 'd43d54038'],
+    );
+    for (const r of rows) {
+      equal(r.home, false);
+      equal(r.repair, size === 20);
+      equal(r.children, size + Number(r.repair));
+      equal(r.requests, r.children * 2);
+      equal(r.reads, size * 5 + (r.repair ? 4 : 0));
+      equal(r.observations, size * 5);
+      equal(r.microcents, r.requests * 350);
+      equal(r.cost, r.microcents);
+      equal(r.readerCost, r.cost);
+      ok(r.elapsed > 0 && r.elapsed <= 60_000);
+    }
+  }
+});
+
+test('keep the withheld Home trial and every priced request in the installed series', () => {
+  const rows = evidence('live-operations');
+  equal(rows.length, 14);
+  const expected = new Set();
+  for (const host of ['home', 'cli']) {
+    for (const cohort of [1, 2]) {
+      expected.add([cohort, 6, 'clean', host].join('/'));
+      expected.add([cohort, 20, 'clean', host].join('/'));
+      expected.add([cohort, 20, 'repair', host].join('/'));
+    }
+    expected.add([3, 100, 'repair', host].join('/'));
+  }
+  for (const row of rows) {
+    const { size, mode, host, cohort, first, last, verified, attempts, calls, cost } = row;
+    const key = [cohort, size, mode, host].join('/');
+    ok(expected.delete(key), key);
+    equal(row.passAll, key !== '1/20/repair/home');
+    equal(row.pending + row.unknown + row.held, 0);
+    ok(cost > 0 && Number.isSafeInteger(cost) && row.ms > 0);
+    if (size === 6) {
+      ok(row.agrees && row.passAll && attempts === 6 && verified === 6 && calls === 7);
+      continue;
+    }
+    equal(cost, last.cost);
+    equal(verified, last.verified);
+    equal(attempts, last.attempts);
+    equal(calls, last.requests);
+    equal(calls, attempts * 2);
+    equal(last.observations, 5 * verified);
+    equal(row.passAll, last.complete);
+    ok(!first.storageFailed && !last.storageFailed && !first.unknown && !last.unknown);
+    const missing = mode === 'clean' ? 0 : size === 20 ? 2 : 4;
+    equal(first.attempts, size - missing);
+    equal(first.reads, 5 * first.attempts - missing);
+    equal(first.bad.filter((r) => r[1] === 'missing' && r[2] === 5).length, missing);
+    if (!row.passAll) {
+      equal(first.canRepair, false);
+      equal(first.cost, last.cost);
+      equal(first.attempts, attempts);
+      equal(first.verified, verified);
+      ok(first.bad.some((r) => r[1] === 'disputed'));
+      continue;
+    }
+    equal(first.canRepair, missing > 0);
+    equal(first.verified, size - 2 * missing);
+    equal(attempts, size + missing);
+    equal(verified, size);
+    equal(last.reads, 5 * size + 4 * missing);
+    deepEqual(last.bad, first.bad);
+  }
+  equal(expected.size, 0);
+  const failed = rows.find((r) => r.cohort === 1 && r.host === 'home' && r.mode === 'repair');
+  equal(failed.passAll, false);
+  equal(failed.verified, 15);
+  equal(failed.calls, 36);
+  equal(sum(rows, 'cost'), 4061253);
+  equal(sum(rows, 'calls'), 772);
+});

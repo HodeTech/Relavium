@@ -6,6 +6,11 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
+The [operating limits study](phase-2.7/uat-2/operating-limits.md) follows
+the Home account check through dispatch, the repair of several missing
+readings, local usage recovery and the independent grading controls.
+It keeps the release pilot and the registered campaigns separate.
+
 The [bounded reader and engineering study](phase-2.7/uat-2/reader-time-and-triage.md)
 records live clean, single repair and controlled stop checks at 200
 in standalone chat and Home on `bcfb0e91c`. Retain the failed trials,

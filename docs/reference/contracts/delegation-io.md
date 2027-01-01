@@ -1107,14 +1107,22 @@ disputes. Neither permits replacement. A denied grant retires the
 reader. Preserve previous costs and the authorized read count.
 
 The release starts without a preapproved replacement. A post-launch
-failure may leave a terminal gap eligible for a separate root repair
-proposal. Bind this proposal to the settled occurrence, required
-independence, unchanged inputs, known disposition and still unclaimed
-conditional obligations. Check the entire worst remaining path and close
-against cumulative usage, deadlines and current authority. A repair change
-atomically admits one new assignment for that occurrence and reserves the
-remaining conditional work. It cannot change an old assignment. With 199
-attempts spent and one conditional check still needed, refuse the
+failure may leave one to four missing readings eligible for a single
+root decision under [ADR-0308](../../decisions/0308-review-missing-release-readings-together.md).
+Bind the exact revision and every failed occurrence, original inputs,
+recipient, price, independence and remaining conditional obligations.
+Refuse disputes, uncertain exposure and a second round. Confirm only
+after checking all remaining starts and close against cumulative usage,
+deadlines and current authority. Reserve all new and dependent work
+atomically before issuing the first fresh lease. Preserve earlier
+assignments and charges.
+
+If the selection changes, retire any displaced replacement grant.
+A selection change alone preserves a dispatched reader's settlement
+and history. Actual loss of permission still retires affected evidence.
+Never transfer a retired grant to a sibling or to a new selection.
+
+With 199 attempts spent and one conditional check still needed, refuse the
 two-start change under a limit of 200 before either claim. After a fresh,
 fully displayed decision for 201, preserve 198 eligible successes and all
 prior costs. Recompute the last target only on current verified evidence.

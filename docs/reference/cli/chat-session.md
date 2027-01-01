@@ -2131,15 +2131,17 @@ key event labels have only a short repeat guard.
   stop completed work or a replacement in a new generation.
   A missing comparison can delay the distribution of spare
   rechecks. Stop remaining work to cancel the entire release.
-- Review a replacement only for an eligible unresolved reading.
-  While the progress or readings view is open, a short notice
-  flags a gap or a replacement decision. Open the cost row to
-  compare unused starts with the new limit. Check the extra
-  allowance for one reader and the maximum for all remaining
-  work together. Approve a replacement before the displayed
-  cutoff. It leaves time for the remaining work and comes
-  before live inspection ends. Esc
-  leaves the gap open and the existing limit in place.
+- If a reading is missing, open the cost row in Activity. Compare unused
+  starts, the proposed limit, the extra cost and the maximum for all
+  remaining work. For two gaps, choose **Review 2 replacements**.
+  The preview lists each affected attempt and occurrence. Up to four
+  missing readings can share one decision.
+  Check the entire list before approving. The cutoff leaves time for
+  the remaining work. Esc keeps the gaps and existing limit in place.
+  Disputed evidence, uncertain cost, a previous replacement round or
+  insufficient headroom can prevent an offer. A check marked **no longer
+  selected** retains its history without a new start. See the
+  [release rules](../contracts/delegation-io.md#release-selection).
   Review a partial answer to see the exact omissions.
   Accepting those omissions ends this review with gaps.
 - If Activity reports **cost uncertain**, the amount shown covers
@@ -2169,13 +2171,16 @@ after the live view closes. Check Saved reviews for gaps and
 
 In an enabled host reopen the original chat and choose
 **Activity → Agents → Saved reviews**. Inspect coverage, individual
-positions, recorded spend and unresolved attempts. The summary
+positions, recorded spend and unresolved attempts. **Historical coverage**
 separates pending calls, calls with unknown usage, unpriced calls
-and attempts without a usage record. Check `/cost` and provider
-usage before continuing. Reopen the summary after a late receipt.
+and attempts without a usage record. Several calls can belong to one
+attempt. Check `/cost` and provider usage before continuing. A late
+receipt invalidates the old view. Reopen the summary for current figures.
 Resending cannot resolve a missing receipt. This local view cannot
-resume work or establish current source versions.
-No model request is needed. To remove evidence, first dismiss
+resume work or establish current source versions. Inspection makes
+no model request.
+
+To remove evidence, first dismiss
 the live review. Select a position and press **d** or choose
 **Remove this review**. Check all the positions affected, press
 Enter and confirm with Ctrl+Y. Esc leaves the evidence in place.

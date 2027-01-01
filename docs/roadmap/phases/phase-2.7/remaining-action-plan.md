@@ -63,6 +63,23 @@ Use these results before the older work list. A new candidate needs
 its own admission and fresh inputs. Do not reopen a prior charge to
 gather evidence.
 
+Apply the [operating limits decisions](uat-2/operating-limits.md#decisions-and-limits)
+before the historical checkpoints below.
+
+- R0 and R3–R5 now have equal native store counts at twenty.
+  Profile the remaining synchronous work separately from the controlled
+  package timings. Require immediate withdrawal on an account change.
+- R1 and R6 now cover a late receipt, a withheld repair on conflicting
+  evidence and four eligible gaps repaired together at 100 on both
+  installed hosts. Preserve the new N03 hold. Do not infer that a
+  full 200-start plan has room for four replacements. Qualify spare
+  capacity on the live route separately from the local boundary tests.
+- R7 and R8 have new [project controls](uat-2/operating-limits.md#twelve-project-controls)
+  and [blind ballots](uat-2/operating-limits.md#blind-grading).
+  Bind the exact proposed result before approval. Check the original
+  evidence and the reason for every decision. Keep unobserved tasks
+  sealed while either grader fails the controls.
+
 | Work | State | Next observable check |
 |---|---|---|
 | R0, R3 and R4 · Installed owners | [16 controlled cases passed](uat-2/after-merge.md#installed-timing-and-first-attempts), including the first four at 200 and two inspections per stored result. The input is supplied by the host. | Repeat the exact receipt and input under load. Separate grant checks, terminal rendering, provider time and physical close. Retain the original 60 s criterion. |
