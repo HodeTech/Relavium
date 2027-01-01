@@ -106,7 +106,14 @@ export function admitRecovery(
   available();
   if (!rows.every((r) => access.permits(structuredClone(r)))) denied();
   available();
-  const store = createSessionReviewStore(db, access.now);
+  // The store samples this clock inside each write transaction, including
+  // just before commit. A grant changed by a synchronous permission check
+  // must roll back the write, even if the callback again returns true.
+  const store = createSessionReviewStore(db, () => {
+    const time = access.now();
+    if (policyRevision(access) !== policy) denied();
+    return time;
+  });
   const writer = store.create(who, scope, specs, deadline);
   let closed = false;
   function guard<T>(fn: () => T) {

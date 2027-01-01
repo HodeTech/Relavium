@@ -93,6 +93,19 @@ function fixture(count: number) {
   };
   return { open, db, sqlite, policy, plan, access, next, writer, key: writer.key };
 }
+it('rolls back capture if a permission callback revokes and restores its grant', () => {
+  const { db, key, access, policy, next } = fixture(1);
+  const settle = next(1);
+  const original = access.permits;
+  access.permits = () => {
+    access.permits = original;
+    policy.shared = false;
+    policy.shared = true;
+    return true;
+  };
+  expect(() => settle()).toThrow();
+  expect(recoveryHistory(db, access).inspect(key).report.supported).toBe(0);
+});
 it('retires a writer and refuses whole-review removal across a policy change', () => {
   const { db, access, writer, policy, key, next } = fixture(1);
   next(1)();

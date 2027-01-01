@@ -334,7 +334,7 @@ export function buildGateArgs(input: CommandInput): GateCommandArgs {
   if (runId === undefined && !closePrivate) {
     throw new CliError(
       'invalid_invocation',
-      '`relavium gate` requires a <runId> (or use `relavium gate list`).',
+      '`relavium gate` requires a <runId> (or use `relavium gate list` or `relavium gate --close-private <sessionId>`).',
     );
   }
   const comment = optString(input.options['comment']);

@@ -184,6 +184,7 @@ class FakeChild implements DelegatedChildSession {
 }
 
 function rig(options?: {
+  readonly progress?: (notice: string) => void;
   readonly usageStopped?: () => boolean;
   readonly tree?: DelegationTree;
   readonly operator?: () => boolean;
@@ -329,7 +330,7 @@ function rig(options?: {
     onSettledActivity: (outcome) => journal.push(outcome),
     onSettled: options?.onSettled ?? ((outcome) => outcomes.push(outcome)),
     ...(options?.onNested ? { onNested: options.onNested } : {}),
-    onProgress: (notice) => notices.push(notice),
+    onProgress: options?.progress ?? ((notice) => notices.push(notice)),
   });
   const port = createDelegationPort();
   port.bind(host);
@@ -985,6 +986,51 @@ describe('the delegation host (2.6.N)', () => {
       }
     },
   );
+
+  it('releases worker capacity even when its progress observer throws', async () => {
+    const { host } = rig({
+      maxActive: 1,
+      progress: () => {
+        throw Error('notification failure');
+      },
+    });
+    try {
+      for (const name of ['first', 'next']) {
+        const worker = await host.delegateTask({ name, task: 'Inspect' });
+        if (worker.status !== 'accepted') throw Error(worker.reason);
+        await host.status([worker.worker.id], 1000);
+        expect(host.result(worker.worker.id)).toMatchObject({ result: 'found 3 issues' });
+      }
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('keeps an answer already informed by a status read when a sibling triggers a hold', async () => {
+    let held = false;
+    const { host, built, children } = rig({
+      hangFirstOnly: true,
+      maxDepth: 2,
+      usageStopped: () => held,
+    });
+    try {
+      const lead = await host.delegateTask({ name: 'Lead', task: 'Wait' });
+      const nested = built[0]?.options.delegation;
+      if (lead.status !== 'accepted' || !nested) throw Error('Missing lead');
+      const child = await nested.delegateTask({ name: 'Child', task: 'Read' });
+      if (child.status !== 'accepted') throw Error('Missing leaf');
+      const id = child.worker.id;
+      await nested.delegationStatus([id], 1000);
+      await toolRead(nested, 'delegation_status', { ids: [id] }, 'child-1');
+      held = true;
+      children[0]?.release();
+      await host.status([lead.worker.id], 1000);
+      expect(host.result(lead.worker.id)).toMatchObject({ result: 'found 3 issues' });
+      expect(children[0]?.sent).toHaveLength(1);
+    } finally {
+      await host.close();
+    }
+  });
 
   it('joins paid siblings but never publishes the provisional lead when delivery is held', async () => {
     let held = false;

@@ -1404,7 +1404,7 @@ it.each(
             ? 'stop'
             : id;
     const long = ['a', 'b'].map((suffix) => 'section_' + 'x'.repeat(87) + suffix);
-    const { context, input, tree } = await rig(
+    const { context, input, tree, owner } = await rig(
       2,
       delayed && id !== 'stop after completion',
       undefined,
@@ -1539,6 +1539,15 @@ it.each(
         refresh();
         expect(r.words()).toContain('s0-c0-m0@v1');
         expect(r.words()).not.toContain('Active reader');
+        const allowed = owner.canRead;
+        vi.spyOn(owner, 'canRead').mockImplementation(
+          (path, version, actor) =>
+            !('assignment' in actor && actor.assignment === 1) && allowed(path, version, actor),
+        );
+        expect(r.host.getSnapshot().frame).toBeUndefined();
+        expect(active.evidence(2)).toBeDefined();
+        refresh();
+        expect(r.words()).not.toContain('s0-c0-m0@v1');
       } else if (discard || id.startsWith('stop')) {
         r.press('', { return: true });
         // The renderer acknowledges each new frame once.
@@ -1670,6 +1679,31 @@ it.each(['launch', 'repair'] as const)(
   15000,
 );
 
+it('retains the paid sources when another charge removes budget headroom', async () => {
+  const { preview, policy, requests, root } = await rig(2);
+  if (!root.governor) throw Error('Missing ledger');
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing review');
+  cleanups.push(() => run.close());
+  policy.onSend = () => {
+    if (requests.length === 1) run.hold('starts', true);
+  };
+  await vi.waitFor(() => expect(run.inspect()).toMatchObject({ running: 0, verified: 2 }), {
+    timeout: 3000,
+  });
+  root.governor.updateCost(preview.view.cap);
+  run.hold('starts', false);
+  await run.done;
+  expect(run.inspect()).toMatchObject({
+    reason: 'stopped',
+    budgetStopped: true,
+    verified: 2,
+    unknownExposure: false,
+  });
+  expect(requests).toHaveLength(4);
+  expect(run.evidence(1)).toBeDefined();
+  expect(run.evidence(2)).toBeDefined();
+});
 it('does not charge a factory refusal as an uncertain provider dispatch', async () => {
   const { context, input, requests } = await rig(1);
   const offer = reviewRelease(

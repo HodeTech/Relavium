@@ -8054,8 +8054,10 @@ export async function withHoistedAltScreen(
         }
       }
     }
-    if (result.summaryText !== undefined) await opts.writeOut(`${result.summaryText}\n`);
-    if (result.errorText !== undefined) await opts.writeErr(result.errorText);
+    if (result.summaryText !== undefined && !opts.terminating?.())
+      await opts.writeOut(`${result.summaryText}\n`);
+    if (result.errorText !== undefined && !opts.terminating?.())
+      await opts.writeErr(result.errorText);
   }
 }
 

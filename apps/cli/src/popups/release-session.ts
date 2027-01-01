@@ -466,6 +466,7 @@ export function openRelease(
             : 'Check the release inputs, read permissions and remaining budget.'),
       );
   }
+  const withdrawals = run?.inspect().withdrawals ?? 0;
   let consent: ReleaseView['storage'];
   let inspectedRow: string | undefined;
   let reportMode: 'summary' | 'cost' | 'rotation' | number | undefined;
@@ -516,15 +517,19 @@ export function openRelease(
   };
   const cleanup: (() => void)[] = [];
   const result = parent.openChild(spec, {
-    stillVisible: () =>
-      offer
-        ? owner.currentView(offer)
-        : !!run &&
-          run === owner.current &&
-          run.inspect().remainingMs > 0 &&
-          (!action || !('tests' in action) || run.testsCurrent(action)) &&
-          (!action || !('before' in action) || run.priorityCurrent(action)) &&
-          (!action || !('pending' in action) || run.repairCurrent(action)),
+    stillVisible: () => {
+      if (offer) return owner.currentView(offer);
+      if (!run || run !== owner.current) return false;
+      const status = run.inspect();
+      return (
+        status.remainingMs > 0 &&
+        status.withdrawals === withdrawals &&
+        (!action || !('unchecked' in action) || action.revision === status.revision) &&
+        (!action || !('tests' in action) || run.testsCurrent(action)) &&
+        (!action || !('before' in action) || run.priorityCurrent(action)) &&
+        (!action || !('pending' in action) || run.repairCurrent(action))
+      );
+    },
     enter: (child, row) => {
       const step = child.stepIndex();
       if (step === summary || step === decision || step === launch) {
@@ -823,6 +828,11 @@ export function openRelease(
     const status = run.inspect();
     if (run !== owner.current || !status.remainingMs)
       return child.close(closingNotice(status.storageFailed, status.unknownExposure));
+    if (
+      status.withdrawals !== withdrawals ||
+      (action && 'unchecked' in action && action.revision !== status.revision)
+    )
+      return child.close('Review access changed. Reopen Activity for the remaining readings.');
     if (action && 'tests' in action && !run.testsCurrent(action)) {
       action = undefined;
       child.setContent(decision, report([]));

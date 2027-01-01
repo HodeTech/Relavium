@@ -188,6 +188,33 @@ describe('withHoistedAltScreen (2.6.F Step 4b-3, ADR-0068 §c)', () => {
     expect(quit.writes).toContain(EXIT_SEQ);
   });
 
+  it('does not admit ordinary summaries after private termination', async () => {
+    const h = harness();
+    const privateExits = new PrivateExitReport();
+    privateExits.observe(
+      [{ kind: 'abandoned', runId: 'private', line: 'Shutdown unconfirmed.' }],
+      undefined,
+    );
+    const warnings: string[] = [];
+    const sealed = () => {
+      throw Error('publication sealed');
+    };
+    await withHoistedAltScreen(
+      {
+        ...opts(h, true),
+        privateExits,
+        terminating: () => true,
+        writeOut: sealed,
+        writeErr: sealed,
+        emergencyWarning: (line) => {
+          warnings.push(line);
+        },
+      },
+      () => Promise.resolve({ summaryText: 'Done', errorText: 'Summary' }),
+    );
+    expect(warnings).toEqual(['Shutdown unconfirmed.\n']);
+  });
+
   it('preserves the original failure when termination has sealed publication', async () => {
     const h = harness();
     const privateExits = new PrivateExitReport();

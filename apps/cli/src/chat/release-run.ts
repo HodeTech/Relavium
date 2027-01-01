@@ -362,6 +362,7 @@ export class ReleaseRun {
   #storageFailed = false;
   #fenced = false;
   #stopped = false;
+  #withdrawals = 0;
   #budgetStopped = false;
   #priority: { view: ReleasePriority; reviewed: Balance } | undefined;
   #repair: { view: ReleaseRepair; reviewed: Balance } | undefined;
@@ -433,6 +434,7 @@ export class ReleaseRun {
             this.stop('withdrawn');
             return false;
           }
+          this.#withdrawals++;
           for (const reader of lost) this.#book.withdraw(reader);
           for (const [reader, controller] of this.#active)
             if (this.#book.withdrawn(reader)) controller.abort();
@@ -511,6 +513,7 @@ export class ReleaseRun {
     return {
       pendingReaders,
       ...status,
+      withdrawals: this.#withdrawals,
       budgetStopped: this.#budgetStopped,
       recipient: status.canRepair ? this.#port.recipient : undefined,
       repairBefore,

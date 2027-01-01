@@ -715,7 +715,7 @@ export class DelegationHost {
     this.#waits = new SiblingWaits(
       () => this.#options.now(),
       (target) => this.#captureWait(target),
-      (line) => this.#options.onProgress(line),
+      (line) => this.#progress(line),
     );
     if (!this.#depth)
       this.#rootOperator = Object.freeze({
@@ -1253,7 +1253,7 @@ export class DelegationHost {
         homeDir: this.#options.homeDir,
       });
     } catch {
-      this.#options.onProgress('The agent catalog could not be read.');
+      this.#progress('The agent catalog could not be read.');
       throw classified(
         'invocation_refused',
         new CliError('invalid_invocation', 'The agent catalog could not be read.'),
@@ -1924,7 +1924,7 @@ export class DelegationHost {
     if (this.#pendingQuestion(worker) !== pending)
       return refusal('The recorded answers are no longer current.');
     this.#clearQuestion(worker, 'answered', values.join(', '), card?.answers);
-    this.#options.onProgress(`Answer accepted for ${worker.name}.`);
+    this.#progress(`Answer accepted for ${worker.name}.`);
     return this.#read(worker, true, read);
   }
   #followUpRefusal(worker: Worker, renewal: boolean) {
@@ -1977,7 +1977,7 @@ export class DelegationHost {
     this.#clearSteeringTimer(worker);
     worker.pending.splice(index, 1);
     this.#projection.assignments.retireOperator(worker.id, expired ? 'expired' : 'withdrawn');
-    this.#options.onProgress(
+    this.#progress(
       'Follow-up for ' + worker.id + (expired ? ' expired.' : ' cancelled after a change.'),
     );
     this.#updateActivity(worker);
@@ -2109,7 +2109,7 @@ export class DelegationHost {
     if (!reopening) worker.pending.push(followUp);
     this.#projection.assignments.queue(worker.id, control.message, sender);
     if (operator && !reopening) this.#armSteering(worker, operator);
-    this.#options.onProgress(
+    this.#progress(
       `Follow-up queued for ${worker.name}${worker.turnRunning ? ' · it will be delivered at the next safe boundary' : ''}.`,
     );
     if (reopening) this.#reopen(worker, followUp);
@@ -2514,7 +2514,7 @@ export class DelegationHost {
       !this.#options.childMaxCostMicrocents
     ) {
       this.#costNoticeShown = true;
-      this.#options.onProgress(
+      this.#progress(
         'No binding chat or worker cost limit. Parallel calls can add charges. Check /cost and /settings delegation.',
       );
     }
@@ -2540,7 +2540,7 @@ export class DelegationHost {
       omitted: input.omitted.length > 0,
     });
     if (!worker.summarized && !this.#reportNested(worker, 'started'))
-      this.#options.onProgress(
+      this.#progress(
         `${input.source === 'catalog' ? 'Agent' : 'Worker'} ${worker.name} started · its result will be delivered to the chat.`,
       );
     const revoke = () => this.#revoke(worker);
@@ -2624,7 +2624,7 @@ export class DelegationHost {
           ...((worker.source === 'ephemeral' || this.#depth > 0) && deployment !== undefined
             ? { modelDeployment: deployment }
             : {}),
-          onListenerError: (note) => this.#options.onProgress(`${worker.name}: ${note}`),
+          onListenerError: (note) => this.#progress(`${worker.name}: ${note}`),
           ...(askUser === undefined ? {} : { askUser }),
           ...(childPort === undefined ? {} : { delegation: childPort.delegates }),
         });
@@ -2753,7 +2753,7 @@ export class DelegationHost {
       onSettled: (outcome) => this.#postChildFrame(worker, outcome),
       onQuestion: (question) => this.#postChildFrame(worker, question),
       onStateChange: () => this.#wakeChild(worker),
-      onProgress: (notice) => this.#options.onProgress(`${worker.name}: ${notice}`),
+      onProgress: (notice) => this.#progress(`${worker.name}: ${notice}`),
     });
     nested.#projection = this.#projection;
     nested.#parentId = worker.id;
@@ -2838,7 +2838,7 @@ export class DelegationHost {
     if (hold !== undefined) {
       this.#clearSteeringTimer(worker);
       worker.pending.length = 0;
-      this.#options.onProgress(hold + ' Queued follow-ups not sent. Check again before retrying.');
+      this.#progress(hold + ' Queued follow-ups not sent. Check again before retrying.');
       await this.#settle(worker);
       return;
     }
@@ -2852,9 +2852,7 @@ export class DelegationHost {
     }
     this.#clearSteeringTimer(worker);
     worker.pending.length = 0;
-    this.#options.onProgress(
-      'Report history is full. Follow-ups not sent. Collect pending reports.',
-    );
+    this.#progress('Report history is full. Follow-ups not sent. Collect pending reports.');
     await this.#settle(worker);
   }
 
@@ -3062,7 +3060,7 @@ export class DelegationHost {
         redactSourceExcerpt(questionText) !== questionText ||
         looksLikeProviderKey(questionText)
       ) {
-        this.#options.onProgress(
+        this.#progress(
           `${worker.name} asked a question containing credential-shaped text; the question was not relayed.`,
         );
         resolve({ kind: 'skipped' });
@@ -3072,9 +3070,7 @@ export class DelegationHost {
       // handle here would change its identity or an answer option.
       const displayed = displayText(questionText);
       if (this.#inert(displayed) !== displayed) {
-        this.#options.onProgress(
-          'Worker question skipped because it included a private worker reference.',
-        );
+        this.#progress('Worker question skipped because it included a private worker reference.');
         resolve({ kind: 'skipped' });
         return;
       }
@@ -3142,7 +3138,7 @@ export class DelegationHost {
           }
         }
         if (duplicate && worker.currentDelivery === question)
-          this.#options.onProgress(
+          this.#progress(
             'Several workers asked the same question. Check /activity. A fresh card needs the exact live question. Unanswered questions can time out.',
           );
         if (worker.currentDelivery !== question) return;
@@ -3305,6 +3301,7 @@ export class DelegationHost {
       worker.childFrames = worker.childFrames.filter((frame) =>
         nested.isDeliveryPending(frame.delivery, check),
       );
+      if (!worker.childFrames.length && !dropped) continue;
       // The lead's provisional text cannot stand in for undelivered child
       // reports. Join already dispatched siblings without another model turn.
       if (held || this.#options.usageStopped?.()) {
@@ -3700,7 +3697,7 @@ export class DelegationHost {
     notifySettlement(worker);
     this.#recordActivity(worker);
     this.#trackDetails(worker);
-    this.#options.onProgress(`${worker.name} stopped.`);
+    this.#progress(`${worker.name} stopped.`);
     return true;
   }
 
@@ -3777,9 +3774,9 @@ export class DelegationHost {
     )
       return;
     if (worker.status === 'completed')
-      this.#options.onProgress(`${worker.name} completed · /activity has its result.`);
+      this.#progress(`${worker.name} completed · /activity has its result.`);
     else
-      this.#options.onProgress(
+      this.#progress(
         worker.status === 'failed'
           ? `${worker.name} failed · /activity has its recorded disposition.`
           : `${worker.name} stopped.`,
@@ -4113,10 +4110,14 @@ export class DelegationHost {
 
   #cleanupNotice(message: string): void {
     incident('cleanup_failed');
+    this.#progress(message);
+  }
+
+  #progress(message: string) {
     try {
       this.#options.onProgress(message);
     } catch {
-      // A failed diagnostic must not suppress independent cleanup.
+      // A failed observer cannot own a worker slot or prevent independent cleanup.
     }
   }
 

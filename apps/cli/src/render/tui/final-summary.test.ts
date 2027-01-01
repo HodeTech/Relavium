@@ -99,6 +99,15 @@ describe('renderFinalSummary', () => {
       pendingGateCount: count,
     });
     const paused = renderFinalSummary(reduceAll(events));
+    const tree = renderFinalSummary({
+      ...reduceAll(events),
+      runId: RUN,
+      childrenSummary: ['child waiting'],
+    });
+    expect(tree).toContain('run id ' + RUN);
+    expect(tree).toContain('relavium status');
+    expect(tree).toContain('Open the same workflow');
+    expect(tree).not.toContain('relavium gate');
     expect(paused).not.toContain('running');
     expect(paused.match(/paused +gate-\d/gu)).toHaveLength(count);
     events.push({

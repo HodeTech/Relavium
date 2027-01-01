@@ -403,7 +403,7 @@ export class PrivateWork {
     });
   }
   #current(receipt: PrivateRunReceipt) {
-    const current = this.pending().find((row) => row.runId === receipt.runId);
+    const current = createPrivateRunCustody(this.db).lookup(this.#owner, receipt.runId);
     if (!current || !isDeepStrictEqual(current, receipt))
       return refuse('This private run changed. Open it again.');
     return current;

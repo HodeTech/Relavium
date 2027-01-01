@@ -22,22 +22,22 @@ function refuse(): never {
 
 const opaqueRun = /^[0-9a-f-]{36}$/u;
 export function privateDeliveryList(db: Db, ownerSessionId: string): string {
-  const rows = createPrivateRunCustody(db).pending(ownerSessionId);
+  const { entries: rows, more } = createPrivateRunCustody(db).page(ownerSessionId);
   if (!rows.length) return 'No private deliveries for that chat.';
-  return rows
-    .map((row) => {
-      if (!opaqueRun.test(row.runId)) return refuse();
-      return (
-        row.runId +
-        '  ' +
-        (row.state === 'pending'
-          ? 'reserved'
-          : row.state === 'retiring'
-            ? 'cleanup pending'
-            : 'run recorded')
-      );
-    })
-    .join('\n');
+  const lines = rows.map((row) => {
+    if (!opaqueRun.test(row.runId)) return refuse();
+    return (
+      row.runId +
+      '  ' +
+      (row.state === 'pending'
+        ? 'reserved'
+        : row.state === 'retiring'
+          ? 'cleanup pending'
+          : 'run recorded')
+    );
+  });
+  if (more) lines.push('More deliveries remain. Finish cleanup and list again.');
+  return lines.join('\n');
 }
 
 /** The terminal operator can give up an exact delivery without reopening
@@ -56,7 +56,7 @@ export function reviewPrivateClosure(
     assertAdmitting();
     if (readHeldTerminalRunIds(terminalOutboxPath(home)).has(runId)) refuse();
     return db.transaction(() => {
-      const receipt = custody.pending(ownerSessionId).find((r) => r.runId === runId);
+      const receipt = custody.lookup(ownerSessionId, runId);
       if (!receipt || receipt.ownerSessionId !== ownerSessionId || !opaqueRun.test(receipt.runId))
         return refuse();
       if ((reader.loadRunLeases([runId]).get(runId)?.expiresAt ?? 0) > Date.now()) return refuse();

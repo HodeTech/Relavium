@@ -56,9 +56,7 @@ export function verifyPrivateOwner(
   sequence: number,
 ) {
   const { receipt, store } = review;
-  const row = createPrivateRunCustody(db)
-    .pending(receipt.ownerSessionId)
-    .find((entry) => entry.runId === runId);
+  const row = createPrivateRunCustody(db).lookup(receipt.ownerSessionId, runId);
   if (
     receipt.runId !== runId ||
     receipt.state !== 'entered' ||
