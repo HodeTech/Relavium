@@ -6,6 +6,12 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
+The [live dispatch and recovery study](phase-2.7/uat-2/recovery-and-dispatch.md)
+records two successful four-case runs and two evening decisions with a
+30-agent workflow after six failures in earlier designs. Both hosts
+passed the live hundred and repair on `2041b7763`. Individual reader
+timeouts stopped both live 200 trials. Keep qualification open.
+
 The [post-merge record](phase-2.7/uat-2/after-merge.md) separates
 installed timing, live readers, interrupted recovery and blind model
 checks. All 16 controlled installed cases passed on `ba2774eb6`,

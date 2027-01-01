@@ -48,9 +48,13 @@ checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
 at twenty completed in standalone chat and stalled in Home.
 [Post-merge qualification](phases/phase-2.7/remaining-action-plan.md#post-merge-order)
-now includes all 16 controlled installed passes on `ba2774eb6` and
-a fresh Flash twenty on each host. The [qualification ledger](phases/phase-2.7/uat-2/after-merge.md)
-records the larger trials, the three saved procedures and independent
+includes a [new installed and live study](phases/phase-2.7/uat-2/recovery-and-dispatch.md).
+Both hosts passed a clean hundred, repair and controlled stop on
+`b8f105dbe` and `2041b7763`. The latest live 200 stopped on a reader
+timeout in each host. A separate 30-agent workflow passed all four
+cases twice after corrections and two new evening cases. The
+[earlier ledger](phases/phase-2.7/uat-2/after-merge.md)
+records the previous trials, the three saved procedures and independent
 model checks. Keep the earlier hundred-reader failures visible.
 Keep the original campaign on hold and retain [unresolved charges](phases/phase-2.7/qualification-results.md#o--incremental-cost-reconciliation).
 [Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)

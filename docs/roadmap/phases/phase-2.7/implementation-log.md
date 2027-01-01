@@ -3536,3 +3536,36 @@ and [offline checks](uat-2/after-merge-checks.md). These changes are on
   security sitting found no remaining issue in that change. The
   installed host receives the input through the operator fixture.
   Keep fixture revision and archive digest together.
+
+## Distribution and release qualification · 2027-01-01
+
+The [run record](uat-2/recovery-and-dispatch.md) covers the installed
+archives, live outcomes, recovery, time and local exposure. These
+revisions follow PR 118 on development. No public package changed.
+
+- [ADR-0305](../../../decisions/0305-read-a-pinned-set-through-one-local-view.md)
+  binds a single virtual view to five independently authorized reads.
+  From `35bdaf501` through `ef067ec36`, reject a second request on
+  unusable evidence and distinguish verdict errors in Activity.
+- From `316f640f0` through `b8f105dbe`, preserve provisional exposure
+  on interrupted untracked reads and a settled buffered price. The
+  operator's prior disposition keeps earlier unverified calls separate.
+- [ADR-0306](../../../decisions/0306-keep-template-reads-from-activating-skipped-routes.md)
+  separates activation from ordering. From `085e8cda9` through
+  `1a81b5935`, carry routes in the graph, align preflight and reject
+  inconsistent checkpoints before resuming. A rehearsal caught the
+  original erroneous ready path on missing evidence.
+- From `4df46874f` through `59a92c9e8`, account for the active reader
+  clocks without borrowing a start or extending the deadline. The
+  second review verified the regression at sibling settlement.
+- `5dca706e2` narrowed a native witness to one account. The first
+  reviews identified the refreshed-only model case. `2041b7763`
+  requires shipped and live ownership. Two fresh reviews found no
+  further blocking issue. `ed47f2107` also checks model hiding.
+- The synthetic [workflow](../../../../tools/coordination-controls/dispatch-study.mjs)
+  includes the failed proposals and their corrections in the study.
+  Two further reviews covered team-size controls and the evening
+  cases. `cb97a9c66` tests the exact changed fee and revision.
+
+Keep the [remaining plan](remaining-action-plan.md) and phase exit
+gate open. Local status does not attest remote CI or platform coverage.

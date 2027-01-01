@@ -5,10 +5,18 @@
 Run the [offline checks](after-merge-checks.md) to reconcile the retained
 evidence. They require no account or live provider.
 
-## Current decision
+## Follow-up
+
+The [later recovery and dispatch study](recovery-and-dispatch.md)
+records the corrected reader, new installed candidates, the first
+successful hundred-position repairs on both hosts and the separate
+30-agent workflow. Keep the following decisions scoped to the archive
+and evidence available at this checkpoint.
+
+## Decision on ba2774eb6
 
 PR 118 is merged. The follow-up commits on `development` retain the
-release hold. The latest installed control passed 16 of 16. Each
+release hold. The installed control on `ba2774eb6` passed 16 of 16. Each
 live host passed twenty on the same archive. Neither has a verified
 live hundred-position repair. No larger live run is eligible.
 

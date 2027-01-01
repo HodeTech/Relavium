@@ -93,6 +93,9 @@ See the [independent installed replay](qualification-results.md#o--independent-i
 for the exact controlled profile. Three workstream checks and nine
 [exit checks](../phase-2.7-agent-workflow-coordination.md#exit-gate)
 remain. Keep the following evidence separate.
+The [new recovery and dispatch study](uat-2/recovery-and-dispatch.md)
+records the clean, repair and interruption outcomes by candidate and
+the conditions that kept a 30-agent exercise from releasing a wrong plan.
 
 | Owner | Evidence still required |
 |---|---|

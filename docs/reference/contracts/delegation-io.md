@@ -1011,8 +1011,17 @@ physical slots. Share the request window with concurrent comparisons
 and honor their tighter concurrency limit while active. Rotate ready
 sections at admission. Include the serial source, comparison and
 recheck path in the time forecast. Recheck the remaining path at
-approval, claim and dispatch. Reserve two requests per assignment for a batch of five
-reads and the checked answer. Price every physical call under the original
+approval, claim and dispatch. A new claim needs its full reader
+allowance. For an active group, the time to finish its slowest reader
+plus a full forecast for every waiting assignment is also a sufficient
+bound. Preserve the serial dependency and close reserves in both
+calculations. Count only active monotonic time against each reader.
+A spending hold before dispatch pauses the reader clock while the
+absolute deadline keeps running. A late claim cannot borrow elapsed
+time from another reader.
+
+Reserve two requests per assignment for a batch of five reads and the
+checked answer. Price every physical call under the original
 governor including a separately admitted known-safe retry, planning,
 checks and close. Reforecast atomically on changes. Enforce the
 direct-launch headroom rule and physical spend check on the current route.

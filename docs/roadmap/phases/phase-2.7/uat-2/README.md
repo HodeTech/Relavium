@@ -4,6 +4,10 @@
 
 ## Execution status
 
+The [live dispatch and recovery study](recovery-and-dispatch.md)
+covers a 30-agent workflow, the reader clock and a fresh judge challenge.
+Keep the failed designs and all unresolved charges in the record.
+
 See the [post-merge record](after-merge.md) for the separate installed
 series, model assessment and outstanding human evidence.
 Use the [offline checks](after-merge-checks.md) to reconcile scores and costs.
