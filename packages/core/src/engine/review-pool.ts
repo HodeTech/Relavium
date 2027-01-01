@@ -172,8 +172,7 @@ export class ReviewPool {
   join(lease: ReviewLease, now: number) {
     const node = this.#live.get(lease);
     if (
-      !node ||
-      node.state !== 'running' ||
+      node?.state !== 'running' ||
       lease !== this.#parents.at(-1) ||
       !this.#advance(now) ||
       now >= this.expires
@@ -266,7 +265,7 @@ export class ReviewPool {
     if (!id || this.#replaced || this.#ready.size || this.#live.size || !this.#available(window))
       return;
     const node = this.#nodes.get(id);
-    if (!node || node.state !== 'missing' || !window.routes.has(node.lane.route)) return;
+    if (node?.state !== 'missing' || !window.routes.has(node.lane.route)) return;
     this.#replaced = true;
     return this.#issue(node, true);
   }
@@ -366,7 +365,7 @@ export class ReviewPool {
         return { cause: stopping ? 'teardown' : 'residents', until } as const;
       if (!ready && this.#waiting.size) return { cause: 'questions', until } as const;
       if (ready && routes && !routable) return { cause: 'routes', until } as const;
-      return;
+      return undefined;
     };
     return {
       ready,

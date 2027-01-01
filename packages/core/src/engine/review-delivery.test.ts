@@ -245,8 +245,8 @@ it.each(['silent', 'last', 'blocked', 'expired'] as const)(
     expect(tick(at)).toBe(false);
     expect(seen.size).toBe(200);
     const final = delivery.verify(reader, at);
-    expect(final.gaps.length).toBe(mode === 'expired' ? 200 : 0);
-    expect(final.unused.length).toBe(mode === 'expired' ? 0 : 200);
+    expect(final.gaps).toHaveLength(mode === 'expired' ? 200 : 0);
+    expect(final.unused).toHaveLength(mode === 'expired' ? 0 : 200);
     expect(final.complete).toBe(false);
     expect(pool.inspect(at)).toMatchObject({ attempts: 200, residents: 0 });
   },

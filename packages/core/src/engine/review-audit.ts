@@ -80,7 +80,7 @@ export function planBlindReview(input: {
       // Loss of authority is final for this profile.
     }
     retired = true;
-    return;
+    return undefined;
   }
   return {
     state: 'planned',

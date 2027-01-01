@@ -36,7 +36,7 @@ function comparable(pair: ExpectedPair, observation: Operand) {
     const converted = observation.value * 1000;
     if (Number.isSafeInteger(converted)) return converted;
   }
-  return;
+  return undefined;
 }
 export function checkReviewPairs(expected: readonly ExpectedPair[], answer: unknown) {
   if (
@@ -87,7 +87,12 @@ export function checkReviewPairs(expected: readonly ExpectedPair[], answer: unkn
     const a = comparable(pair, left),
       b = comparable(pair, right);
     if (a === undefined || b === undefined) return { state: 'invalid' } as const;
-    const direction = a < b ? 'less' : a > b ? 'greater' : 'equal';
+    const comparisonDirection = () => {
+      if (a < b) return 'less';
+      if (a > b) return 'greater';
+      return 'equal';
+    };
+    const direction = comparisonDirection();
     if (direction !== report.direction) return { state: 'reversed', pair: pair.pair } as const;
     if (direction !== 'equal') differences.push(pair.pair);
   }
@@ -122,10 +127,9 @@ function evaluateLimit(premise: LimitPremise, probe: number) {
   if (!value.safeParse(probe).success || premise.clause.length > 512) return;
   // Only the literal controlled clause grammar qualifies. No inference
   // from a number in prose or another profile.
-  const match =
-    /^([a-z][a-z0-9_-]*) ([a-z][a-z0-9_-]*) (<=?) (-?(?:0|[1-9][0-9]*)) ([a-z]+)$/u.exec(
-      premise.clause,
-    );
+  const match = /^([a-z][a-z0-9_-]*) ([a-z][a-z0-9_-]*) (<=?) (-?(?:0|[1-9]\d*)) ([a-z]+)$/u.exec(
+    premise.clause,
+  );
   if (
     !match ||
     match[1] !== premise.profile ||

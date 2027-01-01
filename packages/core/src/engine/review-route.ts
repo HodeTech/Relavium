@@ -63,7 +63,7 @@ function obstacle(candidate: ReviewRoute, scope: ReviewRequirements) {
     if (!candidate.independentJoin) return 'unchecked';
     if (!candidate.provenBenefit && !scope.reviewers) return 'unproven';
   }
-  return;
+  return undefined;
 }
 
 export function chooseReviewRoute(scope: ReviewRequirements, alternatives: readonly ReviewRoute[]) {

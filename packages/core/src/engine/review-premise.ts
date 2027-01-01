@@ -118,7 +118,7 @@ export class ReviewRule {
       this.#accepted = undefined;
       this.#status.clear();
     }
-    return;
+    return undefined;
   }
   record(actor: object, id: string, revision: number, action: 'acknowledged' | 'applied') {
     const r = this.#current();

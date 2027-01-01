@@ -195,6 +195,11 @@ function expectedReconcileRace(error: unknown): boolean {
 /** A vertex's live status in one run. `paused` (at a gate) and `running` are not yet *settled*. */
 type VertexStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'paused';
 
+type DispatchCandidate = Pick<
+  import('./agent-turn.js').PreEgressInfo,
+  'provider' | 'model' | 'endpoint' | 'route'
+>;
+
 interface VertexState {
   status: VertexStatus;
   output?: unknown;
@@ -731,10 +736,7 @@ export interface WorkflowEngineDeps {
     nodeId: string,
     config: AgentPlanConfig,
     /** Actual candidate identity when checking the attempt boundary. */
-    candidate?: Pick<
-      import('./agent-turn.js').PreEgressInfo,
-      'provider' | 'model' | 'endpoint' | 'route'
-    >,
+    candidate?: DispatchCandidate,
   ) => true | 'catalog_unavailable' | 'route_changed' | 'authority_changed';
   /**
    * Builds a per-node effect journal from a run correlation (ADR-0080) — a FACTORY rather than a port,
@@ -3532,7 +3534,7 @@ class RunExecution {
     const vertex = this.#plan.vertices.get(id);
     if (!vertex || this.#states.get(id)?.status !== 'pending') return;
     if (this.#allDepsSettled(vertex) && this.#hasLiveEdge(vertex)) return vertex;
-    return;
+    return undefined;
   }
 
   /** Synchronously claim every dispatchable vertex (up to the cap), marking it `running`. */
@@ -3574,10 +3576,7 @@ class RunExecution {
   /** The v2 guard admits only a local resolved agent on an explicit affirmative host observation. */
   #dispatchRefusal(
     vertex: PlanVertex,
-    candidate?: Pick<
-      import('./agent-turn.js').PreEgressInfo,
-      'provider' | 'model' | 'endpoint' | 'route'
-    >,
+    candidate?: DispatchCandidate,
   ): 'catalog_unavailable' | 'route_changed' | 'authority_changed' | undefined {
     // Version 1 is the unqualified staging contract: it must never dispatch, and it must not be reinterpreted
     // as version 2 or as a historical unmarked run (ADR-0195/ADR-0196). An unmarked run keeps its legacy path.

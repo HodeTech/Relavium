@@ -33,6 +33,10 @@ function declaredShape(type: unknown): Shape {
       return 'dynamic';
   }
 }
+function fail(field: string, message: string): never {
+  throw new WorkflowValidationError([{ field, message }]);
+}
+
 function possible(kinds: readonly Shape[], schema?: object): Known {
   const alternatives = [...new Set(kinds)];
   return {
@@ -59,12 +63,12 @@ function fromSchema(schema: unknown, nonNull = false): Known {
       : ['dynamic'];
   // Literals constrain the declared type. The OpenAPI modifier in the
   // shared compiler wraps the result of that intersection.
-  const literals =
-    'const' in schema
-      ? [scalar(schema.const)]
-      : 'enum' in schema && Array.isArray(schema.enum)
-        ? schema.enum.map(scalar)
-        : undefined;
+  const schemaLiterals = () => {
+    if ('const' in schema) return [scalar(schema.const)];
+    if ('enum' in schema && Array.isArray(schema.enum)) return schema.enum.map(scalar);
+    return undefined;
+  };
+  const literals = schemaLiterals();
   const kinds =
     literals?.filter((kind) => types.includes('dynamic') || types.includes(kind)) ?? types;
   if ('nullable' in schema && schema.nullable === true) kinds.push('null');
@@ -292,9 +296,6 @@ export function checkProducerBindings(
     }
     if (ref.kind !== 'node' || inContext) return { kind: 'absent' };
     return outputs.get(ref.identifier) ?? { kind: 'absent' };
-  }
-  function fail(field: string, message: string): never {
-    throw new WorkflowValidationError([{ field, message }]);
   }
   function check(field: string, refs: readonly InterpolationReference[]) {
     for (const ref of refs) {

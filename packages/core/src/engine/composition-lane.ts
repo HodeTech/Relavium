@@ -94,8 +94,7 @@ export class CompositionLane {
     const owners = quote?.limitingRunIds;
     if (
       !owners?.length ||
-      !quote ||
-      quote.amount.kind !== 'representable' ||
+      quote?.amount.kind !== 'representable' ||
       quote.amount.microcents !== amountMicrocents
     )
       throw unavailable();

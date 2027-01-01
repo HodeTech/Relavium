@@ -181,7 +181,7 @@ export class ReviewGrouping {
       partition.push(Object.freeze([...group]));
     }
     if (!remaining.size) return Object.freeze(partition);
-    return;
+    return undefined;
   }
 
   #available(window: Window) {

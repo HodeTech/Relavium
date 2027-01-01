@@ -75,8 +75,7 @@ export class ReviewFunds {
   }
   pair(cap: number, exposure: number, retry: boolean) {
     const allocation = this.open(cap, exposure);
-    if (!allocation || !allocation.starts.length || allocation.close || typeof retry !== 'boolean')
-      return;
+    if (!allocation?.starts.length || allocation.close || typeof retry !== 'boolean') return;
     this.#paired = true;
     const pairs = allocation.starts.map((read) => {
       const answer = Object.freeze({});

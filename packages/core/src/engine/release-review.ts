@@ -298,7 +298,7 @@ export class ReleaseBook {
     const target = due.find((t) => t.section === section);
     const base = target && this.#base.get(target.member);
     if (base && target) return { row: base.row, section, role: 'recheck', target };
-    return;
+    return undefined;
   }
   #ready(due = this.#allocations.inspect().due): Work | undefined {
     if (this.#replacement && this.#sections.get(this.#replacement.section) === 'active')
@@ -308,7 +308,7 @@ export class ReleaseBook {
       const next = section && this.#next(section, due);
       if (next) return next;
     }
-    return;
+    return undefined;
   }
   // Only the unserved suffix can move. Never sort the selector's
   // inventory, change a running lease, or give a section a second turn.

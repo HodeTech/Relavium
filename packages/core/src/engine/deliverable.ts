@@ -185,7 +185,7 @@ export function answerFailure(
     outputSchemaMiss(schema, output)
   )
     return 'Required answer does not match the declared schema.';
-  return;
+  return undefined;
 }
 
 function assess(

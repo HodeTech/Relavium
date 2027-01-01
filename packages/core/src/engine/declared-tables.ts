@@ -8,7 +8,7 @@ const size = natural.min(1).max(200);
 const decimal = z
   .string()
   .max(20)
-  .regex(/^(?:0|-?[1-9][0-9]*)$/u);
+  .regex(/^(?:0|-?[1-9]\d*)$/u);
 const countRow = z
   .object({
     section: key,
