@@ -2091,7 +2091,8 @@ key event labels have only a short repeat guard.
 - Check the active time per reader before confirming. With a range,
   a reader can receive extra time from the remaining group budget
   when it starts. Inspect the reader's **active limit** in Activity.
-  The claim in its attempt history keeps that limit after it finishes.
+  While the live review is available, open a finished attempt
+  to see the limit on the claimed event. Saved reviews omit it.
   A late answer can still cost money even if it cannot support a result.
 - Pause new readers to let active readers finish. Pause new
   spending to hold further requests too. Sent requests can

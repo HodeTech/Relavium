@@ -72,6 +72,37 @@ test('same installed bytes, independent first attempts at both hosts', () => {
   }
 });
 
+test('offline host probes separate synchronous store work from live usage', () => {
+  const samples = rows('window-local');
+  equal(samples.length, 5);
+  unique(samples.map((r) => [r.host, r.size, r.sample].join('/')));
+  for (const r of samples) {
+    equal(r.source, 'bcfb0e91c');
+    equal(r.selects, r.size * 3);
+    equal(r.http, 0);
+    equal(r.complete, true);
+    ok(r.ms > r.storeMs && r.storeMs > 0);
+  }
+  for (const [host, reads, availability] of [
+    ['cli', 6957, 20],
+    ['home', 9236, 2299],
+  ]) {
+    for (const sample of ['timing', 'origin']) {
+      const r = samples.find(
+        (item) => item.sample === sample && item.host === host && item.size === 20,
+      );
+      equal(r.storeReads, reads);
+      if (sample === 'origin') {
+        equal(r.verifyConnection, 4618);
+        equal(r.hasKey, availability);
+        equal(r.storeReads - r.hasKey - r.verifyConnection, 2319);
+      }
+    }
+  }
+  const home = samples.find((r) => r.size === 100 && r.host === 'home' && r.sample === 'timing');
+  deepStrictEqual([home.ms, home.storeReads, home.storeMs], [73259, 46068, 34101]);
+});
+
 function checkRelease(row) {
   const { size, first, last, mode, readerMs, ceilingMs, physicalMs, allowances } = row;
   equal(readerMs, size === 200 ? 5000 : 10000);
@@ -85,7 +116,13 @@ function checkRelease(row) {
   equal(row.children, last.attempts);
   equal(row.cost, last.cost);
   equal(row.calls + row.unknown, last.requests);
-  equal(last.storageFailed, false);
+  for (const snapshot of [first, last]) {
+    ok(snapshot.ms > 0 && snapshot.ms < 300000);
+    ok(snapshot.remainingMs >= 0 && snapshot.remainingMs < 300000);
+    equal(snapshot.storageFailed, false);
+    equal(snapshot.visible, snapshot.attempts);
+  }
+  ok(first.ms <= last.ms && first.remainingMs >= last.remainingMs);
   equal(physicalMs[0], last.attempts);
   ok(physicalMs[1] <= physicalMs[2] && physicalMs[2] <= physicalMs[3]);
   if (!row.passChecks) {
@@ -131,6 +168,11 @@ function checkRelease(row) {
   }
   const repair = Number(mode === 'repair');
   equal(last.complete, true);
+  equal(last.reason, undefined);
+  equal(first.reason, undefined);
+  equal(first.complete, !repair);
+  equal(last.canRepair, false);
+  equal(row.overGranted, 0);
   equal(last.verified, size);
   equal(last.attempts, size + repair);
   equal(last.reads, size * 5 + 4 * repair);
@@ -146,7 +188,6 @@ function checkRelease(row) {
     equal(first.bad.length, 1);
     equal(first.bad[0][1], 'missing');
     equal(first.bad[0][2], 5);
-    equal(last.canRepair, false);
     ok(row.cost > first.cost);
     equal(first.unknown, false);
     equal(first.storageFailed, false);
@@ -272,11 +313,20 @@ test('candidate decisions preserve denied, stale and reverted changes separately
     equal(p.cost, sum(p.runs, 'cost'));
     unique(p.runs.map((r) => [r.model, r.team].join('/')));
     equal(p.approved, p.project === 'parceldesk');
+    for (const digest of [p.inputHash, p.baseline, p.tsc, p.environment, p.unchanged])
+      ok(/^[a-f0-9]{64}$/.test(digest));
+    const steps = ['prepare', 'negative', 'restore', 'control'];
+    if (p.approved) steps.push('live');
+    deepStrictEqual(
+      p.states.map((s) => s.step),
+      steps,
+    );
     for (const r of p.runs) {
       equal(r.marks.length, 4);
       ok(['deepseek-flash', 'claude-haiku-4-5'].includes(r.model));
       ok(['solo', 'four'].includes(r.team));
       equal(r.completed, true);
+      equal(r.effort, r.model === 'deepseek-flash' ? 'low' : 'native');
       const hitCount = !p.approved && r.model === 'claude-haiku-4-5' ? 2 : 4;
       equal(r.marks.filter(Boolean).length, hitCount);
       ok(r.marks.every((v) => typeof v === 'boolean'));
@@ -289,10 +339,12 @@ test('candidate decisions preserve denied, stale and reverted changes separately
       p.runs.every((r) => r.completed && r.marks.every(Boolean)),
     );
     const [initial, denied, stale, control, live] = p.states;
-    equal(p.states.length, p.approved ? 5 : 4);
     equal(initial.state, 'red');
     equal(initial.tests.length, 3);
-    unique(initial.tests.map((t) => t.id));
+    deepStrictEqual(
+      initial.tests.map((t) => t.id),
+      p.approved ? ['identity', 'missing', 'scope'] : ['batch', 'migration', 'locks'],
+    );
     ok(initial.tests.every((t) => t.result === 'failed'));
     equal(denied.state, 'second-denied');
     equal(denied.applied, 1);
@@ -303,6 +355,7 @@ test('candidate decisions preserve denied, stale and reverted changes separately
       equal(candidate.state, 'verified');
       equal(candidate.applied, 3);
       equal(candidate.current, control.current);
+      ok(/^[a-f0-9]{64}$/.test(candidate.current));
       ok(candidate.current !== p.baseline);
       deepStrictEqual(
         candidate.tests,
@@ -358,6 +411,7 @@ test('clarifying stale approval labels leaves the other cases and review unchang
   equal(trials.length, 3);
   equal(sum(trials, 'calls'), 12);
   equal(sum(trials, 'cost'), 1684895);
+  equal(sum(trials, 'ms'), 64658);
   for (const row of trials) {
     equal(row.team, 'four');
     equal(row.effort, 'high');
@@ -381,6 +435,18 @@ function checkTriage(trials, clarified = false) {
     const key = createHash('sha256')
       .update(JSON.stringify([workflow, inputs]))
       .digest('hex');
+    if (row.effort === 'high' && row.team === 'four') {
+      deepStrictEqual(row.n07, { action: clarified ? 'refresh' : 'clear', count: 2 });
+      equal(row.misses.includes('n07'), !clarified);
+    }
+    if (row.stage === 'original' && row.effort === 'high' && row.team === 'panel') {
+      deepStrictEqual(row.n07, { action: 'clear', count: 2 });
+      deepStrictEqual(row.bad, ['n07', 'continuity', 'owner']);
+      deepStrictEqual(row.misses, ['n07']);
+      for (const id of ['continuity', 'owner']) {
+        deepStrictEqual(row.summaries[id], { ...gold[id], blockers: gold[id].blockers - 1 });
+      }
+    }
     equal(key, row.hash);
     equal(row.settled, true);
     equal(row.closed, true);
@@ -449,6 +515,19 @@ test('separate exposure and decision evidence for the failed joint selection and
   unique(all.map((row) => [row.phase, row.model, row.team].join('/')));
   for (const r of all) {
     equal(r.calls + r.unknown, r.starts);
+    equal(r.pending, 0);
+    ok(['solo', 'four'].includes(r.team));
+    ok(['deepseek-flash', 'claude-haiku-4-5'].includes(r.model));
+    equal(
+      r.effort,
+      r.model === 'deepseek-flash' ? (r.phase === 'joint' ? 'off' : 'low') : 'native',
+    );
+    equal(r.starts, r.team === 'solo' ? 1 : 4);
+    equal(r.ceiling, r.starts * (r.model === 'deepseek-flash' ? 2300000 : 14000000));
+    ok(r.cost > 0 && r.cost <= r.ceiling);
+    equal(r.settled, r.unknown === 0);
+    equal(r.completed, r.settled);
+    equal(r.code, r.settled ? null : 'validation');
     if (!r.settled) {
       equal(r.phase, 'joint');
       equal(r.model, 'deepseek-flash');
@@ -495,11 +574,15 @@ test('output limit controls change only the cap between matched versions', () =>
     ok(r.output <= r.tokens);
     ok(r.cost > 0 && r.settled && r.closed);
     if (r.complete) {
+      equal(r.error, null);
+      deepStrictEqual(r.gates, [{ preview: true, exact: r.pass, d: r.observed }]);
       equal(r.delivered, true);
       equal(r.pass, !r.misses.length);
       equal(r.observed, r.pass ? 'approved' : 'rejected');
     } else {
       equal(r.error, 'validation');
+      equal(r.delivered, false);
+      deepStrictEqual(r.gates, []);
       equal(r.misses, null);
       equal(r.observed, null);
       equal(r.pass, false);

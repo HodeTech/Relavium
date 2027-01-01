@@ -24,7 +24,7 @@ and a ten-second close reserve. Set ten seconds per reader at 20
 and 100 positions. At 200, approve a range from five to ten seconds.
 The claim sets one limit for both calls and their processing. Keep
 the limit in Activity while running and on the claimed event in
-attempt history. A spending hold before dispatch can suspend an
+attempt history while the live review is available. A spending hold before dispatch can suspend an
 individual timer. It cannot extend the group deadline.
 
 ### Regression checks
@@ -65,9 +65,9 @@ pilot. It rotates through assignments, with one pinned read of five
 originals and a second request for the answer. Each ten positions
 include one independent recheck. The comparison at six also requires
 a separate parent check. Verify the actual child identities, report,
-individual evidence, costs and scope on the local store. The one
-scripted Home opening costs 450 synthetic microcents per Home session.
-Exclude that amount from live totals.
+individual evidence, costs and scope on the local store. In these scripted controls each Home
+opening costs 350 synthetic microcents. In live sessions the scripted
+opening costs 450. Exclude the opening from all live totals.
 
 ## Live reader cohorts
 
@@ -246,6 +246,39 @@ calls were needed in each host. Times include the first pass.
 | Standalone | 146.286 | 150.514 | 402 | 23,158 | 2,326,989 |
 | Home | 204.405 | 209.093 | 402 | 23,158 | 2,326,389 |
 
+### Isolating local work
+
+Follow the [earlier profiling procedure](recovery-and-dispatch.md#local-work-and-the-next-package)
+on the same installed archive as the live work. Run the clean case
+using the cohort 7 suffixes with version v121, base 55 and changed
+value 45. Script two responses per position and refuse remote fetches.
+Keep the native resolver, read-only OS store, original evidence checks,
+workspace and catalog checks. Record only counts and elapsed times.
+The [five offline profiles](evidence/window-local.jsonl) completed
+with no observed HTTP traffic. These are separate from live usage.
+
+| Timing sample | Positions | Elapsed ms | Store reads | Time inside store wrapper ms |
+|---|---:|---:|---:|---:|
+| Standalone | 20 | 10,982 | 6,957 | 4,746 |
+| Home | 20 | 16,432 | 9,236 | 7,700 |
+| Home | 100 | 73,259 | 46,068 | 34,101 |
+
+From confirmation through completion at 100, 46.5% of elapsed time
+was inside the local store wrapper. Count synchronous store calls
+inside named resolver methods separately on another pair of twenties.
+Connection verification accounted for 4,618 reads in each. The
+`hasKey` path accounted for 20 in standalone and 2,299 in Home.
+The 2,279 additional reads match the entire difference in total count.
+There were 2,319 other reads in each sample. This comparison does
+not isolate individual call sites, rendering cost or provider latency.
+
+Before consolidating any repeated check, trace the Home send guard
+and parent account changes at a single dispatch boundary. Verify
+withdrawal between two callbacks, including replacement of a key by
+a different valid one. A yes/no availability check cannot establish
+identity. Keep independent account checks fresh and avoid caching
+credentials. These measurements do not justify extending a deadline.
+
 ## Blinded receipt checks
 
 The [previous calibration](recovery-and-dispatch.md#fresh-grader-calibration)
@@ -340,7 +373,10 @@ Twenty runs delivered reviewable results. Nine were exact, of which
 two correctly followed a scripted refusal. None of the eleven
 inexact reports was accepted. In the original high-effort panel N07
 recognized two stale approvals but chose `clear`. The continuity lead
-and the final coordinator both undercounted blockers by one.
+reported zero blockers instead of one. The coordinator reported
+eight instead of nine. For this case and both high-effort four-reader
+series the ledger retains the selected N07 action and count. It also
+retains both summaries for the original 17-agent error.
 Adding a stronger summarizer alone would still leave the incorrect
 original in the report. Score upstream errors even if they cancel.
 
@@ -406,7 +442,7 @@ separately from those of the original trial.
 
 The [three follow-up runs](evidence/triage-labels.jsonl) returned
 12/12 each. The middle report was correctly withheld. Twelve calls
-took 64.854 seconds in total and cost 1,684,895 microcents.
+took 64.658 seconds in total and cost 1,684,895 microcents.
 Use explicit consequences in future approval prompts. These shared
 cases cannot establish why a particular reader chose an option.
 The local revision check must still enforce the decision.
