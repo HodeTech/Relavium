@@ -16,7 +16,8 @@
  * `z.string().optional()`, and nothing about the seam's shape changes (ADR-0011 is cited, not amended).
  */
 
-import type { Agent } from '@relavium/shared';
+import { ADAPTIVE_LIMITS, type Agent } from '@relavium/shared';
+import { workerRequestReserve } from './adaptive-run.js';
 
 import type { AgentPlanConfig } from '../run-plan.js';
 import { materializeSessionPrompt } from './session-context.js';
@@ -222,6 +223,13 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
         ...(source.mode === 'linked'
           ? []
           : [
+              'plan.reviewers lists permitted choices. Count reviewers, jobs and usable reports separately. Repairs and continuations add no independent reviewers. Honor explicit counts. Otherwise split only beneficial independent checks with a verifiable result. For a verified empty scope explain why no reviews ran.',
+              `Use information.coordination.firstWaveIfIndependent only as a suggestion for optional parallel work. Zero without verifiedEmpty means busy. Queue approved work via revise instead of polling. confirmedEarlier counts current reports acknowledged in earlier requests. Reports can repeat. Never add the page size to this count. Plan below ${ADAPTIVE_LIMITS.perRevision - workerRequestReserve} worker requests per fresh revision. Planner calls share that limit.`,
+              ...(source.discovery
+                ? [
+                    'When asked to choose effort, justify the selected tier in the job reason. Favor lower effort for extraction and higher for conflicting evidence or exceptions. Reserve output for the report.',
+                  ]
+                : []),
               'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Use only granted reads for the exact paths from discovery. Only a directory can use ".". Budget one request per input and one per report. Split large reviews across revisions and allow for synthesis. Join with omissions [] after all required outcomes are covered.',
             ]),
         'Report actual outcomes, gaps, uncertainty and costs. Compare findings directly and flag conflicting values even if a synthesis lists no disagreements. Stop calling tools once the final report arrives.',

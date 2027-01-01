@@ -60,6 +60,10 @@ function obstacle(candidate: ReviewRoute, scope: ReviewRequirements) {
   if (kind === 'parallel') {
     if (assignments < 2 || starts < assignments || scope.independentSections < 2)
       return 'dependency';
+    // Additional attempts may be reserved for repair. Additional
+    // assignments need independent work or a required review count.
+    if (scope.reviewers === undefined && assignments > scope.independentSections)
+      return 'dependency';
     if (!candidate.independentJoin) return 'unchecked';
     if (!candidate.provenBenefit && !scope.reviewers) return 'unproven';
   }

@@ -61,3 +61,14 @@ it('withdraws an unsupported split without silently substituting for a required 
       .chosen,
   ).toBeUndefined();
 });
+
+it('bounds optional splits by independent work and keeps explicit repetitions distinct', () => {
+  const large = { ...scope, maximumStarts: 21, maximumMicrocents: 200 };
+  const split = { ...parallel, assignments: 20, starts: 21, durationMs: 5, microcents: 130 };
+  expect(chooseReviewRoute(large, [split, one, parallel]).chosen).toEqual(parallel);
+  expect(chooseReviewRoute({ ...large, reviewers: 20 }, [split, one]).chosen).toEqual(split);
+  expect(chooseReviewRoute({ ...large, independentSections: 20 }, [split]).chosen).toEqual(split);
+  expect(
+    chooseReviewRoute({ ...large, reviewers: 20, maximumStarts: 20 }, [split, one]).chosen,
+  ).toBeUndefined();
+});

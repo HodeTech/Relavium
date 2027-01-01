@@ -18,6 +18,10 @@ import {
 } from '@relavium/shared';
 import { linkedWorkflowAction } from '../tools/adaptive-workflow.js';
 
+// Keep capacity for the planner, synthesis and final handoff. The same
+// reserve bounds the advice shown to the active planner.
+export const workerRequestReserve = 4;
+
 export interface AdaptiveAssignment {
   readonly id: string;
   readonly role: AdaptiveStage;
@@ -312,7 +316,7 @@ export class AdaptiveRun {
       if (owner === 'reply') return 0;
       if (owner === 'observation') return 1;
       if (task?.assignment.role === 'synthesis') return 2;
-      if (task) return 4;
+      if (task) return workerRequestReserve;
       return 3;
     };
     const reserve = resolveReserve();
