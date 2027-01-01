@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import type { ToolHost } from '@relavium/core';
 import { guardsReleaseRead, type ReleaseInput } from './release-input.js';
 
@@ -40,6 +41,9 @@ export function releaseBatch(scope: Scope) {
             const slots = [];
             let count = 0;
             for (const original of paths) {
+              // An immediately fulfilled read yields only to microtasks.
+              // Give input and deadlines a turn before the next live check.
+              if (slots.length) await setImmediate();
               if (!ready()) return unavailable();
               let text: string;
               try {
@@ -47,7 +51,7 @@ export function releaseBatch(scope: Scope) {
               } catch {
                 // A revoked read or one with an ambiguous receipt is never
                 // an ordinary missing slot. Do not publish a partial view.
-                if (!open() || !scope.current() || scope.observations().length !== count)
+                if (guarded || !open() || !scope.current() || scope.observations().length !== count)
                   return unavailable();
                 slots.push(null);
                 continue;

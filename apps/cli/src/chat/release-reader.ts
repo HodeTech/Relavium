@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { z } from 'zod';
 import type { AgentDefinition, PreEgressHook, ReleaseLease, ReleaseReceipt } from '@relavium/core';
 import { isUsageCoverageComplete, ReleaseReturnSchema } from '@relavium/shared';
@@ -94,7 +95,7 @@ interface Reader {
   readonly signal: AbortSignal;
   readonly ceiling: number;
   readonly current: () => boolean;
-  readonly dispatchable: () => boolean;
+  readonly dispatchable: (scope: ReturnType<ReleaseInput['scope']>) => boolean;
   readonly wait: () => Promise<void> | undefined;
   readonly preEgress: PreEgressHook;
   readonly begin: (child: import('@relavium/db').SessionChildOwner) => void;
@@ -134,7 +135,11 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
         get realizedCostMicrocents() {
           return budget.realizedCostMicrocents;
         },
-        preEgress: (info) => {
+        preEgress: async (info) => {
+          // Let the terminal process stops before checking the live set
+          // and before acquiring a permit for either paid request.
+          await setImmediate();
+          signal.throwIfAborted();
           const context = info.allowanceQuoteContext;
           const last = context?.route === 'text' ? context.request.messages.at(-1) : undefined;
           if (last?.role === 'tool') {
@@ -213,7 +218,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
     reader.begin(owner);
     reader.phase?.('registered');
     child.liveEvidence.bindReleaseReader(
-      () => scope.current() && reader.dispatchable(),
+      () => reader.dispatchable(scope),
       agent.reasoning_effort,
       reader.wait,
       () => {

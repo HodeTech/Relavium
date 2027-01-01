@@ -2,7 +2,7 @@ import { ReleaseBook } from '@relavium/core';
 import { expect, it, vi } from 'vitest';
 import { originals } from './release-run.test-support.js';
 import { releaseBatch } from './release-batch.js';
-import { releaseInput } from './release-input.js';
+import { releaseDispatchReady, releaseInput } from './release-input.js';
 
 function setup() {
   const { plan, pages } = originals(1);
@@ -230,3 +230,86 @@ it.each(['initial', 'before physical read', 'receipt'])(
     if (phase !== 'receipt') expect(input.counts()).toMatchObject({ physical: 0, logical: 0 });
   },
 );
+
+it('shares the final permission check with receipt admission for each native original', async () => {
+  const { scope, live, input } = setup();
+  const batch = releaseBatch(scope);
+  const fs = batch.bind(scope.host).fs;
+  if (!fs) throw Error('Missing view');
+  await fs.readFile(batch.filename, {});
+  expect(live).toHaveBeenCalledTimes(32);
+  expect(input.counts()).toMatchObject({ logical: 5, physical: 5, rechecked: 5 });
+});
+
+it('processes a pending stop between originals even when every read resolves immediately', async () => {
+  const { scope, input, allowed } = setup();
+  const stop = new AbortController();
+  const batch = releaseBatch(scope);
+  const fs = batch.bind(scope.host).fs;
+  if (!fs) throw Error('Missing view');
+  allowed.mockImplementationOnce(() => {
+    setImmediate(() => stop.abort());
+    return true;
+  });
+  await expect(fs.readFile(batch.filename, {}, stop.signal)).rejects.toThrow();
+  expect(input.counts().physical).toBe(1);
+  expect(batch.usable()).toBe(false);
+});
+
+it('does not count a transient loss of authority as an ordinary missing original', async () => {
+  const { scope, live, input } = setup();
+  const batch = releaseBatch(scope);
+  const fs = batch.bind(scope.host).fs;
+  if (!fs) throw Error('Missing view');
+  live.mockReturnValueOnce(true).mockReturnValueOnce(false);
+  await expect(fs.readFile(batch.filename, {})).rejects.toThrow();
+  expect(input.counts().physical).toBe(0);
+  expect(scope.current()).toBe(false);
+  expect(scope.omission()).toBe(false);
+  expect(batch.usable()).toBe(false);
+});
+
+it.each(['exact', 'different owner', 'decorated'])(
+  'checks the live account on both sides of the member grants before dispatch · %s',
+  (kind) => {
+    const { scope, live, allowed } = setup();
+    const check = kind === 'different owner' ? () => live() : live;
+    const target = kind === 'decorated' ? { ...scope } : scope;
+    const canSpend = () => true;
+    expect(releaseDispatchReady(target, check, canSpend)).toBe(true);
+    expect(live).toHaveBeenCalledTimes(kind === 'exact' ? 2 : 3);
+    allowed.mockImplementation((path) => {
+      if (path === scope.paths.at(-1)) live.mockReturnValue(false);
+      return true;
+    });
+    expect(releaseDispatchReady(target, check, canSpend)).toBe(false);
+  },
+);
+
+it('checks the lease again if a spending check retires the reader', () => {
+  const { scope, live } = setup();
+  expect(
+    releaseDispatchReady(scope, live, () => {
+      live.mockReturnValue(false);
+      return true;
+    }),
+  ).toBe(false);
+});
+
+it.each([1, 2, 5, 6])('latches a transient authority exception at guard %i', async (failure) => {
+  for (const decorated of [false, true]) {
+    const { scope, input, live, fs } = setup();
+    let calls = 0;
+    live.mockImplementation(() => {
+      if (++calls === failure + (decorated ? 2 : 0)) throw Error('Authority unavailable');
+      return true;
+    });
+    const batch = releaseBatch(scope);
+    const view = batch.bind({ fs: decorated ? { ...fs } : fs }).fs;
+    if (!view) throw Error('Missing view');
+    await expect(view.readFile(batch.filename, {})).rejects.toThrow();
+    expect(input.counts().physical).toBe(failure > 2 ? 1 : 0);
+    expect(scope.current()).toBe(false);
+    expect(batch.usable()).toBe(false);
+  }
+});

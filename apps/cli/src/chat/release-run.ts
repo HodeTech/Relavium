@@ -27,7 +27,7 @@ import type { DelegationSessionFactoryOptions } from '../delegation/session.js';
 import type { GovernorWiring } from './session-host.js';
 import { forecastReviewCost } from '../delegation/review-cost.js';
 import { sharedWindow } from './comparison-host.js';
-import type { ReleaseInput } from './release-input.js';
+import { releaseDispatchReady, type ReleaseInput } from './release-input.js';
 import { runReleaseReader, releaseProcedure, type ReaderPhase } from './release-reader.js';
 import { releaseTiming } from './release-timing.js';
 
@@ -1073,7 +1073,8 @@ export class ReleaseRun {
       (!permit || window.current(permit));
     // A spending hold must not invalidate authorized observations that
     // have already been sent. Check both at every new admission.
-    const current = () => !this.#stopped && !this.#usageStopped() && authorized();
+    const canSpend = () => !this.#stopped && !this.#usageStopped();
+    const current = () => canSpend() && authorized();
     const held = () => this.#spending || this.#paused.has(lease.section);
     // Suspend only while this reader is actually waiting for an
     // operator hold before dispatch. In-flight work, route pressure
@@ -1124,8 +1125,9 @@ export class ReleaseRun {
         signal: controller.signal,
         current: authorized,
         wait,
-        dispatchable: () => {
-          if (!current() || !this.#visible(lease)) return false;
+        dispatchable: (scope) => {
+          if (!releaseDispatchReady(scope, authorized, canSpend) || !this.#visible(lease))
+            return false;
           const state = this.#book.inspect(this.#now());
           if (!(this.#now() < this.#resumeBefore(state))) {
             this.stop();

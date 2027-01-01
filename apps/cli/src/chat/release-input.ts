@@ -12,10 +12,30 @@ import { captureSuppliedReview, type ReviewSourceOwner } from './review-source.j
 // Bind the exact immutable pair, not a grant result. A decorated read
 // may call out before the scope checks authority and needs its own guard.
 type ReaderFs = NonNullable<ToolHost['fs']>;
-const guardedReaders = new WeakMap<object, ReaderFs>();
+const guardedReaders = new WeakMap<
+  object,
+  {
+    readonly fs: ReaderFs;
+    readonly live: () => boolean;
+    readonly prepare: () => boolean;
+    readonly check: () => boolean;
+  }
+>();
 
 export function guardsReleaseRead(scope: object, fs: ReaderFs) {
-  return guardedReaders.get(scope) === fs;
+  return guardedReaders.get(scope)?.fs === fs;
+}
+
+/** Always close the member and spending checks with the live lease.
+ * Unknown scopes keep their own complete check as well. */
+export function releaseDispatchReady(
+  scope: ReturnType<ReleaseInput['scope']>,
+  live: () => boolean,
+  canSpend: () => boolean,
+) {
+  const guard = guardedReaders.get(scope);
+  if (guard?.live === live) return guard.prepare() && canSpend() && guard.check();
+  return scope.current() && canSpend() && live();
 }
 
 /** Only the independently supplied original collection can satisfy a read.
@@ -118,7 +138,10 @@ export function releaseInput(
       // recheck every member grant, including earlier observations, with
       // the same reader authority on both sides of the permission callbacks.
       // No receipt or route decision crosses from one lease to another.
-      const current = () => live() && permitted(lease) && live();
+      const active = reviewGrant();
+      const check = () => !invalid && active(live) && !invalid;
+      const prepare = () => check() && permitted(lease);
+      const current = () => prepare() && check();
       const unavailable = () => Promise.reject(new Error('Unavailable release observation.'));
       const fs: ReaderFs = {
         writeFile: unavailable,
@@ -131,14 +154,16 @@ export function releaseInput(
             options.glob ||
             options.range ||
             seen.has(path) ||
-            !current() ||
+            !prepare() ||
             signal?.aborted
           ) {
             invalid = true;
             return unavailable();
           }
           seen.add(path);
-          const handle = reads.observe(item.member, { reader: lease, current: live }, signal);
+          // observe checks live before its first source callback. That is
+          // the closing check for prepare, even for an unwrapped reader.
+          const handle = reads.observe(item.member, { reader: lease, current: check }, signal);
           const member = handle && !signal?.aborted && reads.view(handle, lease);
           if (
             !handle ||
@@ -148,8 +173,12 @@ export function releaseInput(
             member.text !== JSON.stringify(item) ||
             !current() ||
             signal?.aborted
-          )
+          ) {
+            // Failed admission, receipt or permission is never evidence
+            // of an unavailable original, even if a later check succeeds.
+            invalid = true;
             return unavailable();
+          }
           successful.push(item);
           return Promise.resolve({
             content: member.text,
@@ -167,7 +196,7 @@ export function releaseInput(
         omission: () => !invalid && successful.length === 4 && current(),
         complete: () => !invalid && seen.size === 5 && successful.length === 5 && current(),
       });
-      guardedReaders.set(scope, fs);
+      guardedReaders.set(scope, { fs, live, prepare, check });
       return scope;
     },
   });

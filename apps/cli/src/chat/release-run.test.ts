@@ -3437,3 +3437,15 @@ it.each(['resume', 'stop'] as const)(
     expect(run.hold('spending', false)).toBe(false);
   },
 );
+
+it('processes a queued operator stop before the first provider admission', async () => {
+  const { preview, requests, tree } = await rig(1);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing release');
+  cleanups.push(() => run.close());
+  setImmediate(() => run.stop());
+  await run.done;
+  expect(requests).toHaveLength(0);
+  expect(run.inspect()).toMatchObject({ requests: 0, verified: 0, unknownExposure: false });
+  expect(tree.active).toBe(0);
+});
