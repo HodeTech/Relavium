@@ -1224,7 +1224,7 @@ it.each(['abort', 'return'] as const)(
   },
 );
 
-it.each(['now', 'microtask', 'combined'] as const)(
+it.each(['now', 'microtask', 'combined', 'conflict', 'conflictWithContent', 'duplicate'] as const)(
   'retains a usage frame already delivered at cancellation (%s)',
   async (timing) => {
     const caller = new AbortController();
@@ -1233,6 +1233,15 @@ it.each(['now', 'microtask', 'combined'] as const)(
     let pulls = 0;
     let cancels = 0;
     const model = 'deepseek-flash';
+
+    const conflict = timing === 'conflict' || timing === 'conflictWithContent';
+    const receipt = (count: number) => ({
+      prompt_tokens: 10,
+      completion_tokens: count,
+      total_tokens: 10 + count,
+      prompt_cache_hit_tokens: 0,
+      prompt_cache_miss_tokens: 10,
+    });
     const provider = createOpenAiAdapter({
       providerId: 'deepseek',
       fetch: () =>
@@ -1244,7 +1253,14 @@ it.each(['now', 'microtask', 'combined'] as const)(
                   if (++pulls === 1 && timing !== 'combined') {
                     controller.enqueue(
                       eventLine({
-                        choices: [{ index: 0, delta: { content: 'seen' }, finish_reason: 'stop' }],
+                        choices: [
+                          {
+                            index: 0,
+                            delta: timing === 'conflict' ? {} : { content: 'seen' },
+                            finish_reason: 'stop',
+                          },
+                        ],
+                        ...(conflict || timing === 'duplicate' ? { usage: receipt(3) } : {}),
                       }),
                     );
                     return;
@@ -1255,16 +1271,10 @@ it.each(['now', 'microtask', 'combined'] as const)(
                         timing === 'combined'
                           ? [{ index: 0, delta: { content: 'private' }, finish_reason: 'stop' }]
                           : [],
-                      usage: {
-                        prompt_tokens: 10,
-                        completion_tokens: 3,
-                        total_tokens: 13,
-                        prompt_cache_hit_tokens: 0,
-                        prompt_cache_miss_tokens: 10,
-                      },
+                      usage: receipt(conflict ? 10 : 3),
                     }),
                   );
-                  if (timing === 'now') caller.abort();
+                  if (timing === 'now' || conflict || timing === 'duplicate') caller.abort();
                   else queueMicrotask(() => caller.abort());
                 },
                 cancel() {
@@ -1303,7 +1313,9 @@ it.each(['now', 'microtask', 'combined'] as const)(
       { receiptPending: true, usage: { kind: 'missing' } },
       {
         receiptFinal: true,
-        usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 3 } },
+        usage: conflict
+          ? { kind: 'partial', reason: 'contradictory_fields' }
+          : { kind: 'complete', usage: { inputTokens: 10, outputTokens: 3 } },
       },
     ]);
     expect(records[0]?.invocation).toEqual(records[1]?.invocation);

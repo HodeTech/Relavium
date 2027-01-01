@@ -1948,7 +1948,16 @@ it.each([
           : { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } };
     expect(attempts.at(-1)).toMatchObject({ usage: expected });
     if (metered) {
-      expect(attempts).toMatchObject([{ cost: { costMicrocents: 37 } }]);
+      const paid = { cost: { costMicrocents: 37 } };
+      if (exit === 'scoped-paid-abort') {
+        expect(attempts).toMatchObject([
+          { receiptPending: true, usage: { kind: 'missing' } },
+          { receiptFinal: true, ...paid },
+        ]);
+        expect(attempts[0]).not.toHaveProperty('cost');
+      } else {
+        expect(attempts).toMatchObject([paid]);
+      }
       expect(costTracker.cumulativeCostMicrocents).toBe(37);
     }
     if (exit.startsWith('scoped')) {

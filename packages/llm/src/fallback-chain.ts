@@ -1433,6 +1433,9 @@ export class FallbackChain {
     claimRepair: () => boolean,
   ): AsyncGenerator<StreamChunk, LlmError | undefined> {
     let usage: UsageEvidence | undefined;
+    // A native terminal can precede another footer. Keep its evidence for consumer return,
+    // but only the grammar can finish a read that was already in flight (ADR-0104).
+    let nativeReceipt: UsageEvidence | undefined;
     let lateReceipt: UsageReceipt | undefined;
     let failure: LlmError | undefined;
     let retentionFailure: { readonly error: unknown } | undefined;
@@ -1541,7 +1544,7 @@ export class FallbackChain {
               deadline,
               reportsNative
                 ? (receipt) => {
-                    usage = ownUsageEvidence(receipt);
+                    nativeReceipt = ownUsageEvidence(receipt);
                   }
                 : undefined,
             ),
@@ -1575,7 +1578,8 @@ export class FallbackChain {
                     usage ??
                     (failure === undefined
                       ? undefined
-                      : this.#errorOf(failure.error, entry.provider.id).usage),
+                      : this.#errorOf(failure.error, entry.provider.id).usage) ??
+                    nativeReceipt,
                 );
               },
         );
@@ -1635,7 +1639,9 @@ export class FallbackChain {
             : this.#retentionError(entry.provider.id, retentionFailure.error);
       // A raced confirming read can replace the diagnostic while the verifier still owns a
       // valid first terminal. Retain that observation; do not account here or invent a clean stop.
-      if (usage !== undefined) failure = Object.freeze({ ...failure, usage });
+      const evidence =
+        usage ?? (lateReceipt === undefined ? (failure.usage ?? nativeReceipt) : undefined);
+      if (evidence !== undefined) failure = Object.freeze({ ...failure, usage: evidence });
     } finally {
       primaryClosed = true;
       // Every exit path — success, pre-content failure, surfaced failure, an early consumer `break` that
@@ -1681,6 +1687,7 @@ export class FallbackChain {
               : this.#cancelledError(entry.provider.id));
         const evidence =
           usage ??
+          (lateReceipt === undefined ? nativeReceipt : undefined) ??
           (!attemptExited && retentionFailure === undefined
             ? ownUsageEvidence({ kind: 'missing', reason: 'interrupted' })
             : undefined);
