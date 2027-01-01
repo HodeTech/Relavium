@@ -228,6 +228,33 @@ it('does not reopen a replacement after a second omission', () => {
   expect(book.progress(3)).toMatchObject({ complete: false, canRepair: false });
   expect(book.repair(3)).toBeUndefined();
 });
+it.each([2, 3, 4])(
+  'uses only released conditional capacity to fit %i missing checks into 201 starts',
+  (n) => {
+    const checks = 21 - n;
+    const book = new ReleaseBook(
+      inventory(20, (s, c) => s < checks && c === 1),
+      limits,
+    );
+    const missing = Array.from({ length: n }, (_, i) => 's' + i + '-c1/recheck');
+    const prior = drain(book, missing, true);
+    expect(prior).toHaveLength(201 - n);
+    const change = book.repair(2);
+    if (!change) throw Error('Missing proposal');
+    expect(change).toMatchObject({ required: 201, pending: n });
+    expect(book.approve(change, 200, 2)).toBe(false);
+    expect(book.approve(change, 201, 2)).toBe(true);
+    const added = drain(book, undefined, false, 3);
+    expect(added.map((r) => r.subject).sort()).toEqual(missing.map((id) => id.split('/')[0]));
+    expect(book.inspect(3)).toMatchObject({
+      attempts: 201,
+      verified: 201 - n,
+      requests: 402,
+      complete: true,
+      reads: 1005 - n,
+    });
+  },
+);
 it.each([5, 20])('refuses over-limit repairs for %i sections before a claim', (n) => {
   const book = new ReleaseBook(inventory(n), { ...limits, attempts: n * 10 });
   drain(

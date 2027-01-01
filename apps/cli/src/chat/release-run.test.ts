@@ -169,6 +169,31 @@ it.each(['complete', 'gap', 'verdict'])(
   },
 );
 
+it('preserves all four fifth-read failures and verifies the four independent checks', async () => {
+  const faults = new Set(['s0-c1-m4.json', 's1-c2-m4.json', 's2-c3-m4.json', 's3-c4-m4.json']);
+  const { preview, requests } = await rig(4, faults);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing release');
+  cleanups.push(() => run.close());
+  await run.done;
+  expect(run.inspect()).toMatchObject({ attempts: 36, verified: 32, reads: 176, requests: 72 });
+  const proposal = run.repair();
+  if (!proposal) throw Error('Missing proposal');
+  expect(proposal).toMatchObject({ pending: 8, required: 44 });
+  expect(run.approve(proposal, 44)).toBe(true);
+  await run.done;
+  const result = run.inspect();
+  expect(result).toMatchObject({
+    complete: true,
+    attempts: 44,
+    reads: 216,
+    observations: 200,
+    verified: 40,
+  });
+  expect(result.history.filter((r) => r.state === 'missing' && !r.current)).toHaveLength(4);
+  expect(requests).toHaveLength(88);
+}, 20000);
+
 it('prices and saves two missing readings as one decision with no replay', async () => {
   const faults = new Set(['s0-c1-m4.json', 's1-c2-m4.json']);
   const { context, input, client, root, requests } = await rig(2, faults);
