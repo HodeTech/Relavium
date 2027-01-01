@@ -335,6 +335,24 @@ class BuildTests(unittest.TestCase):
         with patch.dict(os.environ, dict.fromkeys(keys, "untrusted")):
             self.assertTrue(set(keys).isdisjoint(build.environment()))
 
+    def test_candidate_uses_the_private_sibling_and_a_fixed_mode(self):
+        modules = self.root / "payload/node_modules"
+        modules.mkdir(parents=True)
+        artifact = self.root / "external input"
+        artifact.mkdir()
+        (artifact / "package-test-receipt.json").write_bytes(b"{}")
+        (artifact / "relavium-0.2.0.tgz").write_bytes(b"archive")
+        node = self.root / "node"
+        target = "aarch64-apple-darwin"
+        with patch.object(build, "run", side_effect=["", '{"npmSha256":"verified"}']) as run:
+            digest = build.candidate(modules / "relavium", artifact, "a" * 40, target, node)
+        self.assertEqual(digest, "verified")
+        run.assert_called_with([node.absolute(), build.HERE / "candidate.mjs",
+                                "a" * 40, target, "--artifact"], cwd=modules, quiet=True)
+        staged = self.root / "package-input"
+        self.assertEqual((staged / "relavium-0.2.0.tgz").read_bytes(), b"archive")
+        self.assertFalse((modules / "package-input").exists())
+
     def test_private_candidate_stages_only_the_bounded_pair(self):
         source = self.root / "source"
         source.mkdir()
