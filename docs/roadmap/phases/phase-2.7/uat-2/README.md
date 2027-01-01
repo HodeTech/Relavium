@@ -1,8 +1,14 @@
 # Phase 2.7 user acceptance · UAT 2
 
-> In progress · 2027-01-01 · Development controls repeated · Acceptance held
+> In progress · 2027-01-02 · Development controls repeated · Acceptance held
 
 ## Execution status
+
+The [scale and quality study](scale-and-quality.md) reports two live
+four-gap repairs on a 200-position plan, 248 chat submissions,
+diagnosis and grader controls, twelve physical project candidates
+and a source-checked workflow comparison. Retain two new unresolved
+calls. Exact answers and complete teams are separate measures.
 
 The [operating limits follow-up](operating-limits.md) records the
 Home account checks, recovery and live four-omission repairs at 100

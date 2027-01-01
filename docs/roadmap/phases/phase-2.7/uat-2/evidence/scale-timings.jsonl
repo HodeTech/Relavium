@@ -36,3 +36,9 @@
 {"source":"37bf7c978","size":200,"home":false,"repair":true,"run":1,"elapsed":28459.865999999998}
 {"source":"37bf7c978","size":200,"home":true,"repair":false,"run":1,"elapsed":26355.319459000002}
 {"source":"37bf7c978","size":200,"home":true,"repair":true,"run":1,"elapsed":28195.045625}
+{"source":"37bf7c978","size":20,"home":false,"repair":false,"run":2,"elapsed":2771.9561250000006}
+{"source":"37bf7c978","size":20,"home":false,"repair":false,"run":3,"elapsed":2207.886125}
+{"source":"37bf7c978","size":20,"home":false,"repair":true,"run":2,"elapsed":3692.7485830000005}
+{"source":"37bf7c978","size":20,"home":false,"repair":true,"run":3,"elapsed":2396.402}
+{"source":"37bf7c978","size":200,"home":false,"repair":false,"run":2,"elapsed":29846.733165999998}
+{"source":"37bf7c978","size":200,"home":false,"repair":false,"run":3,"elapsed":19510.471208000003}

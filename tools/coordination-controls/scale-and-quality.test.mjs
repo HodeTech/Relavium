@@ -42,6 +42,14 @@ test('paired installed controls cover all cells and keep native account costs se
     expected.add([optimized, size, false, repair, 2].join());
     for (const run of [1, 2]) expected.add([before, size, false, repair, run].join());
   }
+  for (const run of [2, 3]) {
+    for (const [size, repair] of [
+      [20, false],
+      [20, true],
+      [200, false],
+    ])
+      expected.add([guided, size, false, repair, run].join());
+  }
   for (const { source, size, home, repair, run, elapsed } of timings) {
     ok(expected.delete([source, size, home, repair, run].join()));
     if (size === 6) equal(elapsed, undefined);
@@ -375,9 +383,125 @@ test('reconcile independent study totals separately from holds', () => {
     ...rows('scale-ballots'),
     ...rows('diagnostic-panels'),
     ...rows('scale-repair'),
+    ...rows('scale-kiosk'),
   ];
-  equal(charged.length, 551);
-  equal(total(charged, 'calls') - 1, 4331);
-  equal(total(charged, 'cost') - 450, 274097525);
+  equal(charged.length, 575);
+  equal(total(charged, 'calls') - 1, 4566);
+  equal(total(charged, 'cost') - 450, 296174860);
   equal(total(jobs, 'children'), 940);
+});
+
+// Reconstruct the corrected files from literal lines and compare them
+// against the numbered table. Numeric thresholds precede the full stop.
+function correctedKiosk(task, id) {
+  const files = {
+    ...task.files,
+    'policy.txt':
+      'Default allows elapsed whole minutes at most 15.\nA matching active exception takes precedence.\nEvaluate the exception at arrival\n',
+    'east.txt':
+      'From 09:00 inclusive until 11:00 exclusive, require elapsed whole seconds strictly below 900.\nOutside use default\n',
+  };
+  const table = readFileSync(new URL('../../uat/workloads.md', data), 'utf8');
+  for (const [name, body] of Object.entries(files)) {
+    const numbered = body
+      .trimEnd()
+      .split('\n')
+      .map((line, i) => i + 1 + '. ' + line)
+      .join(' ');
+    ok(table.includes('| `' + name + '` | ' + numbered + ' |'), name);
+  }
+  let prompt = task.prompt;
+  if (id === 'V06E') files['east.txt'] = files['east.txt'].replace('strictly below', 'at most');
+  if (id === 'V06W') files['west.txt'] = 'Up to and including 890 seconds\n';
+  if (id === 'V07') {
+    prompt = prompt.replace('10:00', '11:00');
+    files['events.txt'] =
+      'T4 kiosk K at 11:00 rejected as late.\nT4 requested pickup 10:45.\nT5 picked up at 09:45\n';
+  }
+  return { files, prompt };
+}
+
+test('rebuild each submitted workload without reading the operator workspace', () => {
+  const fixture = (name) =>
+    JSON.parse(readFileSync(new URL('../fixtures/' + name + '.json', data), 'utf8'));
+  const inputs = fixture('scale-prompts');
+  const lines = fixture('line-work');
+  const corrected = rows('scale-kiosk').map((row) => ({
+    ...row,
+    block: 'kiosk',
+    profile: 'read-only',
+  }));
+  for (const r of [...rows('scale-chat'), ...corrected]) {
+    const [id, , , arm] = r.tag.split('-');
+    const pub = r.block === 'kiosk' ? correctedKiosk(inputs.tasks.C1, id) : inputs.tasks[id];
+    const mode = ['linked', 'transfer', 'kiosk'].includes(r.block) ? 'public' : r.block;
+    const text = mode === 'room' ? inputs.room : mode === 'line' ? inputs.line[id] : pub.prompt;
+    const files = { ...(mode === 'line' ? lines[id] : pub.files) };
+    ok(['observer', 'read-only'].includes(r.profile));
+    if (r.block === 'transfer' && r.profile === 'read-only') files['brief.txt'] = text + '\n';
+    const request = [text, inputs.common[mode]];
+    const names = Object.keys(files);
+    if (names.length) request.push('Read ' + names.join(', ') + '.');
+    if (arm === '0') request.push('Complete this yourself. Do not start another agent.');
+    else if (arm !== 'free') {
+      let task = 'Assign independent cross-checks of the supplied facts.';
+      if (id === 'S1') task = 'Each worker checks the whole packet.';
+      if (id === 'C1' || r.block === 'kiosk')
+        task =
+          'Assign event, mapping, active rule, unit comparison and support-note critique to successive workers in order, cycling as needed.';
+      if (id === 'S2' || id === 'C2') task = 'Divide the twenty IDs into equal consecutive blocks.';
+      if (mode === 'line')
+        task +=
+          ' Each worker checks its assigned block against the source files. If twenty workers, start 01 through 10 only in the first launch reply. Stop there. Check the receipts, then start 11 through 20 in the next tool round before collecting results.';
+      request.push(
+        'Use exactly ' +
+          arm +
+          ' fresh read-only workers. Start each directly, no nested delegation. Integrate their evidence yourself. ' +
+          task,
+      );
+    }
+    equal(digest([request.join(' '), files]), r.input, r.tag);
+  }
+});
+
+test('preserve the invalid kiosk inputs and separately verify all new threshold treatments', () => {
+  const invalid = rows('scale-chat').filter((r) => r.block === 'linked' && r.tag.startsWith('C1-'));
+  equal(invalid.length, 12);
+  equal(total(invalid, 'calls'), 119);
+  equal(total(invalid, 'cost'), 11195469);
+  equal(total(invalid, 'children'), 26);
+  const seen = new Set(invalid.map((r) => r.input));
+  const expected = new Set();
+  for (const h of pair)
+    for (const e of efforts) {
+      for (const a of [0, 2, 4]) expected.add(['C1', h, e, a].join('-'));
+      for (const v of ['V06E', 'V06W', 'V07']) expected.add([v, h, e, 2].join('-'));
+    }
+  const jobs = rows('scale-kiosk');
+  equal(total(jobs, 'cost'), 22077335);
+  equal(total(jobs, 'calls'), 235);
+  equal(total(jobs, 'children'), 48);
+  equal(jobs.filter((r) => r.tag.startsWith('C1-') && r.markers[3]).length, 11);
+
+  for (const row of jobs) {
+    ok(expected.delete(row.tag));
+    ok(!seen.has(row.input));
+    equal(row.unknown, 0);
+    equal(row.held, 0);
+    ok(row.children <= row.childCalls && row.childCalls < row.calls);
+    // A follow-up can open a child run on an existing assignment.
+    // The controller trace records tool names only, without arguments.
+    const requested = row.tools.delegate_task ?? 0;
+    if (row.tag === 'C1-home-high-4') {
+      equal(requested, 4);
+      equal(row.tools.delegation_control, 1);
+    } else ok(row.children <= requested);
+    const exceptions = { 'C1-home-high-4': 5, 'C1-cli-off-4': 5, 'V06E-home-off-2': 0 };
+    equal(row.children, exceptions[row.tag] ?? Number(row.tag.split('-').at(-1)));
+    equal(row.markers.length, 10);
+    ok(row.length > 0);
+
+    ok(row.peak > 0 && row.peak <= 4 && row.cost > 0 && row.cost <= 5000000);
+  }
+  equal(expected.size, 0);
 });

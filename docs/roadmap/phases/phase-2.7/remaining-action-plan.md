@@ -63,6 +63,29 @@ Use these results before the older work list. A new candidate needs
 its own admission and fresh inputs. Do not reopen a prior charge to
 gather evidence.
 
+Use the [scale and quality follow-up](uat-2/scale-and-quality.md)
+for the latest development observations. Preserve the earlier profiles
+below as history.
+
+- R0 and R3 passed both new installed control matrices. The synchronous
+  account layer still consumes about half the measured Home 100
+  sample. Repeat on an idle machine and compare matching native readers.
+  Preserve the 25% flag and live account checks.
+- R1 keeps two further observer interruptions separate. Match receipts
+  to each original request before releasing either reservation.
+- R6 passed live repair of four independent gaps on both hosts with
+  197 selected out of 200. Retain full-capacity refusal. Check mixed
+  missing and disputed observations against the same approval.
+- R7 retains the [project controls](uat-2/scale-and-quality.md#engineering-and-grading)
+  and the [fixed transfer checks](uat-2/scale-and-quality.md#linked-block-and-eight-public-tasks).
+  Repeat with independent owners, real operator decisions and the
+  required platform matrix before acceptance.
+- R8 keeps the new B0 and the 128 first transfer attempts outside the
+  previous 1,939 unsubmitted slots. Keep all 2,200 unseen submissions
+  sealed. Count each requested assignment, actual child and correct
+  final answer separately. Recheck every grading control before
+  admission.
+
 Apply the [operating limits decisions](uat-2/operating-limits.md#decisions-and-limits)
 before the historical checkpoints below.
 

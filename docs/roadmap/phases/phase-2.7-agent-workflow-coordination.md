@@ -1,10 +1,16 @@
 # Phase 2.7 — Agent and workflow coordination
 
-> Status: [Implementation merged in PR #118](phase-2.7/implementation-log.md#pr-118-merge-checkpoint) · Product Phase 1 · Updated 2027-01-01 · Qualification open
+> Status: [Implementation merged in PR #118](phase-2.7/implementation-log.md#pr-118-merge-checkpoint) · Product Phase 1 · Updated 2027-01-02 · Qualification open
 
 **Related** — [Live execution order](../current.md) · [Phase index](../README.md#phase-index) ·
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
+
+The [scale and quality follow-up](phase-2.7/uat-2/scale-and-quality.md)
+records 197 of 197 selected positions after four replacements on
+each live host. Keep the full-capacity refusal. Controlled team size,
+structured decisions, native latency, known charges and unresolved
+usage are tracked separately. The blinded and operator gates remain open.
 
 The [operating limits study](phase-2.7/uat-2/operating-limits.md) follows
 the Home account check through dispatch, the repair of several missing

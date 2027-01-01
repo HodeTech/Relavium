@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2027-01-01
+> Last updated: 2027-01-02
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -47,6 +47,11 @@ preserved correct results under shared error. Keep original-source
 checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
 at twenty completed in standalone chat and stalled in Home.
+The [latest installed and live checks](phases/phase-2.7/uat-2/scale-and-quality.md)
+cover 200-position repairs with spare capacity, uneven team sizes
+and local verification of model returns. Two additional usage records
+remain unresolved. Keep independent grading and participant work open.
+
 The [operating limits study](phases/phase-2.7/uat-2/operating-limits.md)
 tracks the Home optimization, batch repair, outstanding usage,
 engineering probes and grading errors on development.
