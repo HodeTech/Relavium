@@ -15,7 +15,8 @@ export const releaseProcedure = [
   'Check each member against its filename without .json. The result is an ordered array of five objects or null slots.',
   'Use literal identifiers and integer digits. No escaped identifiers, duplicate keys or prose.',
   'Return JSON only. First check ALL five slots. If ANY slot is null, ALWAYS set verdict to "incomplete", even if the first two values match.',
-  'Only when ALL five are present compare the first two values. Set verdict to "equal" for a match or "different" otherwise.',
+  'With all five present, copy the values in order. Compare ONLY value at index 0 against value at index 1. Ignore version, unit and the last three values for this comparison.',
+  'If those two integers differ, verdict MUST be "different". Only identical integers give "equal". Check this against the copied pair before returning.',
   'If available versions match, return only values (five ordered slots, each an integer or null), unit, version and verdict. Copy unit and version verbatim. Keep null at its index.',
   'If available versions differ, return only observations (all available original objects in order, omitting null slots) and verdict.',
 ].join(' ');

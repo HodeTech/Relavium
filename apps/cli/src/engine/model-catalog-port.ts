@@ -37,7 +37,10 @@ import {
  */
 export interface ModelCatalogPort {
   /** Chat pickers use connected routes. Catalog and pricing management retain the full view. */
-  readonly load: (scope?: 'all' | 'connected') => MergedCatalogView;
+  readonly load: (
+    scope?: 'all' | 'connected',
+    nativeProvider?: BuiltInProviderId,
+  ) => MergedCatalogView;
   /** TTL-bounded background refresh (ADR-0064 §5c) — refreshes empty/stale providers; `undefined` when none were. */
   readonly refreshIfStale: (signal?: AbortSignal) => Promise<RefreshReport | undefined>;
   /** User-initiated refresh, per-provider-isolated; an owned invocation can refuse entry after stop. */
@@ -119,7 +122,10 @@ export function createModelCatalogPort(params: {
     ...(params.providers.inspectModelPrice === undefined
       ? {}
       : { inspectPrice: params.providers.inspectModelPrice }),
-    load: (scope = 'all') => {
+    load: (scope = 'all', nativeProvider) => {
+      // A single native witness cannot use a different provider or a
+      // reviewed deployment. Keep every check on its own live account.
+      const focus = scope === 'connected' ? nativeProvider : undefined;
       params.workOwner?.assertAdmitting();
       // Rebuild the UUID→slug map on every load (NOT memoized): a refresh may register a provider's FK row, and the
       // next load must resolve its live rows' provider — not drop them (mirrors the Home's load).
@@ -133,6 +139,7 @@ export function createModelCatalogPort(params: {
       const generations = new Map<string, number>();
       const invocation = new Map<string, { checkedAt: number; ids: ReadonlySet<string> }>();
       for (const id of KNOWN_PROVIDER_IDS) {
+        if (focus !== undefined && id !== focus) continue;
         if (params.providers.availability === undefined) {
           // Legacy hosts expose a Boolean only. It carries no account proof.
           if (providerHasKey(params.providers, id)) keyedProviders.add(id);
@@ -187,15 +194,18 @@ export function createModelCatalogPort(params: {
               endpointBaseIdentity: params.providers.endpointBaseIdentity,
               now,
             }).filter((entry) => scope === 'all' || entry.unavailableReason !== 'no-key');
-      const reviewed = readReviewedModelChoices(
-        params.db,
-        params.providers,
-        now,
-        scope === 'connected',
-        roster,
-        params.requiresVerifiedPricing,
-        reviewedCache,
-      );
+      const reviewed =
+        focus === undefined
+          ? readReviewedModelChoices(
+              params.db,
+              params.providers,
+              now,
+              scope === 'connected',
+              roster,
+              params.requiresVerifiedPricing,
+              reviewedCache,
+            )
+          : [];
       for (const entry of reviewed) {
         if (entry.observedAt !== undefined)
           refreshedAt = Math.max(refreshedAt ?? entry.observedAt, entry.observedAt);
