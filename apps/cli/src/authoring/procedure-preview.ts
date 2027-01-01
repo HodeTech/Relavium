@@ -36,8 +36,8 @@ function properties(step: Step) {
       (route.narrowed ? 'Narrowed tools ' : 'Declared tools ') +
         (route.tools.join(', ') || 'none') +
         (route.discovery ? ', discovery pending' : ''),
+      'Primary attempts per node attempt, up to ' + route.primaryAttempts,
     );
-    rows.push('Primary attempts per node attempt, up to ' + route.primaryAttempts);
     for (const fallback of route.fallback)
       rows.push(
         'Possible fallback ' +

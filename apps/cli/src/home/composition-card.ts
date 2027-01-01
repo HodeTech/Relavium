@@ -88,14 +88,15 @@ export function homeComposition(
               : inputDecision(value);
           }
           const blocked = budget?.kind === 'reject_only';
+          const decisionMessage = () => {
+            if (blocked) return 'Reject this unpriced request?';
+            if (budget) return 'Approve this dispatch for every listed budget?';
+            return 'Approve this workflow step?';
+          };
           const answer = await reviewPages(
             flow,
             {
-              message: blocked
-                ? 'Reject this unpriced request?'
-                : budget
-                  ? 'Approve this dispatch for every listed budget?'
-                  : 'Approve this workflow step?',
+              message: decisionMessage(),
               details,
               allow: blocked ? 'Reject' : 'Approve',
               deny: blocked ? 'Cancel run' : 'Reject',

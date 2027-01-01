@@ -194,7 +194,7 @@ export function peerTrial(
         check: isolated ? 'p2' : 'p1',
         current: () => true,
         uncertain: () => {
-          throw Error('Uncertain peer call');
+          throw new Error('Uncertain peer call');
         },
       });
       assert(
@@ -218,7 +218,8 @@ export function peerTrial(
       return { correct: first === row.actual, cost: initial.cost };
     },
     async revise() {
-      assert(initial && initial.current());
+      assert(initial);
+      assert(initial.current());
       let ownerMs: number | undefined;
       let staleMs: number | undefined;
       const exposures = exchange.inspect(operator)?.exposures;

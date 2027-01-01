@@ -10,7 +10,7 @@ export interface ComparisonRow extends ReviewReference {
 export const comparisonBytes = 65536;
 const name = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
 export function comparisonInteger(raw: string) {
-  if (!/^(?:0|-?[1-9][0-9]{0,15})$/u.test(raw)) return;
+  if (!/^(?:0|-?[1-9]\d{0,15})$/u.test(raw)) return;
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : undefined;
 }

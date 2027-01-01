@@ -906,11 +906,11 @@ it.each(['separate', 'batch', 'supplied', 'withdraw-scope', 'withdraw-grant', 'w
           }
           expect(finishedOnce(terminals)).toBe(true);
           expect(tokens.join('')).toBe(answer);
-          expect(sends.length).toBe(rounds.length + 1);
+          expect(sends).toHaveLength(rounds.length + 1);
           const last = sends.at(-1);
           const results =
             last?.messages.flatMap((m) => m.content.filter((p) => p.type === 'tool_result')) ?? [];
-          expect(results.length).toBe(form === 'supplied' ? 0 : 5);
+          expect(results).toHaveLength(form === 'supplied' ? 0 : 5);
           for (const [i, item] of items.entries()) {
             if (form === 'supplied') expect(JSON.stringify(last?.messages)).toContain(item.text);
             else expect(checkedRead(results[i], item.id, item.text, false)).toBe(item.text);

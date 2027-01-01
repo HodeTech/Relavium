@@ -103,10 +103,10 @@ export async function runReviewPeer(trial: PeerTrial) {
               info.provider !== provider ||
               info.model !== model
             )
-              throw Error('Unreviewed observation.');
+              throw new Error('Unreviewed observation.');
             const permit = await ticket.preEgress(info);
             try {
-              if (!permit || !current()) throw Error('Observation withdrawn.');
+              if (!permit || !current()) throw new Error('Observation withdrawn.');
             } catch (error) {
               permit?.release();
               throw error;

@@ -26,7 +26,7 @@ export function repeatQuestions(
         !state.storageFailed
       )
         return state.revision;
-      return;
+      return undefined;
     };
     const revision = usable();
     if (revision !== undefined)

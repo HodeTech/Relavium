@@ -80,7 +80,7 @@ it.each(['answer', 'cancel'])(
     ui.bindVisibility((s) => s === ui.getSnapshot());
     const signal = new AbortController();
     const message = 'Bir değer girin '.repeat(150).slice(0, 2395) + 'bitti';
-    expect(message.length).toBe(2400);
+    expect(message).toHaveLength(2400);
     const answer = homeComposition(flow, ui).prompter.prompt(
       { ...request, gateType: 'input', message },
       undefined,

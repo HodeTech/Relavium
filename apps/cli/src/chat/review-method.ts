@@ -99,7 +99,7 @@ export function catalogMethod(
       continue;
     return { ...review, description: entry.header.description };
   }
-  return;
+  return undefined;
 }
 
 export function reviewedMethod(host: ReviewGuidance, body: ActiveBody) {

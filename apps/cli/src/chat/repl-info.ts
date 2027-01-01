@@ -503,14 +503,14 @@ export function workerCostLines(
         ? scrub(row.workerId)
         : 'reference unavailable';
     const incomplete = row.unpricedCalls + row.unknownCalls + row.pendingInvocations > 0;
-    const money =
-      row.costMicrocents > 0
-        ? (incomplete ? 'Recorded estimate ' : 'Est. ') + formatUsdExact(row.costMicrocents)
-        : incomplete
-          ? 'Amount incomplete'
-          : row.calls === 0
-            ? 'No completed calls'
-            : 'Est. ' + formatUsdExact(0);
+    const costLabel = () => {
+      if (row.costMicrocents > 0)
+        return (incomplete ? 'Recorded estimate ' : 'Est. ') + formatUsdExact(row.costMicrocents);
+      if (incomplete) return 'Amount incomplete';
+      if (row.calls === 0) return 'No completed calls';
+      return 'Est. ' + formatUsdExact(0);
+    };
+    const money = costLabel();
     const facts = [money];
     if (row.calls) {
       const tokens =

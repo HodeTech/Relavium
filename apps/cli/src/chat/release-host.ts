@@ -137,7 +137,7 @@ export class ReleaseHost {
         { ...context, ...(save && storage ? { storage } : {}), publish: () => this.#publish() },
         source,
       );
-      if (!offer || !offer.current() || this.#closed || this.#active) return;
+      if (!offer?.current() || this.#closed || this.#active) return;
       const plan = source.plan;
       for (const section of plan.sections) {
         for (const row of [section.source, ...section.comparisons]) {

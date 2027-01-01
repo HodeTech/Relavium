@@ -60,7 +60,7 @@ export async function continueReviewedRead(db: Db, key: SessionArtifactKey, host
     const read = openReviewArtifacts(db, key, access);
     const saved = read.inspect();
     const first = saved?.items[0];
-    if (!saved || saved.items.length !== 1 || first?.state !== 'captured' || !first.record.boundary)
+    if (saved?.items.length !== 1 || first?.state !== 'captured' || !first.record.boundary)
       return refused;
     const { record, childRunId } = first;
     const boundary = first.record.boundary;

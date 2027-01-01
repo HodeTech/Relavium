@@ -34,6 +34,17 @@ function closingNotice(storageFailed: boolean, uncertain: boolean) {
     : 'The live evidence is no longer available.';
 }
 
+function releaseDetail(
+  owner: ReleaseHost,
+  closing: boolean | undefined,
+  status: Status | undefined,
+) {
+  if (owner.storageFailed) return 'Check Saved reviews and /cost';
+  if (closing) return 'Closing readers · check /cost';
+  if (status) return progress(status);
+  return 'Check original readings without saving results';
+}
+
 export function releaseRow(owner: ReleaseHost): PopupListRow {
   const status = owner.current?.inspect();
   const uncertain = status?.unknownExposure ?? owner.lastCostUncertain;
@@ -51,13 +62,7 @@ export function releaseRow(owner: ReleaseHost): PopupListRow {
     id: 'release',
     label: owner.storageFailed ? 'Release review · storage failed' : 'Release review',
     enterVerb: 'open',
-    detail: owner.storageFailed
-      ? 'Check Saved reviews and /cost'
-      : closing
-        ? 'Closing readers · check /cost'
-        : status
-          ? progress(status)
-          : 'Check original readings without saving results',
+    detail: releaseDetail(owner, closing, status),
   };
 }
 const testLines = (tests: TestAddition['tests']) =>
@@ -177,120 +182,150 @@ function rotationLines(state: Status) {
     'Only ready sections still awaiting their turn can move. Resume starts separately.',
   ];
 }
+function startDetail(s: Status) {
+  if (s.startsHeld) {
+    if (s.spendingHeld) return 'New spending remains paused';
+    return 'Resumes the current service order';
+  }
+  return 'Active readers can spend. Wait to reorder';
+}
+
+function observationDetail(s: Status) {
+  if (s.unknownExposure) {
+    if (s.storageFailed) return 'Storage failed';
+    return 'Charges may increase';
+  }
+  return String(s.observations) + ' observations · ' + formatUsdExact(s.microcents);
+}
+
+function releaseLabel(s: Status, view: ReturnType<typeof releaseProgress>) {
+  if (s.unknownExposure) return (s.reason ?? 'stopped') + ' · ' + view.next;
+  if (s.storageFailed) return 'Review storage failed';
+  if (s.complete) return 'Verified release';
+  if (s.partialAccepted) return 'Partial answer accepted';
+  return s.reason ?? view.next;
+}
+
+function rotationDetail(s: Status, canMove: boolean) {
+  if (s.running)
+    return s.spendingHeld || heldReaders(s).length
+      ? 'Holds can block active readers · inspect'
+      : 'Wait for active readers to finish';
+  if (s.moved) return 'One move per rotation';
+  return canMove
+    ? 'Choose a later ready section to move first'
+    : 'No later ready section in this rotation';
+}
+
+function pausedActions(s: Status, rows: PopupListRow[]) {
+  if (s.testOffer)
+    rows.push({
+      id: 'add-tests',
+      label: 'Add tests and a blind review',
+      detail: s.running
+        ? 'Preview only · wait for active readers'
+        : 'Review two independent readings',
+      enterVerb: 'review',
+    });
+  const canMove = !s.moved && s.service.length > 1;
+  rows.push(
+    {
+      id: 'rotation',
+      label: nextSection(s),
+      detail: rotationDetail(s, canMove),
+    },
+    {
+      id: 'time',
+      label: 'Resume before ' + deadline(s.resumeBefore),
+      detail: 'Current cutoff to leave time for all readers',
+    },
+  );
+  if (canMove)
+    for (const { section, subject } of s.service.slice(1)) {
+      const index = s.sections.findIndex((item) => item.section === section);
+      rows.push({
+        id: 'priority/' + section,
+        label: 'Prioritize ' + sectionName(index, section),
+        detail: 'Preview · ' + subject,
+        enterVerb: 'review',
+      });
+    }
+}
+
+function sectionActions(s: Status, rows: PopupListRow[]) {
+  for (const [index, { section, state, pending }] of s.sections.entries()) {
+    const name = sectionName(index, section);
+    if (state === 'stopped') continue;
+    const paused = state === 'paused';
+    if (!pending && !paused) continue;
+    rows.push({
+      deliberateEnter: true,
+      id: (paused ? 'resume/' : 'pause/') + section,
+      label: (paused ? 'Resume ' : 'Pause ') + name,
+      detail: 'Starts and spending for this section',
+    });
+    if (pending)
+      rows.push({
+        id: 'stop/' + section,
+        label: 'Stop ' + name,
+        detail: 'Other sections can continue',
+      });
+  }
+}
+
+function runningActions(s: Status, rows: PopupListRow[]) {
+  rows.push(
+    {
+      deliberateEnter: true,
+      id: s.startsHeld ? 'resume-starts' : 'starts',
+      label: s.startsHeld ? 'Resume starts' : 'Pause new readers',
+      detail: startDetail(s),
+    },
+    {
+      deliberateEnter: true,
+      id: s.spendingHeld ? 'resume-spending' : 'spending',
+      label: s.spendingHeld ? 'Resume requests' : 'Pause new spending',
+      detail: 'Sent calls can still incur charges',
+    },
+    { id: 'stop', label: 'Stop remaining work' },
+  );
+  if (s.startsHeld) {
+    pausedActions(s, rows);
+  }
+  sectionActions(s, rows);
+}
+
+function preservedAttempt(rows: readonly PopupListRow[], selected: string | undefined) {
+  // A promoted gap or finding may move back into the ordinary list.
+  // Keep the same attempt when its former priority row disappears.
+  const promoted = selected && /^(?:gap|finding)\/(\d+)$/u.exec(selected)?.[1];
+  const fallback = promoted && 'read/' + promoted;
+  return fallback &&
+    !rows.some((row) => row.id === selected) &&
+    rows.some((row) => row.id === fallback)
+    ? fallback
+    : undefined;
+}
+
 function dashboard(s: Status, preserveChoice = false, selected?: string): PopupContent {
   const view = releaseProgress(s);
   const rows: PopupListRow[] = [
     {
       id: 'summary',
-      label: s.unknownExposure
-        ? (s.reason ?? 'stopped') + ' · ' + view.next
-        : s.storageFailed
-          ? 'Review storage failed'
-          : s.complete
-            ? 'Verified release'
-            : s.partialAccepted
-              ? 'Partial answer accepted'
-              : (s.reason ?? view.next),
-      detail: s.unknownExposure
-        ? s.storageFailed
-          ? 'Storage failed'
-          : 'Charges may increase'
-        : String(s.observations) + ' observations · ' + formatUsdExact(s.microcents),
+      label: releaseLabel(s, view),
+      detail: observationDetail(s),
     },
     ...view.summary,
   ];
   if (s.busy && !s.reason) {
-    rows.push(
-      {
-        deliberateEnter: true,
-        id: s.startsHeld ? 'resume-starts' : 'starts',
-        label: s.startsHeld ? 'Resume starts' : 'Pause new readers',
-        detail: s.startsHeld
-          ? s.spendingHeld
-            ? 'New spending remains paused'
-            : 'Resumes the current service order'
-          : 'Active readers can spend. Wait to reorder',
-      },
-      {
-        deliberateEnter: true,
-        id: s.spendingHeld ? 'resume-spending' : 'spending',
-        label: s.spendingHeld ? 'Resume requests' : 'Pause new spending',
-        detail: 'Sent calls can still incur charges',
-      },
-      { id: 'stop', label: 'Stop remaining work' },
-    );
-    if (s.startsHeld) {
-      if (s.testOffer)
-        rows.push({
-          id: 'add-tests',
-          label: 'Add tests and a blind review',
-          detail: s.running
-            ? 'Preview only · wait for active readers'
-            : 'Review two independent readings',
-          enterVerb: 'review',
-        });
-      const canMove = !s.moved && s.service.length > 1;
-      rows.push({
-        id: 'rotation',
-        label: nextSection(s),
-        detail: s.running
-          ? s.spendingHeld || heldReaders(s).length
-            ? 'Holds can block active readers · inspect'
-            : 'Wait for active readers to finish'
-          : s.moved
-            ? 'One move per rotation'
-            : canMove
-              ? 'Choose a later ready section to move first'
-              : 'No later ready section in this rotation',
-      });
-      rows.push({
-        id: 'time',
-        label: 'Resume before ' + deadline(s.resumeBefore),
-        detail: 'Current cutoff to leave time for all readers',
-      });
-      if (canMove)
-        for (const { section, subject } of s.service.slice(1)) {
-          const index = s.sections.findIndex((item) => item.section === section);
-          rows.push({
-            id: 'priority/' + section,
-            label: 'Prioritize ' + sectionName(index, section),
-            detail: 'Preview · ' + subject,
-            enterVerb: 'review',
-          });
-        }
-    }
-    for (const [index, { section, state, pending }] of s.sections.entries()) {
-      const name = sectionName(index, section);
-      if (state === 'stopped') continue;
-      const paused = state === 'paused';
-      if (!pending && !paused) continue;
-      rows.push({
-        deliberateEnter: true,
-        id: (paused ? 'resume/' : 'pause/') + section,
-        label: (paused ? 'Resume ' : 'Pause ') + name,
-        detail: 'Starts and spending for this section',
-      });
-      if (pending)
-        rows.push({
-          id: 'stop/' + section,
-          label: 'Stop ' + name,
-          detail: 'Other sections can continue',
-        });
-    }
+    runningActions(s, rows);
   } else if (!s.reason && !s.complete && !s.partialAccepted) {
     if (s.canRepair) rows.push({ id: 'repair', label: 'Review one replacement' });
     if (s.verified) rows.push({ id: 'partial', label: 'Review a partial answer' });
   }
   if (!s.busy) rows.push({ id: 'discard', label: 'Discard live readings' });
   rows.push(...view.attempts);
-  // A promoted gap or finding may move back into the ordinary list.
-  // Keep the same attempt when its former priority row disappears.
-  const promoted = selected && /^(?:gap|finding)\/(\d+)$/u.exec(selected)?.[1];
-  const fallback = promoted && 'read/' + promoted;
-  const focusRow =
-    fallback && !rows.some((row) => row.id === selected) && rows.some((row) => row.id === fallback)
-      ? fallback
-      : undefined;
+  const focusRow = preservedAttempt(rows, selected);
   return {
     kind: 'list',
     lead: s.unknownExposure ? 'Cost uncertain · ' + progress(s) : view.lead,
@@ -299,6 +334,20 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
     ...(preserveChoice ? { preserveChoice: true } : {}),
   };
 }
+function releaseNotice(status: Status) {
+  if (status.unknownExposure) return closingNotice(status.storageFailed, true);
+  if (status.reason || status.storageFailed || status.partialAccepted) return undefined;
+  if (!status.busy && status.canRepair) return 'Review one replacement for the missing reading.';
+  if (status.missing.length && !status.canRepair) return 'Release gap available for inspection.';
+  return undefined;
+}
+
+function storageLines(s: Status) {
+  if (s.storageFailed) return ['Storage stopped. Only committed results can be reopened.'];
+  if (s.captured === undefined) return [];
+  return [s.captured + ' attempts committed to local history.'];
+}
+
 function statusLines(s: Status) {
   const sections = s.sections.map((row, index) => ({
     ...row,
@@ -311,11 +360,7 @@ function statusLines(s: Status) {
       ' s remaining · ' +
       s.unassigned +
       ' checks unassigned',
-    ...(s.storageFailed
-      ? ['Storage stopped. Only committed results can be reopened.']
-      : s.captured === undefined
-        ? []
-        : [s.captured + ' attempts committed to local history.']),
+    ...storageLines(s),
     'Sections waiting · ' + names(s.waiting),
     'Paused · ' + names(sections.filter((row) => row.state === 'paused').map((row) => row.name)),
     'Stopped · ' + names(sections.filter((row) => row.state === 'stopped').map((row) => row.name)),
@@ -342,6 +387,49 @@ const approval = (name: string, back: number): PopupStep => ({
   enter: 'review',
 });
 
+type ReleaseAction =
+  | { readonly stop: string | undefined; readonly generation: number }
+  | { readonly discard: number }
+  | TestAddition
+  | ReleasePriority
+  | ReleaseRepair
+  | ReleasePartial
+  | undefined;
+
+function applyChoice(
+  run: ReleaseRun,
+  choice: Exclude<ReleaseAction, undefined | { readonly discard: number }>,
+  allowed: boolean,
+) {
+  if ('stop' in choice) return run.stopRemaining(choice.generation, choice.stop);
+  if ('before' in choice) return run.prioritize(choice);
+  if (!allowed) {
+    if ('tests' in choice) run.cancelTests(choice);
+    return false;
+  }
+  if ('tests' in choice) return run.addTests(choice);
+  if ('pending' in choice) return run.approve(choice, choice.required);
+  return run.acceptPartial(choice);
+}
+
+function confirmationText(step: number, offer: ReleaseView | undefined, action: ReleaseAction) {
+  if (step === summary || step === launch) {
+    if (offer?.storage && step === summary)
+      return 'Allow local storage of the reviewed originals and results?';
+    return 'Start the reviewed readers?';
+  }
+  if (!action) return 'Accept the listed omissions?';
+  if ('tests' in action) return 'Add both test readings? Keep starts paused.';
+  if ('before' in action) return 'Move ' + action.section + ' first? Keep starts paused.';
+  if ('discard' in action) return 'Discard the live evidence?';
+  if ('stop' in action) {
+    if (action.stop === undefined) return 'Stop all remaining readers?';
+    return 'Stop section ' + action.stop + '?';
+  }
+  if ('pending' in action) return 'Authorize up to ' + action.required + ' total starts?';
+  return 'Accept the listed omissions?';
+}
+
 export function openRelease(
   parent: PopupContext,
   origin: PopupSpec['origin'],
@@ -366,6 +454,14 @@ export function openRelease(
   let consent: ReleaseView['storage'];
   let inspectedRow: string | undefined;
   let reportMode: 'summary' | 'cost' | 'rotation' | number | undefined;
+
+  function detailLines(status: Status, mode: NonNullable<typeof reportMode>) {
+    if (mode === 'summary') return statusLines(status);
+    if (mode === 'cost') return releaseProgress(status).detail;
+    if (mode === 'rotation') return rotationLines(status);
+    return attemptLines(status, mode);
+  }
+
   function attemptLines(status: Status, n: number) {
     const lines = releaseAttempt(status, n, run?.timing(n));
     if (!lines) return;
@@ -375,14 +471,7 @@ export function openRelease(
         lines.push(o.member + '@' + o.version + ' · ' + o.value + ' ' + o.unit);
     return lines;
   }
-  let action:
-    | { readonly stop: string | undefined; readonly generation: number }
-    | { readonly discard: number }
-    | TestAddition
-    | ReleasePriority
-    | ReleaseRepair
-    | ReleasePartial
-    | undefined;
+  let action: ReleaseAction;
   const spec: PopupSpec = {
     id: 'release-review',
     origin,
@@ -426,24 +515,7 @@ export function openRelease(
         if (!child.reportRead()) return child.notify('Read all pages before confirming.');
         if (action && 'tests' in action && action.active)
           return child.notify('Wait for active readers. Review the updated scope again.');
-        const text =
-          step === summary || step === launch
-            ? offer?.storage && step === summary
-              ? 'Allow local storage of the reviewed originals and results?'
-              : 'Start the reviewed readers?'
-            : action && 'tests' in action
-              ? 'Add both test readings? Keep starts paused.'
-              : action && 'before' in action
-                ? 'Move ' + action.section + ' first? Keep starts paused.'
-                : action && 'discard' in action
-                  ? 'Discard the live evidence?'
-                  : action && 'stop' in action
-                    ? action.stop === undefined
-                      ? 'Stop all remaining readers?'
-                      : 'Stop section ' + action.stop + '?'
-                    : action && 'pending' in action
-                      ? 'Authorize up to ' + action.required + ' total starts?'
-                      : 'Accept the listed omissions?';
+        const text = confirmationText(step, offer, action);
         child.discardNotices();
         child.setContent(step, report([text]), [], false);
         if (!child.armReviewedChord()) child.close('No action taken.');
@@ -684,18 +756,7 @@ export function openRelease(
         void owner.dismiss(run);
         return child.close();
       }
-      if ('tests' in choice && !allowed) run.cancelTests(choice);
-      const applied =
-        'stop' in choice
-          ? run.stopRemaining(choice.generation, choice.stop)
-          : 'before' in choice
-            ? run.prioritize(choice)
-            : allowed &&
-              ('tests' in choice
-                ? run.addTests(choice)
-                : 'pending' in choice
-                  ? run.approve(choice, choice.required)
-                  : run.acceptPartial(choice));
+      const applied = applyChoice(run, choice, allowed);
       child.setContent(live, dashboard(run.inspect()));
       child.goToStep(live);
       if (!applied) child.notify('The terms changed. No action taken.');
@@ -758,15 +819,7 @@ export function openRelease(
       expired = status.repairExpired;
     }
     if (child.stepIndex() === live || child.stepIndex() === detail) {
-      const notice = status.unknownExposure
-        ? closingNotice(status.storageFailed, true)
-        : status.reason || status.storageFailed || status.partialAccepted
-          ? undefined
-          : !status.busy && status.canRepair
-            ? 'Review one replacement for the missing reading.'
-            : status.missing.length && !status.canRepair
-              ? 'Release gap available for inspection.'
-              : undefined;
+      const notice = releaseNotice(status);
       if (notice !== announced) {
         const previous = announced;
         announced = notice;
@@ -779,14 +832,7 @@ export function openRelease(
     if (draw && child.stepIndex() === live)
       child.setContent(live, dashboard(status, true, child.selectedRow?.()?.id));
     if (child.stepIndex() !== detail || reportMode === undefined) return;
-    const lines =
-      reportMode === 'summary'
-        ? statusLines(status)
-        : reportMode === 'cost'
-          ? releaseProgress(status).detail
-          : reportMode === 'rotation'
-            ? rotationLines(status)
-            : attemptLines(status, reportMode);
+    const lines = detailLines(status, reportMode);
     if (!lines) return child.close('This attempt is no longer available.');
     child.setContent(detail, report(lines));
   };

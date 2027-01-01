@@ -45,7 +45,7 @@ function parse<T>(raw: string, schema: z.ZodType<T>) {
   } catch {
     /* A damaged slot is not evidence. */
   }
-  return;
+  return undefined;
 }
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 function audience(access: RecoveryAccess) {

@@ -220,6 +220,11 @@ function coverage(header: string[], rows: string[][]) {
       : { final: { count: claimed, ids: ids.length === 1 && ids[0] === '[]' ? [] : ids } }),
   });
   if (check.state === 'invalid') return invalid(check.reason);
+  const selectionLabel = () => {
+    if (check.selection === 'unchecked') return 'Final list not checked';
+    if (check.mismatch) return 'Final list differs at position ' + String(check.mismatch);
+    return 'Final list matches the source key';
+  };
   return result([
     check.state === 'agrees'
       ? 'Supplied records agree'
@@ -227,11 +232,7 @@ function coverage(header: string[], rows: string[][]) {
     check.matched === undefined
       ? 'Reader coverage not checked'
       : 'Matching observations · ' + String(check.matched) + '/' + String(count),
-    check.selection === 'unchecked'
-      ? 'Final list not checked'
-      : check.mismatch
-        ? 'Final list differs at position ' + String(check.mismatch)
-        : 'Final list matches the source key',
+    selectionLabel(),
     ...(check.countMismatch ? ['Reported count differs from the source key'] : []),
     ...check.issues,
     'Expected in source order · ' + String(check.ordered.length),

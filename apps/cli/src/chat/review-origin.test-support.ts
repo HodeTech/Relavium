@@ -100,7 +100,7 @@ export function checkDerivedAudience(live: LiveEvidence, summary: string, share:
       ],
     },
   );
-  const value = Number(/(\d+) ms/u.exec(summary)?.[1]);
+  const value = Number(/(?<!\d)(\d+) ms/u.exec(summary)?.[1]);
   expect(value).toBe(42);
   const publication = { ...source, unit: 'ms', value, report: 1, content: 1 };
   expect(exchange.publish(producer, publication)).toEqual({

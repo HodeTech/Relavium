@@ -219,10 +219,11 @@ export class PrivateWork {
     this.#available();
     if (this.#last)
       refuse('Keep or discard the last live answer before starting another private agent.');
-    return (this.#selection = Object.freeze({
+    this.#selection = Object.freeze({
       kind: 'agent',
       review: this.#agent.review(task, entries, ceiling),
-    }));
+    });
+    return this.#selection;
   }
   reviewWorkflow(
     entries: readonly (readonly [string, string])[],
@@ -232,8 +233,7 @@ export class PrivateWork {
     this.#available();
     const receipt = this.#ctx.currentDraft();
     if (
-      !receipt ||
-      receipt.draft.kind !== 'workflow' ||
+      receipt?.draft.kind !== 'workflow' ||
       !receipt.draft.reviewOnly ||
       !receipt.draft.generated ||
       (receipt.draft.privateOrigin !== 'pasted' && receipt.draft.privateOrigin !== 'generated') ||
@@ -307,7 +307,8 @@ export class PrivateWork {
       ...workflowInputs(content, entries),
     });
     this.#launchSource = store;
-    return (this.#selection = Object.freeze({ kind: 'workflow', review }));
+    this.#selection = Object.freeze({ kind: 'workflow', review });
+    return this.#selection;
   }
   launch(choice: TemporaryReview): void {
     const expected = this.#selection;
@@ -554,11 +555,9 @@ export class PrivateWork {
         if (outcome !== undefined) return typeof outcome === 'string' ? outcome : describe(outcome);
         await host.close();
         const end = host.snapshot().last;
-        return end
-          ? describe(end)
-          : host.abandoned
-            ? 'Workflow shutdown unconfirmed. Check status before restarting.'
-            : 'Private workflow stopped. Inspect /author.';
+        if (end) return describe(end);
+        if (host.abandoned) return 'Workflow shutdown unconfirmed. Check status before restarting.';
+        return 'Private workflow stopped. Inspect /author.';
       } finally {
         signal.removeEventListener('abort', stop);
         try {

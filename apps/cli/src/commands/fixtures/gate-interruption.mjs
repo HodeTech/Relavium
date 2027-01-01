@@ -65,4 +65,4 @@ await gateCommand(
     },
   },
 );
-throw Error('The decision did not reach the requested boundary.');
+throw new Error('The decision did not reach the requested boundary.');

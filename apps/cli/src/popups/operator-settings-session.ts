@@ -1754,10 +1754,11 @@ export function openOperatorSettings(
             typeof after === 'number' &&
             typeof previous === 'number' &&
             after < previous;
+          const warning = warnOnly ? ' · warn only' : '';
           return [
             workers
               ? row.label + ': ' + valueLabel(row, previous) + ' → ' + workerLabel(row, workers)
-              : `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})${warnOnly ? ' · warn only' : ''}`,
+              : `${row.label}: ${valueLabel(row, previous)} → ${valueLabel(row, effective)} (${source})${warning}`,
             timing(row),
             ...(source === 'Default'
               ? []

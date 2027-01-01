@@ -1713,7 +1713,7 @@ it('binds the saved review reader to the opening chat for its full lifetime', as
   host.parentUsage.sessionId = other;
   const foreign = new ReleaseHost({ ...context, host, storage }, () => undefined);
   cleanups.push(() => foreign.close());
-  expect(foreign.storage === undefined).toBe(true);
+  expect(foreign.storage).toBeUndefined();
   expect(owner.storage).toBeUndefined();
   expect(() => history.page()).toThrow();
   expect(() => history.inspect(entry.key)).toThrow();

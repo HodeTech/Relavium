@@ -164,11 +164,11 @@ function admitMethodReader(task: Trial['task'], audience: Trial['audience']) {
     close: { ...estimate, requests: 0, microcents: 0, durationMs: 100 },
     allowance: { ...estimate, attempts: 1, residents: 1, deadline, evidenceBytes: 2048 },
   });
-  if (accepted.state !== 'eligible') throw Error('Worker plan unavailable');
+  if (accepted.state !== 'eligible') throw new Error('Worker plan unavailable');
   const route = 'deepseek-flash';
   const pool = new ReviewPool(accepted, [{ id: 'bounds', branch: 'guide', mayAsk: false, route }]);
   const lease = pool.claim({ now: Date.now(), authorized: live, routes: new Set([route]) });
-  if (!lease) throw Error('Worker grant unavailable');
+  if (!lease) throw new Error('Worker grant unavailable');
   return {
     reader: lease,
     excluded: root,
@@ -179,7 +179,7 @@ function admitMethodReader(task: Trial['task'], audience: Trial['audience']) {
         !pool.settle(lease, verified ? 'equal' : 'missing', Date.now()) ||
         pool.inspect(Date.now()).residents !== 0
       )
-        throw Error('Reader did not settle');
+        throw new Error('Reader did not settle');
     },
   };
 }
@@ -264,13 +264,13 @@ async function exercise(
     ...method,
     ...(variant === 'extra' ? [select(note)] : []),
   ]);
-  if (view.state !== 'ready') throw Error('Missing review context');
+  if (view.state !== 'ready') throw new Error('Missing review context');
   const withMethod =
     task.subject !== 'duration' &&
     (explicit || (variant === 'automatic' && task.selection === 'suggested'));
   let sends = 0;
   const inspect = (request: LlmRequest) => {
-    if (provider.id !== 'deepseek') throw Error('Wrong trial route');
+    if (provider.id !== 'deepseek') throw new Error('Wrong trial route');
     const user = JSON.stringify(request.messages.filter((m) => m.role === 'user'));
     const wire = JSON.stringify(request);
     const message = request.messages.at(-1);
@@ -308,7 +308,7 @@ async function exercise(
       !view.current() ||
       view.project(admission.excluded) !== undefined
     )
-      throw Error('Unexpected method request');
+      throw new Error('Unexpected method request');
   };
   const agent = AgentSchema.parse({
     id: 'reader',
@@ -333,7 +333,7 @@ async function exercise(
       preEgress: (info) => {
         const context = info.allowanceQuoteContext;
         if (context?.route !== 'text' || info.inputTokensEstimate > 4096)
-          throw Error('Missing reader quote');
+          throw new Error('Missing reader quote');
         inspect(context.request);
       },
       resolveEffortTiers: effortTiersFor,
@@ -342,7 +342,7 @@ async function exercise(
       registry: {
         has: () => false,
         list: () => [],
-        dispatch: () => Promise.reject(Error('Unexpected tool')),
+        dispatch: () => Promise.reject(new Error('Unexpected tool')),
       },
       reserveEffectTurnKey: () => 1,
       sleep: () => Promise.resolve(),

@@ -527,7 +527,7 @@ export class ReleaseRun {
     this.#addition = { view, reviewed };
     if (this.testsCurrent(view)) return view;
     this.cancelTests(view);
-    return;
+    return undefined;
   }
   cancelTests(view: TestAddition) {
     if (this.#addition?.view === view) this.#addition = undefined;
@@ -565,7 +565,7 @@ export class ReleaseRun {
       return;
     const now = this.#now();
     if (offer === this.#addition && this.#testWindow(now, view.resumeBefore)) return now;
-    return;
+    return undefined;
   }
   testsCurrent(view: TestAddition) {
     if (this.#testTime(view) !== undefined) return true;
@@ -645,7 +645,7 @@ export class ReleaseRun {
     // Read the clock after consulting the ledger. Use this same instant for the move.
     const now = this.#now();
     if (pending === this.#priority && now < view.resumeBefore) return now;
-    return;
+    return undefined;
   }
   priorityCurrent(view: ReleasePriority) {
     return this.#priorityTime(view) !== undefined;
@@ -962,12 +962,12 @@ export class ReleaseRun {
       requests: 0,
     };
     try {
-      if (!pair) throw Error('Missing release reservation.');
+      if (!pair) throw new Error('Missing release reservation.');
       receipt = await runReleaseReader({
         phase,
         session: host,
         begin: (child) => {
-          if (!current() || !this.#visible(lease)) throw Error('Reader withdrawn.');
+          if (!current() || !this.#visible(lease)) throw new Error('Reader withdrawn.');
           try {
             this.#port.storage?.begin(lease, child);
             registered = true;
@@ -1015,7 +1015,7 @@ export class ReleaseRun {
             info.inputTokensEstimate > inputBound ||
             calls >= 2
           )
-            throw Error('Reader outside reviewed limits.');
+            throw new Error('Reader outside reviewed limits.');
           // The answer belongs to the tool-result round. An engine
           // retry of the opening prompt cannot consume this ticket.
           const context = info.allowanceQuoteContext;
@@ -1025,7 +1025,7 @@ export class ReleaseRun {
               ? last?.role !== 'user'
               : last?.role !== 'tool' || !last.content.some((part) => part.type === 'tool_result')
           )
-            throw Error('Reader outside the reviewed rounds.');
+            throw new Error('Reader outside the reviewed rounds.');
           try {
             this.#port.storage?.ready();
           } catch (error) {
@@ -1039,7 +1039,7 @@ export class ReleaseRun {
             permit = undefined;
           }
           for (;;) {
-            if (!current()) throw Error('Release expired.');
+            if (!current()) throw new Error('Release expired.');
             const acquired = window.acquire({
               now: this.#now(),
               deadline,
@@ -1052,13 +1052,13 @@ export class ReleaseRun {
               const admission = await ticket.preEgress(info);
               if (!current()) {
                 admission?.release();
-                throw Error('Reader admission changed.');
+                throw new Error('Reader admission changed.');
               }
               phase(calls === 1 ? 'reading' : 'answering');
               return admission;
             }
             if (acquired.state === 'review' || acquired.state === 'expired')
-              throw Error('Review the release route.');
+              throw new Error('Review the release route.');
             await (wait() ?? this.#wait());
           }
         },

@@ -15,7 +15,7 @@ type Pairs = [string, string][];
 const short = (value: string) => clipLine(flowText(value), 44);
 
 export function privateAmount(value: string): number | undefined {
-  const parts = /^(0|[1-9][0-9]{0,7})(?:\.([0-9]{1,8}))?$/u.exec(value);
+  const parts = /^(0|[1-9]\d{0,7})(?:\.(\d{1,8}))?$/u.exec(value);
   if (!parts) return undefined;
   const amount = Number(parts[1] + (parts[2] ?? '').padEnd(8, '0'));
   return Number.isSafeInteger(amount) && amount > 0 ? amount : undefined;

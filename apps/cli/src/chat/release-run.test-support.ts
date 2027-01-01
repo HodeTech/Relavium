@@ -167,7 +167,7 @@ export function trialInventory(sections: number, repair: boolean) {
     const live = completed?.find(
       (row) => row.current && row.role === role && row.subject === subject(target),
     );
-    if (!live) throw Error('Missing live attempt');
+    if (!live) throw new Error('Missing live attempt');
     return { attempt: live.attempt, assignment: live.generation };
   };
   return {
@@ -201,7 +201,7 @@ export function trialInventory(sections: number, repair: boolean) {
         const key = [row.role, row.subject, row.generation].join('/');
         expect(row.attempt).toBe(i + 1);
         const match = planned.get(key);
-        if (!match) throw Error('Unexpected release attempt ' + key);
+        if (!match) throw new Error('Unexpected release attempt ' + key);
         expect(row).toMatchObject(match);
         planned.delete(key);
         if (row.state === 'missing' && row.current) missing.push(row.attempt);
@@ -215,7 +215,7 @@ export function trialInventory(sections: number, repair: boolean) {
         return;
       }
       if (repair) {
-        if (!prefix) throw Error('Missing pre-repair history');
+        if (!prefix) throw new Error('Missing pre-repair history');
         expect(status.history.slice(0, prefix.length)).toEqual(
           prefix.map((row) => (row.state === 'missing' ? { ...row, current: false } : row)),
         );
@@ -261,7 +261,7 @@ export function trialInventory(sections: number, repair: boolean) {
       const targets = ids.map((_, s) => {
         const position = primary + s + 1;
         const row = evidence(position);
-        if (!row) throw Error('Missing recovered difference');
+        if (!row) throw new Error('Missing recovered difference');
         expect(row).toMatchObject({
           ...identity('recheck', row.target),
           position,
@@ -272,7 +272,7 @@ export function trialInventory(sections: number, repair: boolean) {
         });
         return row.target;
       });
-      expect(targets.sort((a, b) => a - b)).toEqual(differences);
+      expect(targets.toSorted((a, b) => a - b)).toEqual(differences);
     },
   };
 }
@@ -320,7 +320,7 @@ export async function rig(
     instructions: noInstructions,
     resolvePrice: new Map([[model, priceModel(model)]]),
   });
-  if (!root.delegatedUsage) throw Error('Missing root usage');
+  if (!root.delegatedUsage) throw new Error('Missing root usage');
   const persister = createSessionPersister({
     usageStore: createSessionUsageStore(client.db),
     governor: root.governor,
@@ -353,7 +353,7 @@ export async function rig(
       parentUsage: root.delegatedUsage,
       buildSession: async (options) => {
         const fs = options.toolHost?.fs;
-        if (!fs) throw Error('No reading authority');
+        if (!fs) throw new Error('No reading authority');
         const child = await buildChatSession({
           ...options,
           toolHost: {
@@ -366,11 +366,11 @@ export async function rig(
                   receipts.includes('s0-c1-m4')
                 ) {
                   policy.failRecheck = false;
-                  return Promise.reject(Error('Temporary recheck failure'));
+                  return Promise.reject(new Error('Temporary recheck failure'));
                 }
                 if (fail && path === (fail === true ? 's0-c1-m4.json' : fail)) {
                   fail = false;
-                  return Promise.reject(Error('Temporary read failure'));
+                  return Promise.reject(new Error('Temporary read failure'));
                 }
                 if (path === 's0-c0-m4.json') policy.checkGrant = policy.denyGrant;
                 if (policy.denyInside && path === 's0-c0-m4.json')
@@ -414,16 +414,16 @@ export async function rig(
     canRead: (path: string, _version: string, actor: object) => {
       if (!('assignment' in actor)) return true;
       if (path === 's0-c0-m4.json' && policy.denyOnFifth > 0 && --policy.denyOnFifth === 0) {
-        if (policy.throwOnDenial) throw Error('Missing reader');
+        if (policy.throwOnDenial) throw new Error('Missing reader');
         return false;
       }
       return policy.reader;
     },
   };
   const input = releaseInput(plan, owner, {}, pages);
-  if (!input) throw Error('No inventory');
+  if (!input) throw new Error('No inventory');
   const preview = reviewRelease(context, input);
-  if (!preview) throw Error('No review');
+  if (!preview) throw new Error('No review');
   return {
     preview,
     context,
@@ -459,7 +459,7 @@ export function readerFixture(
   const allowed = (name: string) => {
     if (policy.checkGrant !== name) return true;
     policy.checkGrant = '';
-    if (name === 'exception') throw Error('Release owner unavailable');
+    if (name === 'exception') throw new Error('Release owner unavailable');
     return false;
   };
   const requests: LlmRequest[] = [];
@@ -505,7 +505,7 @@ export function readerFixture(
         if (!policy.toolOnly)
           yield { type: 'text_delta', text: 'I will read the five supplied values.' };
         const part = request.messages.find((message) => message.role === 'user')?.content[0];
-        if (part?.type !== 'text') throw Error('No reader task');
+        if (part?.type !== 'text') throw new Error('No reader task');
         const paths = z
           .object({ paths: z.array(z.string()).length(5) })
           .parse(JSON.parse(part.text)).paths;
@@ -529,12 +529,12 @@ export function readerFixture(
         return [item];
       });
       if (policy.reverseReads) observations.reverse();
-      const verdict =
-        observations.length !== 5
-          ? 'incomplete'
-          : observations[0]?.value === observations[1]?.value
-            ? 'equal'
-            : 'different';
+      const readVerdict = () => {
+        if (observations.length !== 5) return 'incomplete';
+        if (observations[0]?.value === observations[1]?.value) return 'equal';
+        return 'different';
+      };
+      const verdict = readVerdict();
       if (late && observations[0]?.member === 's0-c0-m0')
         await new Promise((resolve) => setTimeout(resolve, 100));
       yield* textTurn(JSON.stringify({ observations, verdict }));

@@ -29,7 +29,7 @@ type Open = (
 }>;
 
 const range = (size: number) => Array.from({ length: size }, (_, index) => index);
-const sorted = (ids: number[]) => ids.sort((a, b) => a - b);
+const sorted = (ids: number[]) => ids.toSorted((a, b) => a - b);
 
 // The direct-worker path only. A future group must preserve the full promised
 // set. These are measurements of the legacy path, never thresholds for a group.
@@ -515,13 +515,15 @@ export function deliveryBaseline(
         expect(retained).toEqual(expect.arrayContaining(summaryIds));
         // A burst pins its first 32. A reversed 8-wide replay starts with
         // twelve 8-wide groups and ends with a 4-wide group.
-        const inspection = burst
-          ? reverse
-            ? [...range(48), ...required]
-            : [...required, ...ids.slice(52)]
-          : reverse && size === 100 && width === 8
-            ? [...range(76), ...ids.slice(80, 84)]
-            : expected(80);
+        const inspectionOrder = () => {
+          if (burst) {
+            if (reverse) return [...range(48), ...required];
+            return [...required, ...ids.slice(52)];
+          }
+          if (reverse && size === 100 && width === 8) return [...range(76), ...ids.slice(80, 84)];
+          return expected(80);
+        };
+        const inspection = inspectionOrder();
         // A reverse release in tens splits each ascending group into 8 + 2.
         // The retained pair from 80–89 is the second frame, 88–89.
         const final = reverse && width === 10 ? [...range(80), 88, 89] : expected(last);
@@ -595,7 +597,7 @@ async function closeResult(handler: ChatLineHandler, inline: boolean) {
       rig.press('', { downArrow: true });
       await paint();
     }
-    throw Error('Missing ' + wanted + ' in ' + rig.words());
+    throw new Error('Missing ' + wanted + ' in ' + rig.words());
   };
   rig.open(
     { surface: inline ? 'standalone-chat' : 'home-chat', activity: handler.reports?.activity },
@@ -632,7 +634,7 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
         (q) => requests.push(q),
       );
       const provider = parent.resolveProvider('openai');
-      if (!provider) throw Error('Missing parent');
+      if (!provider) throw new Error('Missing parent');
       const gates = range(groups).map(latch);
       let held = 0;
       const stream = provider.stream.bind(provider);
@@ -652,20 +654,20 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
         },
       );
       const grants = built.liveEvidence?.grants;
-      const index = binding.mock.contexts.findIndex((bound) => bound === grants);
+      const index = binding.mock.contexts.indexOf(grants);
       const policy = binding.mock.calls[index]?.[0];
       binding.mockRestore();
       const host = handler.delegationHost;
       if (!host || !grants || !policy) {
         await close();
-        throw Error('Missing parent host or evidence policy');
+        throw new Error('Missing parent host or evidence policy');
       }
       grants.bind((entry, ...rest) => entry.id !== denied && policy(entry, ...rest));
       const started: string[] = [];
       const pending: Promise<unknown>[] = [];
       const terminals = () => started.map((id) => host.delivery(id, 1));
       const members = (q: LlmRequest | undefined) => {
-        if (!q) throw Error('Missing request');
+        if (!q) throw new Error('Missing request');
         const wire = JSON.stringify(q);
         const observed = frameMembers(q.messages, captured, reports, true);
         const matches = (pattern: RegExp) =>
@@ -693,7 +695,7 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
           await vi.waitFor(() => expect(requests).toHaveLength(2 * n + 1));
           for (let j = 0; j < width; j++) {
             const result = await host.delegateTask({ name: 'Same', task: 'Read this', tools: [] });
-            if (result.status !== 'accepted') throw Error('No launch');
+            if (result.status !== 'accepted') throw new Error('No launch');
             started.push(result.worker.id);
           }
           await vi.waitFor(() =>
@@ -705,7 +707,7 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
           );
           for (const id of started.slice(-width)) {
             const local = host.result(id);
-            if (local.status !== 'ok') throw Error('Missing captured result');
+            if (local.status !== 'ok') throw new Error('Missing captured result');
             captured.set(id, reports.indexOf(local.result ?? ''));
           }
           if (!n) {
@@ -730,9 +732,9 @@ function retainedInputs(open: Open, latch: () => { promise: Promise<void>; resol
         expect(replies()).toEqual(compact ? [5, 6] : range(6));
         expect(members(requests.at(-1))).toEqual(compact ? ids.slice(2 * width) : ids);
         denied = started[batch * width + 1];
-        if (!denied) throw Error('Missing source');
+        if (!denied) throw new Error('Missing source');
         const local = host.result(denied);
-        if (local.status !== 'ok') throw Error('No local report');
+        if (local.status !== 'ok') throw new Error('No local report');
         expect(reports.slice(batch * width, (batch + 1) * width)).toContain(local.result);
         await handler.processLine('Show remaining evidence');
         expect(requests).toHaveLength(compact ? 9 : 8);

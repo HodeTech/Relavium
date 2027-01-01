@@ -91,15 +91,16 @@ async function showResult(
   live: boolean,
 ) {
   const value = row.display;
+  const resultNotice = () => {
+    if (value.clipped) return 'Output shortened or masked.';
+    if (value.status !== 'completed' && value.text) return 'Partial untrusted answer.';
+    return 'Untrusted output - local display only.';
+  };
   const details = [
     label(value.provider + ' / ' + value.model + ' - ' + value.effort),
     label(value.status + ' - ' + formatUsdExact(value.costMicrocents)),
     value.usageComplete ? 'Usage recorded at finish.' : 'Usage incomplete. Check /cost.',
-    value.clipped
-      ? 'Output shortened or masked.'
-      : value.status !== 'completed' && value.text
-        ? 'Partial untrusted answer.'
-        : 'Untrusted output - local display only.',
+    resultNotice(),
   ];
   while (!signal.aborted) {
     const choice = await flow.at(2).select({
@@ -171,11 +172,12 @@ async function answerGate(
     ? [budgetPromptLabel(gate.allowance), ...budgetPromptDetails(gate.allowance)].join('\n')
     : gate.message;
   const title = budget ? 'Workflow budget' : 'Human decision';
-  const accepts: readonly string[] = work.canStart
-    ? gate.accepts
-    : budget && work.canResume && gate.accepts.includes('rejected')
-      ? ['rejected']
-      : [];
+  const availableDecisions = () => {
+    if (work.canStart) return gate.accepts;
+    if (budget && work.canResume && gate.accepts.includes('rejected')) return ['rejected'];
+    return [];
+  };
+  const accepts: readonly string[] = availableDecisions();
   const identity = [
     label(gate.nodeId),
     label(gate.gateId),
@@ -294,6 +296,12 @@ function outputs(runId: string, encoded: string | null) {
   return 'Cannot display this result. Inspect the original run history.';
 }
 
+function retirementAction(row: PrivateRunReceipt) {
+  if (row.state === 'retiring') return 'finish-retirement';
+  if (row.state === 'pending') return 'cancel-start';
+  return 'discard-result';
+}
+
 async function showWorkflow(
   work: PrivateWork,
   flow: FramedChordFlow,
@@ -317,29 +325,50 @@ async function showWorkflow(
             : ' - usage recorded'),
       ]
     : [];
-  const note =
-    row.state === 'pending'
-      ? 'No durable start. Cancel before retrying.'
-      : row.state === 'retiring'
-        ? 'File cleanup is pending.'
-        : hold
-          ? 'Dispatch blocked - ' + hold.reason
-          : unsafe
-            ? 'Request may have been sent. Check usage.'
-            : released
-              ? 'Interrupted after release. Check before continuing.'
-              : detail?.status === 'paused' && !parked
-                ? 'Restore the original workspace to review.'
-                : parked?.degraded
-                  ? 'Pending decisions unavailable.'
-                  : gates.length
-                    ? String(gates.length) + ' pending decisions'
-                    : terminal
-                      ? 'History remains after closing delivery.'
-                      : 'Refresh to check the original run.';
-  while (!signal.aborted) {
+  const workflowNote = () => {
+    if (row.state === 'pending') return 'No durable start. Cancel before retrying.';
+    if (row.state === 'retiring') return 'File cleanup is pending.';
+    if (hold) return 'Dispatch blocked - ' + hold.reason;
+    if (unsafe) return 'Request may have been sent. Check usage.';
+    if (released) return 'Interrupted after release. Check before continuing.';
+    if (detail?.status === 'paused' && !parked) return 'Restore the original workspace to review.';
+    if (parked?.degraded) return 'Pending decisions unavailable.';
+    if (gates.length) return String(gates.length) + ' pending decisions';
+    if (terminal) return 'History remains after closing delivery.';
+    return 'Refresh to check the original run.';
+  };
+  const note = workflowNote();
+  const releaseLabel = () => {
+    if (terminal) return 'Close result delivery';
+    if (row.state === 'retiring') return 'Finish cleanup';
+    return 'Cancel pending start';
+  };
+  const workflowActions = (writable: boolean) => [
+    ...(writable && cancellable
+      ? [
+          {
+            value: 'abandon',
+            label: afterRelease ? 'Cancel interrupted workflow' : 'Cancel paused workflow',
+          },
+        ]
+      : []),
+    ...(work.canStart && released
+      ? [{ value: 'continue', label: 'Resume interrupted dispatch' }]
+      : []),
+    ...(work.canStart && hold ? [{ value: 'continue', label: 'Review continuation' }] : []),
+    ...(writable && hold ? [{ value: 'abandon', label: 'Abandon blocked run' }] : []),
+    ...(writable && (terminal || row.state !== 'entered')
+      ? [
+          {
+            value: 'release',
+            label: releaseLabel(),
+          },
+        ]
+      : []),
+  ];
+  const chooseAction = () => {
     const writable = work.canChange && !work.active;
-    const selected = await flow.at(2).select({
+    return flow.at(2).select({
       message: label('Workflow - ' + (detail?.status ?? row.state)),
       details: [
         label(runId),
@@ -366,42 +395,14 @@ async function showWorkflow(
           value: 'gate-' + String(i),
           label: label((isBudgetGate(gate) ? 'Budget - ' : 'Question - ') + gate.nodeId),
         })),
-        ...(writable && cancellable
-          ? [
-              {
-                value: 'abandon',
-                label: afterRelease ? 'Cancel interrupted workflow' : 'Cancel paused workflow',
-              },
-            ]
-          : []),
-        ...(work.canStart && released
-          ? [{ value: 'continue', label: 'Resume interrupted dispatch' }]
-          : []),
-        ...(work.canStart && hold ? [{ value: 'continue', label: 'Review continuation' }] : []),
-        ...(writable && hold ? [{ value: 'abandon', label: 'Abandon blocked run' }] : []),
-        ...(writable && (terminal || row.state !== 'entered')
-          ? [
-              {
-                value: 'release',
-                label: terminal
-                  ? 'Close result delivery'
-                  : row.state === 'retiring'
-                    ? 'Finish cleanup'
-                    : 'Cancel pending start',
-              },
-            ]
-          : []),
+        ...workflowActions(writable),
         back,
       ],
       escape: 'back',
     });
-    if (typeof selected !== 'string' || selected === 'back') return;
-    if (selected === 'attach' && detail) {
-      if (
-        await attachResult(work, flow, signal, reviewWorkflowAnswer(work, row, detail.outputJson))
-      )
-        return;
-    } else if (selected === 'inspect') {
+  };
+  const inspectResult = async (selected: string) => {
+    if (selected === 'inspect') {
       const snapshot = loadRunSnapshot(work.db, runId);
       if (snapshot)
         await inspectPages(
@@ -415,7 +416,9 @@ async function showWorkflow(
             snapshot.workflowDefinitionSnapshot,
           ].join('\n'),
         );
-    } else if (selected === 'progress') {
+      return;
+    }
+    if (selected === 'progress') {
       const steps = reader.listStepSummaries(runId);
       await inspectPages(
         flow,
@@ -436,68 +439,83 @@ async function showWorkflow(
         'Untrusted output',
         [delivery?.warning, outputs(runId, detail.outputJson)].filter(Boolean).join('\n'),
       );
-    } else if (selected === 'release' && (terminal || row.state !== 'entered')) {
-      if (
-        !(await decision(
-          flow,
-          signal,
-          'Release temporary data?',
-          [
-            label(runId),
-            terminal ? 'Run history and charges stay available.' : 'This cannot start a run.',
-            'Any separately kept draft stays available.',
-          ],
-          'Release',
-        ))
-      )
-        continue;
-      await work.finish(
-        row,
-        row.state === 'retiring'
-          ? 'finish-retirement'
-          : row.state === 'pending'
-            ? 'cancel-start'
-            : 'discard-result',
-      );
-      await flow.done({ message: 'Temporary files released.', lines: [] });
-      return;
-    } else if (
-      ((selected === 'abandon' && (hold || cancellable)) ||
-        (selected === 'continue' && (hold || released))) &&
-      lastSequenceNumber !== undefined
-    ) {
-      const stop = selected === 'abandon';
-      if (
-        !(await decision(
-          flow,
-          signal,
-          stop ? 'End this workflow?' : 'Resume this workflow?',
-          [
-            label(runId),
-            label(
-              hold?.reason ??
-                (afterRelease ? 'Interrupted after release.' : 'Waiting for a decision.'),
-            ),
-            stop
-              ? 'Ends the run without a model call.'
-              : 'Original inputs, routes and limits apply.',
-            ...(stop ? [] : ['More model calls may incur charges.']),
-          ],
-          stop ? 'Abandon' : 'Continue',
-        ))
-      )
-        continue;
-      if (stop) await work.abandon(row, lastSequenceNumber, signal, cancellable);
-      else work.resume(row, lastSequenceNumber, { kind: 'private-dispatch' });
-      await flow.done({
-        message: stop ? 'Workflow cancelled.' : 'Continuation submitted.',
-        lines: ['Reopen Private work to check delivery.'],
-      });
-      return;
-    } else if (lastSequenceNumber !== undefined) {
-      const gate = gates.find((_, i) => 'gate-' + String(i) === selected);
-      if (gate) return answerGate(work, flow, signal, row, lastSequenceNumber, gate);
     }
+  };
+  const releaseTemporaryData = async () => {
+    if (
+      !(await decision(
+        flow,
+        signal,
+        'Release temporary data?',
+        [
+          label(runId),
+          terminal ? 'Run history and charges stay available.' : 'This cannot start a run.',
+          'Any separately kept draft stays available.',
+        ],
+        'Release',
+      ))
+    )
+      return false;
+    await work.finish(row, retirementAction(row));
+    await flow.done({ message: 'Temporary files released.', lines: [] });
+    return true;
+  };
+  const changeDispatch = async (selected: string, sequence: number) => {
+    const stop = selected === 'abandon';
+    if (
+      !(await decision(
+        flow,
+        signal,
+        stop ? 'End this workflow?' : 'Resume this workflow?',
+        [
+          label(runId),
+          label(
+            hold?.reason ??
+              (afterRelease ? 'Interrupted after release.' : 'Waiting for a decision.'),
+          ),
+          stop ? 'Ends the run without a model call.' : 'Original inputs, routes and limits apply.',
+          ...(stop ? [] : ['More model calls may incur charges.']),
+        ],
+        stop ? 'Abandon' : 'Continue',
+      ))
+    )
+      return false;
+    if (stop) await work.abandon(row, sequence, signal, cancellable);
+    else work.resume(row, sequence, { kind: 'private-dispatch' });
+    await flow.done({
+      message: stop ? 'Workflow cancelled.' : 'Continuation submitted.',
+      lines: ['Reopen Private work to check delivery.'],
+    });
+    return true;
+  };
+  while (!signal.aborted) {
+    const selected = await chooseAction();
+    if (typeof selected !== 'string' || selected === 'back') return;
+    if (selected === 'attach' && detail) {
+      if (
+        await attachResult(work, flow, signal, reviewWorkflowAnswer(work, row, detail.outputJson))
+      )
+        return;
+      continue;
+    }
+    if (selected === 'release' && (terminal || row.state !== 'entered')) {
+      if (await releaseTemporaryData()) return;
+      continue;
+    }
+    if (selected === 'inspect' || selected === 'progress' || selected === 'output') {
+      await inspectResult(selected);
+      continue;
+    }
+    if (lastSequenceNumber === undefined) continue;
+    if (
+      (selected === 'abandon' && (hold || cancellable)) ||
+      (selected === 'continue' && (hold || released))
+    ) {
+      if (await changeDispatch(selected, lastSequenceNumber)) return;
+      continue;
+    }
+    const gate = gates.find((_, i) => 'gate-' + String(i) === selected);
+    if (gate) return answerGate(work, flow, signal, row, lastSequenceNumber, gate);
   }
 }
 

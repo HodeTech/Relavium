@@ -114,8 +114,7 @@ function terminalOutcome(leg: Leg, store: RunHistoryStore): ChildOutcome | undef
   const { runId, ancestors } = leg.owner;
   const checkpoint = readHistoryCheckpoint(store, runId);
   if (
-    !checkpoint ||
-    checkpoint.catalogAdmissionVersion !== 3 ||
+    checkpoint?.catalogAdmissionVersion !== 3 ||
     checkpoint.parentRunId !== ancestors.at(-1)?.runId ||
     checkpoint.executionMode !== 'local' ||
     canonicalJson(checkpoint.admittedInputs) !== canonicalJson(leg.inputs)
@@ -387,8 +386,7 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
               for (const link of compositionDescendants(db, owner, project)) {
                 const state = readHistoryCheckpoint(store, link.runId);
                 if (
-                  !state ||
-                  state.executionMode !== 'local' ||
+                  state?.executionMode !== 'local' ||
                   state.catalogAdmissionVersion !== 3 ||
                   state.unresolvedDispatches?.length ||
                   state.providerManagedDispatches?.length ||
@@ -499,7 +497,7 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
       reopen: async () => {
         claim();
         const state = readHistoryCheckpoint(store, runId);
-        if (!state || state.catalogAdmissionVersion !== 3) throw refused();
+        if (state?.catalogAdmissionVersion !== 3) throw refused();
         const ids = new Set(state.pendingGates.map((gate) => gate.gateId));
         if (ids.size) {
           const projected = new Map<string, HumanGatePausedEvent>();

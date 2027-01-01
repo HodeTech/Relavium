@@ -41,7 +41,7 @@ import {
 } from '../permissions/chat-permissions.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { boundAgentView, type BoundAgentView } from '../chat/bound-agent-view.js';
-import { blockedReply, replyProgress } from '../render/tui/chat-recovery.js';
+import { blockedReply, limitSource, replyProgress } from '../render/tui/chat-recovery.js';
 import {
   sessionJsonEvent,
   ownSessionOutput,
@@ -401,7 +401,6 @@ import {
 } from '../render/suspend.js';
 import { DISABLE_BRACKETED_PASTE } from '../render/tui/home-input.js';
 import { MODE_CHANGE_RUNNING_NOTICE } from '../render/tui/chat-input.js';
-import { limitSource } from '../render/tui/chat-recovery.js';
 import {
   errorRecoveryHint,
   contextOverflowRemedy,

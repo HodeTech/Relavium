@@ -22,7 +22,7 @@ export function scriptedReadings(): {
   const stream: LlmProvider['stream'] = async function* (request) {
     await Promise.resolve();
     calls.push(request);
-    const item = /member([0-9]+)/u.exec(JSON.stringify(request.messages))?.[1];
+    const item = /member(\d+)/u.exec(JSON.stringify(request.messages))?.[1];
     if (item === undefined) {
       yield* textTurn('Ordinary answer');
       return;
@@ -191,7 +191,7 @@ export async function exerciseComparison(
     expect(calls).toHaveLength(before + count);
     for (const call of calls.slice(before)) {
       expect(call.tools ?? []).toHaveLength(0);
-      expect(JSON.stringify(call.messages).match(/member[0-9]+/gu)).toHaveLength(1);
+      expect(JSON.stringify(call.messages).match(/member\d+/gu)).toHaveLength(1);
     }
     expect(r.words()).toContain(String(status.supported) + '/' + String(rows) + ' supported');
     select('row/member3');
@@ -251,7 +251,7 @@ export async function exerciseComparison(
       expect(request?.tools).toBeUndefined();
       const serialized = JSON.stringify(request?.messages);
       expect(serialized).not.toMatch(/PRIVATE_INPUT|Ordinary answer|Ordinary summary/u);
-      expect(serialized.match(/member[0-9]/gu)).toHaveLength(6);
+      expect(serialized.match(/member\d/gu)).toHaveLength(6);
       expect(serialized.includes('missing')).toBe(!repair);
       const fresh = run.inspect();
       expect(fresh.check).toMatchObject({ state: 'agrees', cost: root.cost() - after });

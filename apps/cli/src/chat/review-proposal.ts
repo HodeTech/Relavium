@@ -70,7 +70,7 @@ function snapshot(host: ProposalHost) {
 
 export function considerReview(host: ProposalHost, value: unknown) {
   const hint = reviewIntent(host.mandate, host.instruction);
-  if (!hint || hint.purpose !== 'review' || !hint.current())
+  if (hint?.purpose !== 'review' || !hint.current())
     return { state: 'inactive', purpose: hint?.purpose } as const;
   if ('residency' in host) return { state: 'held', reason: 'scope' } as const;
   const revision = snapshot(host);
@@ -126,7 +126,7 @@ export function considerReview(host: ProposalHost, value: unknown) {
           estimate: quote.estimate,
           validThrough: quote.validThrough,
         };
-      return;
+      return undefined;
     },
   });
   if (!hint.current()) return { state: 'inactive', purpose: hint.purpose } as const;

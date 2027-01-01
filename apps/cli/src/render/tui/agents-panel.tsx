@@ -117,13 +117,12 @@ function liveReviews(port: HostedActivityPort | undefined) {
     const total = 1 + Number(!!release) + Number(!!comparison);
     return total === 1 ? 'Integration review' : total + ' reviews';
   }
-  return release
-    ? comparison
-      ? '2 reviews'
-      : 'Release review'
-    : comparison
-      ? 'Independent readings'
-      : undefined;
+  if (release) {
+    if (comparison) return '2 reviews';
+    return 'Release review';
+  }
+  if (comparison) return 'Independent readings';
+  return undefined;
 }
 export function useReviewDock(port: HostedActivityPort | undefined) {
   const op = port?.delegations?.operator;
@@ -295,53 +294,60 @@ export function AgentsPanel(
     const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
     const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
     const unresolved = props.page?.unresolved ?? 0;
-    const detailed = props.review
-      ? [
+    const activityDetails = () => {
+      if (props.review)
+        return [
           'Activity',
           ...(unresolved ? [alerts(unresolved)] : []),
           props.review,
           ...(visible.length ? [summary] : []),
           ...(workflows ? [workflowWords] : []),
-        ].join(separator)
-      : visible.length === 0
-        ? `Activity${separator}${workflowWords}`
-        : [
-            'Activity',
-            summary,
-            ...(unresolved ? [alerts(unresolved)] : []),
-            ...(workflows ? [workflowWords] : []),
-          ].join(separator);
+        ].join(separator);
+      if (visible.length === 0) return `Activity${separator}${workflowWords}`;
+      return [
+        'Activity',
+        summary,
+        ...(unresolved ? [alerts(unresolved)] : []),
+        ...(workflows ? [workflowWords] : []),
+      ].join(separator);
+    };
+    const detailed = activityDetails();
     const attention =
       props.page?.attention ?? counts.waiting + (props.page?.unresolved ?? counts.failed);
     const focus = ['Activity', ...(attention ? [alerts(attention)] : [])].join(separator);
     const review = [focus, props.review].join(separator);
-    const compact = props.review
-      ? review.length + (plain ? 12 : 9) <= (props.columns ?? 80)
-        ? review
-        : focus
-      : [
-          'Activity',
-          ...(attention ? [alerts(attention)] : []),
-          String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
-          ...(workflows ? [workflowWords] : []),
-        ].join(attention ? ' ' : separator);
+    const compactActivity = () => {
+      if (props.review) {
+        if (review.length + (plain ? 12 : 9) <= (props.columns ?? 80)) return review;
+        return focus;
+      }
+      return [
+        'Activity',
+        ...(attention ? [alerts(attention)] : []),
+        String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
+        ...(workflows ? [workflowWords] : []),
+      ].join(attention ? ' ' : separator);
+    };
+    const compact = compactActivity();
     return { detailed, compact };
   };
   const { detailed, compact } = workerHeadings();
   // Counts and labels above are fixed single-cell text. Keep the opener on the same line.
+  const openerWidth = plain ? 12 : 9;
   const activityHeader = () => {
     if (
       visible.length &&
       !props.state.open &&
-      detailed.length + (props.review ? shortcut.text.length + 3 : plain ? 12 : 9) >
+      detailed.length + (props.review ? shortcut.text.length + 3 : openerWidth) >
         (props.columns ?? 80)
     )
       return compact;
     return detailed;
   };
   const header = activityHeader();
-  const hint = props.state.open
-    ? legendItems(
+  const panelHint = () => {
+    if (props.state.open)
+      return legendItems(
         [
           { keys: '↑/↓', verb: 'select' },
           { keys: 's', verb: 'stop' },
@@ -349,10 +355,11 @@ export function AgentsPanel(
           { keys: 'Esc', verb: props.running === true ? 'stops the turn' : 'close' },
         ],
         plain,
-      )
-    : header.length + shortcut.text.length + 3 <= (props.columns ?? 80)
-      ? shortcut
-      : legendItems([{ keys: '↓', verb: 'open' }], plain);
+      );
+    if (header.length + shortcut.text.length + 3 <= (props.columns ?? 80)) return shortcut;
+    return legendItems([{ keys: '↓', verb: 'open' }], plain);
+  };
+  const hint = panelHint();
   // Keep a long control legend separate from the label. Reserve the
   // two side cells and a gap before deciding whether counts will fit.
   const title =

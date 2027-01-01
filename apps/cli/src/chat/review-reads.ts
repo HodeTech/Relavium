@@ -17,6 +17,11 @@ interface Receipt {
   readonly member: Readonly<SuppliedMember>;
 }
 
+const readDefaults = Object.freeze({
+  receiptCapacity: REVIEW_LIMITS.observations,
+  readBytes: REVIEW_LIMITS.evidenceBytes,
+});
+
 export class ReviewReads {
   readonly #source: Source;
   readonly #cache = new Map<object, Map<string, Readonly<SuppliedMember>>>();
@@ -37,10 +42,7 @@ export class ReviewReads {
     {
       receiptCapacity,
       readBytes,
-    }: { readonly receiptCapacity: number; readonly readBytes: number } = {
-      receiptCapacity: REVIEW_LIMITS.observations,
-      readBytes: REVIEW_LIMITS.evidenceBytes,
-    },
+    }: { readonly receiptCapacity: number; readonly readBytes: number } = readDefaults,
   ) {
     this.#maxBytes =
       Number.isSafeInteger(readBytes) && readBytes >= 0 && readBytes <= REVIEW_LIMITS.evidenceBytes

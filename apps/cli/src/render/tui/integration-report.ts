@@ -12,25 +12,21 @@ export function integrationReport(job: IntegrationReview, scope: string, candida
   );
   const missing = job.missingSupport();
   const uncertain = files.some((row) => row.effect === 'uncertain') || disposition === 'uncertain';
-  const next = uncertain
-    ? 'Reconcile the original operation before any further action.'
-    : disposition === 'denied'
-      ? 'Command denied. Do not retry or send it to another reader.'
-      : disposition === 'running'
-        ? 'Wait for the approved check to finish.'
-        : !current || check === 'stale'
-          ? 'Review the changed inputs before another check.'
-          : stopped
-            ? 'Work stopped. Review each file and any pending effects.'
-            : missing.length
-              ? 'Obtain supporting evidence for each proposed change before review.'
-              : !sealed
-                ? 'Review the proposal. Each edit and command needs its own permission.'
-                : check === 'verified'
-                  ? 'Selected checks verified. Publication requires a separate decision.'
-                  : check === 'pending'
-                    ? 'Check the remaining file decisions and test selection.'
-                    : 'Check the recorded outcome. No automatic retry or alternate reader.';
+  const recommendedAction = () => {
+    if (uncertain) return 'Reconcile the original operation before any further action.';
+    if (disposition === 'denied')
+      return 'Command denied. Do not retry or send it to another reader.';
+    if (disposition === 'running') return 'Wait for the approved check to finish.';
+    if (!current || check === 'stale') return 'Review the changed inputs before another check.';
+    if (stopped) return 'Work stopped. Review each file and any pending effects.';
+    if (missing.length) return 'Obtain supporting evidence for each proposed change before review.';
+    if (!sealed) return 'Review the proposal. Each edit and command needs its own permission.';
+    if (check === 'verified')
+      return 'Selected checks verified. Publication requires a separate decision.';
+    if (check === 'pending') return 'Check the remaining file decisions and test selection.';
+    return 'Check the recorded outcome. No automatic retry or alternate reader.';
+  };
+  const next = recommendedAction();
   const lines = [
     'Integration · ' + check,
     next,
@@ -43,7 +39,7 @@ export function integrationReport(job: IntegrationReview, scope: string, candida
     'Conflicting recommendations · ' + (disagreements.join(', ') || 'none recorded'),
     ...files.flatMap(({ file, effect }, i) => {
       const change = plan.changes[i];
-      if (!change) throw Error('Missing reviewed change.');
+      if (!change) throw new Error('Missing reviewed change.');
       return [
         file + ' · ' + effect + ' · rule ' + change.rule,
         'Content · ' + change.before + ' to ' + change.after,

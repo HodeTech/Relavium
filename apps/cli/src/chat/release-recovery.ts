@@ -71,7 +71,7 @@ export function prepareReleaseStorage(
     terms,
     current,
     activate(approved: typeof terms) {
-      if (!current() || approved !== terms) throw Error('Review storage changed.');
+      if (!current() || approved !== terms) throw new Error('Review storage changed.');
       const writer = admitRecovery(
         db,
         access,
@@ -93,29 +93,30 @@ export function prepareReleaseStorage(
           writer.ready();
           const permit = lease && grants.get(lease);
           if (permit ? !permit() : [...grants.values()].some((check) => !check()))
-            throw Error('Inspection withdrawn.');
+            throw new Error('Inspection withdrawn.');
         },
         count: () => committed,
         begin(lease: ReleaseLease, child: SessionChildOwner) {
           const target = index.get(lease.subject);
-          if (!target) throw Error('Missing original position.');
+          if (!target) throw new Error('Missing original position.');
           if (lease.role === 'recheck' && !targets.has(lease.subject))
             targets.set(lease.subject, fixed.length + targets.size + 1);
           const position = lease.role === 'recheck' ? targets.get(lease.subject) : target;
           const r = position && requirements[position - 1];
           if (!position || !r || r.role !== lease.role)
-            throw Error('Missing retained requirement.');
+            throw new Error('Missing retained requirement.');
           const depends = (lease.role === 'recheck' ? [target] : r.after).map((position) => ({
             position,
             revision: versions.get(position) ?? 0,
           }));
-          if (depends.some((d) => !d.revision)) throw Error('Required original is not durable.');
+          if (depends.some((d) => !d.revision))
+            throw new Error('Required original is not durable.');
           const original = requirements[target - 1];
-          if (!original) throw Error('Missing original.');
+          if (!original) throw new Error('Missing original.');
           const permits = () =>
             access.permits(structuredClone(r), child.childRunId) &&
             (original === r || access.permits(structuredClone(original), child.childRunId));
-          if (!permits()) throw Error('Unavailable reader.');
+          if (!permits()) throw new Error('Unavailable reader.');
           grants.set(lease, permits);
           const identity = writer.begin(
             position,
@@ -131,7 +132,7 @@ export function prepareReleaseStorage(
         },
         settle(lease: ReleaseLease, receipt: ReleaseReceipt, verdict: ReviewCapture['verdict']) {
           const entry = live.get(lease);
-          if (!entry) throw Error('Missing durable attempt.');
+          if (!entry) throw new Error('Missing durable attempt.');
           const { child, header } = entry;
           const revision = writer.capture(child, {
             ...header,

@@ -93,7 +93,7 @@ export function instructionReviewRecord(
     dependencies.some((item) => item.body.kind !== 'nested_instruction') ||
     new Set(dependencies.map((item) => item.member)).size !== dependencies.length
   )
-    throw Error('Invalid instruction dependencies.');
+    throw new Error('Invalid instruction dependencies.');
   const reader = owner.reader;
   const { active, authorized, audience, instructions } = policy;
   const targets = JSON.stringify(policy.targets);

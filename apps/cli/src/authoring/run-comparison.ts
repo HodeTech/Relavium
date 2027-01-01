@@ -298,12 +298,12 @@ function summary(h: History) {
 function delivery(history: History, step: Step, row: NodeRow) {
   if (step.type !== 'agent') return '';
   const agent = declaration(history, step)?.definition;
-  const bound =
-    step.max_tokens !== undefined
-      ? String(step.max_tokens) + ' (node)'
-      : agent?.max_tokens !== undefined
-        ? String(agent.max_tokens) + ' (agent)'
-        : 'unspecified';
+  const outputBound = () => {
+    if (step.max_tokens !== undefined) return String(step.max_tokens) + ' (node)';
+    if (agent?.max_tokens !== undefined) return String(agent.max_tokens) + ' (agent)';
+    return 'unspecified';
+  };
+  const bound = outputBound();
   return [
     step.require_answer ? 'Answer required' : 'No required-answer check',
     'Declared effort ' + (agent?.reasoning_effort ?? 'unspecified') + ' / output limit ' + bound,

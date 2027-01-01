@@ -1,4 +1,3 @@
-import type { PrivateTextRunPreparation } from '../run-core/prepare-run.js';
 import type { PrivateDispatchRequest, PrivateResumeReview } from '../run-core/private-resume.js';
 import type { ReviewedGate } from '../engine/checkpointer.js';
 import { randomUUID } from 'node:crypto';
@@ -46,6 +45,7 @@ import {
   prepareRun,
   type PrepareRunDeps,
   type PrepareRunRequest,
+  type PrivateTextRunPreparation,
 } from '../run-core/prepare-run.js';
 import type { RunLifetime, RunTerminalView } from '../run-core/run-lifetime.js';
 import { GateOwnedBeforeSubmission, resumeRun } from '../run-core/resume-run.js';

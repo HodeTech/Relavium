@@ -66,7 +66,7 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
   const { lease, signal, agent, session, current } = reader;
   const parent = session.parentUsage;
   const budget = parent?.governor;
-  if (!parent || !budget) throw Error('Missing release budget.');
+  if (!parent || !budget) throw new Error('Missing release budget.');
   const scope = reader.sources.scope(lease, current);
   const build = createDelegationSessionFactory({
     ...session,
@@ -139,9 +139,9 @@ export async function runReleaseReader(reader: Reader): Promise<ReleaseReceipt> 
       child.wiredTools[0] !== 'read_file' ||
       !child.governor
     )
-      throw Error('Unavailable release reader.');
+      throw new Error('Unavailable release reader.');
     const owner = child.bindWorkerUsage(reader.worker, () => lease.generation);
-    if (!owner) throw Error('Missing release owner.');
+    if (!owner) throw new Error('Missing release owner.');
     reader.begin(owner);
     reader.phase?.('registered');
     child.liveEvidence.bindReleaseReader(

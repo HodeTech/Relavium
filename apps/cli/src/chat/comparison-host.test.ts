@@ -472,7 +472,7 @@ it('bounds chat shutdown while retaining the reader until actual release', async
   const { host, requests, tree } = await fixture(undefined, pending);
   const run = start(host, 's member0 v2 ms 7 4');
   try {
-    await vi.waitFor(() => expect(requests.length).toBe(1));
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
     vi.useFakeTimers();
     const closing = host.close();
     await vi.advanceTimersByTimeAsync(3000);

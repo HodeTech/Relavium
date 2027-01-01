@@ -40,21 +40,22 @@ export const installed = process.env['RELAVIUM_RELEASE_INSTALLED'];
 // privately imports chatCommand under an esbuild alias. Refuse ambiguity or
 // changed bundling instead of falling back to workspace implementations.
 function bundle(directory: string) {
-  if (!isAbsolute(directory)) throw Error('Use an absolute path to the checked dist directory');
+  if (!isAbsolute(directory)) throw new Error('Use an absolute path to the checked dist directory');
   const root = realpathSync(directory);
   const names = readdirSync(root);
   const file = (prefix: string) => {
     const matches = names.filter((n) => n.startsWith(prefix) && n.endsWith('.js'));
-    if (matches.length !== 1 || !matches[0]) throw Error('Expected a unique compiled entry point');
+    if (matches.length !== 1 || !matches[0])
+      throw new Error('Expected a unique compiled entry point');
     return join(root, matches[0]);
   };
   const load = async (path: string, key: string) => {
     if (!names.includes(path.slice(root.length + 1)) || realpathSync(path) !== path)
-      throw Error('Expected an ordinary installed chunk');
+      throw new Error('Expected an ordinary installed chunk');
     // eslint-disable-next-line no-restricted-syntax -- the checked CLI bundle names its own local entry points by content hash
     const module: unknown = await import(/* @vite-ignore */ pathToFileURL(path).href);
     if (!module || typeof module !== 'object' || !Object.hasOwn(module, key))
-      throw Error('Missing compiled export');
+      throw new Error('Missing compiled export');
     const value: unknown = Reflect.get(module, key);
     return z.custom<(...args: unknown[]) => unknown>((v) => typeof v === 'function').parse(value);
   };
@@ -67,7 +68,7 @@ function bundle(directory: string) {
         }) ?? [],
     );
     const link = links[0];
-    if (links.length !== 1 || !link) throw Error('Ambiguous installed entry');
+    if (links.length !== 1 || !link) throw new Error('Ambiguous installed entry');
     return load(join(root, link.chunk), link.symbol);
   };
   return { file, load, imported };
@@ -80,7 +81,7 @@ export async function installedAuthoring(directory: string) {
     ...source.matchAll(/createArtifact:([\w$]+)=>([\w$]+)\([\w$]+,"home",!1,\1\)/gu),
   ];
   const local = matches[0]?.[2];
-  if (matches.length !== 1 || !local) throw Error('Authoring entry unavailable');
+  if (matches.length !== 1 || !local) throw new Error('Authoring entry unavailable');
   const invoke = await imported(source, local);
   return async (...args: Parameters<typeof import('../authoring/flow.js').runAuthoringFlow>) => {
     const result: unknown = await invoke(...args);
@@ -93,7 +94,7 @@ async function runtime(directory: string) {
   const dispatch = readFileSync(file('dispatch-'), 'utf8');
   const calls = [...dispatch.matchAll(/continueLatest:!0.{0,80}?\):([\w$]+)\([\w$]+,[\w$]+\)/g)];
   const local = calls[0]?.[1];
-  if (calls.length !== 1 || !local) throw Error('Standalone entry unavailable');
+  if (calls.length !== 1 || !local) throw new Error('Standalone entry unavailable');
   const home = await load(file('drive-home-'), 'driveHome');
   const chat = await imported(dispatch, local);
   // Check both results at the package boundary. No private class identity
@@ -124,10 +125,10 @@ export async function installedDriver(
   home: boolean,
   prepare: (cwd: string, dbpath: string) => Trial,
 ) {
-  if (!installed) throw Error('Expected installed distribution');
+  if (!installed) throw new Error('Expected installed distribution');
   // A worker thread's environment may differ from the native home
   // resolver used by the compiled chat command. Refuse before import.
-  if (!isMainThread) throw Error('Installed drivers require --pool=forks');
+  if (!isMainThread) throw new Error('Installed drivers require --pool=forks');
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relavium-opack-dir-')));
   cleanups.push(() => {
     vi.unstubAllEnvs();
@@ -135,7 +136,7 @@ export async function installedDriver(
   });
   vi.stubEnv('HOME', dir);
   vi.stubEnv('USERPROFILE', dir);
-  if (realpathSync(homedir()) !== dir) throw Error('Cannot isolate the installed driver home');
+  if (realpathSync(homedir()) !== dir) throw new Error('Cannot isolate the installed driver home');
   const cwd = join(dir, 'project');
   mkdirSync(join(cwd, '.relavium'), { recursive: true, mode: 0o700 });
   mkdirSync(join(dir, '.relavium'), { mode: 0o700 });
@@ -220,7 +221,7 @@ export async function installedDriver(
     try {
       await vi.waitFor(() => expect(controller).toBeDefined(), { timeout: 6000 });
       const current = controller;
-      if (!current) throw Error('Missing Home controller');
+      if (!current) throw new Error('Missing Home controller');
       for (const ch of 'Hello') current.handleKey(ch, {});
       current.handleKey('', { return: true });
       await vi.waitFor(
@@ -231,7 +232,7 @@ export async function installedDriver(
         timeout: 6000,
       });
       const session = current.getSnapshot().session;
-      if (!session) throw Error('Missing root');
+      if (!session) throw new Error('Missing root');
       await check(session);
       visited = true;
     } finally {

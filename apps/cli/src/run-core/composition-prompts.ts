@@ -19,10 +19,11 @@ export interface CompositionInteraction {
   readonly review: (card: TreeReview, signal: AbortSignal) => Promise<boolean>;
   readonly prompter: GatePrompter;
 }
+type GateAnswer = GateDecision | 'park' | undefined;
 interface Ticket {
   readonly event: HumanGatePausedEvent;
   readonly signal: AbortSignal;
-  readonly answer: (result: GateDecision | 'park' | undefined) => void;
+  readonly answer: (result: GateAnswer) => void;
 }
 
 /** A child never reads the terminal directly. The same drive loop that
@@ -86,14 +87,11 @@ export class CompositionPrompts {
   listen(wake: () => void) {
     this.#wake = wake;
   }
-  ask = (
-    event: HumanGatePausedEvent,
-    signal: AbortSignal,
-  ): Promise<GateDecision | 'park' | undefined> => {
+  ask = (event: HumanGatePausedEvent, signal: AbortSignal): Promise<GateAnswer> => {
     if (this.#closed || signal.aborted) return Promise.resolve(undefined);
     if (this.#parked) return Promise.resolve('park');
     return new Promise((resolve) => {
-      const finish = (answer: GateDecision | 'park' | undefined) => {
+      const finish = (answer: GateAnswer) => {
         if (!this.#waiting.delete(ticket)) return;
         signal.removeEventListener('abort', retire);
         resolve(answer);

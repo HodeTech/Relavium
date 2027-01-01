@@ -115,7 +115,7 @@ for (const { position, originals } of plan.slice(0, 186)) {
       usageReceipt: receipt,
     })
   )
-    throw Error('No durable cost');
+    throw new Error('No durable cost');
   if (position === 186) cut('charged');
   owner.capture(child, {
     ...header,
@@ -130,9 +130,9 @@ for (const { position, originals } of plan.slice(0, 186)) {
 cut('captured');
 const reader = recoveryHistory(db, access);
 const view = reader.inspect(owner.key);
-if (!reader.remove(owner.key, view.revision, [2, 3], () => true)) throw Error('No deletion');
+if (!reader.remove(owner.key, view.revision, [2, 3], () => true)) throw new Error('No deletion');
 cut('removed');
 const after = reader.inspect(owner.key);
-if (!reader.remove(owner.key, after.revision, undefined, () => true)) throw Error('No purge');
+if (!reader.remove(owner.key, after.revision, undefined, () => true)) throw new Error('No purge');
 cut('purged');
-throw Error('Unreached interruption');
+throw new Error('Unreached interruption');

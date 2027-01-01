@@ -66,7 +66,7 @@ export class SingleRead {
       return 'This assignment permits exactly one read. Stop without retrying.';
     }
     this.#stage = 'proposed';
-    return;
+    return undefined;
   }
 
   dispatch(tool: string): void {

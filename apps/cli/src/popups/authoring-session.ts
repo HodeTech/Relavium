@@ -25,6 +25,11 @@ export function openAuthoringPopup(
   let id: 'library' | 'author' | 'create' = 'create';
   if (libraryOnly) id = 'library';
   else if (authorOnly) id = 'author';
+  const creationHint = () => {
+    if (libraryOnly) return 'Choose a source. Templates are definitions, not runs.';
+    if (controls.unavailable) return unavailableProcedures;
+    return 'Choose an authoring action.';
+  };
   return request.host.openForUser(
     {
       id,
@@ -35,11 +40,7 @@ export function openAuthoringPopup(
           name: 'Choose',
           content: {
             kind: 'list',
-            lead: libraryOnly
-              ? 'Choose a source. Templates are definitions, not runs.'
-              : controls.unavailable
-                ? unavailableProcedures
-                : 'Choose an authoring action.',
+            lead: creationHint(),
             rows: choices.map((choice) => ({
               id: choice.value,
               label: choice.label,

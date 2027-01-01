@@ -188,7 +188,7 @@ it.skipIf(!installed).each(cases)(
         if (!owner) throw Error('Missing release owner');
         const v = owner.review(true);
         if (!v || !v.storage) throw Error('Missing review');
-        expect(requests.length).toBe(0);
+        expect(requests).toHaveLength(0);
         const start = performance.now();
         owner.confirm(v, v.storage);
         const run = owner.current;
@@ -230,7 +230,7 @@ it.skipIf(!installed).each(cases)(
           storageFailed: false,
         });
         expect(requests).toHaveLength(2 * expected);
-        expect(receipts.length).toBe(status.reads);
+        expect(receipts).toHaveLength(status.reads);
         inventory.dispositions(status);
         inventory.live(status, receipts);
         microcents = status.microcents;
@@ -295,7 +295,7 @@ it.skipIf(!installed).each(cases)(
         db.sqlite.close();
       }
     }
-    expect(requests.length).toBe(2 * (size + Number(repair)));
+    expect(requests).toHaveLength(2 * (size + Number(repair)));
     expect(greeted()).toBe(home);
   },
   110000,

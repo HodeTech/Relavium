@@ -72,12 +72,12 @@ export async function compareExamples(
   const counts = (side: typeof diff.before) => side.verified + ' of ' + side.required + ' verified';
   const total = after.review.plan.order.length;
   const affected = diff.affected.length;
-  const scope =
-    affected === 0
-      ? 'No steps flagged for review.'
-      : affected === total
-        ? 'Review all ' + total + ' steps.'
-        : 'Review ' + affected + ' of ' + total + ' steps.';
+  const scopeLabel = () => {
+    if (affected === 0) return 'No steps flagged for review.';
+    if (affected === total) return 'Review all ' + total + ' steps.';
+    return 'Review ' + affected + ' of ' + total + ' steps.';
+  };
+  const scope = scopeLabel();
   const lines = [
     (diff.comparable ? '' : 'Not comparable. ') + scope,
     ...(revision

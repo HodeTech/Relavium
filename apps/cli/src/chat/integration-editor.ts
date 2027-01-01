@@ -64,10 +64,12 @@ export function observeIntegration(
   const owner = {};
   const review = new IntegrationReview(owner, binding.plan);
   for (const finding of binding.findings) {
-    if (review.observeFinding(finding) === 'invalid') throw Error('Invalid integration evidence.');
+    if (review.observeFinding(finding) === 'invalid')
+      throw new Error('Invalid integration evidence.');
   }
   let generation = binding.generation();
-  if (!Number.isSafeInteger(generation) || generation < 0) throw Error('Invalid input generation.');
+  if (!Number.isSafeInteger(generation) || generation < 0)
+    throw new Error('Invalid input generation.');
   let publishing: string | undefined;
   const read = () => {
     const live = binding.read();
@@ -137,7 +139,7 @@ export function observeIntegration(
         live.candidate !== candidate ||
         state(claim) !== 'prepared'
       )
-        throw Error('Review the current operation.');
+        throw new Error('Review the current operation.');
       started = claim;
     };
     const outcome = () => {

@@ -209,14 +209,15 @@ export async function publishProcedureFile<T>(
     return result;
   } finally {
     if (signal.aborted) {
-      const message =
-        kind === 'workflow'
-          ? confirmed
-            ? 'Workflow saved. Examples were not saved.'
-            : 'Check the workflow destination before retrying.'
-          : confirmed
-            ? 'Workflow and examples saved.'
-            : 'Workflow already saved. Check the examples file before retrying.';
+      const saveMessage = () => {
+        if (kind === 'workflow') {
+          if (confirmed) return 'Workflow saved. Examples were not saved.';
+          return 'Check the workflow destination before retrying.';
+        }
+        if (confirmed) return 'Workflow and examples saved.';
+        return 'Workflow already saved. Check the examples file before retrying.';
+      };
+      const message = saveMessage();
       try {
         if (options.onInterruptedSave) options.onInterruptedSave(message);
         else if (flow.committedNote) flow.committedNote(message);
@@ -402,17 +403,16 @@ export async function procedureFlow(
     const { source, cases, id, file, savedExamples } = procedure;
     if (file && !file.current()) return stale(flow);
     const status = summary(result, initial.suite.cases.length);
+    const saveOutcome = () => {
+      if (file) {
+        if (savedExamples) return 'Workflow and examples saved';
+        return 'Workflow saved, examples in memory';
+      }
+      return 'Local draft, closing discards this review';
+    };
     const choice = await flow.at(2).select({
       message: 'Review ' + id,
-      details: [
-        status,
-        file
-          ? savedExamples
-            ? 'Workflow and examples saved'
-            : 'Workflow saved, examples in memory'
-          : 'Local draft, closing discards this review',
-        'No live execution. No inherited approvals.',
-      ],
+      details: [status, saveOutcome(), 'No live execution. No inherited approvals.'],
       escape: 'back',
       options: [
         { value: 'goal', label: 'Review inputs and decisions' },

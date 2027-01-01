@@ -239,13 +239,13 @@ function checkAction(status: Status): PopupListRow | undefined {
 }
 function progress(status: Status): PopupContent {
   const expired = !status.positions.length;
-  const label = status.complete
-    ? 'Verified'
-    : status.finished
-      ? 'Partial'
-      : status.stopped
-        ? 'Stopping'
-        : 'In progress';
+  const reviewLabel = () => {
+    if (status.complete) return 'Verified';
+    if (status.finished) return 'Partial';
+    if (status.stopped) return 'Stopping';
+    return 'In progress';
+  };
+  const label = reviewLabel();
   const rows: PopupListRow[] = [
     {
       id: 'overview',
@@ -422,6 +422,15 @@ function decision(name: string, back: number, verb: string): PopupStep {
   };
 }
 
+function setReaderHold(child: PopupContext, active: ComparisonRun, status: Status, id: string) {
+  if (status.finished) return child.notify('The readers have finished.');
+  const mode = id === 'starts' || id === 'resume-starts' ? 'starts' : 'spending';
+  const pause = id === mode;
+  if ((mode === 'starts' ? status.paused : status.held) === pause)
+    return child.notify('The hold changed. Review the current action.');
+  if (!active.hold(mode, pause)) child.notify('The comparison has ended.');
+}
+
 export function openComparison(
   parent: PopupContext,
   origin: PopupSpec['origin'],
@@ -507,12 +516,11 @@ export function openComparison(
       const lostRoot = rootVisible && !status.check;
       // Keep the visibility guard active while each setContent publishes
       // synchronously. No subscriber may see a retired preview or verdict.
-      const inspection = () =>
-        !status.positions.length
-          ? report(['This reading is no longer available.'])
-          : selected
-            ? detail(active, selected, status)
-            : overview(status);
+      const inspection = () => {
+        if (!status.positions.length) return report(['This reading is no longer available.']);
+        if (selected) return detail(active, selected, status);
+        return overview(status);
+      };
       if (lostRoot) {
         child.discardNotices();
         clean();
@@ -617,36 +625,132 @@ export function openComparison(
     timer = setTimeout(() => child.close('Review expired. Nothing sent.'), 300000);
     timer.unref?.();
   };
+
+  function readComparison(child: PopupContext, input: string | undefined) {
+    const answer = checkDeclaredTable(input ?? '') ?? compareSupplied(input ?? '');
+    if (!answer.ok) {
+      child.setContent(
+        entry,
+        report([answer.reason, 'Paste the complete table again. Nothing sent.']),
+      );
+      return;
+    }
+    if ('lines' in answer) {
+      child.setContent(localView, report(answer.lines), undefined, 'close');
+      child.goToStep(localView);
+      return;
+    }
+    text = input ?? '';
+    local = answer;
+    const max = owner.maxReaders;
+    child.setContent(
+      localView,
+      report(localResult(answer, max)),
+      undefined,
+      answer.rows.length && answer.rows.length <= max ? 'options' : 'close',
+    );
+    child.goToStep(localView);
+  }
+
+  function reviewCheck(child: PopupContext, checkOwner: NonNullable<ComparisonRun['check']>) {
+    if (!idle() || child.activityIdle?.() === false)
+      return child.notify('Wait for the current turn to finish.');
+    const proposal = checkOwner.preview();
+    if (typeof proposal === 'string') return child.notify(proposal);
+    reviewed = proposal;
+    return show(child, check, report(checkLines(proposal)));
+  }
+
+  function inspectLive(child: PopupContext, active: ComparisonRun, id: string | undefined) {
+    const status = active.inspect();
+
+    if (
+      id === 'starts' ||
+      id === 'spending' ||
+      id === 'resume-starts' ||
+      id === 'resume-spending'
+    ) {
+      return setReaderHold(child, active, status, id);
+    }
+    if (id === 'hold-check' || id === 'resume-check') {
+      const pause = id === 'hold-check';
+      if (
+        status.check?.state !== 'waiting' ||
+        status.check.held === pause ||
+        !active.hold('spending', pause)
+      )
+        child.notify('The model check changed. Inspect the result.');
+      return;
+    }
+    if (id === 'check' && active.check) return reviewCheck(child, active.check);
+    if (id === 'cancelCheck')
+      return show(
+        child,
+        cancelCheck,
+        report([
+          'Stop the extra model check? Sent calls may still incur charges. The readings remain available.',
+        ]),
+      );
+    if (id === 'stop')
+      return show(
+        child,
+        stop,
+        report([
+          'Stop all outstanding readers?',
+          'Cancel active calls and release unused funds. Sent requests can still incur charges. Verified results remain until expiry.',
+        ]),
+      );
+    if (id === 'dismiss' && status.finished)
+      return show(
+        child,
+        dismiss,
+        report([
+          'Discard this comparison and all its live results?',
+          'You cannot reopen these readings. Charges stay in /cost.',
+        ]),
+      );
+    if (id === 'overview' || id === 'checkInfo' || id?.startsWith('row/')) {
+      selected = id.startsWith('row/') ? id.slice(4) : undefined;
+      return show(child, inspect, selected ? detail(active, selected, status) : overview(status));
+    }
+    return child.close();
+  }
+
+  const decisionPrompt = (step: number) => {
+    if (step === check && reviewed)
+      return (
+        'Send all ' +
+        String(reviewed.required) +
+        ' rows with ' +
+        String(reviewed.supported) +
+        ' supported? Up to ' +
+        formatUsdExact(reviewed.ceiling) +
+        ' extra.'
+      );
+    if (step === cancelCheck) return 'Stop this model check?';
+    if (step === dismiss) return 'Discard live results?';
+    if (step === stop) return 'Stop all remaining readers?';
+    if (step === extra && plan)
+      return 'Start with one optional replacement for ' + String(plan.replacement) + '?';
+    if (plan?.replacement) return 'Approve initial calls and review the extra call?';
+    return 'Start the reviewed readers?';
+  };
+
+  function confirmComparison(child: PopupContext, step: number) {
+    if (!child.reportRead()) return child.notify('Read the complete decision before confirming.');
+    const prompt = decisionPrompt(step);
+    child.discardNotices();
+    child.setContent(step, report([prompt]), [], false);
+    if (!child.armReviewedChord()) child.close('No action taken.');
+  }
+
   const result = parent.openChild(spec, {
     stillVisible: () =>
       !run || (owner.current === run && (cleared || run.available()) && rootCurrent(run)),
     enter: (child, row, input) => {
       const step = child.stepIndex();
       if (step === entry) {
-        const answer = checkDeclaredTable(input ?? '') ?? compareSupplied(input ?? '');
-        if (!answer.ok) {
-          child.setContent(
-            entry,
-            report([answer.reason, 'Paste the complete table again. Nothing sent.']),
-          );
-          return;
-        }
-        if ('lines' in answer) {
-          child.setContent(localView, report(answer.lines), undefined, 'close');
-          child.goToStep(localView);
-          return;
-        }
-        text = input ?? '';
-        local = answer;
-        const max = owner.maxReaders;
-        child.setContent(
-          localView,
-          report(localResult(answer, max)),
-          undefined,
-          answer.rows.length && answer.rows.length <= max ? 'options' : 'close',
-        );
-        child.goToStep(localView);
-        return;
+        return readComparison(child, input);
       }
       if (step === localView) {
         if (!local) return child.close();
@@ -659,71 +763,7 @@ export function openComparison(
         return child.close();
       }
       if (step === live && run && owner.current === run) {
-        const status = run.inspect();
-        const id = row?.id;
-        if (
-          id === 'starts' ||
-          id === 'spending' ||
-          id === 'resume-starts' ||
-          id === 'resume-spending'
-        ) {
-          if (status.finished) return child.notify('The readers have finished.');
-          const mode = id === 'starts' || id === 'resume-starts' ? 'starts' : 'spending';
-          const pause = id === mode;
-          if ((mode === 'starts' ? status.paused : status.held) === pause)
-            return child.notify('The hold changed. Review the current action.');
-          if (!run.hold(mode, pause)) child.notify('The comparison has ended.');
-          return;
-        }
-        if (id === 'hold-check' || id === 'resume-check') {
-          const pause = id === 'hold-check';
-          if (
-            status.check?.state !== 'waiting' ||
-            status.check.held === pause ||
-            !run.hold('spending', pause)
-          )
-            child.notify('The model check changed. Inspect the result.');
-          return;
-        }
-        if (id === 'check' && run.check) {
-          if (!idle() || child.activityIdle?.() === false)
-            return child.notify('Wait for the current turn to finish.');
-          const proposal = run.check.preview();
-          if (typeof proposal === 'string') return child.notify(proposal);
-          reviewed = proposal;
-          return show(child, check, report(checkLines(proposal)));
-        }
-        if (id === 'cancelCheck')
-          return show(
-            child,
-            cancelCheck,
-            report([
-              'Stop the extra model check? Sent calls may still incur charges. The readings remain available.',
-            ]),
-          );
-        if (id === 'stop')
-          return show(
-            child,
-            stop,
-            report([
-              'Stop all outstanding readers?',
-              'Cancel active calls and release unused funds. Sent requests can still incur charges. Verified results remain until expiry.',
-            ]),
-          );
-        if (id === 'dismiss' && status.finished)
-          return show(
-            child,
-            dismiss,
-            report([
-              'Discard this comparison and all its live results?',
-              'You cannot reopen these readings. Charges stay in /cost.',
-            ]),
-          );
-        if (id === 'overview' || id === 'checkInfo' || id?.startsWith('row/')) {
-          selected = id.startsWith('row/') ? id.slice(4) : undefined;
-          return show(child, inspect, selected ? detail(run, selected, status) : overview(status));
-        }
-        return child.close();
+        return inspectLive(child, run, row?.id);
       }
       if (
         step === initial ||
@@ -733,31 +773,7 @@ export function openComparison(
         step === check ||
         step === cancelCheck
       ) {
-        if (!child.reportRead())
-          return child.notify('Read the complete decision before confirming.');
-        const prompt =
-          step === check && reviewed
-            ? 'Send all ' +
-              String(reviewed.required) +
-              ' rows with ' +
-              String(reviewed.supported) +
-              ' supported? Up to ' +
-              formatUsdExact(reviewed.ceiling) +
-              ' extra.'
-            : step === cancelCheck
-              ? 'Stop this model check?'
-              : step === dismiss
-                ? 'Discard live results?'
-                : step === stop
-                  ? 'Stop all remaining readers?'
-                  : step === extra && plan
-                    ? 'Start with one optional replacement for ' + String(plan.replacement) + '?'
-                    : plan?.replacement
-                      ? 'Approve initial calls and review the extra call?'
-                      : 'Start the reviewed readers?';
-        child.discardNotices();
-        child.setContent(step, report([prompt]), [], false);
-        if (!child.armReviewedChord()) child.close('No action taken.');
+        return confirmComparison(child, step);
       }
     },
     chord: (child) => {

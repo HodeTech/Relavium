@@ -120,8 +120,10 @@ export function treeReview(
       if (attempts === undefined)
         throw new CliError('invalid_invocation', 'The reviewed route is unavailable.');
       if (!showsPrices) {
-        details.push('Default output estimate for budgeting · ' + String(estimate) + ' tokens');
-        details.push('Prices per million tokens · fallback routes in order');
+        details.push(
+          'Default output estimate for budgeting · ' + String(estimate) + ' tokens',
+          'Prices per million tokens · fallback routes in order',
+        );
         showsPrices = true;
       }
       if (index === 0) {

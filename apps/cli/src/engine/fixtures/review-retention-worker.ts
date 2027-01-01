@@ -6,12 +6,12 @@ import type { ReviewRequirement } from '@relavium/core';
 import { admitRecovery, recoveryHistory } from '../../chat/review-recovery.js';
 
 const [, , path, cut] = process.argv;
-if (!path || !cut) throw Error('Missing control');
+if (!path || !cut) throw new Error('Missing control');
 function barrier(stage: string) {
   if (cut !== stage) return;
   writeSync(1, 'READY\n');
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
-  throw Error('Parent left before the planned interruption');
+  throw new Error('Parent left before the planned interruption');
 }
 const { db, sqlite } = createClient(path);
 runMigrations(db, { dbPath: path });
@@ -69,8 +69,8 @@ for (const r of plan.slice(0, 186)) {
 barrier('committed');
 const history = recoveryHistory(db, access);
 const view = history.inspect(writer.key);
-if (view.report.supported !== 186) throw Error('Acknowledgement failed');
+if (view.report.supported !== 186) throw new Error('Acknowledgement failed');
 barrier('acknowledged');
 history.remove(writer.key, view.revision, [12], () => true);
 barrier('removed');
-throw Error('Unknown boundary');
+throw new Error('Unknown boundary');

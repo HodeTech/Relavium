@@ -34,7 +34,7 @@ export async function inspectPages(
 ): Promise<boolean> {
   const rows = previewRows(source);
   const pages = Math.max(1, Math.ceil(rows.length / 4));
-  const inRange = (raw: string) => /^[1-9][0-9]*$/u.test(raw) && Number(raw) <= pages;
+  const inRange = (raw: string) => /^[1-9]\d*$/u.test(raw) && Number(raw) <= pages;
   const canJump = !requireReview && pages > 4;
   let page = 0;
   while (!signal.aborted) {

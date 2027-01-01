@@ -104,7 +104,7 @@ function prepare(ctx: ComparisonContext, text: string, replacement?: string): Pe
   if (!destination || !isBuiltInLlmProviderId(provider))
     return 'Choose a verified official text model.';
   const connection = host.providers.captureConnection?.(provider);
-  if (!connection || !connection()) return 'Review this model connection before continuing.';
+  if (!connection?.()) return 'Review this model connection before continuing.';
   const workspace = observePathIdentity(host.cwd, 'directory');
   const price = structuredClone(priceModel(model, parent.resolvePrice));
   const outputTokens = Math.min(1024, price.maxOutputTokens, host.chat.maxTokens ?? 1024);

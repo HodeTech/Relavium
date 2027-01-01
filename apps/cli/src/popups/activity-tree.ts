@@ -356,16 +356,18 @@ export class ActivityTree {
         .join(' ');
       const family = worker.depth > 1 ? 'from ' + clipLine(workerParent(op, worker), 14) : '';
       const same = shared.has(flowLine(worker.task).trim());
-      const report =
-        worker.status === 'completed'
-          ? worker.resultAvailable
-            ? 'local report'
-            : 'no report'
-          : worker.status === 'failed'
-            ? worker.resultAvailable
-              ? 'partial report'
-              : 'no report'
-            : '';
+      const workerReport = () => {
+        if (worker.status === 'completed') {
+          if (worker.resultAvailable) return 'local report';
+          return 'no report';
+        }
+        if (worker.status === 'failed') {
+          if (worker.resultAvailable) return 'partial report';
+          return 'no report';
+        }
+        return '';
+      };
+      const report = workerReport();
       const delivery = op?.delivery?.(worker.id, worker.revision);
       const cost = formatWorkerCost(worker).full;
       const detail = [

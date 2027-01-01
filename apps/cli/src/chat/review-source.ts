@@ -267,7 +267,7 @@ export function observedReview(
         signal.removeEventListener('abort', close);
       }
       close();
-      return;
+      return undefined;
     },
     close,
   });

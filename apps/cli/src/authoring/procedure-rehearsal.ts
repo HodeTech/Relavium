@@ -154,7 +154,7 @@ function verdict(plan: Review['plan'], example: Example, events: readonly RunEve
     !equal(terminal.outputs, { answer: expected })
   )
     return 'Wrong terminal answer';
-  return;
+  return undefined;
 }
 
 async function run(
@@ -175,9 +175,9 @@ async function run(
   const inputs = example.kind === 'compare' ? example.sample.values : {};
   const admission = resolveAndValidateWorkflowInputs(definition, inputs);
   if (example.kind === 'compare' && example.sample.expected === 'missing') {
-    const [key] = example.items
+    const key = example.items
       .flatMap((pair) => [pair.left, pair.right])
-      .filter((name) => !Object.hasOwn(inputs, name));
+      .find((name) => !Object.hasOwn(inputs, name));
     return result(
       !admission.ok &&
         key &&
@@ -200,7 +200,7 @@ async function run(
         // servicing the operator's interrupt or a timeout callback.
         await yieldToHost();
         if (ctx.signal.aborted || signal.aborted || performance.now() >= expires)
-          throw Error('Interrupted rehearsal');
+          throw new Error('Interrupted rehearsal');
         return local.execute(ctx);
       },
     },
@@ -215,7 +215,8 @@ async function run(
   try {
     if (signal.aborted) cancel();
     for await (const event of handle.events) {
-      if (event.runId !== handle.runId || trace.length >= 256) throw Error();
+      if (event.runId !== handle.runId || trace.length >= 256)
+        throw new Error('Invalid rehearsal event sequence.');
       trace.push(event);
       if (event.type === 'node:started') steps.push(event.nodeId);
       if (example.kind === 'compare' && event.type === 'node:completed')
@@ -227,14 +228,15 @@ async function run(
         );
       if (event.type !== 'human_gate:paused') continue;
       if (example.kind !== 'approval' || pending.has(event.nodeId) || event.gateType !== 'approval')
-        throw Error();
+        throw new Error('Unexpected rehearsal approval.');
       const { sample, gates } = example;
       pending.set(event.nodeId, event.gateId);
       if (pending.size === 1) continue;
-      if (pending.size !== 2 || new Set(pending.values()).size !== 2) throw Error();
+      if (pending.size !== 2 || new Set(pending.values()).size !== 2)
+        throw new Error('Expected two distinct rehearsal gates.');
       const resolve = async (side: 'first' | 'second') => {
         const gate = pending.get(gates[side]);
-        if (!gate || signal.aborted) throw Error();
+        if (!gate || signal.aborted) throw new Error('Rehearsal gate unavailable.');
         await engine.resume(handle.runId, gate, {
           decision: decision(sample[side]),
           decidedBy: 'rehearsal',
@@ -242,7 +244,8 @@ async function run(
       };
       if (sample.order === 'concurrent') {
         const answers = await Promise.allSettled([resolve('first'), resolve('second')]);
-        if (answers.some((a) => a.status === 'rejected')) throw Error();
+        if (answers.some((a) => a.status === 'rejected'))
+          throw new Error('Concurrent rehearsal decisions failed.');
       } else {
         await resolve(sample.order);
         await resolve(sample.order === 'first' ? 'second' : 'first');
@@ -259,7 +262,7 @@ async function run(
     clearTimeout(timer);
     signal.removeEventListener('abort', cancel);
   }
-  if ((await handle.depart()).kind !== 'closed') throw Error('Rehearsal cleanup failed.');
+  if ((await handle.depart()).kind !== 'closed') throw new Error('Rehearsal cleanup failed.');
   return outcome;
 }
 
@@ -285,7 +288,7 @@ export async function rehearseProcedure(
       : suite.cases.map((sample) => ({ kind: 'approval', gates: suite.items[0], sample }));
   const ids = new Set(selected ?? all.map((x) => x.sample.id));
   if (!ids.size || [...ids].some((id) => !all.some((x) => x.sample.id === id)))
-    throw Error('Select available examples.');
+    throw new Error('Select available examples.');
   const results: CaseResult[] = [];
   const sandbox = expired() ? undefined : await createExpressionSandbox();
   for (const example of all) {

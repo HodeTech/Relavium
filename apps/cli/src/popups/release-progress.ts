@@ -10,60 +10,37 @@ const gap = (row: Reading) =>
   row.current && ['missing', 'disputed', 'uncertain'].includes(row.state);
 const finding = (row: Reading) =>
   row.current && row.role === 'recheck' && row.state === 'different';
-const priority = (row: Reading) => (gap(row) ? 0 : finding(row) ? 1 : 2);
+function priority(row: Reading) {
+  if (gap(row)) return 0;
+  return finding(row) ? 1 : 2;
+}
 
-export function releaseProgress(s: ReleaseStatus) {
-  const ordered = s.history
-    .slice()
-    .sort((a, b) => priority(a) - priority(b) || a.attempt - b.attempt);
-  const first = ordered.find(gap);
-  const gaps = ordered.filter(gap);
-  const critical = ordered.find(finding);
-  const confirmed = s.testDifference && ordered.find((r) => r.current && r.role === 'blind');
-  const spare = s.ceiling - s.attempts;
-  const needed = spare + 1;
+function nextStep(s: ReleaseStatus, first: Reading | undefined, critical: Reading | undefined) {
+  if (s.unknownExposure) return 'Check /cost. Do not retry.';
+  if (s.storageFailed) return 'Inspect committed results';
+  if (s.reason) {
+    if (s.running) return 'Wait for settlement';
+    return 'Inspect the stopped work';
+  }
+  if (s.repairExpired) return 'Too late for a replacement';
+  if (s.canRepair && !s.busy) return 'Review one replacement';
+  if (first) return 'Inspect the gap';
+  if (s.complete) return 'Inspect the verified release';
+  if (s.partialAccepted) return 'Inspect accepted omissions';
+  if (s.spendingHeld || s.startsHeld) return 'Review holds';
+  if (s.uncovered.length && !s.busy) return 'Review a partial answer';
+  if (critical) return 'Inspect a checked difference';
+  return 'Inspect progress';
+}
+
+function findingRows(
+  s: ReleaseStatus,
+  first: Reading | undefined,
+  critical: Reading | undefined,
+  confirmed: Reading | false | undefined,
+  affected: number,
+) {
   const failedReads = first?.settlement?.missing ?? [];
-  const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
-  const next = s.unknownExposure
-    ? 'Check /cost. Do not retry.'
-    : s.storageFailed
-      ? 'Inspect committed results'
-      : s.reason
-        ? s.running
-          ? 'Wait for settlement'
-          : 'Inspect the stopped work'
-        : s.repairExpired
-          ? 'Too late for a replacement'
-          : s.canRepair && !s.busy
-            ? 'Review one replacement'
-            : first
-              ? 'Inspect the gap'
-              : s.complete
-                ? 'Inspect the verified release'
-                : s.partialAccepted
-                  ? 'Inspect accepted omissions'
-                  : s.spendingHeld || s.startsHeld
-                    ? 'Review holds'
-                    : s.uncovered.length && !s.busy
-                      ? 'Review a partial answer'
-                      : critical
-                        ? 'Inspect a checked difference'
-                        : 'Inspect progress';
-  const lead =
-    s.verified +
-    '/' +
-    s.required +
-    ' verified · ' +
-    s.running +
-    ' running · ' +
-    s.unassigned +
-    ' undecided';
-  const spending =
-    formatUsdExact(s.microcents) +
-    (s.unknownExposure ? ' known · ' : ' settled · ') +
-    (s.unknownExposure
-      ? 'unknown exposure'
-      : 'up to ' + formatUsdExact(s.remainingExposure) + ' open');
   const rows: PopupListRow[] = [];
   if (first)
     rows.push({
@@ -93,6 +70,35 @@ export function releaseProgress(s: ReleaseStatus) {
       label: 'Confirmed test difference',
       detail: 'Two independent readings · inspect original values',
     });
+  return rows;
+}
+
+export function releaseProgress(s: ReleaseStatus) {
+  const ordered = s.history.toSorted((a, b) => priority(a) - priority(b) || a.attempt - b.attempt);
+  const first = ordered.find(gap);
+  const gaps = ordered.filter(gap);
+  const critical = ordered.find(finding);
+  const confirmed = s.testDifference && ordered.find((r) => r.current && r.role === 'blind');
+  const spare = s.ceiling - s.attempts;
+  const needed = spare + 1;
+  const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
+  const next = nextStep(s, first, critical);
+  const lead =
+    s.verified +
+    '/' +
+    s.required +
+    ' verified · ' +
+    s.running +
+    ' running · ' +
+    s.unassigned +
+    ' undecided';
+  const spending =
+    formatUsdExact(s.microcents) +
+    (s.unknownExposure ? ' known · ' : ' settled · ') +
+    (s.unknownExposure
+      ? 'unknown exposure'
+      : 'up to ' + formatUsdExact(s.remainingExposure) + ' open');
+  const rows = findingRows(s, first, critical, confirmed, affected);
   const counts =
     s.attempts +
     '/' +

@@ -24,16 +24,14 @@ export function workerRequest(
   kind: OperatorRequest['kind'],
   raw: string,
 ): OperatorRequest | undefined {
-  const match = /^([^\s]+)[ ]+(.+)$/u.exec(raw);
+  const match = /^([a-zA-Z0-9_-]{1,128}) +(\S.*)$/u.exec(raw);
   const target = match?.[1],
     text = match?.[2];
   if (
     !target ||
-    !text ||
-    !text.trim() ||
+    !text?.trim() ||
     flowLine(target) !== target ||
     text.length > 1000 ||
-    !/^[a-zA-Z0-9_-]{1,128}$/u.test(target) ||
     (kind === 'tell' && !target.startsWith('work-')) ||
     text.trim() !== text ||
     flowLine(text) !== text ||
