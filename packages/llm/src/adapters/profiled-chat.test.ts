@@ -2312,13 +2312,15 @@ describe('ADR-0244 title route isolation', () => {
     },
   );
 });
-it.each([
-  { text: false, second: 10 },
-  { text: true, second: 10 },
-  { text: true, second: 3 },
-])(
-  'closes the scoped lease on the last delivered evidence at abort ($text, $second)',
-  async ({ text, second }) => {
+it.each(
+  [
+    { text: false, second: 10 },
+    { text: true, second: 10 },
+    { text: true, second: 3 },
+  ].flatMap((test) => [true, false].map((tracked) => ({ ...test, tracked }))),
+)(
+  'closes the scoped lease on the last delivered evidence at abort ($text, $second, tracked=$tracked)',
+  async ({ text, second, tracked }) => {
     const controller = new AbortController();
     const usage = (count: number) => ({
       prompt_tokens: 16,
@@ -2352,14 +2354,18 @@ it.each([
       keyFor: () => '',
       sleep: () => Promise.resolve(),
       costTracker,
-      beginUsageInvocation: () =>
-        Promise.resolve({
-          producerId: 'test',
-          ordinal: 1,
-          dispatchId: 'turn',
-          round: 0,
-          chainAttempt: 1,
-        }),
+      ...(tracked
+        ? {
+            beginUsageInvocation: () =>
+              Promise.resolve({
+                producerId: 'test',
+                ordinal: 1,
+                dispatchId: 'turn',
+                round: 0,
+                chainAttempt: 1,
+              }),
+          }
+        : {}),
       retainWork: (start) => {
         const promise = start();
         retained.push(promise);
@@ -2374,6 +2380,14 @@ it.each([
     expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
     expect(pulls).toBe(2);
     expect(response.body?.locked).toBe(false);
+    if (!tracked) {
+      const interrupted = { kind: 'missing', reason: 'interrupted' };
+      expect(attempts).toMatchObject([{ usage: interrupted }]);
+      expect(scoped.finish).toHaveBeenCalledOnce();
+      expect(scoped.finish.mock.calls[0]).toMatchObject([{ kind: 'measured', usage: interrupted }]);
+      expect(costTracker.cumulativeCostMicrocents).toBe(0);
+      return;
+    }
     const expected =
       second === 3
         ? { kind: 'complete', usage: { inputTokens: 16, outputTokens: 3 } }

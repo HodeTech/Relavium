@@ -1593,8 +1593,11 @@ export class FallbackChain {
           // Without an invocation identity there is no safe late correction.
           // An adapter footer can still be contradicted by the outstanding
           // read. Only the verified stream can make that count final.
-          if (!record.invocation && !usage && nativeReceipt?.kind === 'complete')
+          if (!record.invocation && !usage && nativeReceipt?.kind === 'complete') {
             usage = ownUsageEvidence({ kind: 'missing', reason: 'interrupted' });
+            // The spending lease must not settle the same provisional footer.
+            this.#scopedSpending.get(info)?.finishDelivered?.(usage);
+          }
           if (
             record.providerInvoked &&
             record.invocation !== undefined &&

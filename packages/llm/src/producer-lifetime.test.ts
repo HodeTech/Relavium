@@ -1271,9 +1271,11 @@ it.each([true, false])(
           ),
         ),
     });
+    const costTracker = new CostTracker();
     const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
       keyFor: () => 'offline-placeholder',
       sleep: () => Promise.resolve(),
+      costTracker,
       retainWork: tracked.retain,
       onAttempt: (r) => records.push(r),
       newAbortController: () => new AbortController(),
@@ -1288,6 +1290,7 @@ it.each([true, false])(
       usage: { kind: 'missing', reason: 'interrupted' },
     });
     expect(records[0]?.cost).toBeUndefined();
+    expect(costTracker.cumulativeCostMicrocents).toBe(0);
   },
 );
 

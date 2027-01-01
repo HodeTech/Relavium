@@ -95,7 +95,7 @@ export interface ScopedAttempt {
   readonly quote: ScopedSpendQuote;
   consumed: boolean;
   receipt?: ScopedSpendReceipt;
-  finishDelivered?: () => void;
+  finishDelivered?: (override?: UsageEvidence) => void;
   refusalStatus?: ScopedRefusalStatus;
 }
 
@@ -366,8 +366,8 @@ export function protectScopedProvider(
         undefined,
         (usage) => {
           delivered = usage;
-          attempt.finishDelivered = () => {
-            scope.finish();
+          attempt.finishDelivered = (override) => {
+            scope.finish(override);
           };
           receipt?.(usage);
         },
