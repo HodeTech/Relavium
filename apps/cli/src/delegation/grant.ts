@@ -78,7 +78,7 @@ export function workerBoundaries(
   ];
   if (tools.includes('delegate_task')) {
     lines.push(
-      tools.some(isDelegableReadTool)
+      tools.some((id) => isDelegableReadTool(id))
         ? 'Children can only receive reads wired here. Grant each reader its required tools before collecting reports.'
         : 'No read tools can be granted to children. Report missing access instead of starting readers.',
     );

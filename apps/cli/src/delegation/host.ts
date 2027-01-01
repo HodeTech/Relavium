@@ -1478,8 +1478,8 @@ export class DelegationHost {
       });
       if (
         this.#depth > 0 &&
-        spec.tools?.some(isDelegableReadTool) &&
-        !built.agent.tools?.some(isDelegableReadTool)
+        spec.tools?.some((id) => isDelegableReadTool(id)) &&
+        !built.agent.tools?.some((id) => isDelegableReadTool(id))
       )
         return refusal(
           'No requested read tool is available to this lead. No reader started. Report the missing grant. Do not retry or substitute a text-only worker.',
@@ -2616,9 +2616,9 @@ export class DelegationHost {
         this.#depth > 0 &&
         worker.source === 'ephemeral' &&
         worker.grant.selection === 'requested' &&
-        worker.grant.granted.some(isDelegableReadTool) &&
+        worker.grant.granted.some((id) => isDelegableReadTool(id)) &&
         worker.wiredTools &&
-        !worker.wiredTools.some(isDelegableReadTool)
+        !worker.wiredTools.some((id) => isDelegableReadTool(id))
       )
         throw new CliError(
           'invalid_invocation',

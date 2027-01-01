@@ -1269,7 +1269,7 @@ it.each(
       // exact popup frame is acknowledged is deliberately ignored.
       await wait(() => {
         expect(m.text()).toContain('m' + at + '  Checked difference');
-        expect(shown.mock.calls.at(-1)?.[0] === m.popups.getSnapshot()).toBe(true);
+        expect(shown.mock.calls.at(-1)?.[0]).toBe(m.popups.getSnapshot());
       });
       await press(KEYS.up);
       await wait(() => expect(selected()).toBe('row/m' + at));
