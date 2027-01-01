@@ -444,45 +444,45 @@ export class ReleaseBook {
     this.#change();
     return lease;
   }
+  #retireReader(row: Entry) {
+    if (this.#withdrawn.has(row.lease)) return;
+    this.#withdrawn.add(row.lease);
+    if (this.#current.get(key(row.work)) !== row) return;
+    if (row.activation) this.#allocations.withdraw(row.activation);
+    if (row.state !== 'running') {
+      if (row.work.role === 'comparison')
+        this.#allocations.record(row.work.row.id, row.revision + 1, 'missing');
+      row.state = 'stopped';
+    }
+    if (this.#replacement === row.work) this.#replacement = undefined;
+  }
+  #retireDependents(lease: ReleaseLease) {
+    if (lease.role === 'source') {
+      this.#sections.set(lease.section, 'stopped');
+      for (const child of this.#current.values())
+        if (child.work.after === lease.subject) this.#retireReader(child);
+    }
+    if (lease.role !== 'source' && lease.role !== 'comparison') return;
+    // A slot can be displaced without losing its original premise.
+    // Only a check that used the denied comparison loses authority.
+    for (const row of this.#current.values()) {
+      const target = row.work.target;
+      if (!target || this.#current.get(target.member)?.state !== 'stopped') continue;
+      const affected =
+        lease.role === 'source'
+          ? row.lease.section === lease.section
+          : target.member === lease.subject;
+      if (affected) this.#retireReader(row);
+    }
+  }
   /** A producing reader lost permission. Invalidate only its conclusion
    * and premises derived from it. Preserve physical work until settlement. */
   withdraw(lease: ReleaseLease) {
     const entry = this.#history[lease.assignment - 1];
     if (entry?.lease !== lease || this.#withdrawn.has(lease)) return;
-    const retire = (row: Entry) => {
-      if (this.#withdrawn.has(row.lease)) return;
-      this.#withdrawn.add(row.lease);
-      if (this.#current.get(key(row.work)) !== row) return;
-      if (row.activation) this.#allocations.withdraw(row.activation);
-      if (row.state !== 'running') {
-        if (row.work.role === 'comparison')
-          this.#allocations.record(row.work.row.id, row.revision + 1, 'missing');
-        row.state = 'stopped';
-      }
-      if (this.#replacement === row.work) this.#replacement = undefined;
-    };
-    retire(entry);
+    this.#retireReader(entry);
     if (this.#current.get(key(entry.work)) === entry) {
-      if (lease.role === 'source') {
-        this.#sections.set(lease.section, 'stopped');
-        for (const child of this.#current.values())
-          if (child.work.after === lease.subject) retire(child);
-      }
-      if (lease.role === 'source' || lease.role === 'comparison') {
-        // A slot can be displaced without losing its original premise.
-        // Only a check that used the denied comparison loses authority.
-        for (const row of this.#current.values()) {
-          const target = row.work.target;
-          if (
-            target &&
-            this.#current.get(target.member)?.state === 'stopped' &&
-            (lease.role === 'source'
-              ? row.lease.section === lease.section
-              : target.member === lease.subject)
-          )
-            retire(row);
-        }
-      }
+      this.#retireDependents(lease);
       if (this.#accepted) {
         this.#accepted = false;
         this.stop('stopped');
