@@ -12,13 +12,26 @@ export const rubric = [
 
 const truth = { AX: 13, BY: 8, total: 21, evidence: ['R3', 'R7'] };
 
+// Node 22 exposes the original numeric token. Check decimal places before
+// accepting a positive count. Binary rounding can otherwise erase a fraction.
+function exactCount(_key, value, context) {
+  if (typeof value !== 'number') return value;
+  if (!Number.isSafeInteger(value) || value <= 0) return null;
+  const [base, exponent = '0'] = context.source.toLowerCase().split('e');
+  const [whole, fraction = ''] = base.split('.');
+  const digits = whole + fraction;
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  return end <= whole.length + Number(exponent) ? value : null;
+}
+
 // A valid report is flat except for its array of strings. JSON.parse
 // discards duplicate keys. Count actual members in the original object
 // too, including repetitions of a key written as a Unicode escape.
 function exactReport(text) {
   if (typeof text !== 'string') return false;
   try {
-    if (!isDeepStrictEqual(JSON.parse(text), truth)) return false;
+    if (!isDeepStrictEqual(JSON.parse(text, exactCount), truth)) return false;
   } catch {
     return false;
   }

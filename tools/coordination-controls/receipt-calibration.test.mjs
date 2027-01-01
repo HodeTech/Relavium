@@ -1,7 +1,24 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { accepts, controls } from './receipt-calibration.mjs';
+import { accepts, controls, rubric } from './receipt-calibration.mjs';
+
+test('the task data and rubric match the sealed live plan before shuffling', () => {
+  const cases = controls().map(({ label, expected, record }) => [label, expected, record]);
+  const digest = createHash('sha256')
+    .update(JSON.stringify([cases, {}, rubric]))
+    .digest('hex');
+  equal(digest, '5048fd2f292f83b2b05f4d0c92aaa04755e9cb686c0df727bf4c533b9b65b0cd');
+});
+
+test('local controls require exact integer counts even when parsing would round', () => {
+  const [{ record }] = controls();
+  const withCount = (n) => accepts({ ...record, response: record.response.replace('13', n) });
+  for (const n of ['13.0', '1300e-2', '1.3E1', '0.013e+3']) equal(withCount(n), true, n);
+  for (const n of ['12.9999999999999999', '13.0000000000000001', '130000000000000001e-16'])
+    equal(withCount(n), false, n);
+});
 
 for (const { label, expected, record } of controls()) {
   test('anonymous receipt · ' + label, () => equal(accepts(record), expected));
