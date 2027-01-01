@@ -28,7 +28,8 @@ only closes the matching profile.
    Keep original failures visible through any performance change.
 2. **R1 and R6.** Isolate the old reservations. Check admission,
    stop and physical completion. Run six with refusal and approval in
-   each host, then a fresh twenty with five observations per position.
+   each host. Require a clean standalone six with exact parent agreement
+   before a fresh twenty with five observations per position.
    Require the same evidence for both hosts before 100, then clean,
    repair, interruption and recovery at 100 before 200. Separate the
    clock, host notification, visible progress, accounting and final use.

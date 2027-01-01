@@ -5445,6 +5445,11 @@ revision. Both Home deadlines were missed and one standalone repair
 had no visible history at the first check. The latter observation
 does not identify the cause. Never drop it when reporting a rerun.
 
+At `af1c66e92` all four first attempts at 200 missed the time
+target or timed out under load. A quieter repeat took 30.72 and
+32.80 s in standalone, 45.60 and 43.07 s in Home, clean then repair
+in each pair. Keep the 0/4 and 4/4 observations separate.
+
 At `266b1f411` the clean candidate contained 423 files. Its SHA-256
 was `0d0d6b4ea46d008b29c39451f8e496fccfb930139d5ede1acd679e7b4880207f`.
 All 16 installed controls passed on first invocation. A separate
