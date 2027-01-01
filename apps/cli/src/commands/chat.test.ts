@@ -771,6 +771,7 @@ describe('chatCommand', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const joiningHost = vi.fn(() => held);
     let suspend: (() => void) | undefined;
     let continuation: (() => void) | undefined;
     const selfStop = vi.fn(() => continuation?.());
@@ -799,7 +800,7 @@ describe('chatCommand', () => {
         },
         buildSession: async (options) => ({
           ...(await buildChatSession(options)),
-          whenHostSafeToClose: () => held,
+          whenHostSafeToClose: joiningHost,
         }),
         drive: async (ctx) => {
           ctx.startSession();
@@ -809,14 +810,19 @@ describe('chatCommand', () => {
       },
     );
     try {
-      await vi.waitFor(() => expect(f.registry.activeOwners).toBe(3));
+      // Both the mounted session and the gap can have three owners and
+      // a suspend callback. Wait for the old host join after the handoff.
+      await vi.waitFor(() => expect(joiningHost).toHaveBeenCalled());
+      expect(f.registry.activeOwners).toBe(3);
       await vi.waitFor(() =>
         expect(suspend, 'CHAT_JOB_CUSTODY_DURING_OLD_HOST_JOIN').toBeTypeOf('function'),
       );
       suspend?.();
-      await vi.waitFor(() => expect(selfStop).toHaveBeenCalledOnce());
-      expect(out()).toContain(EXIT_ALT_SCREEN);
-      expect(out().split(ENTER_ALT_SCREEN)).toHaveLength(3); // Initial enter and reversible gap reclaim.
+      await vi.waitFor(() => {
+        expect(selfStop).toHaveBeenCalledOnce();
+        expect(out()).toContain(EXIT_ALT_SCREEN);
+        expect(out().split(ENTER_ALT_SCREEN)).toHaveLength(3); // Initial enter and reversible gap reclaim.
+      });
     } finally {
       release();
     }
