@@ -365,6 +365,8 @@ export interface BuildChatSessionOptions {
   readonly invocationInputs?: Readonly<Record<string, string>>;
   /** A one-use allowance supplied by the worker owner. */
   readonly singleRead?: import('../delegation/single-read.js').SingleRead;
+  /** A release reader may only request whole originals from its issued manifest. */
+  readonly releasePaths?: readonly string[];
   /** A reviewed reader shares pressure with other local chats. */
   readonly onReviewPressure?: () => void;
   /** One-shot callers disable only unused after-turn work; active authored summary permission survives. */
@@ -734,6 +736,7 @@ type SessionRuntimeOptions = Pick<
   | 'oneShot'
   | 'delegationParent'
   | 'onReviewPressure'
+  | 'releasePaths'
   | 'singleRead'
   | 'maxTokensEstimate'
   | 'deadlineTimer'
@@ -947,6 +950,20 @@ function buildSessionRuntime(
   // Do not advertise interactive root capabilities to them.
   const offered = opts.delegationParent
     ? builtins.map((def): ToolDef => {
+        // Keep the original dispatcher and its independent scope checks. The
+        // general file tool advertises partial reads this host must refuse.
+        if (def.id === 'read_file' && opts.releasePaths) {
+          return {
+            ...def,
+            description: 'Read one complete original. Supply the exact listed filename as path.',
+            llmVisibleParams: {
+              type: 'object',
+              properties: { path: { type: 'string', enum: [...opts.releasePaths] } },
+              required: ['path'],
+              additionalProperties: false,
+            },
+          };
+        }
         if (def.id !== 'delegate_task' && def.id !== 'delegation_status') return def;
         const source = def.llmVisibleParams['properties'];
         if (!source || typeof source !== 'object') throw new Error('Missing delegation schema.');

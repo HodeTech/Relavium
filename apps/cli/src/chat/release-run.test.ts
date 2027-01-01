@@ -79,7 +79,7 @@ it('decodes only explicit slots without borrowing an observed fact or moving a g
 it.each(['complete', 'gap', 'verdict'])(
   'checks ordered reader reports against actual independent reads (%s)',
   async (mode) => {
-    const { preview, policy } = await rig(2, mode === 'gap');
+    const { preview, policy, requests } = await rig(2, mode === 'gap');
     policy.reverseReads = true;
     policy.ordered = true;
     policy.wrongVerdict = mode === 'verdict';
@@ -87,6 +87,21 @@ it.each(['complete', 'gap', 'verdict'])(
     if (!run) throw Error('Missing release');
     cleanups.push(() => run.close());
     await run.done;
+    for (const request of requests) {
+      const brief = request.messages.find((message) => message.role === 'user')?.content[0];
+      if (brief?.type !== 'text') throw Error('Missing release brief');
+      const schema = request.tools?.[0]?.parameters;
+      const path = schema?.properties?.['path'];
+      if (!path || typeof path !== 'object') throw Error('Missing path');
+      expect(schema).toEqual({
+        type: 'object',
+        properties: { path: { type: 'string', enum: path.enum } },
+        required: ['path'],
+        additionalProperties: false,
+      });
+      expect(path.enum).toHaveLength(5);
+      expect(brief.text).toContain(JSON.stringify(path.enum));
+    }
     const frame = run.inspect();
     if (mode === 'verdict') {
       expect(frame.verified).toBe(0);
