@@ -772,6 +772,38 @@ it('refuses a serial replacement and recheck with only sixteen seconds left', as
   await run.done;
   expect(requests).toHaveLength(38);
 });
+it('uses one frozen reader allowance for scheduling, confirmation and selective repair', async () => {
+  const { context, input, requests, preview, policy } = await rig(2, true);
+  expect(preview.view.readerMs).toBe(5000);
+  for (const readerMs of [0, 4999, 5000.5, NaN, Infinity, 10001]) {
+    expect(reviewRelease({ ...context, readerMs }, input)).toBeUndefined();
+  }
+  const host = { ...context, readerMs: 10000 };
+  const stale = reviewRelease(host, input);
+  if (!stale) throw Error('Missing reviewed allowance');
+  host.readerMs = 8000;
+  expect(stale.confirm(stale.view)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+  const offer = reviewRelease(host, input);
+  if (!offer) throw Error('Missing confirmation');
+  expect(offer.view.readerMs).toBe(8000);
+  const run = offer.confirm(offer.view);
+  if (!run) throw Error('No run');
+  cleanups.push(() => run.close());
+  await run.done;
+  const repair = run.repair();
+  if (!repair) throw Error('Missing repair');
+  expect(run.inspect().repairBefore).toBe(repair.expires - 26000);
+  policy.time += run.inspect().remainingMs - 25000;
+  expect(run.approve(repair, repair.required)).toBe(false);
+  expect(requests).toHaveLength(38);
+});
+it('refuses a pilot reader allowance that cannot fit the entire group', async () => {
+  const { context, input, requests } = await rig(20);
+  expect(reviewRelease({ ...context, readerMs: 8000 }, input)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+});
+
 it('does not start a waiting release too late to close', async () => {
   const { preview, policy, requests } = await rig(2);
   const run = preview.confirm(preview.view);

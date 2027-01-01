@@ -6,6 +6,7 @@ import type { ReleaseInput } from './release-input.js';
 /** Explicit foreground capability. A project file cannot turn on a pilot
  * or supply a host method. Each capture belongs to this local operator. */
 export interface ReleasePilot {
+  readonly readerMs?: number;
   readonly recovery?: (
     sessionId: string,
     project: string,

@@ -33,6 +33,8 @@ import { runReleaseReader, releaseProcedure, type ReaderPhase } from './release-
 type Reserve = NonNullable<GovernorWiring['reserveRelease']>;
 type Funds = NonNullable<ReturnType<Reserve>>;
 export interface ReleaseContext {
+  /** Only the qualifying host can opt into a measured two-call reader allowance. */
+  readonly readerMs?: number | undefined;
   readonly refused?: (reason: 'storage' | 'budget' | 'route') => void;
   readonly storage?: ReleaseStorage;
   readonly host: DelegationSessionFactoryOptions;
@@ -42,7 +44,7 @@ export interface ReleaseContext {
   readonly publish: () => void;
 }
 const inputBound = 8192;
-const turnMs = 5000;
+const defaultReaderMs = 5000;
 const closeMs = 10000;
 interface Balance {
   readonly available: number;
@@ -60,6 +62,7 @@ export interface ReleasePriority {
   readonly after: readonly string[];
 }
 interface Port {
+  readonly readerMs: number;
   readonly balance: () => Balance;
   readonly storage: ActiveReleaseStorage | undefined;
   readonly host: DelegationSessionFactoryOptions;
@@ -151,11 +154,14 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const now = host.now(),
     reviewBy = now + 30 * 60_000;
   const liveMs = 300000;
-  // Every reader is bounded by turnMs. The source, comparison and
+  const readerMs = context.readerMs === undefined ? defaultReaderMs : context.readerMs;
+  if (!Number.isSafeInteger(readerMs) || readerMs < defaultReaderMs || readerMs > 10000)
+    return refuse('route');
+  // The source, comparison and
   // selected recheck can form a serial chain of up to three waves.
   const duration = (assignments: number) => {
     const chain = Math.min(3, assignments);
-    return (chain + Math.ceil((assignments - chain) / residents)) * turnMs + closeMs;
+    return (chain + Math.ceil((assignments - chain) / residents)) * readerMs + closeMs;
   };
   if (!fits(positions)) return refuse('budget');
   if (!Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return;
@@ -167,6 +173,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       const policy = delegation.releasePolicy();
       return (
         context.enabled(provider, model, positions) &&
+        (context.readerMs === undefined ? defaultReaderMs : context.readerMs) === readerMs &&
         !!policy &&
         policy.tree === tree &&
         host.parentUsage === parent &&
@@ -228,6 +235,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     residents,
     reviewBy,
     liveMs,
+    readerMs,
     positions,
     tests,
     initial: plan.sections.length * 9,
@@ -303,6 +311,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         return refuse('storage');
       }
       const port: Port = {
+        readerMs,
         storage,
         host: snapshot,
         tree,
@@ -962,7 +971,7 @@ export class ReleaseRun {
     phase('building');
     const expire = () => controller.abort();
     const deadlineTimer = setTimeout(expire, Math.max(0, deadline - this.#now()));
-    let remaining = turnMs;
+    let remaining = this.#port.readerMs;
     let started = performance.now();
     let timer = setTimeout(expire, remaining);
     let permit: object | undefined;

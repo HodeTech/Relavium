@@ -1633,6 +1633,38 @@ function mediaTransport(
 }
 
 /** Build an OpenAI-compatible `LlmProvider`. Exposed as `openaiAdapter` / `deepseekAdapter`. */
+// The SDK owns the reader after it sees a response. Fetch cancellation
+// alone may leave that reader blocked after headers. Keep ownership of
+// the source until the body closes or its cancellation actually settles.
+function cancellableChatFetch(fetcher: ProviderFetch, work: ProviderInvocationWork): ProviderFetch {
+  return (input, init) =>
+    work.retainWork(async () => {
+      const response = await fetcher(input, init);
+      const { body } = response;
+      if (!body) return response;
+      if (work.signal.aborted) {
+        await body.cancel();
+        work.assertActive();
+      }
+      if (
+        !response.ok ||
+        response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !==
+          'text/event-stream'
+      )
+        return response;
+      const stream = new TransformStream<Uint8Array, Uint8Array>();
+      const pipe = work.retainWork(() => body.pipeTo(stream.writable, { signal: work.signal }));
+      // pipeTo propagates source errors to the SDK. The invocation separately
+      // retains the raw promise even after the consumer has already returned.
+      void pipe.catch(() => undefined);
+      return new Response(stream.readable, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    });
+}
+
 /**
  * **The off-chain paths deliberately run with NO SDK retry either — and that is a knowing residual, not an
  * oversight.** `listModels` and the media-job poll are not governed by `FallbackChain`, so nothing retries a
@@ -1684,8 +1716,9 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
-    discovery?: { current: () => boolean; signal: AbortSignal },
+    purpose?: { current: () => boolean; signal: AbortSignal } | 'stream',
   ): OpenAI => {
+    const discovery = purpose === 'stream' ? undefined : purpose;
     const send = discovery
       ? discoveryFetch(
           deps.fetch ?? globalThis.fetch,
@@ -1694,8 +1727,9 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           'openai',
         )
       : deps.fetch;
+    const bound = work?.bindFetch(send ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? send;
     const sdkFetch =
-      work?.bindFetch(send ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? send;
+      purpose === 'stream' && work && bound ? cancellableChatFetch(bound, work) : bound;
     return new OpenAI({
       apiKey: key,
       baseURL,
@@ -1893,7 +1927,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         setWork(work);
         try {
           yield* streamChunks(
-            createClient(key, 0, work),
+            createClient(key, 0, work, 'stream'),
             req,
             providerId,
             owned.plan,

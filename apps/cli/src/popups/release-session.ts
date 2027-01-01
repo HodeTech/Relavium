@@ -84,7 +84,9 @@ function terms(view: ReleaseView) {
       String(view.output) +
       ' output tokens per call. Two calls per reader. Up to ' +
       String(view.residents) +
-      ' readers at once.',
+      ' readers at once. ' +
+      String(view.readerMs / 1000) +
+      ' s per reader for both calls.',
     'At most ' +
       String(view.requests) +
       ' calls · ' +

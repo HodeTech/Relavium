@@ -5790,6 +5790,9 @@ export function createChatLineHandler(
     pilot && foreground && delegationHost
       ? new ReleaseHost(
           {
+            get readerMs() {
+              return pilot.readerMs;
+            },
             host: foreground.host,
             ...(pilot.recovery
               ? {
