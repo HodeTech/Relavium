@@ -204,3 +204,29 @@ it.each(['revoke', 'abort'])(
     expect(batch.usable()).toBe(false);
   },
 );
+
+it.each(['initial', 'before physical read', 'receipt'])(
+  'stops the native reader on cancellation during %s checks',
+  async (phase) => {
+    const { scope, input, allowed } = setup();
+    const controller = new AbortController();
+    const batch = releaseBatch(scope);
+    const view = batch.bind(scope.host).fs;
+    if (!view) throw Error('Missing view');
+    let grants = 0;
+    allowed.mockImplementation(() => {
+      grants++;
+      if (
+        phase === 'initial' ||
+        (phase === 'before physical read' && grants === 6) ||
+        input.counts().logical > 0
+      )
+        controller.abort();
+      return true;
+    });
+    await expect(view.readFile(batch.filename, {}, controller.signal)).rejects.toThrow();
+    expect(scope.observations()).toEqual([]);
+    expect(batch.usable()).toBe(false);
+    if (phase !== 'receipt') expect(input.counts()).toMatchObject({ physical: 0, logical: 0 });
+  },
+);

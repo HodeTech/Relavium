@@ -80,14 +80,20 @@ export class ReviewReads {
     }
   }
 
-  observe(id: string, owner: ReviewConsumer) {
+  observe(id: string, owner: ReviewConsumer, signal?: AbortSignal) {
     const reader = owner.reader;
     const group = owner.equivalence;
     const consumer = {
       reader,
       current: () => owner.reader === reader && group === owner.equivalence && owner.current(),
     };
-    if (this.#logical >= this.#capacity || !this.#eligible(id, consumer)) return;
+    if (
+      signal?.aborted ||
+      this.#logical >= this.#capacity ||
+      !this.#eligible(id, consumer) ||
+      signal?.aborted
+    )
+      return;
     const cache = group
       ? (this.#cache.get(group) ?? new Map<string, Readonly<SuppliedMember>>())
       : undefined;
@@ -95,7 +101,7 @@ export class ReviewReads {
     if (!member) {
       const value = this.#source.read(id, consumer.reader);
       this.#physical++;
-      if (!value || !this.#eligible(id, consumer)) return;
+      if (!value || signal?.aborted || !this.#eligible(id, consumer) || signal?.aborted) return;
       const size = Buffer.byteLength(value.text);
       if (this.#bytes + size > this.#maxBytes) return;
       this.#bytes += size;

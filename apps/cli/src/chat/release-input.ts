@@ -131,20 +131,23 @@ export function releaseInput(
             options.glob ||
             options.range ||
             seen.has(path) ||
-            !current()
+            !current() ||
+            signal?.aborted
           ) {
             invalid = true;
             return unavailable();
           }
           seen.add(path);
-          const handle = reads.observe(item.member, { reader: lease, current: live });
-          const member = handle && reads.view(handle, lease);
+          const handle = reads.observe(item.member, { reader: lease, current: live }, signal);
+          const member = handle && !signal?.aborted && reads.view(handle, lease);
           if (
             !handle ||
             !member ||
+            signal?.aborted ||
             member.version !== item.version ||
             member.text !== JSON.stringify(item) ||
-            !current()
+            !current() ||
+            signal?.aborted
           )
             return unavailable();
           successful.push(item);
