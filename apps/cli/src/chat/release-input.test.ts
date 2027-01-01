@@ -64,6 +64,16 @@ it.each([0, 4])('rejects a withdrawn member at index %i after the last read', as
   expect(input.current()).toBe(true);
 });
 
+it('sees a retired reader before returning from the last permission callback', () => {
+  const { scope, allowed, live } = setup();
+  allowed.mockImplementation((path) => {
+    if (path === scope.paths.at(-1)) live.mockReturnValue(false);
+    return true;
+  });
+  expect(scope.current()).toBe(false);
+  expect(allowed.mock.calls.flat()).toEqual(scope.paths);
+});
+
 it('refuses the first read if a permission callback retires the reader', async () => {
   const { scope, allowed, live, fs, input } = setup();
   allowed.mockImplementationOnce(() => {
