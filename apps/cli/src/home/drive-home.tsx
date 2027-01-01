@@ -162,6 +162,7 @@ import {
   providerEndpointContext,
   providerHasKey,
   providerModelAvailable,
+  releaseCoversTurnProbe,
   bindSessionModelDeployment,
   reviewedModelSatisfiesChatCap,
   type ProviderResolver,
@@ -1556,10 +1557,26 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must
         // reclaim them — and any spawned MCP child — rather than leak the timer/subscription (chatCommand's guard).
-        const sendGuard = (): string | undefined => {
+        const sendGuard = (release?: {
+          provider: string;
+          model: string;
+          resolver: ProviderResolver;
+        }): string | undefined => {
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
           if (built.connectionNotice !== undefined) return built.connectionNotice;
+          if (
+            release &&
+            providers === release.resolver &&
+            built.hasTurnCredential &&
+            releaseCoversTurnProbe(
+              providers,
+              built.hasTurnCredential,
+              release.provider,
+              release.model,
+            )
+          )
+            return undefined;
           if (built.hasTurnCredential !== undefined)
             return built.hasTurnCredential() ? undefined : NO_USABLE_KEY_NOTICE;
           return providerModelAvailable(

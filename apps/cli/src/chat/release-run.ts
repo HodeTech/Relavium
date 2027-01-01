@@ -116,7 +116,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   if (!context.enabled(provider, model, positions) || !isBuiltInLlmProviderId(provider))
     return refuse('route');
   const route = verifiedOfficialTextRoute(host.providers, provider, model);
-  const connection = host.providers.captureConnection?.(provider);
+  const captureConnection = host.providers.captureConnection;
+  const connection = captureConnection?.call(host.providers, provider);
   const binding = capture();
   if (!binding?.() || !connection?.() || !route) return refuse('route');
   const workspace = observePathIdentity(host.cwd, 'directory');
@@ -198,6 +199,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         host.parentUsage === parent &&
         parent.sessionId === terms.sessionId &&
         parent.governor === governor &&
+        host.providers.captureConnection === captureConnection &&
         connection() &&
         binding() &&
         isDeepStrictEqual({ ...policy, capture }, original) &&

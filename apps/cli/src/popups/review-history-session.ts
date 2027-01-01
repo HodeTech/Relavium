@@ -192,6 +192,19 @@ export function openReviewHistory(
                 ' · ' +
                 review.uncertain +
                 ' unresolved attempts',
+              ...(review.uncertain
+                ? [
+                    'Usage · ' +
+                      review.exposure.pending +
+                      ' pending · ' +
+                      review.exposure.unknown +
+                      ' unknown · ' +
+                      review.exposure.unpriced +
+                      ' unpriced calls',
+                    'Attempts without a usage record · ' + review.exposure.unlinked,
+                    'Check /cost and provider usage. Do not resend to resolve a missing receipt.',
+                  ]
+                : []),
               'Available until ' + formatTimestamp(review.expiresAt),
             ]),
           );

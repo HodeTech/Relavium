@@ -4,6 +4,9 @@
 
 ## Execution status
 
+The [operating limits follow-up](operating-limits.md) separates Home
+account checks, recovery, repair decisions and engineering evidence.
+
 The [reader time and engineering study](reader-time-and-triage.md)
 records complete live 200-position reviews on both installed hosts,
 the unsuccessful attempts, and comparisons of effort, panel size,

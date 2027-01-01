@@ -224,6 +224,49 @@ export function providerHasKey(
   }
 }
 
+// Only a resolver constructed here can attest that checking the current
+// account also checks the same availability predicate. No results or
+// credentials are cached. A decorated or replaced method loses the proof.
+type Availability = NonNullable<ProviderResolver['hasKey']>;
+const nativePairs = new WeakMap<Availability, NonNullable<ProviderResolver['captureConnection']>>();
+const turnProbes = new WeakMap<
+  () => boolean,
+  { resolver: ProviderResolver; target: { readonly provider: ProviderId; readonly model: string } }
+>();
+
+export function turnCredentialProbe(
+  resolver: ProviderResolver,
+  target: { readonly provider: ProviderId; readonly model: string } | undefined,
+) {
+  const probe = () =>
+    target === undefined || providerModelAvailable(resolver, target.provider, target.model);
+  if (target) turnProbes.set(probe, { resolver, target });
+  return probe;
+}
+
+/** Only for a release that requires a fresh captured account check
+ * in the same synchronous admission. This is not authorization. */
+export function releaseCoversTurnProbe(
+  resolver: ProviderResolver,
+  probe: () => boolean,
+  provider: string,
+  model: string,
+) {
+  const origin = turnProbes.get(probe);
+  const { hasKey, captureConnection } = resolver;
+  return (
+    !!origin &&
+    origin.target.provider === provider &&
+    origin.target.model === model &&
+    isBuiltInLlmProviderId(provider) &&
+    !!hasKey &&
+    !!captureConnection &&
+    hasKey === origin.resolver.hasKey &&
+    captureConnection === origin.resolver.captureConnection &&
+    nativePairs.get(hasKey) === captureConnection
+  );
+}
+
 /** A reviewed deployment owns its own credential check, including qualified no-key routes. */
 export function providerModelAvailable(
   resolver: ProviderResolver,
@@ -1193,7 +1236,7 @@ export function createProviderResolver(
         )
       : undefined;
   };
-  return {
+  const resolver: ProviderResolver = {
     endpointCurrent,
     endpointSha256: (id) => {
       if (!endpointCurrent(id)) return undefined;
@@ -1297,6 +1340,9 @@ export function createProviderResolver(
       ? {}
       : { credentialSurface: options.credentialSurface }),
   };
+  if (resolver.hasKey && resolver.captureConnection)
+    nativePairs.set(resolver.hasKey, resolver.captureConnection);
+  return resolver;
 }
 
 /** A confirmed recipient must survive a rebuild and the asynchronous wait

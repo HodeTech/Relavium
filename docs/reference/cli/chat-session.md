@@ -2169,8 +2169,12 @@ after the live view closes. Check Saved reviews for gaps and
 
 In an enabled host reopen the original chat and choose
 **Activity → Agents → Saved reviews**. Inspect coverage, individual
-positions, recorded spend and unresolved attempts. This local
-view cannot resume work or establish current source versions.
+positions, recorded spend and unresolved attempts. The summary
+separates pending calls, calls with unknown usage, unpriced calls
+and attempts without a usage record. Check `/cost` and provider
+usage before continuing. Reopen the summary after a late receipt.
+Resending cannot resolve a missing receipt. This local view cannot
+resume work or establish current source versions.
 No model request is needed. To remove evidence, first dismiss
 the live review. Select a position and press **d** or choose
 **Remove this review**. Check all the positions affected, press

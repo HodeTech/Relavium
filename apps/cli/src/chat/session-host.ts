@@ -120,6 +120,7 @@ import {
   createProviderResolver,
   missingKeyMessage,
   providerHasKey,
+  turnCredentialProbe,
   providerModelAvailable,
   reviewedModelSatisfiesChatCap,
   retainUnavailableProviders,
@@ -3242,7 +3243,7 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
       liveEvidence: runtime.liveEvidence,
       workerConnection: workerRoute,
       toolChoice: runtime.toolChoice,
-      hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
+      hasTurnCredential: turnCredentialProbe(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...(boundReasoning === undefined ? {} : { boundReasoning }),
       ...(runtime.boundEffortTiers === undefined
@@ -4195,7 +4196,7 @@ export async function buildResumedChatSession(
           ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
         }),
       ...(boundEffortTiers === undefined ? {} : { boundEffortTiers }),
-      hasTurnCredential: () => hasTurnCredential(providers, keyTarget),
+      hasTurnCredential: turnCredentialProbe(providers, keyTarget),
       ...(boundToolSupport === undefined ? {} : { boundToolSupport }),
       ...(boundReasoning === undefined ? {} : { boundReasoning }),
       ...sessionBuildMetadata(

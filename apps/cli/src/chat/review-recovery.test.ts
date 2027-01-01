@@ -93,6 +93,45 @@ function fixture(count: number) {
   };
   return { open, db, sqlite, policy, plan, access, next, writer, key: writer.key };
 }
+it('separates attempts without usage from pending and unresolved calls on inspection', () => {
+  const { db, key, access, next } = fixture(2);
+  next(1)();
+  next(2)('missing');
+  const inspect = () => recoveryHistory(db, access).inspect(key);
+  expect(inspect().exposure).toEqual({ unlinked: 2, pending: 0, unknown: 0, unpriced: 0 });
+  expect(inspect().uncertain).toBe(2);
+  expect(inspect().report.supported).toBe(1);
+});
+it('keeps transport uncertainty separate from known spend across a late usage update', () => {
+  const { open, sqlite, access, key, next } = fixture(3);
+  next(1)();
+  next(2)('missing');
+  next(3)('disputed');
+  const reader = recoveryHistory(open().db, access);
+  // Inject the persisted state from a dropped stream and a still pending sibling.
+  sqlite.exec(`INSERT INTO session_child_usage
+ (child_run_id,assignment,cost_microcents,calls,pending_invocations,unknown_calls,unpriced_calls)
+ VALUES ('child1-0',1,47,1,0,1,0), ('child2-0',1,0,0,1,0,0), ('child3-0',1,0,1,0,0,1)`);
+  const before = reader.inspect(key);
+  expect(before).toMatchObject({
+    cost: 47,
+    attempts: 3,
+    uncertain: 3,
+    exposure: { pending: 1, unknown: 1, unlinked: 0, unpriced: 1 },
+  });
+  sqlite.exec(
+    "UPDATE session_child_usage SET pending_invocations=0,calls=1,cost_microcents=19 WHERE child_run_id='child2-0'",
+  );
+  expect(before.unchanged()).toBe(false);
+  for (let i = 0; i < 2; i++)
+    expect(reader.inspect(key)).toMatchObject({
+      cost: 66,
+      attempts: 3,
+      uncertain: 2,
+      exposure: { pending: 0, unknown: 1, unlinked: 0, unpriced: 1 },
+      report: { supported: 1 },
+    });
+});
 it('rolls back capture if a permission callback revokes and restores its grant', () => {
   const { db, key, access, policy, next } = fixture(1);
   const settle = next(1);

@@ -2540,7 +2540,11 @@ interface ReplWiring {
    * sent, recorded or persisted (and the summary from being asked for), and is shown instead. Set only by an interactive resume whose provider has no key (MVP-A4); a reseat or `/clear`
    * wiring never carries it, because those builds refuse a keyless provider outright.
    */
-  readonly sendGuard?: () => string | undefined;
+  readonly sendGuard?: (release?: {
+    provider: string;
+    model: string;
+    resolver: ProviderResolver;
+  }) => string | undefined;
   readonly onActivated?: (
     isActive: () => boolean,
     flushNotice?: NoticeFlush,
@@ -5806,7 +5810,9 @@ export function createChatLineHandler(
               deps.releasePilot === pilot &&
               pilot.enabled(provider, model, positions) &&
               foreground.canRun() &&
-              foreground.canDispatch?.() === true,
+              reportWorkspaceCurrent() &&
+              !wiring.sendGuard?.({ provider, model, resolver: foreground.host.providers }) &&
+              built.session.canContinueRecipient(),
           },
           pilot.capture,
         )
