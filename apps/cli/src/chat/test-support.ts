@@ -42,6 +42,13 @@ export const textTurn = (text: string): StreamChunk[] => [
   stop('stop'),
 ];
 
+export const listingTurn = (id: string): StreamChunk[] => [
+  { type: 'tool_call_start', id, name: 'list_directory' },
+  { type: 'tool_call_delta', id, argsJsonDelta: '{"path":"."}' },
+  { type: 'tool_call_end', id },
+  stop('tool_use'),
+];
+
 /** A tool-calling turn: emit a `name` tool call (id `callId`) then a `tool_use` stop. */
 export const toolUseTurn = (callId: string, name: string): StreamChunk[] => [
   { type: 'tool_call_start', id: callId, name },

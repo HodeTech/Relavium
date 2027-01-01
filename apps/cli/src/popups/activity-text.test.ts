@@ -243,7 +243,12 @@ it('leads with the initiating task and distinguishes a stopped run from a depend
       costMicrocents: 0,
       tokens: { input: 0, output: 0 },
       summary: [
-        { nodeId: 'done', status: 'completed' },
+        {
+          nodeId: 'done',
+          status: 'completed',
+          lastTool: 'list_directory',
+          evidence: { stage: 'generation', send: 'received', verifiedRead: 'list_directory' },
+        },
         { nodeId: 'other', status: 'failed', failure: 'independent', code: 'tool_denied' },
         {
           nodeId: 'check',
@@ -272,6 +277,8 @@ it('leads with the initiating task and distinguishes a stopped run from a depend
     32,
   );
   const text = lines.join(' ').replace(/\s+/gu, ' ');
+  expect(text).toContain('Verified read · list_directory');
+  expect(text).not.toContain('Last tool list_directory');
   expect(text).toContain('First failure');
   expect(text.indexOf('check')).toBeLessThan(text.indexOf('other'));
   for (const word of [

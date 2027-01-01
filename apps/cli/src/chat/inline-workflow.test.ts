@@ -22,7 +22,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as engineBuilder from '../engine/build-engine.js';
 import { builtinSkill } from '../skills/builtin.js';
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
-import { scriptedResolver, stop, textTurn } from './test-support.js';
+import { listingTurn, scriptedResolver, stop, textTurn } from './test-support.js';
 import { runInlineWorkflow } from './inline-workflow.js';
 import type { InlineWorkflowDefinition } from './inline-activity.js';
 
@@ -73,10 +73,21 @@ function answer(
 }
 
 describe('an inline generated workflow', () => {
-  it.each(['stop', 'length', 'content_filter', 'unconfirmed', 'blank', 'blank-final'] as const)(
+  it.each([
+    'stop',
+    'length',
+    'content_filter',
+    'unconfirmed',
+    'blank',
+    'blank-final',
+    'omitted',
+    'copied',
+  ] as const)(
     'consumes a saved scout report only after a confirmed normal stop (%s)',
     async (finish) => {
       const { cwd, home } = root();
+      mkdirSync(cwd);
+      mkdirSync(home);
       const occurrence = (role: 'scout' | 'review'): AdaptiveOccurrence => ({
         provider: 'anthropic',
         model: 'claude-sonnet-4-6',
@@ -101,9 +112,16 @@ describe('an inline generated workflow', () => {
         parentTools: ['list_directory'],
         providers: scriptedResolver(
           [
+            ...(finish === 'omitted' ? [] : [listingTurn('scout')]),
             finish === 'blank'
               ? textTurn(JSON.stringify({ report: '  \n  ' }))
-              : answer('{"report":"source"}', finish === 'blank-final' ? 'stop' : finish),
+              : answer(
+                  '{"report":"source"}',
+                  finish === 'blank-final' || finish === 'omitted' || finish === 'copied'
+                    ? 'stop'
+                    : finish,
+                ),
+            ...(finish === 'copied' ? [] : [listingTurn('review')]),
             textTurn(finish === 'blank-final' ? '{"report":"  "}' : '{"report":"checked"}'),
           ],
           'anthropic',
@@ -117,19 +135,35 @@ describe('an inline generated workflow', () => {
       });
       const complete = finish === 'stop';
       expect(result.status).toBe(complete ? 'completed' : 'failed');
-      const calls = complete || finish === 'blank-final' ? 2 : 1;
+      const calls =
+        complete || finish === 'blank-final'
+          ? 4
+          : finish === 'omitted'
+            ? 1
+            : finish === 'copied'
+              ? 3
+              : 2;
       expect(providerCalled).toHaveBeenCalledTimes(calls);
       expect(cost).toHaveBeenCalledTimes(calls);
       if (result.status === 'completed')
         expect(result.outputs).toEqual({ result: { report: 'checked' } });
       if (result.status === 'failed') {
         expect(result.summary?.find((row) => row.status === 'failed')).toMatchObject({
-          nodeId: finish === 'blank' ? 'task-1' : finish === 'blank-final' ? 'task-2' : 'reader-1',
+          nodeId:
+            finish === 'copied'
+              ? 'reader-2'
+              : finish === 'blank'
+                ? 'task-1'
+                : finish === 'blank-final'
+                  ? 'task-2'
+                  : 'reader-1',
           status: 'failed',
           code: finish === 'content_filter' ? 'content_filter' : 'validation',
           retryable: false,
         });
-        if (finish !== 'blank-final')
+        if (finish === 'copied' || finish === 'omitted')
+          expect(result.reason).toContain('Required read missing');
+        if (finish !== 'blank-final' && finish !== 'copied')
           expect(result.summary).toContainEqual(
             expect.objectContaining({ nodeId: 'reader-2', status: 'skipped' }),
           );
@@ -601,6 +635,7 @@ workflow:
     expect(result.summary).toContainEqual(expect.objectContaining({ status: 'cancelled' }));
     expect(result.reason).not.toContain('private');
     expect(result.reason).toContain('Review /cost before retrying');
+    expect(result.reason).toContain('usage unknown for 1 call');
   });
 
   it('preserves a partial receipt without claiming a known total', async () => {
@@ -628,6 +663,7 @@ workflow:
       usageComplete: false,
       tokens: { input: 37, output: 0 },
     });
+    expect(result.status === 'completed' && result.note).toContain('usage unknown for 1 call');
   });
 
   it('keeps outputs but reports uncertain money durability at host departure', async () => {

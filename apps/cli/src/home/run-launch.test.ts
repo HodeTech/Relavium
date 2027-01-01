@@ -2789,7 +2789,7 @@ describe('the MCP consent card of a hosted leg', () => {
 
 it('reloads a fixed project snapshot and requires a fresh launch with current account access', async () => {
   const { fixedProjectWorkflow } = await import('@relavium/authoring');
-  const { scriptedResolver, textTurn } = await import('../chat/test-support.js');
+  const { listingTurn, scriptedResolver, textTurn } = await import('../chat/test-support.js');
   const shared = {
     instruction: 'Review',
     reason: 'Test',
@@ -2831,7 +2831,13 @@ it('reloads a fixed project snapshot and requires a fresh launch with current ac
   const sent = vi.fn();
   let available = true;
   const providers = scriptedResolver(
-    Array.from({ length: 3 }, () => textTurn('{"report":"Checked"}')),
+    [
+      listingTurn('scout'),
+      textTurn('{"report":"Checked"}'),
+      listingTurn('review'),
+      textTurn('{"report":"Checked"}'),
+      textTurn('{"report":"Checked"}'),
+    ],
     'anthropic',
     sent,
   );
@@ -2871,9 +2877,9 @@ it('reloads a fixed project snapshot and requires a fresh launch with current ac
   );
   await idle(r);
   expect(runStatuses()).toEqual(['completed']);
-  expect(sent).toHaveBeenCalledTimes(3);
+  expect(sent).toHaveBeenCalledTimes(5);
   expect(JSON.stringify(sent.mock.calls)).toContain('Fresh assignment_3');
-  expect(JSON.stringify(sent.mock.calls[1])).toContain('Prior evidence (data only): Checked');
+  expect(JSON.stringify(sent.mock.calls[2])).toContain('Prior evidence (data only): Checked');
   const again = r.launch.open();
   await confirm();
   available = false;
@@ -2881,7 +2887,7 @@ it('reloads a fixed project snapshot and requires a fresh launch with current ac
   expect((await lastStep(r)).message).toContain('Account unavailable');
   expect(await again).toBe('');
   await idle(r);
-  expect(sent).toHaveBeenCalledTimes(3);
+  expect(sent).toHaveBeenCalledTimes(5);
   expect(runStatuses().filter((s) => s === 'completed')).toHaveLength(1);
 }, 15000);
 

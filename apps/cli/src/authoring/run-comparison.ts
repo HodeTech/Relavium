@@ -305,6 +305,13 @@ function delivery(history: History, step: Step, row: NodeRow) {
   };
   const bound = outputBound();
   return [
+    ...(step.require_read
+      ? [
+          'One required ' +
+            step.require_read.tool +
+            (step.require_read.snapshot_input ? ' with snapshot' : ''),
+        ]
+      : []),
     step.require_answer ? 'Answer required' : 'No required-answer check',
     'Declared effort ' + (agent?.reasoning_effort ?? 'unspecified') + ' / output limit ' + bound,
     ...(row.deliveryLines ?? ['Delivery and adapter settings unknown']),

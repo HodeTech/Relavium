@@ -1,5 +1,17 @@
 import { WorkflowAttemptEvidenceSchema, type WorkflowAttemptEvidence } from '@relavium/shared';
 
+export function readDetail(evidence: WorkflowAttemptEvidence) {
+  if (evidence.readGap)
+    return {
+      missing: 'Required read missing. Inspect the assigned source before reporting.',
+      request: 'Expected one read of the exact target with no filters or ranges.',
+      result: 'Required read failed or returned an incomplete result.',
+      snapshot: 'Read differs from the supplied snapshot. Review the source version.',
+    }[evidence.readGap];
+  if (evidence.verifiedRead) return 'Verified read · ' + evidence.verifiedRead;
+  return undefined;
+}
+
 // A received answer can fail independently of a healthy route. Check
 // outstanding effects and uncertain usage first on either host.
 export function deliveryRemedy(evidence: WorkflowAttemptEvidence | undefined): string | undefined {
@@ -28,10 +40,12 @@ export function deliveryReceipt(evidence: unknown): {
 } {
   const checked = WorkflowAttemptEvidenceSchema.safeParse(evidence);
   if (!checked.success) return {};
+  const read = readDetail(checked.data);
   const { requestEvidence: adapter, send, delivery, stopReason } = checked.data;
   return {
     deliveryLabel: (delivery ?? 'unknown') + ' / ' + (stopReason ?? 'finish unknown'),
     deliveryLines: [
+      ...(read ? [read] : []),
       'Response ' +
         send +
         ' / output ' +
