@@ -1141,14 +1141,14 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
 });
 
 function scheduling(
-  large?: 'question' | 'report' | 'kind' | 'linked',
+  large?: 'question' | 'report' | 'kind' | 'linked' | 'empty',
   concurrency = 2,
   route?: typeof comparisonRoute,
 ) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
-  writeFileSync(join(workspaceDir, 'docs', 'file'), 'note');
+  if (large !== 'empty') writeFileSync(join(workspaceDir, 'docs', 'file'), 'note');
   const tree = new DelegationTree(concurrency);
   const retain = vi.fn<NonNullable<ProjectOptions['retain']>>();
   const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
@@ -1168,12 +1168,15 @@ function scheduling(
         : packet.includes('"jobId":"scout"')
           ? {
               examined: ['folder'],
-              areas: [
-                {
-                  input: 'folder',
-                  detail: large === 'kind' ? 'Review docs/file for accuracy.' : 'docs',
-                },
-              ],
+              areas:
+                large === 'empty'
+                  ? []
+                  : [
+                      {
+                        input: 'folder',
+                        detail: large === 'kind' ? 'Review docs/file for accuracy.' : 'docs',
+                      },
+                    ],
               uncertainty: [],
             }
           : {
@@ -1267,6 +1270,115 @@ function scheduling(
     },
   };
 }
+
+it.each([
+  { capacity: 1, goals: 3, wave: 1 },
+  { capacity: 3, goals: 1, wave: 1 },
+  { capacity: 8, goals: 6, wave: 4 },
+  { capacity: 0, goals: 2, wave: 2 },
+])(
+  'sizes an optional first wave by open outcomes and live capacity · $capacity/$goals',
+  async ({ capacity, goals, wave }) => {
+    const { project, execute, send, settled, tree, close } = scheduling(undefined, capacity);
+    try {
+      const required = Array.from({ length: goals }, (_, i) => ({
+        id: 'goal' + i,
+        deliverable: 'Check item ' + i,
+      }));
+      await project.run({ ...start, plan: { ...plan, required } }, undefined);
+      await settled('scout');
+      const observe = () => send({ action: 'observe', operation: 'check', after: 0, waitMs: 0 });
+      expect((await observe()).information).toMatchObject({
+        coordination: {
+          firstWaveIfIndependent: wave,
+          reviewJobs: 0,
+          usable: 0,
+          confirmedEarlier: 0,
+        },
+      });
+      expect(tree.active).toBe(0);
+      expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      await close();
+    }
+  },
+);
+
+it('distinguishes a temporarily full tree from verified empty discovery', async () => {
+  const { tree, begin, send, close } = scheduling(undefined, 1);
+  try {
+    await begin();
+    expect(tree.admit()).toBe(true);
+    const observe = (operation: string) =>
+      send({ action: 'observe', operation, after: 0, waitMs: 0 });
+    const busy = await observe('busy');
+    expect(busy.information).toMatchObject({ coordination: { firstWaveIfIndependent: 0 } });
+    expect(busy.information).not.toHaveProperty('coordination.verifiedEmpty');
+    tree.release();
+    expect((await observe('free')).information).toMatchObject({
+      coordination: { firstWaveIfIndependent: 1 },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it('reports distinct review jobs and earlier delivery confirmations without counting a replay twice', async () => {
+  const { begin, task, settled, revise, send, close } = scheduling();
+  try {
+    await begin();
+    await revise('initial', [task('a'), { ...task('b'), role: 'verify' }]);
+    await Promise.all([settled('a'), settled('b')]);
+    const observation = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(observation.information).toMatchObject({
+      coordination: { reviewJobs: 2, usable: 2, confirmedEarlier: 0, continuations: 0 },
+    });
+    const replay = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(replay.information).toMatchObject({
+      coordination: { reviewJobs: 2, usable: 2, confirmedEarlier: 2 },
+      reports: [],
+    });
+    const joined = await send({ action: 'join', operation: 'finish', omissions: [] });
+    expect(joined.observation?.status).toBe('complete');
+    expect(joined.information).toMatchObject({
+      coordination: { reviewJobs: 2, usable: 2, confirmedEarlier: 2 },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it.each(['unchanged', 'changed', 'unconfirmed'])(
+  'guides a verified empty discovery through the usual join checks (%s)',
+  async (scenario) => {
+    const { project, execute, workspaceDir, begin, close } = scheduling('empty');
+    try {
+      await begin(false);
+      const { run, revision } = project.view.observation;
+      const observed = await project.run(
+        { action: 'observe', run, base: revision, after: 0, operation: 'inspect', waitMs: 0 },
+        undefined,
+      );
+      const example = z
+        .object({ example: z.object({ adaptive: AdaptiveOperationSchema }) })
+        .parse(observed.information);
+      expect(observed.information).toMatchObject({
+        coordination: { reviewJobs: 0, firstWaveIfIndependent: 0, verifiedEmpty: true },
+      });
+      const joinEmpty = example.example.adaptive;
+      expect(joinEmpty).toMatchObject({ action: 'join', run, base: revision, omissions: [] });
+      expect(project.view.observation.status).toBe('active');
+      if (scenario !== 'unconfirmed') project.attempts.confirmed?.([observed]);
+      if (scenario === 'changed') writeFileSync(join(workspaceDir, 'docs', 'new'), 'new');
+      const reply = await project.run(joinEmpty, undefined);
+      expect(reply.status).toBe(scenario === 'unchanged' ? 'ok' : 'refused');
+      expect(project.view.observation.status === 'complete').toBe(scenario === 'unchanged');
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      await close();
+    }
+  },
+);
 
 it.each([
   { status: 'refused', failureClass: 'budget' },
@@ -1414,7 +1526,7 @@ it.each(['reset', 'answer'])(
     const route = source.choices.admit(inherit, 'workflow', true, {});
     if ('reason' in route) throw new Error(route.reason);
     const finish = vi.fn();
-    const { project, abort } = setup({
+    const { project, abort, admit } = setup({
       choices: source.choices,
       execute: source.execute,
       selected: {
@@ -1438,7 +1550,11 @@ it.each(['reset', 'answer'])(
       },
     });
     try {
+      admit.mockReturnValue(false);
       const reply = await project.run({ action: 'follow', operation: 'again' }, undefined);
+      expect(reply.information).toMatchObject({ observe: { adaptive: { action: 'observe' } } });
+      expect(reply.information).not.toHaveProperty('coordination');
+      admit.mockReturnValue(true);
       expect(reply.status, reply.reason).toBe('ok');
       await vi.waitFor(() => expect(project.view.observation.jobs[0]?.state).toBe('question'));
       expect(project.view.questions).toHaveLength(1);

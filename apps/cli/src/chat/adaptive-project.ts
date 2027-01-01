@@ -90,7 +90,8 @@ export interface ProjectOptions {
   readonly choices: ChoiceHost;
   readonly tools: readonly string[];
   readonly execute: RunAssignment;
-  readonly slots: Pick<DelegationTree, 'admit' | 'release' | 'retention'>;
+  readonly slots: Pick<DelegationTree, 'admit' | 'release' | 'retention'> &
+    Partial<Pick<DelegationTree, 'freeSlots' | 'cleanupFull'>>;
   readonly current: (check: object) => boolean;
   readonly interrupt: () => void;
   readonly review: (decision: AdaptiveReview, signal: AbortSignal) => Promise<boolean>;
@@ -1393,10 +1394,15 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         },
       };
     if (this.linked || !observation.jobs.every((job) => job.state === 'usable')) return {};
-    if (!observation.gaps.length)
+    // A verified empty scope has no review jobs. Its coverage IDs remain
+    // open until the normal join rechecks the acknowledged scout receipt.
+    const verifiedEmpty =
+      observation.jobs.length === 1 &&
+      scout?.id === 'scout' &&
+      this.#receipts.get('scout')?.empty === true;
+    if (!observation.gaps.length || verifiedEmpty)
       return { example: { adaptive: { action: 'join', ...common, omissions: [] } } };
-    if (observation.jobs.length !== 1 || !requiredIds.length || this.#receipts.get('scout')?.empty)
-      return {};
+    if (observation.jobs.length !== 1 || !requiredIds.length) return {};
     return {
       example: {
         adaptive: {
@@ -1436,6 +1442,45 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     } else this.#idle = 0;
     this.#lastSequence = observation.sequence;
     return undefined;
+  }
+
+  // One current receipt per job. A retry is a new attempt, not another
+  // reviewer. A previously confirmed report can appear on this page again.
+  #coordination(observation: AdaptiveObservation) {
+    const reviews = observation.jobs.filter(
+      (job) => job.role === 'review' || job.role === 'verify',
+    );
+    let usable = 0,
+      confirmedEarlier = 0,
+      continuations = 0;
+    for (const job of reviews) {
+      if (this.#assignments.get(job.id)?.continueFrom) continuations++;
+      const record = this.#receipts.get(job.id);
+      if (job.state !== 'usable' || record?.task.attempt !== job.attempt) continue;
+      usable++;
+      if (this.#confirmed.has(record)) confirmedEarlier++;
+    }
+    const summary = { reviewJobs: reviews.length, usable, confirmedEarlier, continuations };
+    const scout = this.#receipts.get('scout');
+    if (
+      observation.status !== 'active' ||
+      observation.jobs.length !== 1 ||
+      observation.jobs[0]?.state !== 'usable' ||
+      !scout ||
+      this.#paused
+    )
+      return summary;
+
+    // This is optional planning advice only. One outcome need not be
+    // independent of another, and observing a slot does not reserve it.
+    const { freeSlots, cleanupFull } = this.options.slots;
+    if (freeSlots === undefined) return summary;
+    const outcomes = observation.gaps.filter((id) => id.startsWith('required:')).length;
+    const firstWaveIfIndependent =
+      scout.empty || cleanupFull
+        ? 0
+        : Math.min(outcomes, cap.concurrent, freeSlots === 'uncapped' ? cap.concurrent : freeSlots);
+    return { ...summary, firstWaveIfIndependent, ...(scout.empty ? { verifiedEmpty: true } : {}) };
   }
 
   #reply(): AdaptiveReply {
@@ -1519,11 +1564,20 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
     if (this.#state.terminal && !information.moreReports) this.#deliveredTerminal = true;
     // Advice is optional. Never evict a report or suggest joining a partial page.
-    if (!information.moreReports && !this.#state.terminal) {
+    if (!information.moreReports) {
       const guided = {
         ...reply,
-        information: { ...information, ...this.#next(observation, requiredIds) },
+        information: {
+          ...information,
+          ...(!this.#state.terminal ? this.#next(observation, requiredIds) : {}),
+        },
       };
+      if (this.linked) return Buffer.byteLength(JSON.stringify(guided)) <= limit ? guided : reply;
+      const counted = {
+        ...guided,
+        information: { ...guided.information, coordination: this.#coordination(observation) },
+      };
+      if (Buffer.byteLength(JSON.stringify(counted)) <= limit) return counted;
       if (Buffer.byteLength(JSON.stringify(guided)) <= limit) return guided;
     }
     return reply;

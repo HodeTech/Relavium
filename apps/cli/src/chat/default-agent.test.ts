@@ -215,6 +215,38 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
   });
 });
 
+it('guides the smallest checkable team only while a launch tool is offered', () => {
+  for (const tool of ['invoke_agent', 'delegate_task']) {
+    const prompt = builtInWiredPrompt([tool]);
+    expect(prompt).toContain('one investigator');
+    expect(prompt).toContain('independent checks');
+    expect(prompt).toContain('distinct accepted IDs');
+    expect(prompt).toContain('usable reports');
+    expect(prompt).toContain('Follow-ups add no workers');
+    expect(prompt).not.toContain('require_answer');
+  }
+  expect(builtInWiredPrompt(['delegation_status'])).not.toContain('one investigator');
+  expect(builtInWiredPrompt(['invoke_agent'])).not.toContain('choose effort');
+  expect(builtInWiredPrompt(['delegate_task', 'delegation_status'])).toContain(
+    'asked to choose effort',
+  );
+});
+
+it('distinguishes required text from optional output when writing workflow YAML', () => {
+  for (const tool of ['author_workflow', 'run_workflow']) {
+    const prompt = builtInWiredPrompt([tool]);
+    expect(prompt).toContain('require_answer: true');
+    expect(prompt).toContain('optional');
+    expect(prompt).toContain('Check facts separately');
+  }
+  expect(builtInWiredPrompt(['run_workflow'])).toContain('lastTool alone');
+  expect(builtInWiredPrompt(['author_workflow'])).not.toContain('lastTool');
+  expect(builtInWiredPrompt(['list_workflows'])).not.toContain('require_answer');
+  expect(
+    builtInWiredPrompt(['run_workflow', 'author_workflow']).match(/require_answer/gu),
+  ).toHaveLength(1);
+});
+
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
