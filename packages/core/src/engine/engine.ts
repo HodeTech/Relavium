@@ -4953,7 +4953,12 @@ class RunExecution {
     if (vertex.config.kind === 'agent' && vertex.config.node.require_answer) {
       const evidence = outcome.kind === 'completed' ? outcome.evidence : undefined;
       const schema = vertex.config.node.output_schema ?? vertex.config.resolvedAgent?.output_schema;
-      const reason = answerFailure(evidence, outcome.output, schema);
+      const reason = answerFailure(
+        evidence,
+        outcome.output,
+        schema,
+        vertex.config.node.require_read?.tool,
+      );
       if (reason) {
         await this.#settleFailed(
           vertex,
@@ -8191,7 +8196,7 @@ export class WorkflowEngine {
         const schema = config.node.output_schema ?? config.resolvedAgent?.output_schema;
         if (
           state.selectedTargets !== undefined ||
-          answerFailure(state.evidence, state.output, schema)
+          answerFailure(state.evidence, state.output, schema, config.node.require_read?.tool)
         )
           throw new EngineStateError(
             'admission_record_unreadable',

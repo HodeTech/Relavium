@@ -384,6 +384,20 @@ export function checkProducerBindings(
           config.node.duration_seconds !== undefined)
       )
         fail(field + 'require_answer', 'Required answers support only text and structured text.');
+      const read = config.node.require_read;
+      if (read) {
+        const tools = config.node.tools ?? config.resolvedAgent?.tools;
+        if (!config.node.require_answer || tools?.length !== 1 || tools[0] !== read.tool)
+          fail(
+            field + 'require_read',
+            'A required read needs a required answer and the matching tool alone.',
+          );
+        if (read.snapshot_input !== undefined) {
+          const input = inputs.get(read.snapshot_input);
+          if (input?.type !== 'string' || !input.required)
+            fail(field + 'require_read', 'The snapshot must be a required public string input.');
+        }
+      }
       check(field + 'prompt_template', templateReferences(config.node.prompt_template ?? ''));
     } else if (config.kind === 'human_in_the_loop') {
       for (const site of vertex.inputSites) check(site.location, site.references);

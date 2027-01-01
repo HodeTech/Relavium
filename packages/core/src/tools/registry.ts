@@ -53,6 +53,7 @@ import {
   ToolPreparationError,
   UnknownToolError,
 } from './errors.js';
+import { observeRequiredRead } from './required-read.js';
 import { discoverySummary } from './discovery-summary.js';
 import { takeMediaAttachment } from './media-attachment.js';
 import { markUntrusted } from './untrusted.js';
@@ -1299,6 +1300,8 @@ async function dispatch(
       throwIfAborted(ctx, def.id);
       if (saveSummary === WORKFLOW_SAVED)
         progress.liveSummary = 'Workflow saved. Inspect with /workflows.';
+      if (ctx.readScope && !replayHit && !failedResponse && !bounded.truncated)
+        observeRequiredRead(ctx.readScope, def, args, bounded.value);
       const toolResult: ToolResultPart = {
         type: 'tool_result',
         toolCallId: toolCall.id,
