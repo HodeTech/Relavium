@@ -1,4 +1,4 @@
-import { exercise } from './dispatch-study.mjs';
+import { choices, exercise } from './dispatch-study.mjs';
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -7,6 +7,8 @@ import {
   createStandardNodeExecutor,
   createExpressionSandbox,
   createInMemoryHost,
+  createWorkflowContextProjection,
+  ownSecretInputNames,
 } from '../../packages/core/dist/index.js';
 import { defaultProviders, effortTiersFor } from '../../packages/llm/dist/index.js';
 
@@ -57,9 +59,15 @@ async function simulate(stage, fault, decision) {
   const h = engine.start({ workflow: parseWorkflow(JSON.stringify(workflow)), inputs });
   let end;
   let gates = 0;
+  const transforms = new Map();
   const errors = [];
   for await (const event of h.events) {
     end = event;
+    if (
+      event.type === 'node:completed' &&
+      (event.nodeId.startsWith('policy') || event.nodeId === 'options')
+    )
+      transforms.set(event.nodeId, event.output);
     if (event.type === 'human_gate:paused') {
       gates++;
       await engine.resume(h.runId, event.gateId, { decision, decidedBy: 'fixture-owner' });
@@ -67,11 +75,38 @@ async function simulate(stage, fault, decision) {
     if (event.type === 'node:failed') errors.push([event.nodeId, event.error?.message]);
   }
   equal((await h.depart()).kind, 'closed');
-  return { handed, gates, end, errors };
+  return { handed, gates, end, errors, transforms };
 }
 for (const stage of ['baseline', 'missing', 'restored'])
   test('dispatch ' + stage, async () => {
-    const { handed, gates, end, errors } = await simulate(stage, undefined, 'approved');
+    const { handed, gates, end, errors, transforms } = await simulate(stage, undefined, 'approved');
+    // A scripted reply can hide a broken transform. Inspect the actual
+    // engine results at both handoffs, including unselected alternatives.
+    const { plans } = exercise(stage);
+    const expectedStatus = [
+      'open',
+      'open',
+      stage === 'missing' ? 'unknown' : 'open',
+      stage === 'baseline' ? 'open' : 'closed',
+      'open',
+      'closed',
+    ];
+    for (const [i, name] of ['ada', 'bursa', 'corum', 'deniz', 'edirne', 'fatsa'].entries()) {
+      deepStrictEqual(transforms.get('policy' + name), {
+        limit: [6, 6, 5, 8, 4, 5][i],
+        fee: [35, 24, 25, 34, 20, 13][i],
+        status: expectedStatus[i],
+      });
+    }
+    if (stage === 'missing') equal(transforms.has('options'), false);
+    else {
+      const options = transforms.get('options');
+      equal(options.length, 20);
+      deepStrictEqual(
+        options.filter(Boolean).sort((a, b) => b.net - a.net),
+        plans,
+      );
+    }
     equal(end.type, 'run:completed', JSON.stringify(errors));
     const expected =
       stage === 'missing'
@@ -116,8 +151,9 @@ for (const [name, fault, length] of [
     { planner: { stops: 'ada,corum,deniz', pallets: 18, cost: 94, net: 566 } },
     27,
   ],
-  ['wrong tie or lower net', { planner: plans[1] }, 27],
+  ['lower net', { planner: plans[1] }, 27],
   ['refused by auditor', { checkflash: { accept: false } }, 29],
+  ['refused by second auditor', { checkhaiku: { accept: false } }, 29],
   ['missing approval', undefined, 29],
   ['wrong deadline in final manifest', { manifest: { watch: 'fatsa' } }, 30],
   ['substituted totals', { capacity: { open: 5, pallets: 0 } }, 27],
@@ -150,3 +186,49 @@ for (const missing of [null, {}, '', { accept: true }]) {
     );
   });
 }
+
+test('the oracle accepts 95, excludes 96 and ranks ties by cost then name', () => {
+  const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map((hub, i) => ({
+    hub,
+    load: [7, 8, 1, 1, 1, 1][i],
+    fee: [50, 40, 5, 4, 4, 6][i],
+    priority: i === 0,
+    net: i < 2 ? 100 : 1,
+  }));
+  const options = choices(rows).filter((p) => p.stops.startsWith('a,b,'));
+  deepStrictEqual(
+    options.map((p) => [p.stops, p.cost]),
+    [
+      ['a,b,d', 94],
+      ['a,b,e', 94],
+      ['a,b,c', 95],
+    ],
+  );
+});
+
+test('the workflow itself filters costs above 95 before planning', () => {
+  for (const [fee, admitted] of [
+    [41, true],
+    [42, false],
+  ]) {
+    // Evaluate the transform alone with a controlled lead for this boundary
+    // exercise only. The normal evidence gate intentionally rejects edits.
+    const { workflow } = exercise('baseline');
+    const expression = workflow.workflow.nodes.find((n) => n.id === 'options').transform;
+    const outputs = { ...gold, leadcorum: { ...gold.leadcorum, fee } };
+    const options = sandbox.evaluate({
+      kind: 'transform',
+      expression,
+      scope: {
+        outputs,
+        inputs: {},
+        ctx: createWorkflowContextProjection({ values: {}, deniedKeys: [], orderedKeys: [] }),
+        deniedInputNames: ownSecretInputNames([]).deniedInputNames,
+      },
+    });
+    equal(
+      options.some((o) => o?.stops === 'corum,deniz,edirne'),
+      admitted,
+    );
+  }
+});
