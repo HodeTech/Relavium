@@ -20,24 +20,8 @@ export function schemaIssueReason(issue: ZodIssue): string {
         return `expected literal ${typeof only === 'string' ? JSON.stringify(only) : String(only)}`;
       return `invalid value — expected one of: ${issue.values.map(String).join(', ')}`;
     }
-    case 'invalid_type': {
-      if (
-        issue.expected === 'number' &&
-        'received' in issue &&
-        (issue.received === 'Infinity' ||
-          issue.received === '-Infinity' ||
-          issue.received === 'NaN')
-      )
-        return 'expected a finite number';
-      // Zod 4 omits the received type for ordinary mismatches. Use only known
-      // type names and keep the generic reason if its wording ever changes.
-      const label =
-        /, received (undefined|null|number|string|object|array|boolean|bigint|symbol|function)$/u.exec(
-          issue.message,
-        )?.[1];
-      if (label === 'undefined') return `missing — expected ${issue.expected}`;
-      return `expected ${issue.expected}` + (label ? `, received ${label}` : '');
-    }
+    case 'invalid_type':
+      return invalidTypeReason(issue);
     case 'unrecognized_keys':
       return `unknown key${issue.keys.length === 1 ? '' : 's'}: ${issue.keys
         .map((key) => `\`${key}\``)
@@ -61,4 +45,21 @@ export function schemaIssueReason(issue: ZodIssue): string {
       // change in future Zod versions).
       return 'invalid value';
   }
+}
+
+function invalidTypeReason(issue: Extract<ZodIssue, { code: 'invalid_type' }>): string {
+  if (
+    issue.expected === 'number' &&
+    'received' in issue &&
+    (issue.received === 'Infinity' || issue.received === '-Infinity' || issue.received === 'NaN')
+  )
+    return 'expected a finite number';
+  // Zod 4 omits the received type for ordinary mismatches. Use only known
+  // type names and keep the generic reason if its wording ever changes.
+  const label =
+    /, received (undefined|null|number|string|object|array|boolean|bigint|symbol|function)$/u.exec(
+      issue.message,
+    )?.[1];
+  if (label === 'undefined') return `missing — expected ${issue.expected}`;
+  return `expected ${issue.expected}` + (label ? `, received ${label}` : '');
 }

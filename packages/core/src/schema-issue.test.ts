@@ -16,6 +16,17 @@ describe('shared parser issue reasons', () => {
     expect(result.error.issues.map(schemaIssueReason)).toEqual(['expected literal 42']);
   });
 
+  it.each([
+    [Infinity, 'expected a finite number'],
+    [-Infinity, 'expected a finite number'],
+    [NaN, 'expected a finite number'],
+    ['private-received-sentinel', 'expected number, received string'],
+  ])('describes the numeric mismatch for %s using only structural labels', (value, expected) => {
+    const result = z.number().safeParse(value);
+    if (result.success) throw new Error('numeric mismatch must reject');
+    expect(result.error.issues.map(schemaIssueReason)).toEqual([expected]);
+  });
+
   it('retains field-useful reasons while excluding received enum values', () => {
     const result = z
       .object({ mode: z.enum(['one', 'two']), count: z.number() })
