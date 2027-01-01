@@ -1222,6 +1222,7 @@ it.each(
       m.key(key);
       if (!timed) await m.settle();
     };
+    const shown = vi.spyOn(m.popups, 'shown');
     let first: number | undefined, ten: number | undefined, warning: number | undefined;
     const sample = () => {
       const text = m.text();
@@ -1264,6 +1265,12 @@ it.each(
 
       expect(selected()).toBe('starts');
       const diagnosis = elapsed();
+      // The toast can precede the refreshed list. A key sent before that
+      // exact popup frame is acknowledged is deliberately ignored.
+      await wait(() => {
+        expect(m.text()).toContain('m' + at + '  Checked difference');
+        expect(shown.mock.calls.at(-1)?.[0] === m.popups.getSnapshot()).toBe(true);
+      });
       await press(KEYS.up);
       await wait(() => expect(selected()).toBe('row/m' + at));
       await wait(() => expect(m.text()).toContain('> m' + at + '  Checked difference'));
@@ -1335,6 +1342,7 @@ it.each(
             '\n',
         );
     } finally {
+      shown.mockRestore();
       clearInterval(watch);
       unsubscribe();
       last.release();
