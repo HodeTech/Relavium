@@ -531,6 +531,24 @@ function hasLiveRoute(
   return false;
 }
 
+/**
+ * ADR-0306. An older run could park on a skipped route, or complete
+ * a producer there and park downstream. Inspect before host setup and
+ * repeat under the lease. Never replay work to repair that history.
+ */
+export function hasInactiveCheckpointRoute(
+  plan: RunPlan,
+  checkpoint: Pick<CheckpointState, 'nodeStates'>,
+): boolean {
+  for (const [id, state] of checkpoint.nodeStates) {
+    if (state.status !== 'completed' && state.status !== 'paused') continue;
+    const vertex = plan.vertices.get(id);
+    if (vertex?.routingDependencies && !hasLiveRoute(vertex, plan, checkpoint.nodeStates))
+      return true;
+  }
+  return false;
+}
+
 function assertPinnedAnswers(definition: WorkflowDefinition, plan: RunPlan) {
   const inline = new Set(
     definition.workflow.agents?.flatMap((agent) => ('id' in agent ? [agent.id] : [])),
@@ -8157,20 +8175,16 @@ export class WorkflowEngine {
     );
     await this.#releaseFenceOnThrow(input.runId, fence, () => {
       if (!input.composition) assertPinnedAnswers(input.workflow, plan);
-      for (const gate of checkpoint.pendingGates) {
-        const vertex = plan.vertices.get(gate.nodeId);
-        // Legacy runs could park on a template read of an unrelated
-        // completed producer. Never apply such a gate on reconstruction.
-        if (vertex?.routingDependencies && !hasLiveRoute(vertex, plan, checkpoint.nodeStates))
-          throw new EngineStateError(
-            'admission_record_unreadable',
-            'The pending gate has no active route in the stored run.',
-            { runId: input.runId, gateId: gate.gateId },
-          );
-      }
-      // Shell JSON is a display projection. Durable node events carry
-      // their own receipt and cannot be replaced by a resolved gate.
+      // ADR-0195. A proven budget rejection closes the run without dispatch.
+      if (!rejectsPendingBudget && hasInactiveCheckpointRoute(plan, checkpoint))
+        throw new EngineStateError(
+          'admission_record_unreadable',
+          'A completed or paused step has no active route in the stored run.',
+          { runId: input.runId },
+        );
       for (const [id, state] of checkpoint.nodeStates) {
+        // Shell JSON is a display projection. Durable node events carry
+        // their own receipt and cannot be replaced by a resolved gate.
         const config = plan.vertices.get(id)?.config;
         if (state.status !== 'completed' || config?.kind !== 'agent' || !config.node.require_answer)
           continue;

@@ -3285,26 +3285,55 @@ describe('WorkflowEngine — `merge_strategy: first` waits for every branch', ()
 // --- condition skip-propagation + fan-in over a skipped branch --------------------------------
 
 describe('WorkflowEngine — condition skip-propagation', () => {
-  it.each(['selected', 'legacy', 'alternate'])(
+  it.each([
+    'selected',
+    'legacy',
+    'alternate',
+    'legacy producer',
+    'selected producer',
+    'legacy budget',
+  ])(
     'verifies the parked approval route before applying a checkpoint decision (%s)',
     async (scenario) => {
+      const budget = scenario === 'legacy budget';
+      const producer = budget || scenario.endsWith('producer');
+      const target = producer ? 'prep' : 'approve';
+      const template = '{{run.outputs["start"] | json}}';
       const definition = workflow(`  id: parked-route
+  agents:
+    - { id: analyst, model: claude-haiku-4-5, provider: anthropic, system_prompt: Report }
   nodes:
     - { id: start, type: input }
-    - { id: choose, type: condition, expression: 'false', branches: [{when: true, target_node: approve}], default: stop }
-    - { id: approve, type: human_gate, gate_type: approval, message_template: '{{run.outputs["start"] | json}}' }
+    - { id: choose, type: condition, expression: 'false', branches: [{when: true, target_node: ${target}}], default: stop }
+${producer ? `    - { id: prep, type: agent, agent_ref: analyst, prompt_template: '${template}' }` : ''}
+    - { id: approve, type: human_gate, gate_type: approval, message_template: '${producer ? 'review' : template}' }
     - { id: work, type: transform, transform: '1' }
     - { id: stop, type: output }
   edges:
     - { from: start, to: choose }
     - { from: approve, to: work }
     - { from: work, to: stop }
+${producer ? '    - { from: prep, to: approve }' : ''}
 ${scenario === 'alternate' ? '    - { from: start, to: approve }' : ''}`);
       const snapshot = JSON.stringify(definition);
       const store = new InMemoryRunStore(snapshot);
       const handle = engineWith(
         {
-          choose: () => ({ kind: 'branch', output: true, selected: ['approve'] }),
+          ...(budget
+            ? {
+                prep: (): NodeOutcome => ({
+                  kind: 'paused',
+                  gate: {
+                    gateType: 'approval',
+                    message: 'continue?',
+                    isBudgetGate: true,
+                    spentMicrocents: 900,
+                    limitMicrocents: 1000,
+                  },
+                }),
+              }
+            : {}),
+          choose: () => ({ kind: 'branch', output: true, selected: [target] }),
           approve: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
         },
         createInMemoryHost({ store }),
@@ -3323,23 +3352,41 @@ ${scenario === 'alternate' ? '    - { from: start, to: approve }' : ''}`);
       const restored = new InMemoryRunStore(snapshot);
       for (const e of store.eventsFor(runId)) {
         await restored.persistEvent(
-          scenario !== 'selected' && e.type === 'node:completed' && e.nodeId === 'choose'
+          !scenario.startsWith('selected') && e.type === 'node:completed' && e.nodeId === 'choose'
             ? { ...e, selected: ['stop'], output: false }
             : e,
         );
       }
       const before = restored.eventsFor(runId).length;
-      const resume = () =>
+      const resume = (decision: 'approved' | 'rejected' = 'approved') =>
         engineWith({}, createInMemoryHost({ store: restored })).resumeFromCheckpoint({
           runId,
           workflow: definition,
           gateId,
-          decision: { decision: 'approved', decidedBy: 'fixture' },
+          decision: { decision, decidedBy: 'fixture' },
         });
-      if (scenario === 'legacy') {
+      if (scenario.startsWith('legacy')) {
         // Repeat to verify the rejected claim released the lease.
         for (let i = 0; i < 2; i++) {
           await expect(resume()).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+          expect(restored.eventsFor(runId)).toHaveLength(before);
+        }
+        if (budget) {
+          const end = await drain(await resume('rejected'));
+          expect(end.at(-1)).toMatchObject({
+            type: 'run:failed',
+            error: { code: 'budget_exceeded' },
+          });
+          expect(
+            restored
+              .eventsFor(runId)
+              .slice(before)
+              .some((e) => e.type === 'node:started'),
+          ).toBe(false);
+        } else {
+          await expect(resume('rejected')).rejects.toMatchObject({
+            code: 'admission_record_unreadable',
+          });
           expect(restored.eventsFor(runId)).toHaveLength(before);
         }
       } else {

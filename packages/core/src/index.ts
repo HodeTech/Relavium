@@ -219,7 +219,7 @@ export type {
   ChildInvocation,
   ChildOutcome,
 } from './engine/node-handlers/subworkflow.js';
-export { WorkflowEngine } from './engine/engine.js';
+export { WorkflowEngine, hasInactiveCheckpointRoute } from './engine/engine.js';
 export type { StartInput, ResumeFromCheckpointInput, WorkflowEngineDeps } from './engine/engine.js';
 export { RunEventBus } from './engine/event-bus.js';
 export type {
