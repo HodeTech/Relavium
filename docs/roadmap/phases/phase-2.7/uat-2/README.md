@@ -4,6 +4,12 @@
 
 ## Execution status
 
+The [verified handoff study](verified-handoffs.md) tests mandatory
+inspection, answer checks and receipt matching. One of nine live
+graphs was exact. A new uncertain charge stopped the series. After
+review, 300 scripted controls exercised the revised graph. CLI timing
+and asynchronous display checks have separate evidence.
+
 The [reader and coordination study](reader-coordination.md) traces
 the account checks, compares turn delays and scores 37 live fixed
 workflows against their inputs. One request remains unresolved and

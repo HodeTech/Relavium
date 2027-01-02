@@ -63,13 +63,22 @@ Use these results before the older work list. A new candidate needs
 its own admission and fresh inputs. Do not reopen a prior charge to
 gather evidence.
 
-Start with the [reader and coordination plan](uat-2/reader-coordination.md#action-plan)
-for R0, R1, R3 and R7. The source changes combine exact same-operation
+Use the [verified handoff follow-up](uat-2/verified-handoffs.md)
+for the latest R0, R1, R3, R7 and R8 work. Development now checks
+an explicit read at handoff and resume, rejects crossed usage
+receipts, reserves staggered observations in team advice, uses
+asynchronous presence in the quick popup and reuses two SQL
+statements. Preserve the latest stopped cell and its full ceiling.
+Keep [the remaining checks](uat-2/verified-handoffs.md#next-decisions)
+open before extending these results to release defaults.
+
+The earlier [reader and coordination plan](uat-2/reader-coordination.md#action-plan)
+covers R0, R1, R3 and R7. The source changes combine exact same-operation
 checks, yield before fresh admissions, show available first-wave
 capacity and reject incomplete or blank reports in new fixed files.
 Preserve the interrupted parallel review, including the unknown
 charge. Do not reissue it or fill the two withheld positions by retry.
-Keep native asynchronous access and independent tool receipts open.
+The follow-up above covers display access and single-tool inspections.
 
 Use the [scale and quality follow-up](uat-2/scale-and-quality.md)
 for the preceding installed observations. Preserve the earlier profiles

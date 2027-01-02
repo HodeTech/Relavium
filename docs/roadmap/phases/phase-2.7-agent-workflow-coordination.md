@@ -6,11 +6,18 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
+The [new handoff study](phase-2.7/uat-2/verified-handoffs.md)
+adds [ADR-0309](../../decisions/0309-require-an-observed-read-before-workflow-handoff.md),
+live queue checks and scripted 20–200 position comparisons. The
+inspection contract and quick display path are on development.
+Model calibration, a new unresolved call and latency qualification
+remain open.
+
 The [reader and coordination study](phase-2.7/uat-2/reader-coordination.md)
 measures authorization work on each host, checks proposed team sizes
 and separates validated report delivery from source accuracy. Keep
 the [remaining gates](phase-2.7/uat-2/reader-coordination.md#action-plan)
-open for asynchronous access, independent evidence and comparative testing.
+open for dispatch authority, independent scoring and comparative testing.
 
 The [scale and quality follow-up](phase-2.7/uat-2/scale-and-quality.md)
 records 197 of 197 selected positions after four replacements on

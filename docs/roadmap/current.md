@@ -48,6 +48,13 @@ checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
 at twenty completed in standalone chat and stalled in Home.
 
+The [handoff and latency study](phases/phase-2.7/uat-2/verified-handoffs.md)
+records required built-in reads on development, stricter usage
+correlation, bounded team advice and asynchronous quick diagnostics.
+One of nine Flash workflows was exact. Hold the unmatched invocation
+and keep the remaining cells unsubmitted. Scripted scale results do
+not close live qualification.
+
 The [reader and coordination study](phases/phase-2.7/uat-2/reader-coordination.md)
 records fewer account checks and shorter peak event loop delays in
 paired development runs. It keeps one new unresolved request and
