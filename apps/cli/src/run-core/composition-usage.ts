@@ -32,20 +32,37 @@ export class ChildProgressTracker {
   #unpriced = 0;
   #snapshotUnpriced = 0;
   #amount = 0;
-  #waiting = false;
+  readonly #gates = new Map<string, string>();
+  #dispatchHold: number | undefined;
   #lastSequence = -1;
 
   constructor(runId: string) {
     this.#runId = runId;
   }
 
-  restore(state: ChildState, waiting: boolean) {
+  get status(): 'waiting' | 'active' {
+    return this.#gates.size || this.#dispatchHold !== undefined ? 'waiting' : 'active';
+  }
+
+  restore(state: ChildState & Pick<CheckpointState, 'pendingGates' | 'pendingDispatchHold'>) {
     this.#coverage = new UsageCoverageFold(state.usageCoverage);
     this.#unpriced = state.cumulativeUnpricedCalls ?? 0;
     this.#snapshotUnpriced = this.#unpriced;
     this.#amount = state.cumulativeCostMicrocents;
     this.#lastSequence = state.lastSequenceNumber;
-    this.#waiting = waiting;
+    this.#gates.clear();
+    for (const gate of state.pendingGates) this.#gates.set(gate.gateId, gate.nodeId);
+    this.#dispatchHold = state.pendingDispatchHold?.sequenceNumber;
+  }
+
+  #resume(node: string, gateId?: string) {
+    if (gateId !== undefined) {
+      if (this.#gates.get(gateId) === node) this.#gates.delete(gateId);
+      return;
+    }
+    // A legacy decision without an ID can only target one unambiguous gate.
+    const matches = [...this.#gates].filter(([, id]) => id === node);
+    if (matches.length === 1 && matches[0]) this.#gates.delete(matches[0][0]);
   }
 
   observe(event: RunEvent): ChildProgress | undefined {
@@ -53,12 +70,16 @@ export class ChildProgressTracker {
     this.#lastSequence = event.sequenceNumber;
     switch (event.type) {
       case 'human_gate:paused':
-      case 'run:dispatch_blocked':
-        this.#waiting = true;
+        this.#gates.set(event.gateId, event.nodeId);
         break;
       case 'human_gate:resumed':
+        this.#resume(event.nodeId, event.gateId);
+        break;
+      case 'run:dispatch_blocked':
+        this.#dispatchHold = event.sequenceNumber;
+        break;
       case 'run:dispatch_released':
-        this.#waiting = false;
+        if (this.#dispatchHold === event.blockedSequenceNumber) this.#dispatchHold = undefined;
         break;
       case 'budget:warning':
         break;
@@ -79,7 +100,7 @@ export class ChildProgressTracker {
     this.#snapshotUnpriced = Math.max(this.#snapshotUnpriced, event.cumulativeUnpricedCalls ?? 0);
     return {
       runId: this.#runId,
-      status: this.#waiting ? 'waiting' : 'active',
+      status: this.status,
       paid: this.#amount,
       unpricedCalls: Math.max(this.#unpriced, this.#snapshotUnpriced),
       coverage: this.#coverage.snapshot().coverage,

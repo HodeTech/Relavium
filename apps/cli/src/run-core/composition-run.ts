@@ -480,11 +480,10 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
         const state = readHistoryCheckpoint(store, runId);
         if (state?.catalogAdmissionVersion !== 3) throw refused();
         if (progress) {
-          const waiting = state.runStatus === 'paused';
-          progress.restore(state, waiting);
+          progress.restore(state);
           options.report?.({
             runId,
-            status: waiting ? 'waiting' : 'active',
+            status: progress.status,
             ...childCharges(state),
           });
         }

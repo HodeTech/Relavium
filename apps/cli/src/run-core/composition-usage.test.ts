@@ -41,6 +41,45 @@ function display() {
   return { view, send, tracker, summary: () => shown.join(' '), rows: () => shown };
 }
 
+const firstGate = { gateId: 'one', nodeId: 'a', isBudgetGate: false };
+const secondGate = { gateId: 'two', nodeId: 'b', isBudgetGate: false };
+const pause = { type: 'human_gate:paused', gateType: 'approval', message: 'Continue?' };
+const resume = { type: 'human_gate:resumed', decision: 'approved', decidedBy: 'operator' };
+const blocked = {
+  type: 'run:dispatch_blocked',
+  reason: 'authority_changed',
+  nodes: [{ nodeId: 'c', nextAttemptNumber: 1 }],
+};
+const release = { type: 'run:dispatch_released', disposition: 'continue' };
+
+it('keeps outstanding sibling gates visible across reverse and legacy decisions', () => {
+  const { send } = display();
+  send(1, { ...pause, ...firstGate });
+  send(2, { ...pause, ...secondGate });
+  expect(send(3, { ...resume, ...secondGate })).toContain('1 waiting');
+  expect(send(4, { ...resume, nodeId: 'a' })).toContain('1 active');
+  send(5, { ...pause, ...firstGate });
+  send(6, blocked);
+  expect(send(7, { ...resume, ...firstGate })).toContain('1 waiting');
+  expect(send(8, { ...release, blockedSequenceNumber: 4 })).toContain('1 waiting');
+  expect(send(9, { ...release, blockedSequenceNumber: 6 })).toContain('1 active');
+});
+
+it('restores separate gates and only releases the matching dispatch hold', () => {
+  const { send, tracker } = display();
+  const hold = RunEventSchema.parse({ ...blocked, runId: 'a', timestamp, sequenceNumber: 3 });
+  if (hold.type !== 'run:dispatch_blocked') throw new Error('Missing dispatch hold');
+  tracker.restore({
+    lastSequenceNumber: 3,
+    cumulativeCostMicrocents: 0,
+    pendingDispatchHold: hold,
+    pendingGates: [firstGate, secondGate],
+  });
+  expect(send(4, { ...release, blockedSequenceNumber: 3 })).toContain('1 waiting');
+  expect(send(5, { ...resume, ...secondGate })).toContain('1 waiting');
+  expect(send(6, { ...resume, ...firstGate })).toContain('1 active');
+});
+
 it('waits for the owner acknowledgement before replacing an interrupted child receipt', () => {
   const { send } = display();
   send(0, { type: 'cost:coverage_started', basis: 'complete' });
@@ -119,7 +158,7 @@ it('retains inherited gaps and replaces each child with its latest checkpoint', 
       models: [],
     },
   };
-  tracker.restore(first, true);
+  tracker.restore({ ...first, pendingGates: [firstGate] });
   const next = { ...invocation, producerId: 'new', ordinal: 2 };
   const waiting = send(5, { ...pending, invocation: next });
   expect(waiting).toContain('1 waiting');
