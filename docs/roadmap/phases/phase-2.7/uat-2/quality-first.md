@@ -116,3 +116,22 @@ and failed the manifest check. Use empty ordinary test files inside
 an isolated private directory. A second setup expected vendor effort
 evidence from a scripted provider. Require that evidence only on
 real submissions. Neither setup made a provider request.
+
+## Follow-up chosen after the first 27 cells
+
+All nine Flash solo cells passed. Fifteen of eighteen Flash teams
+stopped at the count check after the host verified the directory.
+This identifies a weak stage. It does not identify what the model
+wrote. Preserve that series and try a separate intervention.
+
+For a required, complete directory inspection, let the model see
+a breakdown of the actual visible results by type if the extra data
+fits the existing tool budget. Keep original entries, output mapping,
+ordinary tools, inspection evidence and limits intact. Never count a
+filtered or clipped listing as the expected inventory. Do not include
+the reference count in the prompt. Test files, directories, symlinks,
+empty results, spoofed counts and limits. Compare fresh paired
+assignments on builds with and without the observation, with the same
+model and instructions, only after accounting clears. Measure both
+the count and the final answer. Archive a failing control even if the
+next condition succeeds. Do not recalibrate defaults from this sample.
