@@ -624,7 +624,15 @@ review and verification jobs once, excluding discovery and synthesis.
 a usable job with a matching current attempt receipt. Of those,
 `confirmedEarlier` counts reports the planner acknowledged earlier.
 Replayed reports can overlap that count. Do not add the page size to
-it or infer a number of independent reviewers.
+it. `usableScoutOnly` counts usable review or verification jobs with
+only discovery as a dependency and no continuation. These jobs can
+still share evidence. Their count alone cannot establish independence.
+
+Give each requested independent review its own required ID and job.
+Check the expected count against the actual assignments, dependencies,
+reads and usable reports before joining. An empty gap list can mean
+that one report covered several outcomes. The join example describes
+the operation shape and cannot certify that the requested team ran.
 
 For remaining work after all current jobs have usable results,
 `nextReviewBudget` estimates capacity for another revision. It counts
@@ -643,17 +651,24 @@ provider. The usage rows still count actual invocations.
   task slots, concurrency, remaining operations, the revision and run
   request limits, any repair allowance and the final handoff.
 - If even one such job cannot fit, `limitedBy` identifies `requests`,
-  `operations`, `tasks` or `revisions`. The host omits the suggested
+  `operations`, `tasks` or `revisions`. The host omits the first-wave
   group size and revision example.
 
-After a single usable scout, `firstWaveIfIndependent` further limits
-the suggested group by open outcomes and free slots. Use it only for
-optional independent work. Zero means no immediate capacity unless
-`verifiedEmpty` confirms an empty scope. When the user delegates effort
-selection, `reviewEffortIfDelegated` can suggest low for literal reads
-and high for conflicts. The host offers this comparison only for a
-single reviewer choice with both tiers explicitly available and no
-unspecified tier.
+After a single usable scout, `firstWaveIfIndependent` is a ceiling
+for optional single-read jobs, bounded by open outcomes and free
+slots. Zero means no immediate capacity unless `verifiedEmpty`
+confirms an empty scope. Preserve required work across waves or
+explain a shortfall.
+
+When the user delegates effort selection, the planner can consult
+`reviewEffortIfDelegated.tiers`. The host lists distinct settings
+in plan order only when all reviewer choices share one key, each
+specifies effort and at least two settings differ. The list carries
+no preference or permission. Weigh dependencies, exceptions, conflicts
+and room for the report. Require evidence of equivalent accuracy,
+coverage, verification, clarity and requested format before optimizing
+time or cost. Keep the reviewed choice when unsure
+([ADR-0310](../../decisions/0310-preserve-quality-in-review-selection.md)).
 
 These estimates reserve no slots and confer no permission. Preserve
 explicit counts, independence and effort. Extra tool rounds, retries
