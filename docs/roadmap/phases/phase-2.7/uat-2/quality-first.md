@@ -67,3 +67,22 @@ distinguishes requested and effective settings. Its
 also describes blank output. Keep the host finish and content checks.
 The [balance endpoint](https://api-docs.deepseek.com/api/get-user-balance/)
 reports aggregates. It cannot assign a bill to a cancelled sibling.
+
+## R1 owner decisions
+
+On 2027-01-02 the owner closed the two affected attempts as failed
+with no replay. Keep [two separate records](evidence/owner-dispositions.json)
+under their original packet digests. Their provider charges remain
+unknown. Only distinct new work may proceed.
+
+| Original series | Opened | Priced | Known USD | Inclusive ceiling USD | Outcome |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [Freight totals, four reviewers, off](evidence/freight-delivery.jsonl) | 7 | 6 | 0.00141020 | 0.90 | Failed |
+| [Returns, cell 8, off](evidence/queue-review.jsonl) | 4 | 3 | 0.00020390 | 0.90 | Failed |
+
+Each had two disposition notifications and one uncertain call. Neither
+a second notification nor the owner's decision changes the provider
+bill. Preserve the two ceilings inclusive of the known amounts. The
+two withheld freight jobs and 21 withheld queue jobs stay unsubmitted.
+Earlier campaign reservations and future interruptions are outside
+these decisions.
