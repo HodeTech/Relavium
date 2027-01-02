@@ -52,6 +52,30 @@ import { captureIo } from '../test-support.js';
 import type { CommandInput } from './input.js';
 import { executeLazyCommand } from './lazy-dispatch.js';
 
+// Exercise the actual run and admission receipt in the isolated test database.
+// The mutations stay inside separate rolled-back savepoints.
+function checkRouteReceipt(directory: string, runId: string) {
+  const writer = openExistingRegistryWriter(join(directory, 'history.db'));
+  try {
+    for (const patch of [{ nodeId: 'other' }, { model: 'different' }, { costMicrocents: 0 }]) {
+      writer.sqlite.exec('SAVEPOINT changed_receipt');
+      try {
+        const changed = writer.sqlite
+          .prepare(
+            "UPDATE run_events SET payload_json = json_patch(payload_json, ?) WHERE run_id = ? AND event_type = 'cost:attempt_settled'",
+          )
+          .run(JSON.stringify(patch), runId);
+        expect(changed.changes).toBe(1);
+        expect(restoreRunRouteExposure(writer.db, runId, Number.MAX_SAFE_INTEGER)).toBe(1400);
+      } finally {
+        writer.sqlite.exec('ROLLBACK TO changed_receipt; RELEASE changed_receipt');
+      }
+    }
+  } finally {
+    writer.sqlite.close();
+  }
+}
+
 describe.skipIf(process.platform === 'win32')('approved local provider journey', () => {
   it('imports and approves the literal route, probes real chat, and preserves last good discovery', async () => {
     const home = mkdtempSync(join(tmpdir(), 'relavium-approved-discovery-'));
@@ -860,6 +884,7 @@ workflow:
             nodeStates: new Map([['task', { status: 'completed' }]]),
           }),
         ).not.toThrow();
+        checkRouteReceipt(directory, runOwnerId);
         expect(restoreRunRouteExposure(read.db, row.id, Number.MAX_SAFE_INTEGER)).toBe(0);
         const stored = createProviderObservationStore(read.db).load({
           providerUuid: admitted.providerUuid,
