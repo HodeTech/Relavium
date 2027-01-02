@@ -17,11 +17,21 @@ it.each([false, true])(
     const f = await fixture({ inline });
     const clock = vi.spyOn(performance, 'now');
     const advance = (ms: number) => clock.mockReturnValue(performance.now() + ms);
-    const until = async (check: () => void) => vi.waitFor(check, { timeout: 5000 });
     const popups = f.props.popups;
+    const shown = popups && vi.spyOn(popups, 'shown');
     let id = '';
     try {
-      if (!popups) throw new Error('Missing popup host');
+      if (!popups || !shown) throw new Error('Missing popup host');
+      // A published preview may still be waiting for Ink. Start the
+      // dwell only after the host has seen this exact frame.
+      const untilShown = async (check: () => void) =>
+        vi.waitFor(
+          () => {
+            check();
+            expect(shown.mock.lastCall?.[0]).toBe(popups.getSnapshot());
+          },
+          { timeout: 5000 },
+        );
       const frame = () => popups.getSnapshot().frame;
       const state = () => {
         const current = frame();
@@ -35,27 +45,28 @@ it.each([false, true])(
       id = (await f.ready()).sessionId;
       await f.exitToHome();
       f.command('/settings maintenance');
-      await until(() => expect(row()).toBe('chat-history'));
+      await untilShown(() => expect(row()).toBe('chat-history'));
       advance(550);
       for (const next of ['workflow-history', 'activity-history', 'archive-history']) {
         f.input.push('\x1b[B');
-        await until(() => expect(row()).toBe(next));
+        await untilShown(() => expect(row()).toBe(next));
       }
       f.input.push('\r');
-      await until(() => {
+      await untilShown(() => {
         expect(frame()?.spec.id).toBe('history-maintenance-archive');
         expect(state()?.content.kind).toBe('report');
       });
       advance(550);
       f.input.push('\r');
-      await until(() => expect(state()?.chordArmed).toBe(true));
+      await untilShown(() => expect(state()?.chordArmed).toBe(true));
       advance(1550);
       f.input.push('\x19');
-      await until(() =>
+      await untilShown(() =>
         expect(JSON.stringify(state()?.content)).toContain('Archived 1 conversation'),
       );
       expect(f.store.loadSession(id)).toBeUndefined();
     } finally {
+      shown?.mockRestore();
       clock.mockRestore();
       popups?.closeAll('escape');
       await f.close();
