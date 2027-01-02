@@ -1055,6 +1055,11 @@ export function createProviderResolver(
   const discoveryBases: Partial<Record<BuiltInProviderId, string>> = {};
   const storedProviders = options.providerStore?.list() ?? [];
   const configuredRows = new Map(storedProviders.map((row) => [row.name, row]));
+  // Hosts can return the same mutable record from list() and get().
+  // Keep the destination bound to the adapter's construction-time values.
+  const configuredEndpoints = new Map(
+    storedProviders.map(({ name, id, baseUrl }) => [name, { id, baseUrl }]),
+  );
   applyCustomEndpoints(
     adapters,
     options,
@@ -1063,12 +1068,13 @@ export function createProviderResolver(
     endpointBases,
     discoveryBases,
   );
-  const endpointCurrent = (id: BuiltInProviderId): boolean => {
-    if (options.providerStore?.get === undefined) return true;
+  const matchesEndpoint = (
+    id: BuiltInProviderId,
+    current: StoredProviderRow | undefined,
+  ): boolean => {
     // A registration can be edited in place. Bind custody to the destination
     // captured at adapter construction, including its API path.
-    const original = configuredRows.get(id);
-    const current = options.providerStore.get(id);
+    const original = configuredEndpoints.get(id);
     const official = KNOWN_PROVIDERS[id].baseUrl;
     const originalBase = original?.baseUrl ?? official;
     const currentBase = current?.baseUrl ?? official;
@@ -1080,12 +1086,25 @@ export function createProviderResolver(
     options.providerStore?.get === undefined
       ? configuredRows.get(id)
       : options.providerStore.get(id);
-  const interrupted = (id: BuiltInProviderId) => {
-    const row = registration(id);
+  const endpointCurrent = (id: BuiltInProviderId) => matchesEndpoint(id, registration(id));
+  const interruptedRow = (id: BuiltInProviderId, row: StoredProviderRow | undefined) => {
     return (
       row?.nativeBindingPending === true ||
       (row?.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision === 0)
     );
+  };
+  // One coherent row per side of the native call. Copy scalars before
+  // crossing the host boundary, even if a host mutates its row in place.
+  const credentialState = (id: BuiltInProviderId) => {
+    const row = registration(id);
+    return {
+      current: matchesEndpoint(id, row),
+      interrupted: interruptedRow(id, row),
+      owner: row?.id,
+      reference: row?.apiKeyKeychainRef,
+      revision: row?.nativeBindingRevision,
+      active: row?.isActive,
+    };
   };
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
@@ -1093,13 +1112,16 @@ export function createProviderResolver(
     id: ProviderId,
   ): {
     readonly key?: string;
+    readonly changed?: 'address' | 'account';
     readonly observation: ProviderKeyAvailability;
   } => {
-    if (!isBuiltInLlmProviderId(id) || !endpointCurrent(id)) {
+    if (!isBuiltInLlmProviderId(id))
       return { observation: { status: 'missing', keychainHealth: 'unknown' } };
-    }
+    const before = credentialState(id);
+    if (!before.current)
+      return { changed: 'address', observation: { status: 'missing', keychainHealth: 'unknown' } };
     // No environment fallback may disguise a pending OS key replacement.
-    if (interrupted(id))
+    if (before.interrupted)
       return { observation: { status: 'repair-required', keychainHealth: 'unknown' } };
     let keychainHealth: KeychainHealth = keychain === undefined ? 'not-configured' : 'available';
     if (keychain !== undefined) {
@@ -1111,8 +1133,17 @@ export function createProviderResolver(
         if (!(err instanceof KeychainUnavailableError)) throw err;
         keychainHealth = 'unavailable';
       }
-      if (!endpointCurrent(id)) return { observation: { status: 'missing', keychainHealth } };
-      if (interrupted(id)) return { observation: { status: 'repair-required', keychainHealth } };
+      const after = credentialState(id);
+      if (!after.current)
+        return { changed: 'address', observation: { status: 'missing', keychainHealth } };
+      if (after.interrupted) return { observation: { status: 'repair-required', keychainHealth } };
+      if (
+        before.owner !== after.owner ||
+        before.reference !== after.reference ||
+        before.revision !== after.revision ||
+        before.active !== after.active
+      )
+        return { changed: 'account', observation: { status: 'missing', keychainHealth } };
       if (fromKeychain !== null && fromKeychain !== '') {
         return {
           key: fromKeychain,
@@ -1214,7 +1245,7 @@ export function createProviderResolver(
       return () => {
         if (consumed) return;
         consumed = true;
-        return valid() && interrupted(id)
+        return valid() && interruptedRow(id, registration(id))
           ? { status: 'repair-required', keychainHealth: 'unknown' }
           : undefined;
       };
@@ -1376,13 +1407,13 @@ export function createProviderResolver(
       return matches(source, fingerprint(source, live.key));
     },
     keyFor: (id, observeSource) => {
-      if (isBuiltInLlmProviderId(id) && !endpointCurrent(id))
-        throw new CliError(
-          'invalid_invocation',
-          'This provider address changed. Reopen Relavium before using it.',
-        );
       if (reviewed !== undefined && !isBuiltInLlmProviderId(id)) return '';
       const result = resolveKey(id);
+      if (result.changed)
+        throw new CliError(
+          'invalid_invocation',
+          'This provider ' + result.changed + ' changed. Reopen Relavium before using it.',
+        );
       if (result.key === undefined) {
         throw new CliError(
           'invalid_invocation',
