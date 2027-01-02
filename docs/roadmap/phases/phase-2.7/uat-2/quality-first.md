@@ -405,3 +405,20 @@ paired count protocol. A complete run of the latter still needs a
 live comparison. The registered campaigns, twelve engineering
 journeys, independent blinded scores and human accessibility checks
 keep their existing denominators and prerequisites.
+
+## Native follow-up and next change
+
+The first 20-position Home pair using a disposable macOS marker
+spent 7.52 and 6.95 seconds in synchronous account reads. It made
+26,590 and 26,575 point queries. Inspection of the resolver shows
+that endpoint and interrupted-change checks each query the same
+registration on either side of the OS operation. These two facts
+can come from one coherent row on each side. Keep separate reads
+before and after the native boundary. Compare registration identity,
+active state, account reference and revision across it. A changed
+binding must prevent consumption of the old result, including
+fallback after native failure. Preserve the final active binding and
+recipient checks and never share observations between operations.
+Test replacement, removal, endpoint change, revocation, unavailable
+backend, pending state and a clean next request. Keep these changes
+separate from the frozen timing arms.
