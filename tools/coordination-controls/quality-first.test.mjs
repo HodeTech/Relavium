@@ -365,3 +365,36 @@ test('the live stop is not a zero price, owner decision or later submission', ()
   ok(!decisions.some((d) => d.packet === held.packet));
   ok(decisions.some((d) => d.packet === submissions[30].packet));
 });
+
+test('the account boundary reduces database reads independent of time reversals', () => {
+  const runs = verifyNative('native-authorization');
+  const before = runs.filter((r) => r.version === 'base');
+  const after = runs.filter((r) => r.version === 'candidate');
+  for (const r of after) {
+    const reference = before.find((x) => x.idx === r.idx);
+    ok(r.reads < reference.reads && r.readMs < reference.readMs);
+  }
+  deepEqual(
+    before.filter((r, i) => r.ms < after[i].ms).map((r) => r.idx),
+    [2, 4],
+  );
+  const hundred = after.filter((r) => r.size === 100);
+  equal(((total(hundred, 'keyMs') * 100) / total(hundred, 'ms')).toFixed(2), '64.59');
+  for (const r of hundred) deepEqual([r.keys, r.reads], [26238, 70768]);
+  const traced = JSON.parse(read('evidence/native-callers.json'));
+  deepEqual(
+    traced.map((r) => [r.host, r.lookups]),
+    [
+      ['home', 5259],
+      ['cli', 5262],
+    ],
+  );
+  for (const { positions, lookups, host, ...counts } of traced) {
+    ok(host);
+    equal(counts.stream, 2 * positions);
+    equal(
+      Object.values(counts).reduce((a, b) => a + b, 0),
+      lookups,
+    );
+  }
+});

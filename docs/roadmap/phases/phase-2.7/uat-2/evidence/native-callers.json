@@ -1,0 +1,28 @@
+[
+  {
+    "host": "home",
+    "positions": 20,
+    "lookups": 5259,
+    "authorized": 1380,
+    "catalog": 1713,
+    "inventory": 1713,
+    "visible": 331,
+    "stream": 40,
+    "model": 60,
+    "construct": 20,
+    "confirm": 2
+  },
+  {
+    "host": "cli",
+    "positions": 20,
+    "lookups": 5262,
+    "authorized": 1380,
+    "catalog": 1714,
+    "inventory": 1714,
+    "visible": 332,
+    "stream": 40,
+    "model": 60,
+    "construct": 20,
+    "confirm": 2
+  }
+]

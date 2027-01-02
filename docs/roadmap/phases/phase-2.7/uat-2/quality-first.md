@@ -502,3 +502,67 @@ case and changes while a display observation is outstanding. The
 also exercise a changed endpoint, owner, revision, reference, active
 state, missing record and interrupted publication on both successful
 and unavailable native backends.
+
+The [second native series](evidence/native-authorization.jsonl)
+compares the same current source, substituting the earlier
+`providers.ts` from `56dc956f5` in the control and using
+`971a2fd7b` in the candidate. Both sides reuse the prepared query.
+Only the resolver differed in emitted code. Repeat the same process
+order and account isolation as above. Keep the series separate,
+since other development work and machine load changed.
+
+| Host | Positions | Registration reads, before → after | Elapsed ms, before → after | Native path ms, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| CLI | 20 | 26,500 → 14,204 | 7,795.5 → 7,446.5 | 4,854.5 → 4,690.9 |
+| Home | 20 | 26,522.5 → 14,208 | 9,130.5 → 8,410.5 | 6,061.1 → 5,544.4 |
+| Home | 100 | 131,997.5 → 70,768 | 39,899 → 38,935.5 | 25,999.8 → 25,149.6 |
+
+The two 100-position Home pairs went in opposite directions.
+35,705 → 39,632 ms in the first and 44,093 → 38,239 ms in the
+second. The second CLI pair was also slower by 51 ms. All six
+pairs required fewer registration queries and less total time
+inside those queries. The second change removed about 46% of
+registration lookups. The two candidate Home 100 trials still
+needed 26,238 native lookups each. The synchronous path took
+64.59% of summed wall time. This is a new measurement with a
+disposable marker, scripted provider and the home switch included.
+It cannot replace the earlier 52% figure in its original context.
+
+### Remaining lookup sources
+
+In a separate run on each surface replace only the native marker
+with an in-memory value and classify every lookup by the first
+matching stack frames. Omit timings because stack capture adds
+overhead. The [aggregate counts](evidence/native-callers.json)
+exclude paths, arguments and account names.
+
+| Immediate path or caller | Home 20 | CLI 20 |
+| --- | ---: | ---: |
+| Read the native credential while loading the model catalog | 1,713 | 1,714 |
+| Verify a captured connection in the worker inventory | 1,713 | 1,714 |
+| Check current authorization | 1,380 | 1,380 |
+| Check visibility of release work | 331 | 332 |
+| Resolve the model entry | 60 | 60 |
+| Supply a stream attempt | 40 | 40 |
+| Construct the child session | 20 | 20 |
+| Confirm the plan | 2 | 2 |
+| **Total** | **5,259** | **5,262** |
+
+Forty model requests do not imply forty authorization checks.
+[Inventory pages](../../../../../apps/cli/src/delegation/worker-choices.ts)
+already reuse a check within its scope. [Release visibility](../../../../../apps/cli/src/chat/release-run.ts)
+also tests expiry, withdrawal, source and storage. Equal counts
+across two paths do not establish that they saw the same authority.
+No evidence here supports sharing a previous valid account across
+callbacks.
+
+For the next architectural experiment, separate catalog data
+that can be prepared without authority from final account resolution.
+Associate each prepared view with a destination and invalidation
+generation. Discard it on account, endpoint, policy, revision,
+deadline or owner change. Stress external replacement that the
+generation cannot detect. Verify fresh final authority at the actual
+use boundary, including after asynchronous work, on both hosts.
+Do not send on an observation from the display. Compare input,
+paint and stop alongside elapsed time and exact results on an
+installed candidate without background builds.
