@@ -6,12 +6,19 @@
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
-The [new handoff study](phase-2.7/uat-2/verified-handoffs.md)
+The [quality-first study](phase-2.7/uat-2/quality-first.md)
+implements [ADR-0310](../../decisions/0310-preserve-quality-in-review-selection.md)
+on development. It covers reviewer and effort guidance, receipt
+ownership, tool evidence, paired host timings and exact allocations.
+The first 32 live graphs passed 13 complete contracts. Keep the
+current team and effort defaults.
+
+The [earlier handoff study](phase-2.7/uat-2/verified-handoffs.md)
 adds [ADR-0309](../../decisions/0309-require-an-observed-read-before-workflow-handoff.md),
 live queue checks and scripted 20–200 position comparisons. The
 inspection contract and quick display path are on development.
-Model calibration, a new unresolved call and latency qualification
-remain open.
+Keep the failed call and reserved amount under the later owner decision.
+Model calibration and latency qualification remain open.
 
 The [reader and coordination study](phase-2.7/uat-2/reader-coordination.md)
 measures authorization work on each host, checks proposed team sizes
@@ -2888,6 +2895,9 @@ measured host, route, workload and capacity.
   or project. The lower bound on noncritical quality difference must exceed
   −2 percentage points, with no additional critical miss. Report unavailable
   judgments. Collect more cases or retain the baseline if inconclusive.
+  These historical comparison thresholds cannot authorize a quality
+  reduction. For automatic selection also require the [quality-first
+  rule](phase-2.7/remaining-action-plan.md#quality-first-selection).
 - **Repeatability.** Before opening holdouts, use baseline trials to set
   minimum whole-task success, repeated success and recovery rates per
   supported profile. Record the thresholds, sample sizes and rationale.

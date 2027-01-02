@@ -63,8 +63,27 @@ Use these results before the older work list. A new candidate needs
 its own admission and fresh inputs. Do not reopen a prior charge to
 gather evidence.
 
+#### Quality-first selection
+
+Use [ADR-0310](../../../decisions/0310-preserve-quality-in-review-selection.md)
+and the [quality-first study](uat-2/quality-first.md) for new routing
+decisions. Preserve the registered evaluation methods. The earlier
+two-point margins below are descriptive comparison criteria only
+for routing. They cannot justify a weaker automatic default. Require
+all hard conditions on the same inputs, no new material miss and
+no decline on any required quality dimension. Report losses
+separately. A speed or cost gain cannot compensate for one.
+Keep the existing choice if an independent comparison cannot
+establish equivalence. Require independent blinded judgments for
+clarity and usefulness beyond mechanical correctness.
+
+Keep the two older owner dispositions separate from the Pro
+timeouts. Follow the [live accounting record](uat-2/quality-first.md#pro-interruption-analysis).
+Recheck native authority and host input latency before changing
+parallelism. A scripted result cannot reopen the paid work.
+
 Use the [verified handoff follow-up](uat-2/verified-handoffs.md)
-for the latest R0, R1, R3, R7 and R8 work. Development now checks
+for the preceding R0, R1, R3, R7 and R8 work. Development now checks
 an explicit read at handoff and resume, rejects crossed usage
 receipts, reserves staggered observations in team advice, uses
 asynchronous presence in the quick popup and reuses two SQL

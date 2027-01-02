@@ -48,17 +48,24 @@ checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
 at twenty completed in standalone chat and stalled in Home.
 
+The [quality-first study](phases/phase-2.7/uat-2/quality-first.md)
+covers the current development changes. Keep the requested reviewer
+count and effort. Require a comparable result before preferring a
+faster route. The first 32 submissions exposed an unreliable scout
+step and two Pro timeouts. Registry query reuse improved 35 of 36
+controlled host comparisons. Native responsiveness remains open.
+
 The [handoff and latency study](phases/phase-2.7/uat-2/verified-handoffs.md)
 records required built-in reads on development, stricter usage
 correlation, bounded team advice and asynchronous quick diagnostics.
-One of nine Flash workflows was exact. Hold the unmatched invocation
-and keep the remaining cells unsubmitted. Scripted scale results do
+One of nine Flash workflows was exact. The owner retained the unmatched
+amount and closed the attempt without replay. Scripted scale results do
 not close live qualification.
 
 The [reader and coordination study](phases/phase-2.7/uat-2/reader-coordination.md)
 records fewer account checks and shorter peak event loop delays in
-paired development runs. It keeps one new unresolved request and
-two unstarted workflows outside the registered campaigns.
+paired development runs. The owner retained its unknown charge.
+Two unstarted workflows remain outside the registered campaigns.
 
 The [latest installed and live checks](phases/phase-2.7/uat-2/scale-and-quality.md)
 cover 200-position repairs with spare capacity, uneven team sizes

@@ -4,6 +4,12 @@
 
 ## Execution status
 
+Start with [quality before speed](quality-first.md) for the new
+development decisions and measured limits. The first 32 source
+workflows returned 13 exact results. Compare the scripted fault
+controls and registry load trials separately. The original reported
+charges remain reserved under [individual decisions](quality-first.md#r1-owner-decisions).
+
 The [verified handoff study](verified-handoffs.md) tests mandatory
 inspection, answer checks and receipt matching. One of nine live
 graphs was exact. A new uncertain charge stopped the series. After

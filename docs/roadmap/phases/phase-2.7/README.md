@@ -1,12 +1,16 @@
 # Phase 2.7 implementation workspace
 
-> Implementation on `main` · Qualification open · 2027-01-01 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
+> Implementation on `main` · Qualification open · 2027-01-02 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
 
 Start at the [merge checkpoint](implementation-log.md#pr-118-merge-checkpoint)
 and [post-merge order](remaining-action-plan.md#post-merge-order).
 The [qualification record](uat-2/after-merge.md) includes
 [offline checks](uat-2/after-merge-checks.md) and separates first
 attempts, diagnosis, recovery and independent model grades.
+
+For the current source candidate read [quality before speed](uat-2/quality-first.md).
+It separates host timings, scripted controls, exact live judgments
+and remaining charges from release acceptance.
 
 Read the [PR #118 follow-up](pr-118-follow-up.md) for corrections after
 `24bd72070` and the limits of the earlier measurements. The

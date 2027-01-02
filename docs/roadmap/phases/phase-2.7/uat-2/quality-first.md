@@ -7,8 +7,8 @@
 The [previous study](verified-handoffs.md) observed 14 real inspections
 and only one exact result in nine workflows. Six failures were at the
 first count check. There is no measurement establishing equivalent
-quality for literal extraction on a lower effort setting. Both chat and
-adaptive planning currently suggest such a reduction.
+quality for literal extraction on a lower effort setting. The starting chat and
+adaptive guidance suggested such a reduction.
 
 1. **P0, accounting.** Match the transfer and queue cases against the
    archived openings, prices, interruptions and inclusive holds. Never
@@ -138,8 +138,8 @@ next condition succeeds. Do not recalibrate defaults from this sample.
 
 ### Later decision for cell 30
 
-The second request of the Pro freight scout reached the provider
-timeout at 120 seconds. The first had a price of USD 0.00072864.
+The second request of the Pro freight scout hit the
+120-second boundary. The first had a price of USD 0.00072864.
 Two disposition notifications describe one remaining unknown. The
 owner closed this attempt separately on 2027-01-02 as failed without
 replay. Keep its USD 0.90 reservation inclusive of the one known price.
@@ -177,10 +177,18 @@ same packet. Neither ordering nor family is randomized.
   pending receipt without settling the charge. A transient update
   cannot consume the durable opening. Keep historical aggregate
   compatibility. A real run in an isolated test database reproduced
-  a zero recovered exposure with the wrong node. Three rolled-back
-  variants now retain 1,400 microcents for a different node, model
-  or amount. Restoring the original row clears it. Check the matching
+  a zero recovered exposure with the wrong node. Five rolled-back
+  variants now retain 1,400 microcents with the wrong node, model
+  or amount. Changing both the opening and settlement also fails
+  if the original route record disagrees. Restoring the original row clears it. Check the matching
   amount and origin before releasing archived or private custody too.
+  A tracked stream requires the opening even for the first correlated
+  receipt. Older records without a node retain their original scope.
+- **Child visibility.** Preserve the highest observed charge per child
+  and display price and coverage gaps even when the known charge is
+  zero. Keep separate pending decisions and dispatch holds across
+  resume. Resolving one cannot make another disappear. Test narrow
+  terminals at 68 columns and concurrent decisions in reverse order.
 - **Planning.** Apply [ADR-0310](../../../../decisions/0310-preserve-quality-in-review-selection.md)
   to chat guidance, the [proposal comparison](../../../../reference/contracts/delegation-io.md#finite-review-plans)
   and adaptive work. Preserve explicit counts and effort. Compare
@@ -286,7 +294,7 @@ defaults. Verify real input, paint, cancellation and revocation under
 controlled native load before changing concurrency or moving more
 authorization off the main thread.
 
-### Independent fault controls
+## Independent fault controls
 
 Run the eight paired packets again with an offline provider that
 derives the scout count and lane decisions from the tool response.
@@ -309,3 +317,91 @@ Across both arms all 16 clean cases passed and 156 faulty cases
 failed at the expected boundary. The multi-lane fault checks
 containment. It does not measure repair or prove a benefit on real
 model outputs. Both arms made the same decisions under these controls.
+
+## First 32 live submissions
+
+Use the [per-graph evidence](evidence/quality-first.jsonl) to
+distinguish an exact answer, observed read, recorded effort and
+settlement. Each row includes its plan index and packet digest.
+`nodes` lists ID, status, verified read, recorded effort and
+failure code. A missing marker on a failed request is inconclusive.
+`tiers` requires evidence for every planned agent, so it can be false
+on a correct early stop. `calls` contains node ID, input, output,
+estimated microcents, cache reads and writes. Events use elapsed
+milliseconds, stage, node, graph-local invocation ordinal and
+amount. The unknown commitment applies to the graph. Dispositions
+retain their original ordinal. No provider identifiers, account
+references, prompts with credentials or model reasoning are needed.
+
+The first live setup lacked the packaged version define. The signed
+route check stopped it before any request. Supply the workspace CLI's
+0.2.0 version to the source bundle. Recheck routes and controls.
+Keep journals and pre-dispatch holds in an isolated directory.
+Reconcile event order and price with the private per-graph record
+before exporting. Costs are local estimates for priced calls,
+including calls in failed graphs. They are not provider invoices.
+
+| Model | Agents including scout and join | Exact / submitted | Verified reads | Open / priced | Known USD |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Flash | 1 | 9/9 | 9 | 18/18 | 0.00696929 |
+| Flash | 4 | 2/9 | 13 | 28/28 | 0.00766393 |
+| Flash | 6 | 1/9 | 13 | 27/27 | 0.00635444 |
+| Pro | 1 | 1/1 | 1 | 2/2 | 0.00411831 |
+| Pro | 4 | 0/2 | 1 | 4/3 | 0.00449839 |
+| Pro | 6 | 0/2 | 1 | 4/3 | 0.02981401 |
+
+All 13 passes met the complete contract. Of 19 failures, 17 failed
+the count check and two ended before the scout completed. Every
+passing team solved the eight-ID dispatch problem. No team produced
+an accepted revision-dependent answer in these 32 cells. The
+specialists on an aborted graph had no opportunity to do their work.
+These trials cannot distinguish their reasoning ability from the
+reliability of the shared entry step. The solo graphs had the same
+source and final contract without an intermediate count obligation.
+
+### Effort on the common successful scope
+
+Flash solo results on each row were exact at all three efforts.
+Show seconds and estimated USD for each single observation.
+
+| Task | Low | High | Max |
+| --- | --- | --- | --- |
+| Dispatch | 2.262 / 0.00034683 | 3.281 / 0.00038103 | 2.633 / 0.00042438 |
+| Replacement kits | 3.613 / 0.00067563 | 4.942 / 0.00101823 | 5.850 / 0.00089013 |
+| Freight | 5.916 / 0.00104133 | 4.298 / 0.00092419 | 6.350 / 0.00126754 |
+
+Low was quickest on dispatch and kits. High was quickest and least
+expensive on freight. A repeated setting on three inputs is weak
+evidence for other tasks. Keep requested effort and retain the
+current default. Never credit a fast refusal as a speed win.
+
+### Pro interruption analysis
+
+In cell 29 the second scout request took 112,778 ms and metered
+14,198 output tokens. Its count failed. Cells 30 and 31 each opened
+their second scout request and issued a disposition after 120,021
+and 120,052 ms respectively. Both failed with `provider_unavailable`.
+The observations agree with the
+[attempt deadline](../../../../../packages/llm/src/attempt-deadline.ts)
+and [route limit](../../../../../apps/cli/src/providers/route-transport.ts).
+They cannot distinguish which timer fired, a slow provider, network
+silence or protracted generation. Neither disposition is a priced
+receipt. Preserve the deadlines and withhold the last Pro cell.
+Investigate stream-stage timing with a separate payload-free probe
+before admitting that route again.
+
+The 30 fully reconciled graphs account for USD 0.05797785. Two
+others have known components of USD 0.00072864 and USD 0.00071188.
+Total observed prices are USD 0.05941837 for 81 of 83 requests.
+Keeping both inclusive ceilings gives USD 1.85797785 of exposure
+for this block, without adding the two components twice. This
+excludes historical holds.
+
+### Next decision
+
+Do not promote a model, width or effort setting from these samples.
+Retain the 51 planned cells, two interrupted runs and the separate
+paired count protocol. A complete run of the latter still needs a
+live comparison. The registered campaigns, twelve engineering
+journeys, independent blinded scores and human accessibility checks
+keep their existing denominators and prerequisites.

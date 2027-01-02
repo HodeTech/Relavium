@@ -2,6 +2,10 @@
 
 > Development study · 2027-01-02 · Baseline `3497d46fb` · Source builds on macOS, Node 22.23.1
 
+The [later owner decision](quality-first.md#r1-owner-decisions)
+closed this study's interrupted attempt as failed without replay.
+Keep its inclusive ceiling and unknown provider amount.
+
 The host now does less synchronous work and gives input a turn between
 reads. A planner can see the capacity for independent work and count
 current reports. New fixed workflows require a normal finish and a nonblank

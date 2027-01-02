@@ -2,6 +2,10 @@
 
 > Development study · 2027-01-02 · Baseline `a3957ad05` · Qualification open
 
+The [later owner decision](quality-first.md#r1-owner-decisions)
+closed this study's interrupted attempt as failed without replay.
+Keep its inclusive ceiling and unknown provider amount.
+
 **Decision.** Keep the read requirement, receipt checks, bounded
 planning advice, asynchronous display and SQL changes on development.
 In [300 scripted trials](#service-queue-results), all 240 faulty
