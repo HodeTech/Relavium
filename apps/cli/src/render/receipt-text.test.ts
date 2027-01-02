@@ -79,10 +79,13 @@ describe('run and diagnostic receipts', () => {
     const update = RunEventSchema.parse({ ...unpriced, sequenceNumber: 4, type: 'cost:updated' });
     text.apply(update);
     view.apply(update);
+    view.flush();
+    expect(view.getSnapshot().state.usageCoverage).toEqual(history.coverage());
     expect(text.snapshot().settled.calls).toBe(0);
     deliver({ ...unpriced, sequenceNumber: 5 });
     deliver({ ...unpriced, sequenceNumber: 6 });
     expect(history.coverage()).toEqual(coverage);
+    expect(view.getSnapshot().state.usageCoverage).toEqual(coverage);
     expect(history.unpricedCalls()).toBe(1);
     expect(text.snapshot()).toMatchObject({
       settled: { calls: 1, tokens: 165 },
