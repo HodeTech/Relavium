@@ -223,11 +223,12 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
         ...(source.mode === 'linked'
           ? []
           : [
-              'plan.reviewers lists permitted choices. Count reviewers, jobs and usable reports separately. Repairs and continuations add no independent reviewers. Honor explicit counts. Otherwise split only beneficial independent checks with a verifiable result. For a verified empty scope explain why no reviews ran.',
-              `information.coordination.firstWaveIfIndependent suggests optional single-read jobs. Zero without verifiedEmpty means busy. Queue approved work via revise. Never add page size to confirmedEarlier (reports can repeat). Plan below ${ADAPTIVE_LIMITS.perRevision - workerRequestReserve} worker requests per revision. nextReviewBudget.workerRequests allows one observe. Subtract one per extra planner call. limitedBy rules out an optional wave.`,
+              'plan.reviewers lists permitted choices. Give each requested independent review a separate required ID and job. Check explicit counts before joining even with no gaps. Count reviewers, jobs and usable reports separately. usableScoutOnly counts usable jobs depending only on discovery, without proving independence. Repairs and continuations add no independent reviewers. For a verified empty scope explain why no reviews ran.',
+              'Split only for useful independent checks with a verifiable join. Require evidence of equivalent quality before optimizing speed or cost. Verify accuracy, coverage, clarity and requested format. Preserve explicit effort. Report shortfalls if checks cannot fit.',
+              `information.coordination.firstWaveIfIndependent is a ceiling for optional single-read jobs. Zero without verifiedEmpty means busy. Queue approved work via revise. Never add page size to confirmedEarlier (reports can repeat). Plan below ${ADAPTIVE_LIMITS.perRevision - workerRequestReserve} worker requests per revision. nextReviewBudget.workerRequests allows one observe. Subtract one per extra planner call. limitedBy rules out an optional wave.`,
               ...(source.discovery
                 ? [
-                    'Only when asked to choose effort, consider reviewEffortIfDelegated. Justify tiers per job. Favor lower for extraction, higher for conflicts or exceptions. Reserve report space.',
+                    'Only when asked to choose effort, consider reviewEffortIfDelegated.tiers. These are alternatives in plan order. Weigh conflicts and exceptions, justify each choice and reserve report space.',
                   ]
                 : []),
               'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Use only granted reads for the exact paths from discovery. Only a directory can use ".". Budget one request per input and one per report. Split large reviews across revisions and allow for synthesis. Join with omissions [] after all required outcomes are covered.',
