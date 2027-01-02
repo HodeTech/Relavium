@@ -24,6 +24,7 @@ import {
   type AdaptiveOperation,
   type AdaptivePlan,
   type AdaptiveObservation,
+  type ReasoningEffort,
 } from '@relavium/shared';
 import type { DelegationTree } from '../delegation/host.js';
 import { withAuthoringFacts } from '../authoring/preflight.js';
@@ -1446,20 +1447,17 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     return undefined;
   }
 
-  // Compare explicit alternatives on one admitted choice only. This
-  // hint cannot determine whether the user delegated that decision.
+  // List alternatives in plan order. No effort comparison or authority
+  // to choose follows from two tiers being available (ADR-0310).
   #reviewEffortIfDelegated() {
     const reviewers = this.#state.plan?.reviewers;
-    if (
-      !reviewers ||
-      reviewers.length < 2 ||
-      reviewers.some((r) => !r.effort || r.key !== reviewers[0]?.key)
-    )
-      return;
-    const tiers = new Set(reviewers.map((r) => r.effort));
-    if (tiers.has('low') && tiers.has('high'))
-      return { literalRead: 'low', conflicts: 'high' } as const;
-    return;
+    if (!reviewers || reviewers.length < 2) return;
+    const tiers = new Set<ReasoningEffort>();
+    for (const reviewer of reviewers) {
+      if (!reviewer.effort || reviewer.key !== reviewers[0]?.key) return;
+      tiers.add(reviewer.effort);
+    }
+    return tiers.size > 1 ? { tiers: [...tiers] } : undefined;
   }
 
   // One current receipt per job. A retry is a new attempt, not another
@@ -1469,6 +1467,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       (job) => job.role === 'review' || job.role === 'verify',
     );
     let usable = 0,
+      usableScoutOnly = 0,
       confirmedEarlier = 0,
       continuations = 0;
     for (const job of reviews) {
@@ -1476,11 +1475,20 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       const record = this.#receipts.get(job.id);
       if (job.state !== 'usable' || record?.task.attempt !== job.attempt) continue;
       usable++;
+      // A review receiving an earlier verdict cannot be a fresh reading.
+      // Seeing only discovery does not itself certify independence.
+      if (
+        !record.task.assignment.continueFrom &&
+        job.dependsOn.length === 1 &&
+        job.dependsOn[0] === 'scout'
+      )
+        usableScoutOnly++;
       if (this.#confirmed.has(record)) confirmedEarlier++;
     }
     const summary = {
       reviewJobs: reviews.length,
       usable,
+      usableScoutOnly,
       confirmedEarlier,
       continuations,
       ...(budget ? { nextReviewBudget: budget } : {}),

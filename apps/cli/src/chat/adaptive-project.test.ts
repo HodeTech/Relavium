@@ -1386,21 +1386,25 @@ it('withholds the revision example when planner reservations consume the revisio
   }
 });
 
-it.each(['both', 'pinned', 'default'])(
-  'compares only an explicit pair of review efforts as conditional advice · %s',
-  async (mode) => {
+it.each([
+  { tiers: ['high', 'low'], expected: ['high', 'low'] },
+  { tiers: ['medium', 'high', 'medium'], expected: ['medium', 'high'] },
+  { tiers: ['high'], expected: undefined },
+  { tiers: ['high', 'low', undefined], expected: undefined },
+  { tiers: ['high', 'high'], expected: undefined },
+] as const)(
+  'lists distinct review tiers without inferring equivalent quality or selecting effort · $tiers',
+  async ({ tiers, expected }) => {
     const { project, settled, send, execute, close } = scheduling(undefined, 2, comparisonRoute);
     try {
-      const reviewers: AdaptivePlan['reviewers'] = [{ ...inherit, effort: 'high' }];
-      if (mode !== 'pinned') reviewers.push({ ...inherit, effort: 'low' });
-      if (mode === 'default') reviewers.push(inherit);
+      const reviewers = tiers.map((effort) => (effort ? { ...inherit, effort } : inherit));
       const opened = await project.run({ ...start, plan: { ...plan, reviewers } }, undefined);
       expect(opened.status, opened.reason).toBe('ok');
       await settled('scout');
       const seen = await send({ action: 'observe', operation: 'check', after: 0, waitMs: 0 });
-      if (mode === 'both')
-        expect(seen.information).toMatchObject({
-          coordination: { reviewEffortIfDelegated: { literalRead: 'low', conflicts: 'high' } },
+      if (expected)
+        expect(seen.information).toHaveProperty('coordination.reviewEffortIfDelegated', {
+          tiers: expected,
         });
       else expect(seen.information).not.toHaveProperty('coordination.reviewEffortIfDelegated');
       expect(execute).toHaveBeenCalledOnce();
@@ -1455,17 +1459,39 @@ it('reports distinct review jobs and earlier delivery confirmations without coun
     await Promise.all([settled('a'), settled('b')]);
     const observation = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
     expect(observation.information).toMatchObject({
-      coordination: { reviewJobs: 2, usable: 2, confirmedEarlier: 0, continuations: 0 },
+      coordination: {
+        reviewJobs: 2,
+        usable: 2,
+        usableScoutOnly: 2,
+        confirmedEarlier: 0,
+        continuations: 0,
+      },
     });
     const replay = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
     expect(replay.information).toMatchObject({
-      coordination: { reviewJobs: 2, usable: 2, confirmedEarlier: 2 },
+      coordination: { reviewJobs: 2, usable: 2, usableScoutOnly: 2, confirmedEarlier: 2 },
       reports: [],
     });
     const joined = await send({ action: 'join', operation: 'finish', omissions: [] });
     expect(joined.observation?.status).toBe('complete');
     expect(joined.information).toMatchObject({
       coordination: { reviewJobs: 2, usable: 2, confirmedEarlier: 2 },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it('keeps coverage separate from reviews whose only dependency is discovery', async () => {
+  const { begin, task, settled, revise, send, close } = scheduling();
+  try {
+    await begin();
+    await revise('initial', [task('a'), { ...task('b'), role: 'verify', dependsOn: ['a'] }]);
+    await settled('b');
+    const seen = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(seen.observation?.gaps).toEqual([]);
+    expect(seen.information).toMatchObject({
+      coordination: { reviewJobs: 2, usable: 2, usableScoutOnly: 1, continuations: 0 },
     });
   } finally {
     await close();

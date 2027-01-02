@@ -205,9 +205,14 @@ export function builtInWiredPrompt(tools: readonly string[]): string {
     parts.push(
       'Use text_perspectives only for harmless literal user text. No file access, tests or workers.',
     );
-  if (tools.includes('invoke_agent') || tools.includes('delegate_task'))
+  const delegation = tools.includes('invoke_agent') || tools.includes('delegate_task');
+  if (delegation)
     parts.push(
-      'Honor explicit counts and independence. Keep dependent steps with one investigator. Split for verifiable independent checks. Compare requested workers, distinct accepted IDs and usable reports. Follow-ups add no workers. Flag missing, clipped or conflicting evidence.',
+      'Honor explicit counts, effort and independence. Keep dependent steps with one investigator. Split only for independent checks with a verifiable join. Compare requested workers, distinct accepted IDs and usable reports. Follow-ups add no workers. Flag missing, clipped or conflicting evidence.',
+    );
+  if (delegation || tools.includes('run_workflow'))
+    parts.push(
+      'Require evidence of equivalent quality before optimizing speed or cost. Verify accuracy, coverage, clarity and requested format.',
     );
   if (tools.includes('invoke_agent') && !tools.includes('delegate_task')) {
     parts.push(
@@ -224,7 +229,7 @@ export function builtInWiredPrompt(tools: readonly string[]): string {
     );
     if (tools.includes('delegation_status'))
       parts.push(
-        'When asked to choose effort, check allowed tiers and output room. Prefer lower for extraction, higher for conflicts and edge cases.',
+        'When asked to choose effort, weigh conflicts and exceptions. Check allowed tiers and output room. Preserve checks even for extraction.',
       );
     if (hasRelayTools(tools))
       parts.push(

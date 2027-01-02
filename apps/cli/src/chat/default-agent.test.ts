@@ -215,7 +215,7 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
   });
 });
 
-it('guides the smallest checkable team only while a launch tool is offered', () => {
+it('protects required work and requested preferences when suggesting a team', () => {
   for (const tool of ['invoke_agent', 'delegate_task']) {
     const prompt = builtInWiredPrompt([tool]);
     expect(prompt).toContain('one investigator');
@@ -223,13 +223,18 @@ it('guides the smallest checkable team only while a launch tool is offered', () 
     expect(prompt).toContain('distinct accepted IDs');
     expect(prompt).toContain('usable reports');
     expect(prompt).toContain('Follow-ups add no workers');
+    expect(prompt).toContain('explicit counts, effort and independence');
+    expect(prompt).toContain('equivalent quality');
     expect(prompt).not.toContain('require_answer');
   }
   expect(builtInWiredPrompt(['delegation_status'])).not.toContain('one investigator');
   expect(builtInWiredPrompt(['invoke_agent'])).not.toContain('choose effort');
-  expect(builtInWiredPrompt(['delegate_task', 'delegation_status'])).toContain(
-    'asked to choose effort',
-  );
+  const choice = builtInWiredPrompt(['delegate_task', 'delegation_status']);
+  expect(choice).toContain('asked to choose effort');
+  expect(choice).toContain('conflicts and exceptions');
+  expect(choice).not.toContain('lower for extraction');
+  expect(builtInWiredPrompt(['delegate_task'])).not.toContain('choose effort');
+  expect(builtInWiredPrompt([])).not.toContain('equivalent quality');
 });
 
 it('distinguishes required text from optional output when writing workflow YAML', () => {
@@ -342,6 +347,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     /save_agent|delegate_task|run_workflow|text_perspectives/,
   );
   const guided = builtInWiredPrompt(latest.tools);
+  expect(Buffer.byteLength(guided)).toBeLessThanOrEqual(8192);
   expect(guided).toContain('delegate_task');
   expect(guided).toContain('self-contained text');
   expect(guided).toContain('at most 10 delegate_task calls and END THAT REPLY');
