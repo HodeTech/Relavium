@@ -425,29 +425,40 @@ test('fixed native asset inventory classifies real hardlinks without exposing pa
   }
 });
 
-test('real native-load child emits only fixed receipt on missing keyring failure', () => {
-  const root = mkdtempSync(join(tmpdir(), 'relavium-native-child-diag-'));
-  try {
-    writeFileSync(join(root, 'package.json'), '{"name":"isolated-fixture"}');
-    const child = spawnSync(
-      process.execPath,
-      [fileURLToPath(new URL('./native-load.mjs', import.meta.url)), root],
-      {
-        encoding: 'utf8',
-        env: { ...process.env, NODE_PATH: '' },
-        timeout: 10000,
-      },
-    );
-    assert.notEqual(child.status, 0);
-    assert.equal(child.stdout, '');
-    const evidence = parseNativeLoadDiagnostic(child.stderr);
-    assert.equal(evidence.stage, 'keyring-load');
-    assert.equal(evidence.loaderOutcome, 'not-attempted');
-    assert.equal(JSON.stringify(evidence).includes(root), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+for (const [label, fixture] of [
+  ['missing keyring', undefined],
+  ['missing AsyncEntry', 'exports.Entry = class {};'],
+  ['missing async read', 'exports.Entry = exports.AsyncEntry = class {};'],
+]) {
+  test('real native-load child restricts diagnostics on ' + label, () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-native-child-diag-'));
+    try {
+      writeFileSync(join(root, 'package.json'), '{"name":"isolated-fixture"}');
+      if (fixture !== undefined) {
+        const keyring = join(root, 'node_modules', '@napi-rs', 'keyring');
+        mkdirSync(keyring, { recursive: true });
+        writeFileSync(join(keyring, 'index.js'), fixture);
+      }
+      const child = spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL('./native-load.mjs', import.meta.url)), root],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, NODE_PATH: '' },
+          timeout: 10000,
+        },
+      );
+      assert.notEqual(child.status, 0);
+      assert.equal(child.stdout, '');
+      const evidence = parseNativeLoadDiagnostic(child.stderr);
+      assert.equal(evidence.stage, fixture === undefined ? 'keyring-load' : 'keyring-export');
+      assert.equal(evidence.loaderOutcome, 'not-attempted');
+      assert.equal(JSON.stringify(evidence).includes(root), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test('oversized case-specific fields remain bounded and unavailable', () => {
   const failed = report();
