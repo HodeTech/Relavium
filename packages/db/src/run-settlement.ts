@@ -52,7 +52,7 @@ export function unsettledRunSpend(on: Db | TxDb, ids: readonly string[]): Set<st
 interface Evidence {
   readonly status: string;
   readonly fold: UsageCoverageFold;
-  readonly outstanding: Map<string, number>;
+  readonly outstanding: Map<string, Charge>;
   terminal: boolean;
 }
 
@@ -60,6 +60,8 @@ interface Charge {
   owner: string;
   usage: string;
   realized: number;
+  model: string;
+  runNodeId: string | null;
 }
 
 // Two index seeks per page. A tuple comparison with owner IN (...) alone
@@ -75,7 +77,8 @@ async function loadCharges(
   );
   const keys = [...owners.keys()];
   if (!keys.length) return;
-  const select = sql`SELECT owner_scope_sha256 AS owner, usage_sha256 AS usage, realized
+  const select = sql`SELECT owner_scope_sha256 AS owner, usage_sha256 AS usage, realized,
+      model, run_node_id AS runNodeId
     FROM route_spend_attempts WHERE unit='USD' AND status='settled'`;
   let after: Charge | undefined;
   for (;;) {
@@ -91,7 +94,7 @@ async function loadCharges(
         const id = owners.get(row.owner);
         if (id === undefined) throw new SessionUsageError('history_invalid');
         if (row.usage?.length !== 64 || !Number.isSafeInteger(row.realized)) blocked.add(id);
-        else batch.get(id)?.outstanding.set(row.usage, row.realized);
+        else batch.get(id)?.outstanding.set(row.usage, row);
       }
     };
     recordCharges();
@@ -132,7 +135,15 @@ function applyEvent(state: Evidence, row: StoredEvent): boolean {
       event.priced !== false
     ) {
       const key = spendUsageSha256(event.invocation);
-      if (state.outstanding.get(key) === event.costMicrocents) state.outstanding.delete(key);
+      const charge = state.outstanding.get(key);
+      // Older attempts predate the route's node column. Check every
+      // dimension the stored charge actually supplies.
+      if (
+        charge?.realized === event.costMicrocents &&
+        charge.model === event.model &&
+        (charge.runNodeId === null || charge.runNodeId === event.nodeId)
+      )
+        state.outstanding.delete(key);
     }
     return true;
   } catch (cause) {

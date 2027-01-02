@@ -773,6 +773,8 @@ export function createRouteSpendStore(db: Db) {
         db
           .select({
             usageSha256: routeSpendAttempts.usageSha256,
+            model: routeSpendAttempts.model,
+            runNodeId: routeSpendAttempts.runNodeId,
             sessionCostAcknowledgedAt: routeSpendAttempts.sessionCostAcknowledgedAt,
             status: routeSpendAttempts.status,
             reserved: routeSpendAttempts.reserved,

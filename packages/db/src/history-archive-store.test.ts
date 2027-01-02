@@ -1367,6 +1367,7 @@ function recordCharge(
   id: string,
   realized: number,
   state: 'settled' | 'reserved' | 'wrong-scale' = 'settled',
+  route: { model: string; runNodeId?: string } = { model: 'test' },
 ) {
   client.db
     .insert(routeSpendAttempts)
@@ -1376,7 +1377,7 @@ function recordCharge(
       usageSha256: spendUsageSha256(ledgerInvocation),
       provider: 'test',
       route: 'test',
-      model: 'test',
+      ...route,
       unit: 'USD',
       scale: state === 'wrong-scale' ? 7 : 8,
       billingScopeSha256: 'a'.repeat(64),
@@ -1480,6 +1481,36 @@ it('requires an accepted owner receipt for the route charge across mismatched ro
   const store = workflowHistory();
   expect((await store.prepare('move', 'all')).rows.map((row) => row.id)).toEqual(['recovered']);
   expect(await maintenance().prepare()).toMatchObject({ runCount: 1, excluded: 5 });
+});
+
+it('keeps a modern route charge until its exact node and model settle after opening', async () => {
+  const owner = { nodeId: 'test', model: 'test', invocation: ledgerInvocation };
+  const opening = { type: 'cost:usage_pending', ...owner };
+  const cancel = {
+    ...owner,
+    type: 'cost:usage_disposition',
+    disposition: { kind: 'not_invoked', reason: 'cancelled' },
+  };
+  const paid = ledgerPayment(60);
+  const cases = {
+    missingOpening: [paid],
+    premature: [paid, opening, cancel],
+    wrongRouteNode: [opening, paid],
+    wrongRouteModel: [opening, paid],
+    confirmed: [opening, paid],
+  };
+  for (const [id, rows] of Object.entries(cases)) {
+    run(id, {}, rows.length + 1);
+    recordCharge(id, 60, 'settled', {
+      model: id === 'wrongRouteModel' ? 'Test' : owner.model,
+      runNodeId: id === 'wrongRouteNode' ? 'sibling' : owner.nodeId,
+    });
+    ledgerRow(id, 0, { type: 'cost:coverage_started', basis: 'complete' });
+    rows.forEach((row, index) => ledgerRow(id, index + 1, row));
+  }
+  const archive = await workflowHistory().prepare('move', 'all');
+  expect(archive.rows.map((row) => row.id)).toEqual(['confirmed']);
+  expect(await maintenance().prepare()).toMatchObject({ runCount: 1, excluded: 4 });
 });
 
 it('keeps invalid summary bytes and refuses to prune outside a reviewed selection', async () => {
