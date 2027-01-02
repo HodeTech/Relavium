@@ -667,6 +667,19 @@ review contract. It adds no tool to the model offer. Use the separately gated
 Existing direct calls retain their response limits
 and ordinary child permissions.
 
+Apply [ADR-0310](../../decisions/0310-preserve-quality-in-review-selection.md)
+to review proposals. The host compares current candidates on the same
+scope with the same required result. Keep a deterministic local answer
+where eligible. A host assessment can designate a reference and identify
+equivalent, stronger or insufficient candidates. Reject insufficient
+results. Optional parallel work also needs enough independent sections,
+a checked join and proven benefit. Exact reviewer counts remain binding.
+A single usable route can stand alone. With competing unassessed choices
+or several improvements of unknown relative quality, return
+`quality-unknown` and seek a common reference. Compare elapsed time,
+recipient count, cost and starts only among comparable peers. This
+comparison does not change a running team's authority or effort.
+
 The host owns the current request, approved recipient, source material
 and resource allowance. It can refuse an incomplete or unaffordable
 proposal without constructing a child. A preview has no activation
