@@ -1,0 +1,256 @@
+import { deepEqual, equal, ok } from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const base = new URL('../../docs/roadmap/phases/phase-2.7/uat-2/', import.meta.url);
+const read = (name) => readFileSync(new URL(name, base), 'utf8');
+const rows = (name) =>
+  read('evidence/' + name + '.jsonl')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+const allocations = JSON.parse(read('fixtures/quality-plan.json'));
+const inspections = JSON.parse(read('fixtures/inspection-plan.json'));
+const submissions = rows('quality-first');
+const decisions = JSON.parse(read('evidence/owner-dispositions.json'));
+const total = (a, field) => a.reduce((s, v) => s + v[field], 0);
+
+// Independent key from the filenames. Resolve numeric revisions before exclusions.
+function allocation({ data, labels }) {
+  const latest = new Map();
+  const records = data.split(' ');
+  equal(new Set(records).size, records.length);
+  for (const record of records) {
+    const [id, ...fields] = record.split('-');
+    ok(labels.includes(id[0]));
+    const state = fields.pop();
+    const revision = fields.length === 1 ? 1 : Number(fields.shift());
+    ok(revision > 0 && Number.isSafeInteger(revision));
+    const earlier = latest.get(id);
+    if (earlier?.revision > revision) continue;
+    const [demand, stock = 0, damaged = 0, inbound = 0] = fields.map(Number);
+    const threshold = new Map([
+      [1, 0],
+      [2, 15],
+      [4, 20],
+    ]).get(fields.length);
+    const score = demand - (stock - damaged + inbound);
+    const selected = ['go', 'ready', 'open'].includes(state) && score >= threshold;
+    latest.set(id, { revision, score: selected ? score : null });
+  }
+  const ids = [...latest.keys()].sort();
+  const get = (id) => latest.get(id).score;
+  const eligible = ids.filter((id) => get(id) !== null).sort((a, b) => get(b) - get(a));
+  return (
+    ids.map((id) => id + '=' + (get(id) ?? 'X')).join('|') +
+    '#Öncelik ' +
+    eligible.slice(0, 3).join(',')
+  );
+}
+
+test('independent allocation keys and fault controls cover every frozen cell', () => {
+  equal(new Set([...allocations.hashes, ...inspections.hashes]).size, 59);
+  for (const [plan, controls] of [
+    [allocations, rows('quality-controls')],
+    [inspections, rows('inspection-controls')],
+  ]) {
+    for (const item of plan.cases) equal(allocation(item), item.expected);
+    const checks = [];
+    for (const [i, [, , width]] of plan.cells.entries()) {
+      const readers = width + 1;
+      const calls = readers * 2 + Number(width > 0);
+      checks.push([i, null, true, readers, calls, null, true]);
+      if (width) {
+        checks.push([i, 'count', true, 1, 2, 'task-1', false]);
+        checks.push([i, 'lane', true, readers, calls - 1, 'reports-checked', false]);
+      }
+      checks.push([i, 'final', true, readers, calls, 'task-' + (width ? width + 2 : 1), false]);
+    }
+    deepEqual(controls, checks);
+  }
+});
+
+function checkLedger(r) {
+  const started = new Map(),
+    priced = new Set(),
+    charges = [];
+  let time = 0;
+  for (const [ms, phase, node, ordinal, price] of r.events) {
+    ok(time <= ms && ms <= r.ms);
+    time = ms;
+    if (phase === 'open') {
+      equal(ordinal, started.size + 1);
+      started.set(ordinal, node);
+    } else if (phase === 'unknown') {
+      deepEqual([node, ordinal, price], [null, null, null]);
+    } else {
+      equal(started.get(ordinal), node);
+      ok(!priced.has(ordinal));
+      if (phase === 'price') {
+        ok(Number.isSafeInteger(price) && price >= 0);
+        charges.push([node, price]);
+        priced.add(ordinal);
+      } else equal(phase, 'disposition');
+    }
+  }
+  equal(started.size, r.openings);
+  deepEqual(
+    charges,
+    r.calls.map(([id, , , price]) => [id, price]),
+  );
+  equal(total(r.calls, 3), r.total);
+  equal(r.cap, 90000000);
+  ok(r.total <= r.cap);
+  for (const [field, stage] of [
+    ['dispositions', 'disposition'],
+    ['commitments', 'unknown'],
+  ])
+    equal(r[field], r.events.filter((e) => e[1] === stage).length);
+  equal(r.settled, started.size === priced.size && r.commitments === 0);
+}
+
+function checkSubmission(plan, r) {
+  const [model, index, width, mode] = plan.cells[r.i];
+  deepEqual(
+    [r.packet, r.model, r.name, r.width, r.mode],
+    [plan.hashes[r.i], plan.models[model], plan.cases[index].name, width, mode],
+  );
+  checkLedger(r);
+  const agents = width ? width + 2 : 1;
+  const status = (id) => r.nodes.find((n) => n[0] === id);
+  equal(r.proof, r.nodes.filter((n) => n[2] === 'list_directory').length);
+  const tiers = Array.from({ length: agents }, (_, i) => {
+    if (mode !== 'mixed') return mode;
+    if (i === 0) return 'low';
+    return i === agents - 1 ? 'max' : 'high';
+  });
+  equal(
+    r.tiers,
+    tiers.every((tier, i) => status('reader-' + (i + 1))?.[3] === tier),
+  );
+  equal(r.exact, status('result')?.[1] === 'completed');
+  equal(r.pass, r.settled && r.tiers && r.exact && r.proof === width + 1);
+  if (r.pass) ok(r.nodes.every((n) => n[1] === 'completed'));
+  if (width && status('reports-checked')?.[1] !== 'completed') {
+    ok(!r.events.some((e) => e[1] === 'open' && e[2] === 'reader-' + agents));
+    equal(r.pass, false);
+  }
+}
+
+test('each observed submission retains its exact packet, host evidence and local accounting', () => {
+  equal(allocations.cells.length, 51);
+  equal(new Set(submissions.map((r) => r.i)).size, submissions.length);
+  for (const row of submissions) checkSubmission(allocations, row);
+  const first = submissions.filter((r) => r.i < 27);
+  equal(first.length, 27);
+  deepEqual(
+    [0, 2, 4].map((w) => first.filter((r) => r.width === w && r.pass).length),
+    [9, 2, 1],
+  );
+  equal(
+    first.filter((r) => r.nodes.some((n) => n[0] === 'task-1' && n[1] === 'failed')).length,
+    15,
+  );
+});
+
+test('closing a failed trial never turns an unknown price into a zero or a retry', () => {
+  const byStudy = new Map([
+    ['queue-review', rows('queue-review')],
+    ['freight-delivery', rows('freight-delivery')],
+    ['quality-first', submissions],
+  ]);
+  equal(new Set(decisions.map((d) => d.packet)).size, decisions.length);
+  for (const d of decisions) {
+    const matches = byStudy.get(d.study).filter((r) => r.packet === d.packet);
+    equal(matches.length, 1);
+    const [r] = matches;
+    equal(r.settled, false);
+    equal(d.disposition, 'closed-failed-no-replay');
+    equal(d.providerAmountMicrocents, null);
+    equal(d.knownMicrocents, r.total);
+    equal(d.openings, r.openings ?? r.pending);
+    equal(d.priced, Array.isArray(r.calls) ? r.calls.length : r.calls);
+    equal(d.unresolvedCalls, d.openings - d.priced);
+    equal(d.inclusiveCeilingMicrocents, r.cap);
+    ok(r.cap >= r.total);
+  }
+});
+
+function median(values) {
+  const sorted = values.toSorted((a, b) => a - b);
+  return (
+    (sorted.at(Math.floor(sorted.length / 2)) + sorted.at(Math.ceil(sorted.length / 2) - 1)) / 2
+  );
+}
+
+test('queries remain fresh under external changes, including pending and absent names', () => {
+  const readings = rows('registry-reads');
+  equal(total(readings, 'get'), 115200);
+  for (const [i, row] of readings.entries()) {
+    equal(row.block, 1 + Math.floor(i / 2));
+    equal(row.version, (i % 2) ^ ((row.block - 1) % 2));
+    deepEqual(
+      [row.get, row.present, row.absent, row.pending, row.mutations, row.cycles],
+      [9600, 7680, 1920, 640, 7680, 20],
+    );
+  }
+  deepEqual(
+    [0, 1].map((v) => median(readings.filter((r) => r.version === v).map((r) => r.ms)).toFixed(2)),
+    ['424.68', '35.33'],
+  );
+});
+
+test('paired host timings represent all original positions and keep overlapping work distinct', () => {
+  const timing = rows('registry-load');
+  equal(timing.length, 72);
+  equal(total(timing, 'calls'), 4196);
+  equal(total(timing, 'reads'), 2745020);
+  equal(total(timing, 'verified'), 2080);
+  const reversals = [];
+  for (let i = 0; i < 36; i++) {
+    const pair = timing.filter((r) => r.idx === i);
+    equal(pair.length, 2);
+    const [a, b] = pair.toSorted((x, y) => x.version.localeCompare(y.version));
+    equal(a.version, 'base');
+    equal(b.version, 'candidate');
+    if (b.ms >= a.ms) reversals.push(i);
+    for (const key of ['size', 'host', 'res', 'delay', 'rep']) equal(a[key], b[key]);
+    for (const r of pair) {
+      equal(r.verified, r.size);
+      equal(r.calls, 2 * r.size + Number(r.host === 'home'));
+      equal(r.stages.length, r.size);
+      equal(r.pauses.length, r.delay ? Math.floor(r.keys / 32) : 0);
+      ok(r.readMs > 0 && r.readMs < r.ms);
+      let sum = 0;
+      for (const times of r.stages) {
+        equal(times.length, 6);
+        deepEqual(
+          times,
+          times.toSorted((x, y) => x - y),
+        );
+        ok(times[0] >= 0 && times.at(-1) <= r.ms);
+        sum += times.at(-1) - times[0];
+      }
+      ok(sum <= r.res * r.ms);
+      if (r.res === 4) ok(sum > 3 * r.ms);
+    }
+  }
+  deepEqual(reversals, [1]);
+  const groups = new Map();
+  for (const r of timing) {
+    const id = [r.size, r.host, r.res, r.delay, r.version].join('/');
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(r.ms);
+  }
+  equal(groups.size, 20);
+  for (const [name, elapsed] of groups) equal(elapsed.length, name.startsWith('100/') ? 2 : 4);
+  for (const [host, times] of [
+    ['home', [16637, 8916.5]],
+    ['cli', [17759, 8837]],
+  ]) {
+    deepEqual(
+      ['base', 'candidate'].map((v) => median(groups.get('100/' + host + '/4/false/' + v))),
+      times,
+    );
+  }
+});

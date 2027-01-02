@@ -171,7 +171,7 @@ same packet. Neither ordering nor family is randomized.
 
 ## What changed in the product
 
-- **Receipt ownership.** Reconcile the [original opening](../../../reference/contracts/sse-event-schema.md#the-runevent-union)
+- **Receipt ownership.** Reconcile the [original opening](../../../../reference/contracts/sse-event-schema.md#the-runevent-union)
   across live views, inline usage, checkpoint recovery, node and run
   history and the durable ledger. A second disposition can retire a
   pending receipt without settling the charge. A transient update
@@ -181,8 +181,8 @@ same packet. Neither ordering nor family is randomized.
   variants now retain 1,400 microcents for a different node, model
   or amount. Restoring the original row clears it. Check the matching
   amount and origin before releasing archived or private custody too.
-- **Planning.** Apply [ADR-0310](../../../decisions/0310-preserve-quality-in-review-selection.md)
-  to chat guidance, the [proposal comparison](../../../reference/contracts/delegation-io.md#finite-review-plans)
+- **Planning.** Apply [ADR-0310](../../../../decisions/0310-preserve-quality-in-review-selection.md)
+  to chat guidance, the [proposal comparison](../../../../reference/contracts/delegation-io.md#finite-review-plans)
   and adaptive work. Preserve explicit counts and effort. Compare
   verified peers after ruling out inadequate coverage. Do not infer
   a tie between two improvements on one reference. The proposal
@@ -195,7 +195,7 @@ same packet. Neither ordering nor family is randomized.
   grouped work. A count of usable scout-dependent jobs cannot certify
   independence or answer quality. A planner still needs to check
   evidence and the requested output before joining.
-- **Inspection.** Show the [visible breakdown](../../../reference/shared-core/built-in-tools.md)
+- **Inspection.** Show the [visible breakdown](../../../../reference/shared-core/built-in-tools.md)
   after a verified directory read if it fits. Matching a manifest
   establishes what was visible. A changed snapshot stops the next
   request. Only the optional model projection changes. In production,
