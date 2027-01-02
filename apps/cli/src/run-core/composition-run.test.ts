@@ -21,6 +21,7 @@ import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
 import { treeReview } from './composition-review.js';
 import { reviewTreeClosure } from './composition-close.js';
 import { prepareCompositionRun, compositionRoute } from './composition-run.js';
+import type { ChildProgress } from './composition-usage.js';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -183,6 +184,7 @@ async function fixture(
     answer: (decision: GateDecision | undefined) => void;
   }[] = [];
   const events: RunEvent[] = [];
+  const reports: ChildProgress[] = [];
   const options = {
     providers,
     db: client.db,
@@ -191,6 +193,9 @@ async function fixture(
     current: () => true,
     reviewed,
     homeDir,
+    report: (progress: ChildProgress) => {
+      reports.push(progress);
+    },
     observe: (event: RunEvent) => {
       events.push(event);
     },
@@ -201,7 +206,7 @@ async function fixture(
       }),
   };
   const ready = await prepareCompositionRun(options);
-  return { requests, ready, client, questions, events, options, dir, source };
+  return { requests, ready, client, questions, events, options, dir, source, reports };
 }
 async function finish(handle: RunHandle) {
   const events: RunEvent[] = [];
@@ -1474,13 +1479,23 @@ it.each(['home', 'run'] as const)(
 );
 
 it('charges each occurrence once and leaves the calling root uncharged', async () => {
-  const { ready, client, requests, events } = await fixture(false, 2, { mode: 'warn' });
+  const { ready, client, requests, events, reports } = await fixture(false, 2, { mode: 'warn' });
   const root = await finish(await ready.begin());
   expect(requests).toHaveBeenCalledTimes(2);
   expect(root.at(-1)).toMatchObject({ type: 'run:completed', totalCostMicrocents: 0 });
   const children = events.filter((e) => e.type === 'run:completed');
   expect(new Set(children.map((e) => e.runId)).size).toBe(2);
   expect(children).toHaveLength(2);
+  for (const child of children) {
+    const reportsForChild = reports.filter((progress) => progress.runId === child.runId);
+    expect(reportsForChild.some((row) => row.coverage?.pendingInvocations === 1)).toBe(true);
+    expect(reportsForChild.at(-1)).toMatchObject({
+      status: 'completed',
+      paid: child.totalCostMicrocents,
+      coverage: child.usageCoverage,
+      unpricedCalls: 0,
+    });
+  }
   // Each scripted Haiku completion consumes ten input and five
   // output tokens at $1 and $5 per million respectively.
   for (const child of children)
