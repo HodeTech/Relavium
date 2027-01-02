@@ -566,3 +566,102 @@ use boundary, including after asynchronous work, on both hosts.
 Do not send on an observation from the display. Compare input,
 paint and stop alongside elapsed time and exact results on an
 installed candidate without background builds.
+
+## Two hundred positions on the native path
+
+Run the same source candidate as the coherent registration experiment,
+with four resident readers, 5,000 ms per reader and the existing
+10,000 ms ceiling. Use the clean scenario. Keep the real macOS
+test service separate from the scripted model. Repeat Home, CLI,
+CLI, Home during the full CLI test suite, then again after its exit
+without running another suite or build. Preserve order in the
+[observations](evidence/native-scale.jsonl). Use the previous
+[60-second package limit](scale-and-quality.md#installed-performance-and-authorization)
+as a diagnostic reference. Neither block qualifies an installed
+archive or measures time to first paint.
+
+Every row requires 200 verified positions, exactly two model calls
+per reader, one additional call for Home, no missing usage, successful
+marker removal and zero network requests. Count one claim through
+release interval per position. Treat simultaneous release and claim
+as no overlap. Use the nearest rank for the p95 of time between
+invocations across the 200 positions. This includes host processing.
+Loop p95 comes from a process-wide 25 ms histogram including startup.
+
+| Index | Concurrent suite | Host | Wall ms | Native reads | Native ms | SQL ms | Loop p95 ms | Between calls p95 ms |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | Yes | Home | 65,709 | 52,428 | 41,311.8 | 2,059.7 | 397 | 1,113 |
+| 1 | Yes | CLI | 82,620 | 52,473 | 56,099.0 | 2,334.2 | 613 | 1,701 |
+| 2 | Yes | CLI | 82,739 | 52,473 | 53,599.9 | 2,651.3 | 467 | 1,371 |
+| 3 | Yes | Home | 95,276 | 52,518 | 63,994.0 | 2,870.8 | 611 | 1,727 |
+| 4 | No | Home | 53,890 | 52,392 | 35,217.4 | 1,306.1 | 317 | 731 |
+| 5 | No | CLI | 54,739 | 52,389 | 36,695.2 | 1,249.1 | 344 | 763 |
+| 6 | No | CLI | 56,182 | 52,392 | 37,894.3 | 1,302.8 | 328 | 857 |
+| 7 | No | Home | 55,541 | 52,398 | 37,244.6 | 1,277.3 | 326 | 900 |
+
+During the suite Home took 29,567 ms longer on its second run.
+The synchronous path grew by 22,682.159 ms, or 76.71% of that
+difference. In contrast, CLI took 119 ms longer with an identical
+read count and about 2,499 ms less in synchronous lookup time.
+Record both. A large component alone cannot explain every slowdown.
+Scheduler contention, polling and operating system behavior were
+not independently controlled. The second block always ran later.
+Do not attribute a causal percentage to the suite.
+
+All 1,600 positions and 3,204 scripted calls reconciled. Peak
+residency was four for each run. All four concurrent observations
+exceeded 60 seconds. The four later observations were between
+53.890 and 56.182 seconds. The median Home time went from 80.493
+to 54.716 seconds and CLI from 82.680 to 55.461. In the second
+block the synchronous path still accounted for 66.22% of summed
+Home time and 67.25% on CLI. Loop p95 remained at least 317 ms.
+The read counts varied by less than 0.3% across all eight runs.
+These observations provide no case for changing team size or
+relaxing account checks. Keep the load and responsiveness
+investigation open. Require controlled input and stop measurements
+alongside the next installed comparison.
+
+## Verification on development
+
+The final package suites ran separately with Node 22.23.1 on macOS.
+Six shared packages passed 15,690 tests and skipped 13. CLI passed
+40,946 tests in 1,546 files and skipped 114 tests. The full CLI
+run took 991.47 seconds with six workers and overlapped the first
+scale block. The earlier intermediate runs with code and build
+outputs out of step are excluded from these counts. Build, type
+checking and lint passed across the seven workspaces.
+
+Separately, all 142 coordination checks and 22 focused package
+checks passed. The compiled CLI check originally returned an internal error during
+offline budget refusal. The offline host exposed only the synchronous
+keyring constructor. Both smoke environments now reject and record
+both constructors. The native probe checks for the asynchronous read
+method without constructing either entry. The compiled workflow,
+shutdown, offline budget and bootstrap checks passed. The two
+usage controls each passed all 33 checks on the original and restored
+code. The deliberate changes to completed identity and borrowed
+invocation identity triggered 11 and 30 semantic failures respectively.
+
+Recheck the recorded observations without model traffic using
+`node --test tools/coordination-controls/quality-first.test.mjs`.
+The [checks](../../../../../tools/coordination-controls/quality-first.test.mjs)
+derive allocation keys independently and match graph activity,
+expected rejections, interruption accounting and timing rows.
+They do not reproduce a live provider or certify the performance of
+a packaged release.
+
+### Review handoff
+
+```text
+Review a8a4f3fe5..development on development for Phase 2.7. Follow
+ADR-0310, ADR-0309, ADR-0278 and ADR-0104 through shared, core, DB
+and CLI. Check receipt ownership across recovery, interrupted child
+work, live and historical cost displays, and both offline smoke
+guards. Test account replacement across native reads. Verify that
+a counted listing cannot certify a report, that partial results
+cannot enter a checked join and that no speed or price advantage
+can compensate for missing quality evidence. Compare the two
+200-position blocks separately. Distinguish real model calls from
+controlled responses. Report concrete regressions with a focused
+test. Preserve all holds and do not reissue paid calls.
+```

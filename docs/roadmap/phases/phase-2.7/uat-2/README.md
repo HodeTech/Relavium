@@ -7,7 +7,11 @@
 Start with [quality before speed](quality-first.md) for the new
 development decisions and measured limits. The first 32 source
 workflows returned 13 exact results. Compare the scripted fault
-controls and registry load trials separately. The original reported
+controls and registry load trials separately. All eight
+[200-position runs](quality-first.md#two-hundred-positions-on-the-native-path)
+verified every position. All four concurrent with the CLI suite
+exceeded 60 seconds. These runs used scripted responses and a
+disposable macOS account. The original reported
 charges remain reserved under [individual decisions](quality-first.md#r1-owner-decisions).
 
 The [verified handoff study](verified-handoffs.md) tests mandatory

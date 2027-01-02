@@ -398,3 +398,73 @@ test('the account boundary reduces database reads independent of time reversals'
     );
   }
 });
+
+function residency(r) {
+  const transitions = [];
+  let occupied = 0;
+  for (const times of r.stages) {
+    equal(times.length, 6);
+    deepEqual(
+      times,
+      times.toSorted((x, y) => x - y),
+    );
+    ok(times.every((t) => Number.isSafeInteger(t) && t >= 0 && t <= r.ms));
+    const start = times[0];
+    const end = times.at(-1);
+    ok(start < end);
+    transitions.push([start, 1], [end, -1]);
+    occupied += end - start;
+  }
+  // Half-open intervals, so a release can make room for a simultaneous claim.
+  transitions.sort(([t, a], [u, b]) => t - u || a - b);
+  let active = 0;
+  let peak = 0;
+  for (const [, change] of transitions) {
+    active += change;
+    ok(active >= 0 && active <= r.res);
+    peak = Math.max(peak, active);
+  }
+  equal(active, 0);
+  equal(peak, r.res);
+  return occupied / r.ms;
+}
+
+test('native scale keeps each 200-position run, including the slow host observations', () => {
+  const data = rows('native-scale');
+  equal(data.length, 8);
+  equal(total(data, 'verified'), 1600);
+  equal(total(data, 'calls'), 3204);
+  for (const [idx, r] of data.entries()) {
+    equal(r.idx, idx);
+    equal(r.rep, Math.floor(idx / 2));
+    equal(r.host, ['home', 'cli', 'cli', 'home'][idx % 4]);
+    equal(r.suiteActive, idx < 4);
+    deepEqual(r.ledger, { unverified: false, pendingInvocations: 0, unknownCalls: 0 });
+    equal(r.markerCleared, true);
+    deepEqual(r.httpStatusCounts, []);
+    deepEqual([r.res, r.size, r.verified, r.stages.length], [4, 200, 200, 200]);
+    deepEqual([r.version, r.waitsMs, r.delay, r.pauses], ['candidate', 0, false, []]);
+    equal(r.hits, r.keys);
+    equal(r.calls, 400 + Number(r.host === 'home'));
+    ok(r.reads > r.keys && r.keys > r.calls);
+    ok(r.keyMs > 0 && r.readMs > 0 && r.keyMs + r.readMs < r.ms);
+    ok(r.lag.ms95 > 0 && r.lag.ms95 <= r.lag.ms99 && r.lag.ms99 <= r.lag.msMax);
+    ok(residency(r) > 3);
+  }
+  const concurrent = data.slice(0, 4);
+  ok(concurrent.every((r) => r.ms > 60000));
+  const after = data.slice(4);
+  ok(after.every((r) => r.ms < 60000));
+  for (const [host, share] of [
+    ['home', '66.22'],
+    ['cli', '67.25'],
+  ]) {
+    const group = after.filter((r) => r.host === host);
+    equal(((total(group, 'keyMs') * 100) / total(group, 'ms')).toFixed(2), share);
+  }
+  const [first, a, b, last] = concurrent;
+  equal(a.keys, b.keys);
+  equal(b.ms - a.ms, 119);
+  equal(last.ms - first.ms, 29567);
+  equal((((last.keyMs - first.keyMs) * 100) / (last.ms - first.ms)).toFixed(2), '76.71');
+});
