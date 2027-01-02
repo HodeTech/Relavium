@@ -22,5 +22,17 @@
     "providerAmountMicrocents": null,
     "disposition": "closed-failed-no-replay",
     "decisionDate": "2027-01-02"
+  },
+  {
+    "study": "quality-first",
+    "packet": "04155ac088d811f800faa50b54395e93931a4493b210284879b7c5c6a1d6dd65",
+    "openings": 2,
+    "priced": 1,
+    "knownMicrocents": 72864,
+    "inclusiveCeilingMicrocents": 90000000,
+    "unresolvedCalls": 1,
+    "providerAmountMicrocents": null,
+    "disposition": "closed-failed-no-replay",
+    "decisionDate": "2027-01-02"
   }
 ]

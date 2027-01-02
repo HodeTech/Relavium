@@ -135,3 +135,14 @@ assignments on builds with and without the observation, with the same
 model and instructions, only after accounting clears. Measure both
 the count and the final answer. Archive a failing control even if the
 next condition succeeds. Do not recalibrate defaults from this sample.
+
+### Later decision for cell 30
+
+The second request of the Pro freight scout reached the provider
+timeout at 120 seconds. The first had a price of USD 0.00072864.
+Two disposition notifications describe one remaining unknown. The
+owner closed this attempt separately on 2027-01-02 as failed without
+replay. Keep its USD 0.90 reservation inclusive of the one known price.
+Resume at zero-based cell 31 with the original packet digests and
+without the new directory count field. Preserve the failed cell in
+the denominator.
