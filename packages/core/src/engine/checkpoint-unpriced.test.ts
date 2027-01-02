@@ -295,6 +295,7 @@ it('keeps native and capped calls fenced across a restart until an exact disposi
   expect(reconstructCheckpointState([...first, unsent])?.unresolvedDispatches).toBeUndefined();
   for (const conflict of [
     { model: 'another-model' },
+    { nodeId: 'sibling' },
     { invocation: { ...invocation(1), dispatchId: 'another-dispatch' } },
     { invocation: { ...invocation(1), round: 10 } },
   ]) {
@@ -302,6 +303,13 @@ it('keeps native and capped calls fenced across a restart until an exact disposi
     expect(reconstructCheckpointState([...first, receipt])?.unresolvedDispatches).toEqual([
       'agent',
     ]);
+    expect(
+      reconstructCheckpointState([...first, receipt])?.usageCoverage?.coverage.pendingInvocations,
+    ).toBe(1);
+    expect(
+      reconstructCheckpointState([...first, receipt, valid({ ...unsent, ...base(4) })])
+        ?.unresolvedDispatches,
+    ).toBeUndefined();
   }
   const late = valid({ ...unsent, ...base(4) });
   const charged = settled(3, { priced: false, invocation: invocation(1) });

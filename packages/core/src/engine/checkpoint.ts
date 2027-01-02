@@ -566,7 +566,7 @@ export function createCheckpointReconstructor(): {
     if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpricedCalls++;
     snapshotUnpricedCalls = Math.max(snapshotUnpricedCalls, event.cumulativeUnpricedCalls ?? 0);
     // Only the coverage fold can accept a disposition for a live invocation. Its
-    // identity includes model, dispatch, round and chain attempt. A stale refusal
+    // identity includes owner, node, model, dispatch, round and chain attempt. A stale refusal
     // after a settlement (or an incomplete disposition) cannot clear the fence.
     const dispositionMatched =
       event.type === 'cost:usage_disposition'
@@ -575,6 +575,7 @@ export function createCheckpointReconstructor(): {
             event.invocation,
             event.disposition,
             event.receiptPending,
+            event,
           )
         : false;
     if (event.type !== 'cost:usage_disposition') coverage.apply(event);
