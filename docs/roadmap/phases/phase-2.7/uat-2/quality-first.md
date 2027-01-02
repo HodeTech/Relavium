@@ -285,3 +285,27 @@ synchronous account profile. The remaining loop delays and the
 defaults. Verify real input, paint, cancellation and revocation under
 controlled native load before changing concurrency or moving more
 authorization off the main thread.
+
+### Independent fault controls
+
+Run the eight paired packets again with an offline provider that
+derives the scout count and lane decisions from the tool response.
+Assert the exact visible names, absence of the reference answer
+from reader messages, presence of the expected file and entry
+counts on the changed build and absence of both on the baseline.
+The join reads only its lane reports and sorts the priorities itself.
+Inject one fault family per graph. Compare both builds' complete
+[86-row results](evidence/inspection-faults.jsonl) byte for byte.
+The arrays use the same fields as the frozen controls.
+
+| Condition | Per build | Observed first decision |
+| --- | ---: | --- |
+| Clean | 8 | Exact |
+| Count logical IDs instead of physical files where revisions exist, or add a label | 14 | Scout rejected |
+| Incorrect integer in one or all lanes, omitted ID or repeated ID | 32 | Reports rejected before the join |
+| Omission, reversed top three, translated heading or extra punctuation | 32 | Final rejected |
+
+Across both arms all 16 clean cases passed and 156 faulty cases
+failed at the expected boundary. The multi-lane fault checks
+containment. It does not measure repair or prove a benefit on real
+model outputs. Both arms made the same decisions under these controls.

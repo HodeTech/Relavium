@@ -254,3 +254,22 @@ test('paired host timings represent all original positions and keep overlapping 
     );
   }
 });
+
+test('valid-looking omissions and decision errors fail at their first contract', () => {
+  const controls = rows('inspection-faults');
+  const expected = [];
+  for (const [i, [, index, width]] of inspections.cells.entries()) {
+    const readers = width + 1;
+    const full = readers * 2 + 1;
+    expected.push([i, null, true, readers, full, null, true]);
+    const files = inspections.cases[index].data.split(' ');
+    if (new Set(files.map((name) => name.split('-')[0])).size !== files.length)
+      expected.push([i, 'collapsed', true, 1, 2, 'task-1', false]);
+    expected.push([i, 'prefixed', true, 1, 2, 'task-1', false]);
+    for (const wrong of ['dual', 'plausible', 'omission', 'duplicate'])
+      expected.push([i, wrong, true, readers, full - 1, 'reports-checked', false]);
+    for (const wrong of ['missing', 'tie', 'heading', 'extra'])
+      expected.push([i, wrong, true, readers, full, 'task-' + (width + 2), false]);
+  }
+  deepEqual(controls, expected);
+});
