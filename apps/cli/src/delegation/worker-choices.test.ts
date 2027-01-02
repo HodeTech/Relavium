@@ -1008,7 +1008,15 @@ it.each(['task', 'chat'] as const)(
       });
     }
     if (scope === 'chat') {
-      for (const field of ['preparation', 'cap', 'close', 'route', 'instruction', 'time']) {
+      for (const field of [
+        'preparation',
+        'cap',
+        'close',
+        'route',
+        'quality',
+        'instruction',
+        'time',
+      ]) {
         const current = {
           ...host,
           allowance: { ...host.allowance },
@@ -1033,6 +1041,9 @@ it.each(['task', 'chat'] as const)(
               if (field === 'close') current.close.microcents++;
               if (field === 'route')
                 for (const route of current.alternatives) route.current = false;
+              if (field === 'quality')
+                for (const route of current.alternatives)
+                  Object.assign(route, { quality: 'insufficient' });
               if (field === 'instruction') current.instruction = 'Preview';
               if (field === 'time') current.now = 60;
               return host.estimate();

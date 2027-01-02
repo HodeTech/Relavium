@@ -64,6 +64,7 @@ function snapshot(host: ProposalHost) {
       row.current,
       row.independentJoin,
       row.provenBenefit,
+      row.quality,
     ]),
   ]);
 }
