@@ -86,7 +86,8 @@ export class RunReceiptText {
     // A failed workflow ledger append is still delivered, with unchanged
     // authoritative coverage. It supplies no receipt (ADR-0078).
     if (event.type.startsWith('cost:') && event.usageCoverage !== undefined) return;
-    if (event.type === 'cost:usage_pending') this.#openings ??= new UsageCoverageFold();
+    if (event.type === 'cost:usage_pending' || event.type === 'cost:coverage_started')
+      this.#openings ??= new UsageCoverageFold();
     if (this.#openings && !this.#openings.applyDurable(event)) return;
     if (event.type === 'cost:coverage_started') this.#hasBasis = event.basis === 'complete';
     if (
@@ -97,12 +98,9 @@ export class RunReceiptText {
     if (event.type !== 'cost:attempt_settled' && event.type !== 'cost:usage_disposition') return;
     const key = receiptKey(event);
     if (event.type === 'cost:attempt_settled') {
-      const settleReceipt = () => {
-        if (key !== undefined) this.#pending.delete(key);
-        this.#complete = addReceipt(this.#complete, event);
-        if (!event.priced) this.#unpriced++;
-      };
-      settleReceipt();
+      if (key !== undefined) this.#pending.delete(key);
+      this.#complete = addReceipt(this.#complete, event);
+      if (!event.priced) this.#unpriced++;
       return;
     }
     if (event.disposition.kind === 'official_refusal') this.#refused = true;
