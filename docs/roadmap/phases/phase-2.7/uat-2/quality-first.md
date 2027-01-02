@@ -168,3 +168,120 @@ and lane faults must withhold synthesis. A wrong final must never pass.
 Keep the same accounting and interruption rules. Flag improvements,
 regressions and ties in count acceptance and exact success on the
 same packet. Neither ordering nor family is randomized.
+
+## What changed in the product
+
+- **Receipt ownership.** Reconcile the [original opening](../../../reference/contracts/sse-event-schema.md#the-runevent-union)
+  across live views, inline usage, checkpoint recovery, node and run
+  history and the durable ledger. A second disposition can retire a
+  pending receipt without settling the charge. A transient update
+  cannot consume the durable opening. Keep historical aggregate
+  compatibility. A real run in an isolated test database reproduced
+  a zero recovered exposure with the wrong node. Three rolled-back
+  variants now retain 1,400 microcents for a different node, model
+  or amount. Restoring the original row clears it. Check the matching
+  amount and origin before releasing archived or private custody too.
+- **Planning.** Apply [ADR-0310](../../../decisions/0310-preserve-quality-in-review-selection.md)
+  to chat guidance, the [proposal comparison](../../../reference/contracts/delegation-io.md#finite-review-plans)
+  and adaptive work. Preserve explicit counts and effort. Compare
+  verified peers after ruling out inadequate coverage. Do not infer
+  a tie between two improvements on one reference. The proposal
+  function consumes a host assessment. It has no independent runtime
+  classifier of model quality.
+- **Capacity.** Show the remaining direct scout edges across revisions
+  separately from the available resident slots. One usable report
+  may cover several subjects. Retain budget visibility for a missing
+  independent check without forcing extra reviews of legitimate
+  grouped work. A count of usable scout-dependent jobs cannot certify
+  independence or answer quality. A planner still needs to check
+  evidence and the requested output before joining.
+- **Inspection.** Show the [visible breakdown](../../../reference/shared-core/built-in-tools.md)
+  after a verified directory read if it fits. Matching a manifest
+  establishes what was visible. A changed snapshot stops the next
+  request. Only the optional model projection changes. In production,
+  an author must still define a verifiable answer requirement.
+  The exact allocation rules in this study are task-specific.
+
+## Registry and latency
+
+A frequently repeated synchronous operation was building and preparing
+a point query against the local provider registry. Prepare once per
+store and bind the current name for every read. Each invocation still
+reads SQLite, decodes a fresh record and performs the existing
+authorization and keychain checks. No saved value, key or capability
+is reused. The synchronous final authorization boundary remains.
+
+### Isolated query comparison
+
+Use two builds of `a8a4f3fe5` differing only in the provider store,
+on macOS with Node 22.23.1. Start a fresh process for each
+[observation](evidence/registry-reads.jsonl). Exclude the rehearsal.
+Run version 0 first on odd blocks and version 1 first on even ones.
+Create four synthetic registrations on a second SQLite connection.
+Warm a separate reader for 512 calls. In 20 cycles rotate the
+registration, commit a pending change, publish its reference and
+clear it. At each transition query all four names and an absent
+fifth 32 times. Verify row, endpoint, pending state, revision,
+reference and isolation after mutating each returned header object.
+Times include the first prepare, checks and mutations and exclude
+writes and setup.
+
+Each of 12 processes checked 9,600 reads, including 640 pending
+observations and 1,920 misses. Median time fell from 424.68 to 35.33
+ms across six pairs. These 115,200 checks isolate registry work.
+They do not time OS keychain access.
+
+### Controlled load
+
+Run one driver at a time, using source CLI and Home hosts, real
+temporary SQLite stores and a synthetic account and provider. Compare
+two copies of the same driver with the isolated DB builds. Use the
+same deadlines, five observations per position and two requests per
+reader plus one Home request. Verify the result, history and ledger
+before accepting a timing. Setup initially lacked a registration
+listing function and stopped before dispatch. Exclude that setup and
+smoke checks. Other local builds, tests and development overlapped
+the series. Background scheduling, other workspace packages and
+poll counts were not held constant. Host load at startup ranged from
+8.75 to 13.42.
+
+The [72 runs](evidence/registry-load.jsonl) cover 2,080 positions,
+4,196 scripted calls and 2,745,020 registry lookups. Pair by `idx`.
+Alternate order by parity of index plus repetition. Time the reader
+plan through verification. Record elapsed milliseconds, provider
+point reads, time spent inside them, synthetic key lookups, delay
+intervals, event-loop histogram at 25 ms resolution including startup
+and per-position timestamps. The latter are claim, registration,
+two invocations, join and release. The delay condition requests a
+3 ms synchronous pause on every 32nd synthetic key lookup.
+It added 581–617 ms per run. No production key was read for this test.
+
+| Host | Positions | Residents | Delay | Pairs | Median elapsed ms, before → after | Median lookup time ms, before → after | Median run p95 loop delay ms, before → after |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| CLI | 20 | 1 | Off | 4 | 2,591 → 1,581 | 1,207 → 107 | 75.5 → 45 |
+| CLI | 20 | 1 | On | 4 | 3,610 → 2,779 | 1,336.6 → 150.4 | 98.5 → 101.5 |
+| CLI | 20 | 4 | Off | 4 | 3,258.5 → 1,358 | 1,449.4 → 94.4 | 270 → 164.5 |
+| CLI | 20 | 4 | On | 4 | 3,482.5 → 2,117.5 | 1,298.7 → 106.4 | 293 → 158 |
+| Home | 20 | 1 | Off | 4 | 2,842 → 1,564 | 1,293.3 → 103.9 | 82 → 64.5 |
+| Home | 20 | 1 | On | 4 | 3,828 → 2,116 | 1,450.3 → 104.1 | 114.5 → 60 |
+| Home | 20 | 4 | Off | 4 | 3,706.5 → 1,752 | 1,596.4 → 116.8 | 286.5 → 204.5 |
+| Home | 20 | 4 | On | 4 | 3,748 → 2,096 | 1,382.3 → 105.2 | 301.5 → 172 |
+| CLI | 100 | 4 | Off | 2 | 17,759 → 8,837 | 7,909.6 → 636.8 | 351.5 → 209 |
+| Home | 100 | 4 | Off | 2 | 16,637 → 8,916.5 | 7,551.4 → 635 | 317 → 199 |
+
+The candidate finished sooner in 35/36 pairs. At index 1 the CLI
+took 3,779 vs 3,772 ms despite saving 1,106 ms in lookups. Its
+loop p95 rose from 95 to 211 ms. Across the 20-position runs with
+four residents, summing claim-to-release time gives 3.07–3.39 times
+wall time because waits overlap. The median interval between
+invocations dropped from 326.5 to 161 ms, compared with 83 to 48 ms
+with one resident. This interval includes host work and scheduling.
+It does not represent independent provider latency.
+
+Registry time fell from 44.95% to 7.16% of summed elapsed time across
+100-position trials. This denominator differs from the earlier
+synchronous account profile. The remaining loop delays and the
+7,831–10,002 ms Home range still matter. Keep the current capacity
+defaults. Verify real input, paint, cancellation and revocation under
+controlled native load before changing concurrency or moving more
+authorization off the main thread.
