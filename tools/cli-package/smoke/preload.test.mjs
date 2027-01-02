@@ -105,3 +105,52 @@ test('native write fixture admits only the exact owned creation-mask probe', asy
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+for (const [guard, variable, error, expected] of [
+  [
+    './preload.mjs',
+    'RELAVIUM_PACKAGE_SMOKE_LOG',
+    /refuses real keyring API/,
+    {
+      operation: 'keyring.Entry',
+      service: 'fixture',
+      account: 'synthetic',
+      denied: true,
+    },
+  ],
+  [
+    '../../cli-smoke/budget-offline-guard.mjs',
+    'RELAVIUM_SMOKE_GUARD_LOG',
+    /real keychain access forbidden/,
+    {
+      operation: 'keyring.Entry',
+    },
+  ],
+]) {
+  test(guard + ' rejects and records both credential constructors', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-keyring-denial-'));
+    const log = join(root, 'calls.ndjson');
+    try {
+      const result = await invoke(
+        [
+          '--import',
+          new URL(guard, import.meta.url).href,
+          '--input-type=module',
+          '-e',
+          `
+            import assert from 'node:assert/strict';
+            import { Entry, AsyncEntry } from '@napi-rs/keyring';
+            for (const Constructor of [Entry, AsyncEntry]) {
+              assert.throws(() => new Constructor('fixture', 'synthetic'), ${error});
+            }
+          `,
+        ],
+        { cwd: root, env: explicitEnvironment(root, root, { [variable]: log }), timeout: 5000 },
+      );
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(ndjson(readFileSync(log, 'utf8')), [expected, expected]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

@@ -511,7 +511,10 @@ test('real native-load child identifies a fixed metadata loader refusal', () => 
     const sqlite = join(root, 'node_modules', 'better-sqlite3');
     const native = join(root, 'dist', 'native-fs');
     for (const dir of [keyring, sqlite, native]) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(keyring, 'index.js'), 'module.exports = { Entry: class Entry {} };');
+    writeFileSync(
+      join(keyring, 'index.js'),
+      'module.exports = { Entry: class Entry {}, AsyncEntry: class AsyncEntry {getPassword() {}} };',
+    );
     writeFileSync(join(sqlite, 'index.js'), 'module.exports = class Database {};');
     writeFileSync(
       join(native, 'loader.cjs'),
