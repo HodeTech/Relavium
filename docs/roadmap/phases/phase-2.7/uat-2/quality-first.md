@@ -422,3 +422,68 @@ recipient checks and never share observations between operations.
 Test replacement, removal, endpoint change, revocation, unavailable
 backend, pending state and a clean next request. Keep these changes
 separate from the frozen timing arms.
+
+### macOS account path
+
+Use the existing keyring adapter with one disposable service per
+process and a known test marker. Check absence, write the marker,
+verify each lookup, delete and confirm absence. Restore the actual
+home only around the synchronous test-service call and cleanup. The
+CLI project, database and driver home stay isolated. Record the
+time for each lookup including the home switch. The provider is
+scripted and the driver rejects network fetches. Require an empty
+request trace, the expected result, a complete ledger and cleanup
+before including a process. No production account is in this path.
+
+Exclude setup from comparison. The first rehearsal changed home
+before reading the marker and failed validation. A second driver
+setup lacked the trace directory. Confirmed both markers by exact
+service, account and synthetic value, deleted them and verified
+absence in the original home. Verified the revised setup before
+measurement. No provider request was made.
+
+Use the same workload as the controlled study with four residents,
+no injected delay, two orders and two repetitions per host and size.
+Use two separate builds and separate evidence for each intervention.
+The worker pool is fixed, the operating system load is not. For
+both series `hits` counts successful marker lookups and `keyMs`
+sums the measured synchronous path. Each number below is a median
+across just two observations.
+
+#### Query preparation with native reads
+
+The [first native series](evidence/native-registry.jsonl) uses the
+same two DB builds as the 72-run experiment. It predates the coherent
+row change.
+
+| Host | Positions | Elapsed ms, before → after | Point reads ms, before → after | Native path ms, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| CLI | 20 | 12,709.5 → 11,774.5 | 2,065.7 → 330.4 | 8,264.7 → 8,765.6 |
+| Home | 20 | 9,510.5 → 8,383 | 1,905.7 → 288.1 | 5,450.5 → 5,551 |
+| Home | 100 | 57,609 → 28,609.5 | 11,435.9 → 826 | 33,978.7 → 19,479.1 |
+
+The first Home 100 baseline took 61,467 ms. The two candidate runs
+took 26,720 and 30,499 ms. Direct lookup time improved in every
+pair but the second Home 20 candidate was 203 ms slower overall.
+The native path alone accounts for 68.09% of the candidate's
+summed Home 100 times. Native lookup latency shifted greatly between
+processes. Do not attribute the whole difference to query preparation.
+
+#### Coherent registration snapshots
+
+[The resolver](../../../../../apps/cli/src/engine/providers.ts)
+now samples registration state once per side of the synchronous
+lookup. It captures the original destination by value, rejects
+a changed registration and gives a reopen instruction if the
+requested credential cannot be used because the account changed.
+An interrupted change still gets the repair instruction. No TTL,
+retained credential, shared admission or deferred authorization.
+
+Independent checks reproduced a host returning the same mutable
+record to listing and lookup. An in-place destination change could
+then change the reference too. The fixed resolver rejects both that
+case and changes while a display observation is outstanding. The
+[tests](../../../../../apps/cli/src/engine/providers-standard-env.test.ts)
+also exercise a changed endpoint, owner, revision, reference, active
+state, missing record and interrupted publication on both successful
+and unavailable native backends.

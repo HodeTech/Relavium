@@ -286,6 +286,17 @@ send credentials on that connection and offers a compatible connection.
 
 ## Approval and credential lifecycle
 
+For a built-in account, bind the adapter to the original destination
+by value. Read endpoint and key-change state from one current
+registration before each native lookup, then read a fresh registration
+afterwards, including when the backend reports unavailability. Discard
+the result if the destination, record identity, account reference,
+revision or active state changed. An interrupted publication requires
+repair. Do not substitute an environment credential for a changed
+binding. Reopen the client after a destination or account change.
+A prepared query can be reused. Its values and any credential remain
+specific to the operation. Display presence cannot authorize use.
+
 | Source | What it may authorize |
 |---|---|
 | Built-in code | Fixed official routes, auth and protocol guardrails for all four ids. Optional existing environment credentials follow host-owned consent and precedence. The catalog supplies models and metadata. |

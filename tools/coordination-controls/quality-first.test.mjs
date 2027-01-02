@@ -273,3 +273,78 @@ test('valid-looking omissions and decision errors fail at their first contract',
   }
   deepEqual(controls, expected);
 });
+
+test('the first 32 submissions reconcile individually, including both Pro interruptions', () => {
+  const block = submissions.filter((r) => r.i < 32);
+  deepEqual(
+    block.map((r) => r.i),
+    Array.from({ length: 32 }, (_, i) => i),
+  );
+  equal(block.filter((r) => r.pass).length, 13);
+  equal(total(block, 'openings'), 83);
+  equal(total(block, 'total'), 5941837);
+  equal(
+    total(
+      block.filter((r) => r.settled),
+      'total',
+    ),
+    5797785,
+  );
+  equal(total(block, 'proof'), 38);
+  equal(
+    block.filter((r) => r.nodes.some((n) => n[0] === 'task-1' && n[1] === 'failed')).length,
+    17,
+  );
+  deepEqual(
+    block.filter((r) => !r.settled).map((r) => r.i),
+    [30, 31],
+  );
+  for (const r of block.slice(30)) {
+    equal(r.calls.length, 1);
+    equal(r.openings, 2);
+    equal(r.commitments, 1);
+    equal(r.dispositions, 2);
+    const start = r.events.find((e) => e[1] === 'open' && e[3] === 2);
+    const end = r.events.find((e) => e[1] === 'disposition');
+    equal(end[3], 2);
+    ok(end[0] - start[0] >= 120000);
+    ok(r.nodes.some((n) => n[0] === 'reader-1' && n[4] === 'provider_unavailable'));
+  }
+});
+
+function verifyNative(name) {
+  const runs = rows(name);
+  equal(runs.length, 12);
+  const expected = [
+    ['home', 20],
+    ['cli', 20],
+    ['home', 100],
+  ];
+  for (const [offset, r] of runs.entries()) {
+    equal(r.idx, Math.floor(offset / 2));
+    deepEqual([r.host, r.size], expected[r.idx % 3]);
+    equal(r.rep, Math.floor(r.idx / 3));
+    equal(r.version, r.idx % 2 === offset % 2 ? 'base' : 'candidate');
+    equal(r.res, 4);
+    equal(r.verified, r.size);
+    equal(r.hits, r.keys);
+    equal(r.calls, 2 * r.size + Number(r.host === 'home'));
+    equal(r.stages.length, r.verified);
+    equal(r.waitsMs, 0);
+    ok(r.keyMs > 0 && r.readMs > 0 && r.keyMs + r.readMs < r.ms);
+  }
+  return runs;
+}
+
+test('native query preparation comparisons retain both orders and the slower pair', () => {
+  const runs = verifyNative('native-registry');
+  const first = runs.filter((r) => r.version === 'base');
+  const second = runs.filter((r) => r.version === 'candidate');
+  deepEqual(
+    first.filter((r, i) => r.ms < second[i].ms).map((r) => r.idx),
+    [3],
+  );
+  ok(first.every((r, i) => r.readMs > second[i].readMs));
+  const hundred = second.filter((r) => r.size === 100);
+  equal(((total(hundred, 'keyMs') * 100) / total(hundred, 'ms')).toFixed(2), '68.09');
+});
