@@ -362,6 +362,7 @@ four days after ADR-0220 was recorded.
 | 0307 | [Budget extra reader time at claim](0307-budget-extra-reader-time-at-claim.md) | Accepted | 2027-01-01 |
 | 0308 | [Review missing release readings together](0308-review-missing-release-readings-together.md) | Accepted | 2027-01-01 |
 | 0309 | [Require an observed read before workflow handoff](0309-require-an-observed-read-before-workflow-handoff.md) | Accepted | 2027-01-02 |
+| 0310 | [Preserve quality in review selection](0310-preserve-quality-in-review-selection.md) | Accepted | 2027-01-02 |
 
 ## Creating a new ADR
 
