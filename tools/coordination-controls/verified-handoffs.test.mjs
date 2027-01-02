@@ -313,3 +313,52 @@ test('stage comparisons retain all readers, overlapping waits and the observed r
   deepEqual(summary('candidate'), [2576, 219, 414, 664]);
   ok(runs[1].ms > runs[0].ms);
 });
+
+test('long intervals overlap within a block and occur at different stages', () => {
+  const runs = rows('reader-milestones');
+  const intervals = (version, stage) =>
+    runs
+      .filter((r) => r.version === version)
+      .flatMap((r) =>
+        r.milestones.map((m) => ({
+          block: r.block,
+          start: m[stage],
+          end: m[stage + 1],
+          length: m[stage + 1] - m[stage],
+        })),
+      );
+  const compare = (stage) => {
+    const base = intervals('base', stage).map((i) => i.length);
+    const candidate = intervals('candidate', stage);
+    const maximum = Math.max(...base);
+    const longer = candidate.filter((i) => i.length > maximum);
+    const lengths = candidate.map((i) => i.length);
+    return {
+      stats: [median(base), maximum, median(lengths), Math.max(...lengths), longer.length],
+      longer,
+    };
+  };
+  const stages = [0, 1, 2, 3, 4].map(compare);
+  deepEqual(
+    stages.map((s) => s.stats),
+    [
+      [59, 144, 65, 235, 3],
+      [121.5, 181, 112, 215, 2],
+      [267, 332, 219, 423, 4],
+      [3, 11, 3, 19, 4],
+      [5, 15, 5, 34, 1],
+    ],
+  );
+  const overlap = ({ longer }) => {
+    equal(new Set(longer.map((i) => i.block)).size, 1);
+    return [
+      longer[0].block,
+      longer.map((i) => i.length),
+      Math.max(...longer.map((i) => i.start)),
+      Math.min(...longer.map((i) => i.end)),
+    ];
+  };
+  deepEqual(overlap(stages[0]), [4, [145, 195, 235], 493, 627]);
+  deepEqual(overlap(stages[1]), [4, [215, 182], 627, 774]);
+  deepEqual(overlap(stages[2]), [1, [403, 401, 423, 398], 1776, 2094]);
+});
