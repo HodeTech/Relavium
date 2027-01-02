@@ -20,6 +20,7 @@ const one: ReviewRoute = {
   current: true,
   independentJoin: false,
   provenBenefit: false,
+  quality: 'reference',
 };
 const parallel: ReviewRoute = {
   ...one,
@@ -31,6 +32,7 @@ const parallel: ReviewRoute = {
   microcents: 12,
   independentJoin: true,
   provenBenefit: true,
+  quality: 'equivalent',
 };
 const choices: ReviewRoute[] = [
   one,
@@ -84,4 +86,35 @@ it('keeps explicit independent checks of one subject without inventing work or a
   expect(choose({}, { ...parallel, starts: 1 })).toBeUndefined();
   expect(choose({}, { ...parallel, current: false })).toBeUndefined();
   expect(choose({ reviewers: 1 })).toEqual(one);
+});
+
+it('does not trade reviewed quality for a faster or cheaper route', () => {
+  const fast: ReviewRoute = { ...parallel, durationMs: 1, microcents: 0 };
+  const stronger: ReviewRoute = { ...one, quality: 'stronger' };
+  for (const options of [
+    [stronger, fast],
+    [fast, stronger],
+  ]) {
+    expect(chooseReviewRoute(scope, options).chosen).toEqual(stronger);
+  }
+  expect(chooseReviewRoute(scope, [one, fast]).chosen).toEqual(fast);
+  const failed: ReviewRoute = { ...fast, quality: 'insufficient' };
+  const result = chooseReviewRoute(scope, [one, failed]);
+  expect(result.chosen).toEqual(one);
+  expect(result.judgments[1]?.reason).toBe('quality');
+  expect(chooseReviewRoute({ ...scope, reviewers: 2 }, [one, failed]).chosen).toBeUndefined();
+  expect(chooseReviewRoute({ ...scope, reviewers: 2 }, [stronger, fast]).chosen).toEqual(fast);
+});
+
+it('retains an ungraded single route without using timing to resolve unknown quality', () => {
+  const solo = { ...one };
+  const ungraded = { ...parallel };
+  delete solo.quality;
+  delete ungraded.quality;
+  expect(chooseReviewRoute(scope, [ungraded, solo]).chosen).toEqual(solo);
+  expect(chooseReviewRoute(scope, [ungraded]).chosen).toBeUndefined();
+  expect(chooseReviewRoute({ ...scope, reviewers: 2 }, [solo, ungraded]).chosen).toEqual(ungraded);
+  const choice = chooseReviewRoute(scope, [solo, { ...solo, durationMs: 1 }]);
+  expect(choice.chosen).toBeUndefined();
+  expect(choice.reason).toBe('quality-unknown');
 });
