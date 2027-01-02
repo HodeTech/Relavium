@@ -121,7 +121,11 @@ function applyEvent(state: Evidence, row: StoredEvent): boolean {
       if (state.terminal || event.type !== 'run:' + state.status) return false;
       state.terminal = true;
     }
+    // The route digest identifies the invocation, but a sibling or stale
+    // ledger row can repeat it. Match the opening before retiring a charge.
+    const accepted = state.fold.applyDurable(event);
     if (
+      accepted &&
       state.outstanding.size &&
       event.type === 'cost:attempt_settled' &&
       event.invocation &&
@@ -130,7 +134,6 @@ function applyEvent(state: Evidence, row: StoredEvent): boolean {
       const key = spendUsageSha256(event.invocation);
       if (state.outstanding.get(key) === event.costMicrocents) state.outstanding.delete(key);
     }
-    state.fold.apply(event);
     return true;
   } catch (cause) {
     if (!isCorruptRunEventError(cause)) throw cause;

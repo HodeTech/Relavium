@@ -1355,71 +1355,83 @@ it('refuses a late change and rolls back every activity batch on a late storage 
   expect(listSessionActivity(client.db, 'owner')).toHaveLength(13);
 });
 
-it('requires the exact realized USD ledger event even at zero before removal or archive', async () => {
-  const invocation = {
-    round: 1,
-    chainAttempt: 1,
-    ordinal: 1,
-    producerId: 'fixture',
-    dispatchId: 'ledger',
+const ledgerInvocation = {
+  round: 1,
+  chainAttempt: 1,
+  ordinal: 1,
+  producerId: 'fixture',
+  dispatchId: 'ledger',
+};
+
+function recordCharge(
+  id: string,
+  realized: number,
+  state: 'settled' | 'reserved' | 'wrong-scale' = 'settled',
+) {
+  client.db
+    .insert(routeSpendAttempts)
+    .values({
+      invocationId: id,
+      ownerScopeSha256: spendOwnerSha256({ kind: 'run', id }),
+      usageSha256: spendUsageSha256(ledgerInvocation),
+      provider: 'test',
+      route: 'test',
+      model: 'test',
+      unit: 'USD',
+      scale: state === 'wrong-scale' ? 7 : 8,
+      billingScopeSha256: 'a'.repeat(64),
+      basisSha256: 'b'.repeat(64),
+      basisJson: '{}',
+      reserved: Math.max(1, realized),
+      createdAt: 1,
+      ...(state === 'reserved'
+        ? { status: 'reserved' as const }
+        : {
+            status: 'settled' as const,
+            dispatchAt: 1,
+            finishedAt: 2,
+            realized,
+            outcomeJson: '{}',
+          }),
+    })
+    .run();
+}
+
+function ledgerRow(runId: string, seq: number, fields: Readonly<Record<string, unknown>>) {
+  const event = RunEventSchema.parse({ ...fields, runId, timestamp: saved, sequenceNumber: seq });
+  client.db
+    .insert(runEvents)
+    .values({
+      id: 'ledger-' + runId + '-' + seq,
+      runId,
+      seq,
+      eventType: event.type,
+      payloadJson: JSON.stringify(event),
+      ts: 1,
+    })
+    .run();
+}
+
+function ledgerPayment(cost: number) {
+  return {
+    type: 'cost:attempt_settled',
+    nodeId: 'test',
+    model: 'test',
+    invocation: ledgerInvocation,
+    attemptNumber: 1,
+    inputTokens: 1,
+    outputTokens: 1,
+    costMicrocents: cost,
+    cumulativeCostMicrocents: cost,
+    priced: true,
   };
+}
+
+it('requires the exact realized USD ledger event even at zero before removal or archive', async () => {
   for (const id of ['match', 'mismatch', 'missing', 'reserved', 'wrong-scale']) {
     run(id);
-    client.db
-      .insert(routeSpendAttempts)
-      .values({
-        invocationId: id,
-        ownerScopeSha256: spendOwnerSha256({ kind: 'run', id }),
-        usageSha256: spendUsageSha256(invocation),
-        provider: 'test',
-        route: 'test',
-        model: 'test',
-        unit: 'USD',
-        scale: id === 'wrong-scale' ? 7 : 8,
-        billingScopeSha256: 'a'.repeat(64),
-        basisSha256: 'b'.repeat(64),
-        basisJson: '{}',
-        reserved: 1,
-        createdAt: 1,
-        ...(id === 'reserved'
-          ? { status: 'reserved' as const }
-          : {
-              status: 'settled' as const,
-              dispatchAt: 1,
-              finishedAt: 2,
-              realized: 0,
-              outcomeJson: '{}',
-            }),
-      })
-      .run();
-    if (id === 'missing') continue;
-    const cost = id === 'mismatch' ? 1 : 0;
-    const event = RunEventSchema.parse({
-      type: 'cost:attempt_settled',
-      runId: id,
-      timestamp: saved,
-      sequenceNumber: 1,
-      nodeId: 'test',
-      model: 'test',
-      invocation,
-      attemptNumber: 1,
-      inputTokens: 1,
-      outputTokens: 1,
-      costMicrocents: cost,
-      cumulativeCostMicrocents: cost,
-      priced: true,
-    });
-    client.db
-      .insert(runEvents)
-      .values({
-        id: 'settled-' + id,
-        runId: id,
-        seq: 1,
-        eventType: event.type,
-        payloadJson: JSON.stringify(event),
-        ts: 1,
-      })
-      .run();
+    recordCharge(id, 0, id === 'reserved' || id === 'wrong-scale' ? id : 'settled');
+    if (id !== 'missing') ledgerRow(id, 1, ledgerPayment(id === 'mismatch' ? 1 : 0));
   }
   const store = workflowHistory();
   await expect(
@@ -1437,6 +1449,37 @@ it('requires the exact realized USD ledger event even at zero before removal or 
   });
   expect((await store.prepare('move', 'all')).rows.map((r) => r.id)).toEqual(['match']);
   expect(await maintenance().prepare()).toMatchObject({ runCount: 1, excluded: 4 });
+});
+
+it('requires an accepted owner receipt for the route charge across mismatched rows', async () => {
+  const owner = { nodeId: 'test', model: 'test', invocation: ledgerInvocation };
+  const final = { ...owner, type: 'cost:usage_disposition' };
+  const paid = ledgerPayment(60);
+  const crossed = { ...paid, nodeId: 'sibling' };
+  const cancelled = { ...final, disposition: { kind: 'not_invoked', reason: 'cancelled' } };
+  const incomplete = {
+    ...final,
+    disposition: { kind: 'incomplete', evidence: { kind: 'missing', reason: 'interrupted' } },
+  };
+  // Every opening is closed. Only the last owner has a valid receipt matching the route amount.
+  const cases = {
+    cancelled: [crossed, cancelled],
+    incomplete: [crossed, incomplete],
+    underpaid: [crossed, ledgerPayment(0)],
+    wrongModel: [{ ...paid, model: 'other' }, cancelled],
+    stale: [cancelled, paid],
+    recovered: [crossed, paid],
+  };
+  for (const [id, rows] of Object.entries(cases)) {
+    run(id, {}, 4);
+    recordCharge(id, 60);
+    ledgerRow(id, 0, { type: 'cost:coverage_started', basis: 'complete' });
+    ledgerRow(id, 1, { type: 'cost:usage_pending', ...owner });
+    rows.forEach((row, index) => ledgerRow(id, index + 2, row));
+  }
+  const store = workflowHistory();
+  expect((await store.prepare('move', 'all')).rows.map((row) => row.id)).toEqual(['recovered']);
+  expect(await maintenance().prepare()).toMatchObject({ runCount: 1, excluded: 5 });
 });
 
 it('keeps invalid summary bytes and refuses to prune outside a reviewed selection', async () => {
