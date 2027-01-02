@@ -86,3 +86,33 @@ bill. Preserve the two ceilings inclusive of the known amounts. The
 two withheld freight jobs and 21 withheld queue jobs stay unsubmitted.
 Earlier campaign reservations and future interruptions are outside
 these decisions.
+
+## Frozen cells
+
+The [plan](fixtures/quality-plan.json) contains three different
+allocation tasks. Dispatch has eight IDs. Replacement kits have
+twelve with multiple revisions. Transfer shortfalls have sixteen,
+with deductions for stock and inbound goods, damaged stock added
+back and frozen rows excluded. Each answer must carry every ID,
+the correct exclusions, strict numeric scores, the requested Turkish
+heading and an ordered top three with ascending ID ties. Two local
+implementations agree on the keys. The report and manifest checks
+are outside the model messages.
+
+Each cell is a model index, case index, number of specialists
+and effort. Width zero means one agent, with the same required
+inspection and final answer. Otherwise add a scout and synthesizer.
+Flash covers low, high, max and mixed (low scout, high specialists,
+max synthesis). The other three routes use high on the two revision
+tasks. These 51 planned submissions are paired within tasks. Packet
+digests include the graph and inputs.
+
+The [174 scripted controls](evidence/quality-controls.jsonl) cover
+every clean cell and incorrect final, plus wrong counts and invalid
+lane reports for teams. Arrays record cell, fault, accounting status,
+verified reads, request count, first failed node and contract success.
+A setup with private synthetic files returned an empty visible list
+and failed the manifest check. Use empty ordinary test files inside
+an isolated private directory. A second setup expected vendor effort
+evidence from a scripted provider. Require that evidence only on
+real submissions. Neither setup made a provider request.
