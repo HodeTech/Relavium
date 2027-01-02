@@ -81,6 +81,17 @@ function obstacle(candidate: ReviewRoute, scope: ReviewRequirements) {
   return undefined;
 }
 
+function qualityPeers(eligible: readonly ReviewRoute[]) {
+  const local = eligible.filter((r) => r.kind === 'local');
+  if (local.length) return local;
+  const stronger = eligible.filter((r) => r.quality === 'stronger');
+  // Beating the same reference does not establish a tie. Reassess
+  // those alternatives against a common best before optimizing.
+  if (stronger.length > 1) return [];
+  if (stronger.length) return stronger;
+  return eligible.filter((r) => r.quality !== undefined);
+}
+
 export function chooseReviewRoute(scope: ReviewRequirements, alternatives: readonly ReviewRoute[]) {
   if (alternatives.length > 16)
     return { chosen: undefined, judgments: [], reason: 'too-many-options' } as const;
@@ -93,10 +104,7 @@ export function chooseReviewRoute(scope: ReviewRequirements, alternatives: reado
   const eligible = judgments.filter((row) => !row.reason).map((row) => row.candidate);
   // Keep deterministic answers local. Preserve an explicit/sole route,
   // but never rank unassessed options by their price or duration.
-  const local = eligible.filter((r) => r.kind === 'local');
-  const stronger = eligible.filter((r) => r.quality === 'stronger');
-  const comparable = eligible.filter((r) => r.quality !== undefined);
-  const pool = local.length ? local : stronger.length ? stronger : comparable;
+  const pool = qualityPeers(eligible);
   if (!pool.length && eligible.length > 1)
     return Object.freeze({ chosen: undefined, judgments, reason: 'quality-unknown' } as const);
   pool.sort(

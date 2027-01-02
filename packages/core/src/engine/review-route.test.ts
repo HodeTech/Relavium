@@ -118,3 +118,14 @@ it('retains an ungraded single route without using timing to resolve unknown qua
   expect(choice.chosen).toBeUndefined();
   expect(choice.reason).toBe('quality-unknown');
 });
+
+it('requires a new reference before comparing two improvements on the same baseline', () => {
+  for (const durationMs of [1, 80]) {
+    const first: ReviewRoute = { ...one, quality: 'stronger' };
+    const second: ReviewRoute = { ...parallel, durationMs, quality: 'stronger' };
+    const decision = chooseReviewRoute(scope, [one, first, second]);
+    expect(decision.chosen).toBeUndefined();
+    expect(decision.reason).toBe('quality-unknown');
+    expect(chooseReviewRoute(scope, [one, second]).chosen).toEqual(second);
+  }
+});
