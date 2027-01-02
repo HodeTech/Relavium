@@ -1,0 +1,12 @@
+{
+  "study": "quality-first",
+  "packet": "98ea2f6bd7cf12e197e46c3c14102b4b6b743433dcaf9984b2a9a15bcc83a6c5",
+  "openings": 2,
+  "priced": 1,
+  "knownMicrocents": 71188,
+  "inclusiveCeilingMicrocents": 90000000,
+  "unresolvedCalls": 1,
+  "providerAmountMicrocents": null,
+  "disposition": "held-awaiting-receipt-or-owner",
+  "replayAllowed": false
+}

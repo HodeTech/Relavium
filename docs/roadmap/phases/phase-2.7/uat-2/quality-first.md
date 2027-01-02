@@ -2,6 +2,21 @@
 
 > Development study · 2027-01-02 · Starting point `a8a4f3fe5`
 
+**Decision.** Keep the current team and effort defaults. Of 32
+[live submissions](#first-32-live-submissions), 13 met every condition.
+Flash alone passed nine of nine. Flash teams passed three of eighteen.
+An incorrect scout handoff prevented most teams from starting their
+assigned reviews. The [paired correction](#matched-follow-up-protocol)
+has controlled evidence only.
+
+**Paid admission.** The owner closed the two historical attempts and
+Pro cell 30 separately. [Cell 31](evidence/quality-hold.json) is still
+held for a receipt or a distinct owner decision. Do not replay it.
+19 original cells are unsubmitted, including the withheld last Pro
+case, six Haiku, six Sonnet and six mixed Flash cases. Neither arm
+of the eight-packet follow-up has been submitted to a real model.
+Keep this status separate from [historical exposure](scale-and-quality.md#charges-and-admission-decisions).
+
 ## Work order and acceptance conditions
 
 The [previous study](verified-handoffs.md) observed 14 real inspections

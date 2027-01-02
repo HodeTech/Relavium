@@ -348,3 +348,20 @@ test('native query preparation comparisons retain both orders and the slower pai
   const hundred = second.filter((r) => r.size === 100);
   equal(((total(hundred, 'keyMs') * 100) / total(hundred, 'ms')).toFixed(2), '68.09');
 });
+
+test('the live stop is not a zero price, owner decision or later submission', () => {
+  const held = JSON.parse(read('evidence/quality-hold.json'));
+  equal(held.disposition, 'held-awaiting-receipt-or-owner');
+  equal(held.replayAllowed, false);
+  equal(held.providerAmountMicrocents, null);
+  const interrupted = submissions.at(-1);
+  equal(interrupted.i, 31);
+  equal(held.packet, interrupted.packet);
+  equal(held.inclusiveCeilingMicrocents, interrupted.cap);
+  equal(held.knownMicrocents, interrupted.total);
+  equal(held.openings - held.priced, held.unresolvedCalls);
+  equal(held.unresolvedCalls, 1);
+  equal(allocations.cells.length - submissions.length, 19);
+  ok(!decisions.some((d) => d.packet === held.packet));
+  ok(decisions.some((d) => d.packet === submissions[30].packet));
+});
