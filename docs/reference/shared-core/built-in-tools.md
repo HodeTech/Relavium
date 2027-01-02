@@ -634,8 +634,11 @@ reads and usable reports before joining. An empty gap list can mean
 that one report covered several outcomes. The join example describes
 the operation shape and cannot certify that the requested team ran.
 
-For remaining work after all current jobs have usable results,
-`nextReviewBudget` estimates capacity for another revision. It counts
+After all current jobs have usable results, `nextReviewBudget` estimates
+capacity for another revision. It can appear with no gaps when a job
+covers several outcomes. Use that estimate to check whether separately
+requested reviews still fit. A limit on additional reviews leaves a
+valid grouped result eligible for the usual join checks. The estimate counts
 request admissions, including reservations that never reached the
 provider. The usage rows still count actual invocations.
 

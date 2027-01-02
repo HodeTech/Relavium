@@ -1522,6 +1522,36 @@ it('reports distinct review jobs and earlier delivery confirmations without coun
   }
 });
 
+it('shows capacity after grouped coverage without requiring an extra review', async () => {
+  const { project, task, settled, revise, send, execute, close } = scheduling();
+  try {
+    const required = [...plan.required, { id: 'accuracy', deliverable: 'Check accuracy' }];
+    const opened = await project.run({ ...start, plan: { ...plan, required } }, undefined);
+    expect(opened.status).toBe('ok');
+    await settled('scout');
+    await send({ action: 'observe', operation: 'discovery', after: 0, waitMs: 0 });
+    await revise('initial', [{ ...task('grouped'), covers: ['quality', 'accuracy'] }]);
+    await settled('grouped');
+    const seen = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(seen.observation?.gaps).toEqual([]);
+    expect(seen.information).toMatchObject({
+      example: { adaptive: { action: 'join', omissions: [] } },
+      coordination: {
+        reviewJobs: 1,
+        usableScoutOnly: 1,
+        nextReviewBudget: { scoutEdgesRemaining: ADAPTIVE_LIMITS.fanOut - 1 },
+      },
+    });
+    expect(seen.information).not.toHaveProperty('coordination.firstWaveIfIndependent');
+    const joined = await send({ action: 'join', operation: 'finish', omissions: [] });
+    expect(joined.observation?.status).toBe('complete');
+    expect(joined.information).not.toHaveProperty('coordination.nextReviewBudget');
+    expect(execute).toHaveBeenCalledTimes(2);
+  } finally {
+    await close();
+  }
+});
+
 it('keeps coverage separate from reviews whose only dependency is discovery', async () => {
   const { begin, task, settled, revise, send, close } = scheduling();
   try {

@@ -1608,8 +1608,11 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     if (this.#state.terminal && !information.moreReports) this.#deliveredTerminal = true;
     // Advice is optional. Never evict a report or suggest joining a partial page.
     if (!information.moreReports) {
+      // One report can cover several outcomes. Keep capacity visible for
+      // separately requested checks without declaring new gaps or jobs.
+      const grouped = observation.jobs.some((job) => job.covers.length > 1);
       const budget =
-        observation.gaps.length &&
+        (observation.gaps.length || grouped) &&
         !(observation.jobs.length === 1 && this.#receipts.get('scout')?.empty)
           ? this.#state.nextReviewBudget()
           : undefined;
