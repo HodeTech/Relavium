@@ -1,3 +1,4 @@
+import { ownedResponseBody } from './provider-event-stream.js';
 import { requestEvidenceFields } from './request-evidence.js';
 import { discoveryFetch } from './inventory-page.js';
 import {
@@ -30,6 +31,7 @@ import {
 
 import {
   ProviderInvocationWork,
+  chatReceiptObserver,
   retiringStream,
   isProviderInvocationCancelled,
   captureInvocationOptions,
@@ -1505,7 +1507,12 @@ async function* streamChunks(
   }
   try {
     for await (const chunk of work === undefined ? sdkStream : work.ownIterator(sdkStream)) {
-      for (const out of foldNativeChatChunk(chunk, provider, state)) yield out;
+      const outputs = foldNativeChatChunk(chunk, provider, state);
+      // A terminal delta and its receipt may share one frame. Returning
+      // from the first yielded token must not discard that receipt.
+      if (state.sawTerminal && usage.evidence.kind !== 'missing')
+        chatReceiptObserver(options)?.(usage.evidence);
+      for (const out of outputs) yield out;
     }
   } catch (err) {
     yield {
@@ -1632,6 +1639,27 @@ function mediaTransport(
   };
 }
 
+// The SDK owns the reader after it sees a response. Fetch cancellation
+// alone may leave that reader blocked after headers. Keep ownership of
+// the source until the body closes or its cancellation actually settles.
+function cancellableChatFetch(fetcher: ProviderFetch, work: ProviderInvocationWork): ProviderFetch {
+  return (input, init) =>
+    work.retainWork(async () => {
+      const response = await fetcher(input, init);
+      const { body } = response;
+      if (!body) return response;
+      if (work.signal.aborted) {
+        await body.cancel();
+        work.assertActive();
+      }
+      return new Response(ownedResponseBody(body, work), {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    });
+}
+
 /** Build an OpenAI-compatible `LlmProvider`. Exposed as `openaiAdapter` / `deepseekAdapter`. */
 /**
  * **The off-chain paths deliberately run with NO SDK retry either — and that is a knowing residual, not an
@@ -1684,8 +1712,9 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
-    discovery?: { current: () => boolean; signal: AbortSignal },
+    purpose?: { current: () => boolean; signal: AbortSignal } | 'stream',
   ): OpenAI => {
+    const discovery = purpose === 'stream' ? undefined : purpose;
     const send = discovery
       ? discoveryFetch(
           deps.fetch ?? globalThis.fetch,
@@ -1694,8 +1723,9 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           'openai',
         )
       : deps.fetch;
+    const bound = work?.bindFetch(send ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? send;
     const sdkFetch =
-      work?.bindFetch(send ?? globalThis.fetch, deps.fetchChecksBeforeDispatch) ?? send;
+      purpose === 'stream' && work && bound ? cancellableChatFetch(bound, work) : bound;
     return new OpenAI({
       apiKey: key,
       baseURL,
@@ -1893,7 +1923,7 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
         setWork(work);
         try {
           yield* streamChunks(
-            createClient(key, 0, work),
+            createClient(key, 0, work, 'stream'),
             req,
             providerId,
             owned.plan,

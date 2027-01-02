@@ -169,6 +169,41 @@ describe('§6.4 — the projection is pure', () => {
 });
 
 describe('workflow planning under restricted read grants', () => {
+  it.each(['preview', 'review', 'linked'] as const)(
+    'limits team and effort advice to live planning (%s)',
+    (mode) => {
+      for (const discovery of [true, false]) {
+        const prompt = authoredSystemPrompt({
+          kind: 'project',
+          base: authoredSystemPrompt({ kind: 'session-agent', agent: AGENT }),
+          mode,
+          discovery,
+          reads: { list: true, file: true, find: false, search: false },
+        });
+        expect(prompt.includes('plan.reviewers lists permitted choices')).toBe(mode === 'review');
+        expect(prompt.includes('firstWaveIfIndependent')).toBe(mode === 'review');
+        expect(prompt.includes('8 jobs can list scout in dependsOn across all revisions')).toBe(
+          mode === 'review',
+        );
+        expect(prompt.includes('scoutEdgesRemaining')).toBe(mode === 'review');
+        expect(prompt.includes('ceiling for optional')).toBe(mode === 'review');
+        expect(prompt.includes('usableScoutOnly')).toBe(mode === 'review');
+        expect(prompt.includes('separate required ID')).toBe(mode === 'review');
+        expect(prompt.includes('Check explicit counts before joining')).toBe(mode === 'review');
+        expect(prompt.includes('equivalent quality')).toBe(mode === 'review');
+        expect(prompt).not.toContain('lower for extraction');
+        expect(prompt.includes('nextReviewBudget.workerRequests')).toBe(mode === 'review');
+        expect(prompt.includes('Subtract one per extra planner call')).toBe(mode === 'review');
+        expect(prompt.includes('reviewEffortIfDelegated')).toBe(mode === 'review' && discovery);
+        expect(prompt.includes('28 worker requests')).toBe(mode === 'review');
+        expect(prompt.includes('usable reports')).toBe(mode === 'review');
+        expect(prompt.includes('Repairs and continuations')).toBe(mode === 'review');
+        expect(prompt.includes('verified empty scope')).toBe(mode === 'review');
+        expect(prompt.includes('asked to choose effort')).toBe(mode === 'review' && discovery);
+        expect(prompt).not.toContain('require_answer');
+      }
+    },
+  );
   it.each(['required', 'optional', 'excluded'] as const)(
     'aligns the opening schema and guidance for a %s final role',
     (finalRole) => {

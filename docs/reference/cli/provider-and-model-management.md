@@ -57,6 +57,20 @@ exact current model in `/models`. Review any update offered for **This chat**.
 To renew an unchanged binding, choose **Reconnect this chat** when available.
 Keeping the current choice alone leaves the session in place.
 
+### Quick connection checks
+
+On the Home and in interactive chat, the quick `/doctor` popup reads
+native keychain availability asynchronously when supported. Checks
+waiting to start for the same account and binding can share one
+presence query within that display service. The popup rechecks the
+binding before showing the result. If a query times out, its row can
+remain unchecked while other providers show current results. Use
+`r` to check again after a change outside Relavium.
+
+The result contains status only. It cannot authorize a model call.
+Reviewer identity, deep diagnostics and the actual send still use their
+own checks. They can take additional time.
+
 ## Connect a provider
 
 ```mermaid

@@ -130,6 +130,7 @@ it.each(['operator', 'catalog'] as const)(
         },
       ]);
       const cache = {};
+      const pricing = vi.fn(() => true);
       const cached = (catalog = matching, at = 110) =>
         readReviewedModelChoices(
           db,
@@ -140,13 +141,21 @@ it.each(['operator', 'catalog'] as const)(
           at,
           true,
           catalog,
-          true,
+          pricing,
           cache,
         )[0];
       const first = cached();
       expect(first?.accountListing).toBe('listed');
       expect(cached()).toBe(first);
-      expect(cached(matching, 109)).not.toBe(first);
+      expect(pricing).toHaveBeenCalledTimes(2);
+      pricing.mockReturnValueOnce(false);
+      const changedPolicy = cached();
+      expect(changedPolicy).toBeDefined();
+      expect(changedPolicy).not.toBe(first);
+      const restored = cached();
+      expect(restored).not.toBe(changedPolicy);
+      expect(cached()).toBe(restored);
+      expect(cached(matching, 109)).not.toBe(restored);
       bindingRevision++;
       expect(cached()?.accountListing).toBeUndefined();
       bindingRevision--;
@@ -219,7 +228,7 @@ it.each(['operator', 'catalog'] as const)(
             now,
             true,
             matching,
-            true,
+            pricing,
             retained,
           )[0];
         const start = Date.parse(from),
@@ -227,6 +236,9 @@ it.each(['operator', 'catalog'] as const)(
         const cutoff = end - 30000 - PROVIDER_ROUTE_DEADLINE_MS;
         const writes = () => sqlite.prepare('SELECT total_changes() AS count').get();
         const before = writes();
+        expect(at(start - 1)).toMatchObject({ available: false, priceKnown: false });
+        pricing.mockReturnValueOnce(false);
+        expect(at(start - 1)).toMatchObject({ available: true, priceKnown: false });
         expect(at(start - 1)).toMatchObject({ available: false, priceKnown: false });
         const active = at(start);
         expect(active).toMatchObject({

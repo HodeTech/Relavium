@@ -27,13 +27,17 @@ import type { DelegationSessionFactoryOptions } from '../delegation/session.js';
 import type { GovernorWiring } from './session-host.js';
 import { forecastReviewCost } from '../delegation/review-cost.js';
 import { sharedWindow } from './comparison-host.js';
-import type { ReleaseInput } from './release-input.js';
+import { releaseDispatchReady, type ReleaseInput } from './release-input.js';
 import { runReleaseReader, releaseProcedure, type ReaderPhase } from './release-reader.js';
+import { releaseTiming } from './release-timing.js';
 
 type Reserve = NonNullable<GovernorWiring['reserveRelease']>;
 type Funds = NonNullable<ReturnType<Reserve>>;
 export interface ReleaseContext {
-  readonly refused?: (reason: 'storage' | 'budget' | 'route') => void;
+  /** Only the qualifying host can opt into a measured two-call reader allowance. */
+  readonly readReaderMs?: () => number | undefined;
+  readonly readReaderCeilingMs?: () => number | undefined;
+  readonly refused?: (reason: 'storage' | 'budget' | 'route' | 'time') => void;
   readonly storage?: ReleaseStorage;
   readonly host: DelegationSessionFactoryOptions;
   readonly delegation: Pick<DelegationHost, 'releasePolicy'>;
@@ -42,7 +46,7 @@ export interface ReleaseContext {
   readonly publish: () => void;
 }
 const inputBound = 8192;
-const turnMs = 5000;
+const defaultReaderMs = 5000;
 const closeMs = 10000;
 interface Balance {
   readonly available: number;
@@ -60,6 +64,8 @@ export interface ReleasePriority {
   readonly after: readonly string[];
 }
 interface Port {
+  readonly readerMs: number;
+  readonly readerCeilingMs: number;
   readonly balance: () => Balance;
   readonly storage: ActiveReleaseStorage | undefined;
   readonly host: DelegationSessionFactoryOptions;
@@ -69,7 +75,12 @@ interface Port {
   readonly current: () => boolean;
   readonly resumeBefore: (count: number) => number;
   readonly recipient: string;
-  readonly reserve: (assignments: number, renewal: object, reviewed: Balance) => Funds | undefined;
+  readonly reserve: (
+    assignments: number,
+    renewal: object,
+    reviewed: Balance,
+    replacements: number,
+  ) => Funds | undefined;
   readonly price: ReturnType<typeof priceModel>;
   readonly perRequest: number;
   readonly deadline: number;
@@ -79,7 +90,7 @@ interface Port {
 /** Keeps the general comparison unchanged. This separate table has a
  * two-request procedure per reader, bound to the approved input order. */
 export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
-  const refuse = (reason: 'storage' | 'budget' | 'route') => {
+  const refuse = (reason: 'storage' | 'budget' | 'route' | 'time') => {
     context.refused?.(reason);
     return undefined;
   };
@@ -110,7 +121,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   if (!context.enabled(provider, model, positions) || !isBuiltInLlmProviderId(provider))
     return refuse('route');
   const route = verifiedOfficialTextRoute(host.providers, provider, model);
-  const connection = host.providers.captureConnection?.(provider);
+  const captureConnection = host.providers.captureConnection;
+  const connection = captureConnection?.call(host.providers, provider);
   const binding = capture();
   if (!binding?.() || !connection?.() || !route) return refuse('route');
   const workspace = observePathIdentity(host.cwd, 'directory');
@@ -151,14 +163,32 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
   const now = host.now(),
     reviewBy = now + 30 * 60_000;
   const liveMs = 300000;
-  // Every reader is bounded by turnMs. The source, comparison and
+  const allowance = () => {
+    const supplied = context.readReaderMs?.();
+    return supplied === undefined ? defaultReaderMs : supplied;
+  };
+  const readerMs = allowance();
+  if (!Number.isSafeInteger(readerMs) || readerMs < defaultReaderMs || readerMs > 10000)
+    return refuse('time');
+  const ceiling = () => {
+    const supplied = context.readReaderCeilingMs?.();
+    return supplied === undefined ? readerMs : supplied;
+  };
+  const readerCeilingMs = ceiling();
+  if (
+    !Number.isSafeInteger(readerCeilingMs) ||
+    readerCeilingMs < readerMs ||
+    readerCeilingMs > 10000
+  )
+    return refuse('time');
+  // The source, comparison and
   // selected recheck can form a serial chain of up to three waves.
   const duration = (assignments: number) => {
     const chain = Math.min(3, assignments);
-    return (chain + Math.ceil((assignments - chain) / residents)) * turnMs + closeMs;
+    return (chain + Math.ceil((assignments - chain) / residents)) * readerMs + closeMs;
   };
   if (!fits(positions)) return refuse('budget');
-  if (!Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return;
+  if (!Number.isSafeInteger(reviewBy) || duration(positions) >= liveMs) return refuse('time');
   // The tool host and retained provider check the same approval,
   // including checks between dispatch and the next visible refresh.
   const authorized = reviewGrant();
@@ -167,11 +197,14 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       const policy = delegation.releasePolicy();
       return (
         context.enabled(provider, model, positions) &&
+        allowance() === readerMs &&
+        ceiling() === readerCeilingMs &&
         !!policy &&
         policy.tree === tree &&
         host.parentUsage === parent &&
         parent.sessionId === terms.sessionId &&
         parent.governor === governor &&
+        host.providers.captureConnection === captureConnection &&
         connection() &&
         binding() &&
         isDeepStrictEqual({ ...policy, capture }, original) &&
@@ -198,7 +231,13 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     conservative: governor.conservativeState().microcents,
   });
   const initial = balance();
-  const quote = (assignments: number, expires: number, reviewed: Balance, renewal?: object) => {
+  const quote = (
+    assignments: number,
+    expires: number,
+    reviewed: Balance,
+    renewal?: object,
+    replacements?: number,
+  ) => {
     if (
       parent.usageStop?.stopped() ||
       !active() ||
@@ -209,8 +248,18 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
       return;
     const start = host.now();
     if (!Number.isSafeInteger(start) || start < now || start + duration(assignments) >= expires)
-      return;
-    return reserve({ provider, model, assignments, perRequest, retry: false }, renewal);
+      return 'time' as const;
+    return reserve(
+      {
+        provider,
+        model,
+        assignments,
+        perRequest,
+        retry: false,
+        ...(replacements === undefined ? {} : { replacements }),
+      },
+      renewal,
+    );
   };
 
   const recovery =
@@ -228,6 +277,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
     residents,
     reviewBy,
     liveMs,
+    readerMs,
+    readerCeilingMs,
     positions,
     tests,
     initial: plan.sections.length * 9,
@@ -290,6 +341,7 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         return;
       }
       const funds = quote(positions, expires, initial);
+      if (funds === 'time') return refuse('time');
       if (!funds) return refuse('budget');
       if (parent.usageStop?.stopped()) {
         funds.release();
@@ -303,6 +355,8 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         return refuse('storage');
       }
       const port: Port = {
+        readerMs,
+        readerCeilingMs,
         storage,
         host: snapshot,
         tree,
@@ -312,7 +366,10 @@ export function reviewRelease(context: ReleaseContext, source: ReleaseInput) {
         resumeBefore: (count) => expires - duration(count),
         recipient: plan.recipient,
         balance,
-        reserve: (count, renewal, reviewed) => quote(count, expires, reviewed, renewal),
+        reserve: (count, renewal, reviewed, replacements) => {
+          const next = quote(count, expires, reviewed, renewal, replacements);
+          return next === 'time' ? undefined : next;
+        },
         price,
         perRequest,
         deadline: expires,
@@ -348,8 +405,9 @@ export class ReleaseRun {
   // Use one clock origin so different attempts can be compared without wall time.
   readonly #origin = performance.now();
   #queued = 0;
-  readonly #timings = new Map<number, { phase: ReaderPhase; at: number }[]>();
+  readonly #timings = new Map<number, { phase: ReaderPhase; at: number; allowanceMs?: number }[]>();
   readonly #active = new Map<ReleaseLease, AbortController>();
+  readonly #clocks = new Map<ReleaseLease, { limit: number; left: () => number }>();
   readonly #acknowledged = new Map<ReleaseLease, { requests: number; microcents: number }>();
   readonly #wake = new Set<() => void>();
   #funds: Funds;
@@ -467,7 +525,7 @@ export class ReleaseRun {
   }
   /** Copy only the selected attempt. The shared progress frame remains inert. */
   timing(assignment: number) {
-    return this.#timings.get(assignment)?.map(({ phase, at }) => ({ phase, at })) ?? [];
+    return this.#timings.get(assignment)?.map((item) => ({ ...item })) ?? [];
   }
   evidence(assignment: number) {
     if (!this.#visible()) return;
@@ -498,7 +556,9 @@ export class ReleaseRun {
     this.#visible();
     const now = this.#now();
     const status = this.#book.progress(now);
-    const repairBefore = this.#port.resumeBefore(status.ceiling + 1 - status.attempts);
+    const repairBefore = this.#port.resumeBefore(
+      status.ceiling + Math.max(1, status.missing.length) - status.attempts,
+    );
     const repairExpired = status.canRepair && now >= repairBefore;
     const measured = performance.now();
     const pendingReaders = Array.from(this.#phases, ([lease, item]) => ({
@@ -506,6 +566,7 @@ export class ReleaseRun {
       phase: item.phase,
       stopping: this.#active.get(lease)?.signal.aborted === true,
       elapsedMs: Math.max(0, Math.floor(measured - item.start)),
+      allowanceMs: this.#clocks.get(lease)?.limit,
       phaseMs: Math.max(0, Math.floor(measured - item.since)),
     }));
     let { requests, microcents } = status;
@@ -544,7 +605,7 @@ export class ReleaseRun {
       captured: this.#port.storage?.count(),
       spendingHeld: this.#spending,
       startsHeld: this.#pause,
-      resumeBefore: this.#port.resumeBefore(status.running + status.ceiling - status.attempts),
+      resumeBefore: this.#resumeBefore(status),
     };
   }
   proposeTests() {
@@ -561,7 +622,7 @@ export class ReleaseRun {
       recipient: this.#port.recipient,
       until: this.#port.deadline,
       active: state.running,
-      resumeBefore: this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2),
+      resumeBefore: this.#resumeBefore(state, 2),
     });
     const reviewed = this.#port.balance();
     this.#addition = { view, reviewed };
@@ -817,7 +878,12 @@ export class ReleaseRun {
     this.#repair = undefined;
     if (!this.#visible() || this.#book.inspect(this.#now()).revision !== view.revision)
       return false;
-    const funds = this.#port.reserve(view.pending, this.#funds.renewal, reviewed);
+    const funds = this.#port.reserve(
+      view.pending,
+      this.#funds.renewal,
+      reviewed,
+      view.replacements.length,
+    );
     if (!funds) return false;
     const now = this.#now();
     if (
@@ -835,6 +901,25 @@ export class ReleaseRun {
     this.#changed();
     return true;
   }
+  #timing(state: { running: number; ceiling: number; attempts: number }, extra = 0) {
+    const waiting = state.ceiling - state.attempts + extra;
+    const { readerMs, readerCeilingMs, resumeBefore } = this.#port;
+    // Only reader clocks track settlement synchronously. The physical
+    // tree slot can remain occupied until the following microtask.
+    let longest = state.running === this.#clocks.size ? 0 : readerCeilingMs;
+    for (const clock of this.#clocks.values()) longest = Math.max(longest, clock.left());
+    return releaseTiming(
+      readerMs,
+      readerCeilingMs,
+      resumeBefore(state.running + waiting),
+      resumeBefore(waiting),
+      longest,
+    );
+  }
+  #resumeBefore(state: { running: number; ceiling: number; attempts: number }, extra = 0) {
+    return this.#timing(state, extra).resumeBefore;
+  }
+
   async #drain() {
     const pending = new Set<Promise<void>>();
     const { tree, window } = this.#port;
@@ -850,22 +935,14 @@ export class ReleaseRun {
           this.stop(state.reason ?? 'stopped');
           break;
         }
-        if (
-          state.testOffer &&
-          !this.#testWindow(
-            this.#now(),
-            this.#port.resumeBefore(state.running + state.ceiling - state.attempts + 2),
-          )
-        ) {
+        if (state.testOffer && !this.#testWindow(this.#now(), this.#resumeBefore(state, 2))) {
           this.#retireTests();
           continue;
         }
         // A hold fences new work. It cannot keep unused conditional
         // reservations alive once every required result is verified.
         if (this.#finished(state)) break;
-        if (
-          !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))
-        ) {
+        if (!(this.#now() < this.#resumeBefore(state))) {
           this.stop('stopped');
           break;
         }
@@ -880,12 +957,21 @@ export class ReleaseRun {
           this.stop(lane.state === 'review' ? 'uncertain' : 'expired');
           break;
         }
-        if (state.ready && lane.state === 'ready' && tree.admit()) {
-          const lease = this.#book.claim(this.#now());
-          if (lease) {
+        // A new claim starts with its full allowance. It must fit even
+        // if a sibling has just released a previously occupied slot.
+        if (
+          state.ready &&
+          lane.state === 'ready' &&
+          this.#now() < this.#timing(state).claimBefore &&
+          tree.admit()
+        ) {
+          const now = this.#now();
+          const limit = this.#timing(state).allowance(now);
+          const lease = limit === undefined ? undefined : this.#book.claim(now);
+          if (lease && limit !== undefined) {
             const controller = new AbortController();
             this.#active.set(lease, controller);
-            const work = this.#execute(lease, controller).finally(() => {
+            const work = this.#execute(lease, controller, limit).finally(() => {
               this.#phases.delete(lease);
               this.#active.delete(lease);
               pending.delete(work);
@@ -934,16 +1020,17 @@ export class ReleaseRun {
       }
     }
   }
-  #record(lease: ReleaseLease, phase: ReaderPhase) {
+  #record(lease: ReleaseLease, phase: ReaderPhase, allowanceMs?: number) {
     const trace = this.#timings.get(lease.assignment);
     if (!trace) return;
     const at = Math.max(0, Math.floor(performance.now() - this.#origin));
     const last = trace.at(-1);
     if (last?.phase === phase) {
       if (phase === 'last token') last.at = at;
-    } else if (trace.length < 48) trace.push({ phase, at });
+    } else if (trace.length < 48)
+      trace.push({ phase, at, ...(allowanceMs !== undefined ? { allowanceMs } : {}) });
   }
-  async #execute(lease: ReleaseLease, controller: AbortController) {
+  async #execute(lease: ReleaseLease, controller: AbortController, limit: number) {
     const { host, deadline, agent, source, price, perRequest, window } = this.#port;
     const pair = this.#funds.assignments[this.#index++];
     const start = performance.now();
@@ -956,14 +1043,24 @@ export class ReleaseRun {
         this.#phases.set(lease, { phase: value, start, since: performance.now() });
     };
     this.#timings.set(lease.assignment, [{ phase: 'group queued', at: this.#queued }]);
-    this.#record(lease, 'claimed');
+    this.#record(lease, 'claimed', limit);
     const cancel = () => this.#record(lease, 'cancel requested');
     controller.signal.addEventListener('abort', cancel, { once: true });
     phase('building');
-    const expire = () => controller.abort();
+    const expire = () => {
+      if (!controller.signal.aborted)
+        phase(this.#now() >= deadline ? 'release deadline' : 'reader timeout');
+      controller.abort();
+    };
     const deadlineTimer = setTimeout(expire, Math.max(0, deadline - this.#now()));
-    let remaining = turnMs;
+    let remaining = limit;
     let started = performance.now();
+    let suspended = false;
+    // Compare against the absolute boundary. Subtracting a fractional start
+    // from that same boundary can make a zero balance look positive.
+    const left = () =>
+      suspended ? remaining : Math.min(remaining, started + remaining - performance.now());
+    this.#clocks.set(lease, { limit, left });
     let timer = setTimeout(expire, remaining);
     let permit: object | undefined;
     let calls = 0;
@@ -976,7 +1073,8 @@ export class ReleaseRun {
       (!permit || window.current(permit));
     // A spending hold must not invalidate authorized observations that
     // have already been sent. Check both at every new admission.
-    const current = () => !this.#stopped && !this.#usageStopped() && authorized();
+    const canSpend = () => !this.#stopped && !this.#usageStopped();
+    const current = () => canSpend() && authorized();
     const held = () => this.#spending || this.#paused.has(lease.section);
     // Suspend only while this reader is actually waiting for an
     // operator hold before dispatch. In-flight work, route pressure
@@ -984,13 +1082,15 @@ export class ReleaseRun {
     const wait = () => {
       if (!held() || !current()) return;
       clearTimeout(timer);
-      remaining -= Math.max(0, performance.now() - started);
+      remaining = left();
+      suspended = true;
       if (remaining <= 0) {
         expire();
         return;
       }
       return this.#wait().finally(() => {
         started = performance.now();
+        suspended = false;
         timer = setTimeout(expire, remaining);
       });
     };
@@ -1025,13 +1125,18 @@ export class ReleaseRun {
         signal: controller.signal,
         current: authorized,
         wait,
-        dispatchable: () => {
-          if (!current() || !this.#visible(lease)) return false;
+        dispatchable: (scope) => {
+          if (!releaseDispatchReady(scope, authorized, canSpend) || !this.#visible(lease))
+            return false;
           const state = this.#book.inspect(this.#now());
-          if (
-            !(this.#now() < this.#port.resumeBefore(state.running + state.ceiling - state.attempts))
-          ) {
+          if (!(this.#now() < this.#resumeBefore(state))) {
             this.stop();
+            return false;
+          }
+          // Timers can be delayed by synchronous approval and storage work.
+          // Check the same allowance again at the physical dispatch boundary.
+          if (left() <= 0) {
+            expire();
             return false;
           }
           return true;
@@ -1043,6 +1148,7 @@ export class ReleaseRun {
           this.#changed();
         },
         uncertain: () => {
+          phase('usage unresolved');
           this.stop('uncertain');
           controller.abort();
         },
@@ -1103,10 +1209,19 @@ export class ReleaseRun {
           }
         },
       });
+      // A synchronous final callback can run past the reader timer
+      // before the event loop dispatches it. Keep the paid receipt.
+      if (receipt.answer !== undefined) {
+        if (left() <= 0 || this.#now() >= deadline) {
+          expire();
+          receipt = { ...receipt, answer: undefined };
+        } else phase('return captured');
+      }
     } catch {
       if (invoked || this.#acknowledged.has(lease)) this.stop('uncertain');
       else receipt = { ...receipt, uncertain: false };
     } finally {
+      this.#clocks.delete(lease);
       clearTimeout(timer);
       clearTimeout(deadlineTimer);
       controller.signal.removeEventListener('abort', cancel);

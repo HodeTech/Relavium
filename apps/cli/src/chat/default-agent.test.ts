@@ -215,6 +215,43 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
   });
 });
 
+it('protects required work and requested preferences when suggesting a team', () => {
+  for (const tool of ['invoke_agent', 'delegate_task']) {
+    const prompt = builtInWiredPrompt([tool]);
+    expect(prompt).toContain('one investigator');
+    expect(prompt).toContain('independent checks');
+    expect(prompt).toContain('distinct accepted IDs');
+    expect(prompt).toContain('usable reports');
+    expect(prompt).toContain('Follow-ups add no workers');
+    expect(prompt).toContain('explicit counts, effort and independence');
+    expect(prompt).toContain('equivalent quality');
+    expect(prompt).not.toContain('require_answer');
+  }
+  expect(builtInWiredPrompt(['delegation_status'])).not.toContain('one investigator');
+  expect(builtInWiredPrompt(['invoke_agent'])).not.toContain('choose effort');
+  const choice = builtInWiredPrompt(['delegate_task', 'delegation_status']);
+  expect(choice).toContain('asked to choose effort');
+  expect(choice).toContain('conflicts and exceptions');
+  expect(choice).not.toContain('lower for extraction');
+  expect(builtInWiredPrompt(['delegate_task'])).not.toContain('choose effort');
+  expect(builtInWiredPrompt([])).not.toContain('equivalent quality');
+});
+
+it('distinguishes required text from optional output when writing workflow YAML', () => {
+  for (const tool of ['author_workflow', 'run_workflow']) {
+    const prompt = builtInWiredPrompt([tool]);
+    expect(prompt).toContain('require_answer: true');
+    expect(prompt).toContain('optional');
+    expect(prompt).toContain('Check facts separately');
+  }
+  expect(builtInWiredPrompt(['run_workflow'])).toContain('lastTool alone');
+  expect(builtInWiredPrompt(['author_workflow'])).not.toContain('lastTool');
+  expect(builtInWiredPrompt(['list_workflows'])).not.toContain('require_answer');
+  expect(
+    builtInWiredPrompt(['run_workflow', 'author_workflow']).match(/require_answer/gu),
+  ).toHaveLength(1);
+});
+
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
@@ -310,7 +347,16 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     /save_agent|delegate_task|run_workflow|text_perspectives/,
   );
   const guided = builtInWiredPrompt(latest.tools);
+  expect(Buffer.byteLength(guided)).toBeLessThanOrEqual(8192);
   expect(guided).toContain('delegate_task');
+  expect(guided).toContain('self-contained text');
+  expect(guided).toContain('at most 10 delegate_task calls and END THAT REPLY');
+  expect(guided).toContain('With more than 16 calls the entire reply is rejected');
+  expect(guided).toContain('tools: []');
+  expect(guided).toContain('requested length, language and format');
+  expect(guided).toContain('mandatory gaps');
+  expect(latest.systemPrompt).not.toContain('tools: []');
+  expect(builtInWiredPrompt(['read_file'])).not.toContain('tools: []');
   expect(guided).toContain('Between groups never read ordinary status');
   expect(guided).toContain('even explicit inherit');
   expect(guided).toContain('After ALL launches collect only IDs from this request');

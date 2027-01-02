@@ -130,6 +130,8 @@ describe('the ephemeral specialist definition', () => {
     expect(built.agent.tools).toEqual(['read_file']);
     expect(built.omittedTools).toEqual(['run_command']);
     expect(built.agent.system_prompt).not.toContain('Focus on migration safety');
+    expect(built.agent.system_prompt).toContain('supplied text is sufficient');
+    expect(built.agent.system_prompt).toContain('Distinguish the observed behavior');
     expect(
       renderDelegatedTask({ task: 'Review the change' }, 'Focus on migration safety'),
     ).toContain('Focus on migration safety');

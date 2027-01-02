@@ -35,6 +35,7 @@ import {
   providerKeyAvailability,
   type ProviderResolver,
   type ProviderKeySource,
+  type ProviderKeyAvailability,
 } from './providers.js';
 
 export interface EntryModelSelection {
@@ -336,6 +337,7 @@ export function legacyDefaultModel(
   model: string,
   homeDir: string,
   providers?: ProviderResolver,
+  displayAvailability?: (id: ProviderId) => ProviderKeyAvailability | undefined,
 ): EntryModelSelection | undefined {
   const rows = readMembershipRows(homeDir, [model], undefined);
   const matches = modelMembership(model, rows);
@@ -347,7 +349,9 @@ export function legacyDefaultModel(
       'chat: the saved default identifies more than one provider. Choose a default in Models or set default_provider with the exact default_model.',
     );
   if (first.admittedBy !== undefined) {
-    const availability = providers && providerKeyAvailability(providers, first.provider);
+    const availability = displayAvailability
+      ? displayAvailability(first.provider)
+      : providers && providerKeyAvailability(providers, first.provider);
     if (availability?.status !== 'usable' || !first.admittedBy(availability.source.kind))
       throw new CliError('invalid_invocation', UNAVAILABLE_MODEL);
   }

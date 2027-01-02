@@ -13,7 +13,7 @@
  * The two guarantees this file is responsible for:
  * - **Skip-propagation.** When a `condition` routes away from a branch (or any vertex is skipped), every
  *   vertex reachable *only* through it is skipped — gated so a vertex skips only when *all* its
- *   dependencies route away (no surviving live upstream path). A downstream `fan_in` counts a skipped
+ *   routes are inactive (no surviving live upstream path). A downstream `fan_in` counts a skipped
  *   branch as settled, so it joins instead of waiting forever.
  * - **Exactly one terminal event.** Every run ends in exactly one of `run:completed | run:failed |
  *   run:cancelled` (cancel wins a race with a late failure; an uncaught node-handler throw maps to a
@@ -91,7 +91,7 @@ import {
   type ProviderId,
 } from '@relavium/llm';
 
-import { validateLaunchBindings } from '../interpolation/bindings.js';
+import { validateLaunchBindings, validateReadBindings } from '../interpolation/bindings.js';
 import { answerFailure } from './deliverable.js';
 import { buildRunPlan, type BuildRunPlanOptions } from '../dag.js';
 import { InterpolationError, WorkflowContextError, WorkflowValidationError } from '../errors.js';
@@ -499,11 +499,56 @@ function retainedDescendant(binding: CompositionBinding | undefined): boolean {
 function ownRequiredDefinition<T extends StartInput | ResumeFromCheckpointInput>(input: T): T {
   if (
     input.composition ||
-    !input.workflow.workflow.nodes.some((node) => node.type === 'agent' && node.require_answer)
+    !input.workflow.workflow.nodes.some(
+      (node) => node.type === 'agent' && (node.require_answer || node.require_read),
+    )
   )
     return input;
   const copy: unknown = JSON.parse(JSON.stringify(input.workflow));
   return { ...input, workflow: WorkflowSchema.parse(copy) };
+}
+
+// ADR-0306. Check parked gates against the same activation rule as new
+// work, before any decision, timer or budget dispatch can take effect.
+function hasLiveRoute(
+  vertex: PlanVertex,
+  plan: RunPlan,
+  states: ReadonlyMap<
+    string,
+    {
+      readonly status: string;
+      readonly selectedTargets?: readonly string[] | ReadonlySet<string>;
+    }
+  >,
+): boolean {
+  if (vertex.dependencies.length === 0) return true;
+  for (const dep of vertex.routingDependencies ?? vertex.dependencies) {
+    const state = states.get(dep);
+    if (state?.status !== 'completed') continue;
+    if (plan.vertices.get(dep)?.type !== 'condition') return true;
+    const targets = state.selectedTargets;
+    if (targets && ('has' in targets ? targets.has(vertex.id) : targets.includes(vertex.id)))
+      return true;
+  }
+  return false;
+}
+
+/**
+ * ADR-0306. An older run could park on a skipped route, or complete
+ * a producer there and park downstream. Inspect before host setup and
+ * repeat under the lease. Never replay work to repair that history.
+ */
+export function hasInactiveCheckpointRoute(
+  plan: RunPlan,
+  checkpoint: Pick<CheckpointState, 'nodeStates'>,
+): boolean {
+  for (const [id, state] of checkpoint.nodeStates) {
+    if (state.status !== 'completed' && state.status !== 'paused') continue;
+    const vertex = plan.vertices.get(id);
+    if (vertex?.routingDependencies && !hasLiveRoute(vertex, plan, checkpoint.nodeStates))
+      return true;
+  }
+  return false;
 }
 
 function assertPinnedAnswers(definition: WorkflowDefinition, plan: RunPlan) {
@@ -2360,7 +2405,7 @@ class RunExecution {
         vertex?.config.kind !== 'agent' ||
         this.#states.get(node.nodeId)?.status !== 'pending' ||
         !this.#allDepsSettled(vertex) ||
-        !this.#hasLiveEdge(vertex)
+        !hasLiveRoute(vertex, this.#plan, this.#states)
       )
         throw new EngineStateError(
           'admission_record_unreadable',
@@ -2404,7 +2449,7 @@ class RunExecution {
       if (
         this.#states.get(vertex.id)?.status === 'pending' &&
         this.#allDepsSettled(vertex) &&
-        this.#hasLiveEdge(vertex) &&
+        hasLiveRoute(vertex, this.#plan, this.#states) &&
         this.#dispatchRefusal(vertex) !== undefined
       )
         refuse();
@@ -3524,7 +3569,8 @@ class RunExecution {
   #claimable(id: string): PlanVertex | undefined {
     const vertex = this.#plan.vertices.get(id);
     if (!vertex || this.#states.get(id)?.status !== 'pending') return;
-    if (this.#allDepsSettled(vertex) && this.#hasLiveEdge(vertex)) return vertex;
+    if (this.#allDepsSettled(vertex) && hasLiveRoute(vertex, this.#plan, this.#states))
+      return vertex;
     return undefined;
   }
 
@@ -4909,7 +4955,12 @@ class RunExecution {
     if (vertex.config.kind === 'agent' && vertex.config.node.require_answer) {
       const evidence = outcome.kind === 'completed' ? outcome.evidence : undefined;
       const schema = vertex.config.node.output_schema ?? vertex.config.resolvedAgent?.output_schema;
-      const reason = answerFailure(evidence, outcome.output, schema);
+      const reason = answerFailure(
+        evidence,
+        outcome.output,
+        schema,
+        vertex.config.node.require_read?.tool,
+      );
       if (reason) {
         await this.#settleFailed(
           vertex,
@@ -6676,28 +6727,6 @@ class RunExecution {
     return true;
   }
 
-  /** A vertex has a live in-edge when ≥1 dependency reached it on a *taken* path (a root is always live). */
-  #hasLiveEdge(vertex: PlanVertex): boolean {
-    if (vertex.dependencies.length === 0) {
-      return true; // a root vertex (e.g. an `input`) is always live
-    }
-    for (const dep of vertex.dependencies) {
-      const state = this.#states.get(dep);
-      if (state?.status !== 'completed') {
-        continue; // an unknown, skipped, or failed dependency carries no live edge
-      }
-      const depVertex = this.#plan.vertices.get(dep);
-      if (depVertex?.type === 'condition') {
-        if (state.selectedTargets?.has(vertex.id) === true) {
-          return true; // the condition selected the branch leading to this vertex
-        }
-        continue; // the condition routed away from this vertex
-      }
-      return true; // a normally-completed non-condition dependency is a live edge
-    }
-    return false;
-  }
-
   /** Skip-propagate to a fixpoint; return the vertices newly skipped this call (the caller emits them). */
   #propagateSkips(): Array<{ readonly id: string; readonly reason: NodeSkippedReason }> {
     const skipped: Array<{ id: string; reason: NodeSkippedReason }> = [];
@@ -6709,7 +6738,11 @@ class RunExecution {
           continue;
         }
         const vertex = this.#plan.vertices.get(id);
-        if (vertex === undefined || !this.#allDepsSettled(vertex) || this.#hasLiveEdge(vertex)) {
+        if (
+          vertex === undefined ||
+          !this.#allDepsSettled(vertex) ||
+          hasLiveRoute(vertex, this.#plan, this.#states)
+        ) {
           continue;
         }
         state.status = 'skipped'; // all deps settled and every in-edge is dead → unreachable
@@ -6730,7 +6763,7 @@ class RunExecution {
    * unreachable upstream reports `branch_not_taken`.
    */
   #skipReason(vertex: PlanVertex): NodeSkippedReason {
-    for (const dep of vertex.dependencies) {
+    for (const dep of vertex.routingDependencies ?? vertex.dependencies) {
       const depVertex = this.#plan.vertices.get(dep);
       if (depVertex?.type === 'condition' && this.#states.get(dep)?.status === 'completed') {
         return 'branch_not_taken';
@@ -7705,6 +7738,7 @@ export class WorkflowEngine {
       if (issue && !retainedChild) throw issue;
     } else assertPinnedAnswers(input.workflow, plan);
     if (!retainedChild) validateLaunchBindings(input.workflow, plan);
+    else validateReadBindings(input.workflow, plan);
     // **Admission runs BEFORE the run id and before the first event** (ADR-0083 §1). That ordering is the
     // decision, not an implementation detail: a rejected run must leave no `runId`, no `run:started` and no
     // row, so a caller retrying with corrected inputs is not reasoning about a half-created run. It sits
@@ -8149,16 +8183,24 @@ export class WorkflowEngine {
     );
     await this.#releaseFenceOnThrow(input.runId, fence, () => {
       if (!input.composition) assertPinnedAnswers(input.workflow, plan);
-      // Shell JSON is a display projection. Durable node events carry
-      // their own receipt and cannot be replaced by a resolved gate.
+      validateReadBindings(input.workflow, plan);
+      // ADR-0195. A proven budget rejection closes the run without dispatch.
+      if (!rejectsPendingBudget && hasInactiveCheckpointRoute(plan, checkpoint))
+        throw new EngineStateError(
+          'admission_record_unreadable',
+          'A completed or paused step has no active route in the stored run.',
+          { runId: input.runId },
+        );
       for (const [id, state] of checkpoint.nodeStates) {
+        // Shell JSON is a display projection. Durable node events carry
+        // their own receipt and cannot be replaced by a resolved gate.
         const config = plan.vertices.get(id)?.config;
         if (state.status !== 'completed' || config?.kind !== 'agent' || !config.node.require_answer)
           continue;
         const schema = config.node.output_schema ?? config.resolvedAgent?.output_schema;
         if (
           state.selectedTargets !== undefined ||
-          answerFailure(state.evidence, state.output, schema)
+          answerFailure(state.evidence, state.output, schema, config.node.require_read?.tool)
         )
           throw new EngineStateError(
             'admission_record_unreadable',

@@ -30,6 +30,7 @@ import { isPrivateContextTool } from '../skills/tools.js';
 
 import {
   boundForModel,
+  fitsModelLimits,
   commandArgumentMasks,
   projectSecretShapedValue,
   redactInlineMedia,
@@ -53,6 +54,7 @@ import {
   ToolPreparationError,
   UnknownToolError,
 } from './errors.js';
+import { observeRequiredRead } from './required-read.js';
 import { discoverySummary } from './discovery-summary.js';
 import { takeMediaAttachment } from './media-attachment.js';
 import { markUntrusted } from './untrusted.js';
@@ -1299,10 +1301,20 @@ async function dispatch(
       throwIfAborted(ctx, def.id);
       if (saveSummary === WORKFLOW_SAVED)
         progress.liveSummary = 'Workflow saved. Inspect with /workflows.';
+      let modelValue = bounded.value;
+      if (ctx.readScope && !replayHit && !failedResponse && !bounded.truncated) {
+        const visibleCounts = observeRequiredRead(ctx.readScope, def, args, bounded.value);
+        // Keep the source object, output mapping and event summary intact.
+        if (visibleCounts && isRecord(bounded.value)) {
+          const counted = { ...bounded.value, visibleCounts };
+          if (fitsModelLimits(counted, ctx.limits ?? DEFAULT_TOOL_RESULT_LIMITS))
+            modelValue = counted;
+        }
+      }
       const toolResult: ToolResultPart = {
         type: 'tool_result',
         toolCallId: toolCall.id,
-        result: bounded.value,
+        result: modelValue,
         ...(failedResponse ? { isError: true } : {}),
       };
       return {

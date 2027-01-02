@@ -335,10 +335,71 @@ class BuildTests(unittest.TestCase):
         with patch.dict(os.environ, dict.fromkeys(keys, "untrusted")):
             self.assertTrue(set(keys).isdisjoint(build.environment()))
 
+    def test_candidate_uses_the_private_sibling_and_a_fixed_mode(self):
+        modules = self.root / "payload/node_modules"
+        modules.mkdir(parents=True)
+        artifact = self.root / "external input"
+        artifact.mkdir()
+        (artifact / "package-test-receipt.json").write_bytes(b"{}")
+        (artifact / "relavium-0.2.0.tgz").write_bytes(b"archive")
+        node = self.root / "node"
+        target = "aarch64-apple-darwin"
+        with patch.object(build, "run", side_effect=["", '{"npmSha256":"verified"}']) as run:
+            digest = build.candidate(modules / "relavium", artifact, "a" * 40, target, node)
+        self.assertEqual(digest, "verified")
+        run.assert_called_with([node.absolute(), build.HERE / "candidate.mjs",
+                                "a" * 40, target, "--artifact"], cwd=modules, quiet=True)
+        staged = self.root / "package-input"
+        self.assertEqual((staged / "relavium-0.2.0.tgz").read_bytes(), b"archive")
+        self.assertFalse((modules / "package-input").exists())
+
+    def test_private_candidate_stages_only_the_bounded_pair(self):
+        source = self.root / "source"
+        source.mkdir()
+        archive = source / "relavium-0.2.0.tgz"
+        archive.write_bytes(b"fixture")
+        receipt = source / "package-test-receipt.json"
+        receipt.write_bytes(b"{}")
+        extra = source / "extra"
+        extra.touch()
+        with self.assertRaises(ValueError):
+            build.stage_candidate(source, self.root)
+        extra.unlink()
+        archive.rename(source / "other.tgz")
+        with self.assertRaises(ValueError):
+            build.stage_candidate(source, self.root)
+        (source / "other.tgz").rename(archive)
+        build.stage_candidate(source, self.root)
+        receipt.write_bytes(b"changed")
+        self.assertEqual((self.root / "package-input" / receipt.name).read_bytes(), b"{}")
+        self.assertEqual((self.root / "package-input" / archive.name).read_bytes(), b"fixture")
+        with self.assertRaises(FileExistsError):
+            build.stage_candidate(source, self.root)
+
+    def test_candidate_copy_rejects_oversized_or_shared_files(self):
+        for mode in ("size", "link"):
+            scratch = self.root / mode
+            source = scratch / "source"
+            source.mkdir(parents=True)
+            receipt = source / "package-test-receipt.json"
+            receipt.write_bytes(b"{}")
+            archive = source / "relavium-0.2.0.tgz"
+            if mode == "size":
+                with archive.open("wb") as stream:
+                    stream.truncate(16 * 1024 * 1024 + 1)
+            else:
+                os.link(receipt, archive)
+            with self.assertRaises(ValueError):
+                build.stage_candidate(source, scratch)
+            self.assertFalse((scratch / "package-input" / archive.name).exists())
+
     def test_invalid_candidate_is_not_extracted(self):
-        dest = self.root / "relavium"
+        modules = self.root / "payload/node_modules"
+        modules.mkdir(parents=True)
+        (self.root / "package-input").mkdir()
+        dest = modules / "relavium"
         process = subprocess.run(["node", build.HERE / "candidate.mjs", "a" * 40,
-                                  "aarch64-apple-darwin", self.root], cwd=self.root, capture_output=True)
+                                  "aarch64-apple-darwin", "--artifact"], cwd=modules, capture_output=True)
         self.assertNotEqual(process.returncode, 0)
         self.assertIn(b"ARTIFACT_FILES", process.stderr)
         self.assertFalse(dest.exists())

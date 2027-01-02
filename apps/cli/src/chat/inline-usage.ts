@@ -23,6 +23,7 @@ export class InlineUsageRunStore extends InMemoryRunStore {
   readonly #partial = new Map<string, { input: number; output: number }>();
   readonly #media = new Map<string, { model: string; invocation?: UsageInvocation }>();
   readonly #jobs = new Set<string>();
+  #runId?: string;
   #mediaCost = 0;
   #cost = 0;
   #input = 0;
@@ -45,10 +46,42 @@ export class InlineUsageRunStore extends InMemoryRunStore {
     await this.recordUsage(event);
   }
 
+  /** Match the full opening before forwarding a charge. The shared fold
+   * owns the producing node for both inline and replayed receipts. */
+  #acceptReceipt(
+    event: Extract<RunEvent, { type: 'cost:usage_disposition' | 'cost:attempt_settled' }>,
+  ) {
+    const { invocation, model, nodeId } = event;
+    if (!invocation) return; // Legacy charges cannot settle any opening.
+    const key = inlineReceiptId(invocation);
+    const media = this.#media.get(nodeId)?.invocation;
+    const mediaDisposition =
+      event.type === 'cost:usage_disposition' && media && inlineReceiptId(media) === key;
+    if (mediaDisposition && event.type === 'cost:usage_disposition' && event.receiptPending)
+      throw new Error('A media disposition requires a final usage receipt.');
+    const accepted =
+      event.type === 'cost:attempt_settled'
+        ? this.#coverage.complete(model, invocation, event)
+        : this.#coverage.disposition(
+            model,
+            invocation,
+            event.disposition,
+            event.receiptPending,
+            event,
+          );
+    if (!accepted) throw new Error('The inline usage receipt does not match the active attempt.');
+    if (mediaDisposition) this.#media.delete(nodeId);
+  }
+
   /** Durable receipts arrive through the store, live costs through the run stream. */
   async recordUsage(event: RunEvent): Promise<void> {
     try {
-      if (event.type !== 'cost:updated') this.#coverage.apply(event);
+      if (!event.runId || (this.#runId !== undefined && this.#runId !== event.runId))
+        throw new Error('The inline usage receipt belongs to a different run.');
+      this.#runId = event.runId;
+      if (event.type === 'cost:attempt_settled' || event.type === 'cost:usage_disposition')
+        this.#acceptReceipt(event);
+      else if (event.type !== 'cost:updated') this.#coverage.apply(event);
       switch (event.type) {
         // Freeze the gap at the terminal. The live reader may lag the store,
         // but a later text receipt cannot explain an earlier missing charge.
@@ -94,7 +127,10 @@ export class InlineUsageRunStore extends InMemoryRunStore {
         }
         case 'cost:usage_pending':
           if (event.mediaSubmission)
-            this.#media.set(event.nodeId, { model: event.model, invocation: event.invocation });
+            this.#media.set(event.nodeId, {
+              model: event.model,
+              invocation: Object.freeze({ ...event.invocation }),
+            });
           if (event.providerManaged === true && this.#parent.onUsagePending === undefined)
             throw new Error('Durable usage for the inline request is unavailable.');
           await this.#parent.onUsagePending?.({
@@ -106,9 +142,6 @@ export class InlineUsageRunStore extends InMemoryRunStore {
           break;
         case 'cost:usage_disposition': {
           const { disposition, invocation, nodeId, model } = event;
-          const pending = this.#media.get(nodeId)?.invocation;
-          if (pending && inlineReceiptId(pending) === inlineReceiptId(invocation))
-            this.#media.delete(nodeId);
           if (disposition.kind === 'incomplete') {
             const known =
               disposition.evidence.kind === 'partial' ? disposition.evidence.known : undefined;
@@ -178,10 +211,13 @@ export class InlineUsageRunStore extends InMemoryRunStore {
       tokens.input += partial.input;
       tokens.output += partial.output;
     }
-    const usageComplete = isUsageCoverageComplete(this.#coverage.snapshot().coverage);
+    const { coverage } = this.#coverage.snapshot();
+    const usageComplete = isUsageCoverageComplete(coverage);
     const costMicrocents = this.#cost + this.#mediaCost;
     return {
       tokens,
+      coverage,
+      unpriced: this.#unpriced,
       usageComplete,
       costMicrocents,
       failure: this.#failure,

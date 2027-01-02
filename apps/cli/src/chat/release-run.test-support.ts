@@ -84,6 +84,12 @@ function controls() {
     failRecheck: false,
     reader: true,
     reverseReads: false,
+    firstReported: '',
+    ordered: false,
+    wrongVerdict: false,
+    refusedPath: false,
+    duplicateBatch: false,
+    shiftGap: false,
     denyOnFifth: 0,
     denyInside: 0,
     denyGrant: '',
@@ -279,7 +285,7 @@ export function trialInventory(sections: number, repair: boolean) {
 
 export async function rig(
   sections: number,
-  fail: boolean | string = false,
+  fail: boolean | string | Set<string> = false,
   different?: (s: number, n: number) => boolean,
   late = false,
   sectionNames?: readonly string[],
@@ -368,8 +374,12 @@ export async function rig(
                   policy.failRecheck = false;
                   return Promise.reject(new Error('Temporary recheck failure'));
                 }
-                if (fail && path === (fail === true ? 's0-c1-m4.json' : fail)) {
-                  fail = false;
+                if (
+                  fail instanceof Set
+                    ? fail.delete(path)
+                    : fail && path === (fail === true ? 's0-c1-m4.json' : fail)
+                ) {
+                  if (!(fail instanceof Set)) fail = false;
                   return Promise.reject(new Error('Temporary read failure'));
                 }
                 if (path === 's0-c0-m4.json') policy.checkGrant = policy.denyGrant;
@@ -506,14 +516,15 @@ export function readerFixture(
           yield { type: 'text_delta', text: 'I will read the five supplied values.' };
         const part = request.messages.find((message) => message.role === 'user')?.content[0];
         if (part?.type !== 'text') throw new Error('No reader task');
-        const paths = z
-          .object({ paths: z.array(z.string()).length(5) })
-          .parse(JSON.parse(part.text)).paths;
-        if (policy.reverseReads) paths.reverse();
-        for (const [n, path] of paths.entries()) {
-          const id = 'read-' + n;
+        for (const id of policy.duplicateBatch ? ['read-set', 'again'] : ['read-set']) {
           yield { type: 'tool_call_start', id, name: 'read_file' };
-          yield { type: 'tool_call_delta', id, argsJsonDelta: JSON.stringify({ path }) };
+          yield {
+            type: 'tool_call_delta',
+            id,
+            argsJsonDelta: JSON.stringify({
+              path: policy.refusedPath ? 'other.json' : '@originals.json',
+            }),
+          };
           yield { type: 'tool_call_end', id };
         }
         yield stop('tool_use');
@@ -522,21 +533,55 @@ export function readerFixture(
       const observations = results.flatMap((part) => {
         if (part.isError) return [];
         const payload = z.object({ content: z.string() }).parse(part.result);
-        const item = z
-          .object({ member: z.string(), version: z.string(), value: z.number(), unit: z.string() })
+        const slots = z
+          .array(
+            z
+              .object({
+                member: z.string(),
+                version: z.string(),
+                value: z.number(),
+                unit: z.string(),
+              })
+              .nullable(),
+          )
+          .length(5)
           .parse(JSON.parse(payload.content));
-        receipts.push(item.member);
-        return [item];
+        return slots.flatMap((item) => {
+          if (!item) return [];
+          receipts.push(item.member);
+          return [item];
+        });
       });
-      if (policy.reverseReads) observations.reverse();
       const readVerdict = () => {
         if (observations.length !== 5) return 'incomplete';
         if (observations[0]?.value === observations[1]?.value) return 'equal';
         return 'different';
       };
       const verdict = readVerdict();
+      if (policy.reverseReads) observations.reverse();
       if (late && observations[0]?.member === 's0-c0-m0')
         await new Promise((resolve) => setTimeout(resolve, 100));
+      if (policy.ordered) {
+        const first = observations[0];
+        yield* textTurn(
+          JSON.stringify({
+            unit: first?.unit,
+            version: first?.version,
+            values: Array.from(
+              { length: 5 },
+              (_, i) =>
+                observations.find((item) =>
+                  item.member.endsWith(
+                    '-m' + (policy.shiftGap && verdict === 'incomplete' ? (i + 1) % 5 : i),
+                  ),
+                )?.value ?? null,
+            ),
+            verdict: policy.wrongVerdict ? 'different' : verdict,
+          }),
+        );
+        return;
+      }
+      policy.firstReported ||= observations[0]?.member ?? '';
       yield* textTurn(JSON.stringify({ observations, verdict }));
     },
   };

@@ -23,7 +23,6 @@ import {
   collapseAttemptRows,
   completedStepTokens,
   foldUsageFacts,
-  indexNodeEvents,
   lastAttemptRow,
   readStoredError,
   recordedDelivery,
@@ -494,9 +493,8 @@ export function buildNodeDetailModel(input: NodeDetailInput): NodeDetailModel {
   // redispatch, a resume of a node left running) can hold two rows under one number, and the attempts list would
   // show that attempt twice while the tokens fallback added its tokens to themselves.
   const attemptRows = collapseAttemptRows(storedRows);
-  const logs = indexNodeEvents(events);
-  const log = logs.get(nodeId);
   const facts = foldUsageFacts(events);
+  const log = facts.logs.get(nodeId);
   const coverage = facts.nodes.get(nodeId) ?? facts.run;
   const runFinished = input.runFinished ?? false;
 
@@ -547,9 +545,7 @@ export function buildNodeDetailModel(input: NodeDetailInput): NodeDetailModel {
 
   // The node's own rows first, in sequence order; the cap comes BEFORE the text is built, so only the rows the page
   // shows are scrubbed, and the rest are counted.
-  const timelineAll = [...events]
-    .sort((a, b) => a.sequenceNumber - b.sequenceNumber)
-    .flatMap((event) => timelineDraft(event, nodeId) ?? []);
+  const timelineAll = facts.ordered.flatMap((event) => timelineDraft(event, nodeId) ?? []);
   const error = readStoredError(detail.errorJson, detail.errorByteLength);
   const outputPreview = storedOutputPreview(detail);
   const lastKnown = lastAttemptRow(attemptRows) ?? detail;

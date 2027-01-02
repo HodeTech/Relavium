@@ -143,6 +143,14 @@ export function treeReview(
             ' · node attempts up to ' +
             String(retry?.max ?? 1),
         );
+        if (node.require_read)
+          details.push(
+            'One complete ' +
+              node.require_read.tool +
+              (node.require_read.snapshot_input
+                ? ' · checked locally against input ' + node.require_read.snapshot_input
+                : ' · at read time'),
+          );
         if (node.require_answer)
           details.push('Required answer · a blank or incomplete response stops this workflow.');
         if (node.output_schema || agent.output_schema)

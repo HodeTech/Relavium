@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-31
+> Last updated: 2027-01-02
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -16,17 +16,18 @@ trials on the current revision. The [phase plan](phases/cli-native-distribution.
 still governs acceptance. Public installation remains on npm 0.2.0.
 Production signing, publishing and a website switch remain pending.
 
-**Agent and workflow coordination · Under review on `development` · 2027-01-01.**
+**Agent and workflow coordination · [Merged in PR #118](phases/phase-2.7/implementation-log.md#pr-118-merge-checkpoint) · 2027-01-01.**
 [Phase 2.7](phases/phase-2.7-agent-workflow-coordination.md) has a
 [record of eight steps and their reviews](phases/phase-2.7/README.md#review-checkpoint).
 The [campaign corrections](phases/phase-2.7/campaign-follow-up.md)
 cover uncertain charges, incomplete replies, transfer decisions,
-local evidence checks and workflow review. Two UAT receipts remain
-unresolved. Keep the paid campaign paused.
+local evidence checks and workflow review. Keep the original
+reservations. The [owner disposition and separate fresh trials](phases/phase-2.7/uat-2/after-merge.md)
+preserve every failed and unconfirmed attempt.
 The [second UAT](phases/phase-2.7/uat-2/results-2026-12-31.md) recorded
 90 development submissions, including a completed workflow with an empty
 required answer. The [action register](phases/phase-2.7/remaining-action-plan.md#development-disposition--2027-01-01)
-tracks two further implementation steps. Direct chat can explain a refused
+records both follow-up steps. Direct chat can explain a refused
 response and request one successful read per child.
 [Automatic returns](phases/phase-2.7/delegation-turn-limit.md#ten-starts-and-ten-refusals)
 cannot authorize the rest of an unfinished group. Both
@@ -45,11 +46,53 @@ The [independent check](phases/phase-2.7/qualification-results.md#j--relay-throu
 preserved correct results under shared error. Keep original-source
 checks. On the [balanced workload](phases/phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 the local workflow was exact. The [installed Flash trial](phases/phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
-at twenty completed in standalone chat and stalled in Home. Hold
-live expansion and retain [unresolved charges](phases/phase-2.7/qualification-results.md#o--incremental-cost-reconciliation).
+at twenty completed in standalone chat and stalled in Home.
+
+The [quality-first study](phases/phase-2.7/uat-2/quality-first.md)
+covers the current development changes. Keep the requested reviewer
+count and effort. Require a comparable result before preferring a
+faster route. The first 32 submissions exposed an unreliable scout
+step and two Pro timeouts. Registry query reuse improved 35 of 36
+controlled host comparisons. Native responsiveness remains open.
+
+The [handoff and latency study](phases/phase-2.7/uat-2/verified-handoffs.md)
+records required built-in reads on development, stricter usage
+correlation, bounded team advice and asynchronous quick diagnostics.
+One of nine Flash workflows was exact. The owner retained the unmatched
+amount and closed the attempt without replay. Scripted scale results do
+not close live qualification.
+
+The [reader and coordination study](phases/phase-2.7/uat-2/reader-coordination.md)
+records fewer account checks and shorter peak event loop delays in
+paired development runs. The owner retained its unknown charge.
+Two unstarted workflows remain outside the registered campaigns.
+
+The [latest installed and live checks](phases/phase-2.7/uat-2/scale-and-quality.md)
+cover 200-position repairs with spare capacity, uneven team sizes
+and local verification of model returns. Two additional usage records
+remain unresolved. Keep independent grading and participant work open.
+
+The [operating limits study](phases/phase-2.7/uat-2/operating-limits.md)
+tracks the Home optimization, batch repair, outstanding usage,
+engineering probes and grading errors on development.
+[Post-merge qualification](phases/phase-2.7/remaining-action-plan.md#post-merge-order)
+includes a [new installed and live study](phases/phase-2.7/uat-2/recovery-and-dispatch.md).
+Both hosts passed a clean hundred, repair and controlled stop on
+`b8f105dbe` and `2041b7763`. After both earlier 200-position timeouts,
+the [bounded reader study](phases/phase-2.7/uat-2/reader-time-and-triage.md)
+reached 200 verified positions both clean and with a single repair
+in each host on `bcfb0e91c`. Controlled stops preserved six verified
+positions each. Retain the multiple gaps and unresolved charges. The same study compares
+solo and team decisions, effort, output limits and two reviewed
+engineering candidates. A separate 30-agent workflow passed all four
+cases twice after corrections and two new evening cases. The
+[earlier ledger](phases/phase-2.7/uat-2/after-merge.md)
+records the previous trials, the three saved procedures and independent
+model checks. Keep the earlier hundred-reader failures visible.
+Keep the original campaign on hold and retain [unresolved charges](phases/phase-2.7/qualification-results.md#o--incremental-cost-reconciliation).
 [Remaining work](phases/phase-2.7/README.md#what-remains-before-acceptance)
 includes independent grading, operator and accessibility trials,
-both workflow journeys and integrated verification. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
+workflow journeys with real operators and integrated verification. The [exit gate](phases/phase-2.7-agent-workflow-coordination.md#exit-gate)
 remains open. Preserve ordinary execution, the published 0.2.0 baseline
 and the existing Phase 3 entry conditions.
 

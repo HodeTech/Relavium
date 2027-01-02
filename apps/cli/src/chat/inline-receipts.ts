@@ -4,6 +4,7 @@ import {
   type WorkflowDefinition,
 } from '@relavium/core';
 import type { RunEvent, RunFailedEvent } from '@relavium/shared';
+import { readDetail } from '../render/workflow-remedy.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 
 type Stop = NonNullable<Row['stoppedBy']>;
@@ -121,6 +122,8 @@ export function inlineFailure(failed: RunFailedEvent, rows: readonly Row[]): str
       String(first.attemptNumber ?? 1) +
       ')'
     : 'The inline workflow';
+  if (first?.evidence?.readGap && code === 'validation')
+    return label + ' failed. ' + readDetail(first.evidence);
   const deployment = first?.evidence?.deploymentIndex;
   if (deployment !== undefined)
     return (

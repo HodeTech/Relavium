@@ -703,15 +703,19 @@ export class BudgetGovernor {
   }
 
   reserveRelease(quote: ReleaseQuote, renewal?: object) {
+    if (renewal === undefined && quote.replacements !== undefined) return;
     const prior = renewal === undefined ? undefined : this.#review;
     if (renewal !== undefined && !prior?.replaces(renewal, quote)) return;
-    const plan = new ReviewFunds({
-      provider: quote.provider,
-      model: quote.model,
-      attempts: quote.assignments,
-      perAttempt: quote.perRequest,
-      close: 0,
-    });
+    const plan = new ReviewFunds(
+      {
+        provider: quote.provider,
+        model: quote.model,
+        attempts: quote.assignments,
+        perAttempt: quote.perRequest,
+        close: 0,
+      },
+      prior === undefined,
+    );
     const retry = quote.retry;
     if (!this.#canReserveReview(prior)) return;
     const allocation = plan.pair(this.#usdCap, this.exposureMicrocents, retry);

@@ -73,6 +73,7 @@ export function createRunStore(
   const coverage = new UsageCoverageFold();
   const receipts = new RunReceiptText();
   let localCoverage = coverage.snapshot().coverage;
+  let mediaMayHaveSettled = false;
   let tickCount = 0;
   let dirty = false;
   let snapshot: RunStoreSnapshot = { state, tick: tickCount, color, animate };
@@ -114,7 +115,13 @@ export function createRunStore(
         state.lastSequenceNumber === undefined ||
         event.sequenceNumber > state.lastSequenceNumber
       ) {
-        const before = localCoverage;
+        // A media submission or completion can close an opening outside cost:*.
+        // The next envelope already includes that change. Align the local
+        // baseline before applying its row, so the next delta cannot repeat it.
+        const before =
+          event.usageCoverage !== undefined && mediaMayHaveSettled
+            ? coverage.snapshot().coverage
+            : localCoverage;
         // Successful workflow accounting ACKs are envelope-free transitions. A failed/refused
         // ask is still delivered (ADR-0078), qualified with the unchanged authoritative snapshot;
         // it must not consume local correlation before a subsequent real ACK.
@@ -122,8 +129,14 @@ export function createRunStore(
           event.type.startsWith('cost:') &&
           event.type !== 'cost:updated' &&
           event.usageCoverage !== undefined;
-        if (!unacknowledgedAccounting) coverage.apply(event);
-        const after = event.type.startsWith('cost:') ? coverage.snapshot().coverage : before;
+        const accepted = !unacknowledgedAccounting && coverage.applyDurable(event);
+        const after =
+          accepted && event.type.startsWith('cost:') ? coverage.snapshot().coverage : before;
+        // Streaming deltas may all carry envelopes. Avoid materializing
+        // the per-model snapshot again until another possible closure.
+        if (event.usageCoverage !== undefined || after !== before) mediaMayHaveSettled = false;
+        if (event.type === 'media_job:submitted' || event.type === 'node:completed')
+          mediaMayHaveSettled = after.pendingInvocations > 0;
         localCoverage = after;
         // A resumed primary stream begins after the historical invocation markers. Its
         // envelope supplies the inherited aggregate; keep local correlation only for
@@ -161,7 +174,14 @@ export function createRunStore(
             event.type === 'cost:usage_disposition' ||
             event.type === 'media_job:submitted' ||
             (event.type === 'cost:usage_pending' && event.mediaSubmission));
-        if (refresh) receipts.apply(event);
+        // Track text openings and media completion without redrawing the
+        // receipt totals. Only a durable settlement can add token counts.
+        if (
+          refresh ||
+          event.type === 'node:completed' ||
+          (!unacknowledgedAccounting && event.type === 'cost:usage_pending')
+        )
+          receipts.apply(event);
         state = {
           ...reduce(event),
           ...(refresh ? { receipts: receipts.snapshot() } : {}),

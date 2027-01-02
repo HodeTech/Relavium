@@ -167,7 +167,7 @@ export function buildRunPlan(def: Workflow, opts?: BuildRunPlanOptions): RunPlan
   // a compile step they never see. They join the same `issues` batch as every other graph fault, so an
   // author sees all of them at once instead of fixing one per run.
   collectCeilingIssues(def, agentsById, issues);
-  validateAndWireEdges(
+  const routes = validateAndWireEdges(
     spec,
     nodesById,
     agentsById,
@@ -208,10 +208,15 @@ export function buildRunPlan(def: Workflow, opts?: BuildRunPlanOptions): RunPlan
   const mergeBranchOrder = computeMergeBranchOrder(spec, dependencies, authoredIndex);
   const outputFeeders = computeOutputFeeders(spec, dependencies);
   for (const node of spec.nodes) {
+    const incoming = [...(dependencies.get(node.id) ?? [])].sort(byAuthored);
+    const controls = routes.get(node.id);
     vertices.set(node.id, {
       id: node.id,
       type: engineType(node),
-      dependencies: [...(dependencies.get(node.id) ?? [])].sort(byAuthored),
+      dependencies: incoming,
+      ...(controls && controls.size < incoming.length
+        ? { routingDependencies: [...controls].sort(byAuthored) }
+        : {}),
       dependents: [...(dependents.get(node.id) ?? [])].sort(byAuthored),
       ancestors: ancestors.get(node.id) ?? [],
       inputSites: nodeReferenceSites(node),
@@ -243,18 +248,27 @@ function validateAndWireEdges(
   addEdge: (producer: string, consumer: string) => void,
   issues: GraphIssue[],
   options: BuildRunPlanOptions | undefined,
-): void {
+): ReadonlyMap<string, ReadonlySet<string>> {
+  // ADR-0306. Capture structural edges in the same pass as validation.
+  // A second template edge for the same pair never erases a real route.
+  const routes = new Map<string, Set<string>>();
+  const addRoute: AddEdge = (from, to) => {
+    addEdge(from, to);
+    const sources = routes.get(to);
+    if (sources) sources.add(from);
+    else routes.set(to, new Set([from]));
+  };
   /** One granted-set per resolved agent, for the whole pass — see `collectToolGrantIssues`. */
   const grantedByAgent = new Map<Agent, ReadonlySet<string>>();
   // 3a. Structural edges + handle validation.
-  spec.edges.forEach((edge, i) => validateStructuralEdge(edge, i, nodesById, addEdge, issues));
+  spec.edges.forEach((edge, i) => validateStructuralEdge(edge, i, nodesById, addRoute, issues));
 
   // 3b. Per-node endpoints (membership/targets/agent_ref) + materialized routing + own data edges.
   for (const node of spec.nodes) {
     if (node.type === 'parallel') {
-      wireParallelNode(node, nodesById, addEdge, issues);
+      wireParallelNode(node, nodesById, addRoute, issues);
     } else if (node.type === 'condition') {
-      wireConditionNode(node, nodesById, addEdge, issues);
+      wireConditionNode(node, nodesById, addRoute, issues);
     } else if (node.type === 'agent') {
       validateAgentNode(node, {
         agentsById,
@@ -270,6 +284,7 @@ function validateAndWireEdges(
     }
     wireOwnDataEdges(node, addEdge);
   }
+  return routes;
 }
 
 /** Resolve agents from the inline `agents:` entries plus the host-supplied registry (inline wins). */

@@ -166,6 +166,56 @@ describe('createRunStore', () => {
   });
 });
 
+it.each(['node:completed', 'media_job:submitted'] as const)(
+  'applies a media closure via %s only once before a new text opening',
+  (type) => {
+    const store = createRunStore(false);
+    const base = { runId: RUN, timestamp: TS };
+    const inherited = { unverified: false, pendingInvocations: 2, unknownCalls: 1 };
+    const pending = { ...inherited, pendingInvocations: 3 };
+    const invocation = { producerId: 'p', dispatchId: 'm', ordinal: 1, round: 0, chainAttempt: 1 };
+    store.apply({ ...nodeStarted, usageCoverage: inherited });
+    store.apply({
+      ...base,
+      type: 'cost:usage_pending',
+      sequenceNumber: 2,
+      nodeId: 'a',
+      model: 'media',
+      mediaSubmission: true,
+      invocation,
+    });
+    expect(store.getSnapshot().state.usageCoverage).toEqual(pending);
+    // A lifecycle envelope precedes its own ledger transition.
+    const boundary = { ...base, sequenceNumber: 3, nodeId: 'a', usageCoverage: pending };
+    store.apply(
+      type === 'node:completed'
+        ? { ...boundary, type, output: null, tokensUsed: { input: 0, output: 0 }, durationMs: 1 }
+        : {
+            ...boundary,
+            type,
+            jobId: 'job-1',
+            provider: 'openai',
+            model: 'media',
+            modality: 'video',
+            startedAt: TS,
+            deadlineAt: '2026-06-23T12:30:00.000Z',
+          },
+    );
+    expect(store.getSnapshot().state.usageCoverage).toEqual(pending);
+    store.apply({ ...nodeStarted, sequenceNumber: 4, nodeId: 'b', usageCoverage: inherited });
+    expect(store.getSnapshot().state.usageCoverage).toEqual(inherited);
+    store.apply({
+      ...base,
+      type: 'cost:usage_pending',
+      sequenceNumber: 5,
+      nodeId: 'b',
+      model: 'text',
+      invocation: { ...invocation, dispatchId: 't', ordinal: 2 },
+    });
+    expect(store.getSnapshot().state.usageCoverage).toEqual(pending);
+  },
+);
+
 it('isolates a resumed run before sequence, coverage correlation and notification changes', () => {
   const store = createRunStore(false);
   const invocation = {

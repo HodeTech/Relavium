@@ -9,6 +9,7 @@ import {
   spendUsageSha256,
   type Db,
 } from '@relavium/db';
+import { UsageCoverageFold } from '@relavium/shared';
 import type { CheckpointState } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
@@ -40,23 +41,31 @@ export function restoreRunRouteExposure(db: Db, runId: string, sequence: number)
   const store = createRouteSpendStore(db);
   const rows = store.readUsdExposure(spendOwnerSha256({ kind: 'run', id: runId }));
   if (rows.length === 0) return 0;
-  const keys = new Set(
-    rows.flatMap(({ usageSha256, status }) =>
-      status === 'settled' && usageSha256 !== null ? [usageSha256] : [],
+  const keys = new Map(
+    rows.flatMap((row) =>
+      row.status === 'settled' && row.usageSha256 !== null ? [[row.usageSha256, row] as const] : [],
     ),
   );
   const reflected = new Set<string>();
+  const coverage = new UsageCoverageFold();
   if (keys.size > 0)
     createRunHistoryReader(db).visitRunEventsForReplay(runId, (event) => {
       if (
         event.sequenceNumber > sequence ||
+        !coverage.applyDurable(event) ||
         event.type !== 'cost:attempt_settled' ||
         event.invocation === undefined ||
         event.priced === false
       )
         return;
       const digest = spendUsageSha256(event.invocation);
-      if (keys.has(digest)) reflected.add(digest);
+      const charge = keys.get(digest);
+      if (
+        charge?.realized === event.costMicrocents &&
+        charge.model === event.model &&
+        (charge.runNodeId === null || charge.runNodeId === event.nodeId)
+      )
+        reflected.add(digest);
     });
   return sumExposure(rows, (digest) => reflected.has(digest));
 }

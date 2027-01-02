@@ -788,7 +788,8 @@ it('bounds workflow tool requests by the narrower EVREN account context', async 
         status: 'failed',
         usageComplete: false,
         costComplete: false,
-        reason: 'internal: The provider reported token usage above the approved route limits.',
+        reason:
+          'internal: The provider reported token usage above the approved route limits. Total cost is unverified. Receipts · usage unknown for 1 call. Review /cost before retrying.',
       });
       expect(connect).toHaveBeenCalledTimes(4);
     } finally {

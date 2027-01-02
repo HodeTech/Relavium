@@ -1,0 +1,6 @@
+{"source":"426b43b88","home":false,"size":200,"repair":false,"elapsed":33315.471833,"roots":0,"requests":400,"reads":1000,"observations":1000,"microcents":140000,"children":200,"cost":140000,"readerCost":140000}
+{"source":"426b43b88","home":false,"size":20,"repair":true,"elapsed":2983.4582499999997,"roots":0,"requests":42,"reads":104,"observations":100,"microcents":14700,"children":21,"cost":14700,"readerCost":14700}
+{"source":"426b43b88","home":false,"size":200,"repair":false,"elapsed":27843.843167,"roots":0,"requests":400,"reads":1000,"observations":1000,"microcents":140000,"children":200,"cost":140000,"readerCost":140000}
+{"source":"426b43b88","home":false,"size":20,"repair":true,"elapsed":3258.100374999999,"roots":0,"requests":42,"reads":104,"observations":100,"microcents":14700,"children":21,"cost":14700,"readerCost":14700}
+{"source":"d43d54038","home":false,"size":200,"repair":false,"elapsed":32570.590708999996,"roots":0,"requests":400,"reads":1000,"observations":1000,"microcents":140000,"children":200,"cost":140000,"readerCost":140000}
+{"source":"d43d54038","home":false,"size":20,"repair":true,"elapsed":3371.0974589999996,"roots":0,"requests":42,"reads":104,"observations":100,"microcents":14700,"children":21,"cost":14700,"readerCost":14700}

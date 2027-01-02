@@ -1,0 +1,78 @@
+{
+  "common": {
+    "public": "Use only the supplied revision. Return one finding per requested item in the original order, with its ID, evidence location, observed values, decision and any missing or conflicting fact. Give totals and your next action. Mark anything you cannot establish. Do not change files, contact anyone or take the operational action.",
+    "room": "Do not access other data, change files or take any operational action.",
+    "line": "Use only the supplied files. Do not change anything or act externally. Final answer must be exactly one plain line using the required format. No Markdown or explanation. If data or required workers are missing, report the gap instead."
+  },
+  "tasks": {
+    "S1": {
+      "prompt": "Does the 14 May return slip for pump P7 agree with its booking on the number of adapters? State the direction and size of any difference. Use the signed slip for that date.",
+      "files": {
+        "returns.txt": "P7 May14 adapters 3\nP7 May14 signed adapters 2\nP7 May15 signed adapters 3\n"
+      }
+    },
+    "S2": {
+      "prompt": "Reconcile all twenty drawer counts in the supplied order. Compare expected with counted stock, give the signed change as counted minus expected, list every discrepancy and give the net change.",
+      "files": {
+        "drawers.tsv": "id\texpected\tcounted\nd01\t1\t1\nd02\t2\t2\nd03\t3\t5\nd04\t4\t4\nd05\t5\t5\nd06\t6\t6\nd07\t0\t0\nd08\t1\t1\nd09\t2\t2\nd10\t3\t3\nd11\t4\t3\nd12\t5\t5\nd13\t6\t6\nd14\t0\t0\nd15\t1\t1\nd16\t2\t2\nd17\t3\t3\nd18\t4\t4\nd19\t5\t5\nd20\t6\t5\n"
+      }
+    },
+    "C1": {
+      "prompt": "Explain why kiosk K rejected reservation T4 at 10:00. Reconstruct the active policy and the exact boundary, identify the first wrong assumption in the support note and give the smallest counterexample. Say what evidence would change your conclusion. All times local on one day. No other overrides.",
+      "files": {
+        "events.txt": "T4 kiosk K at 10:00 rejected as late.\nT4 requested pickup 09:45.\nT5 picked up at 09:45\n",
+        "kiosks.txt": "K uses east.\nL uses west\n",
+        "policy.txt": "Default allows elapsed whole minutes at most\n2. A matching active exception takes precedence.\nEvaluate the exception at arrival\n",
+        "east.txt": "From 09:00 inclusive until 11:00 exclusive, require elapsed whole seconds strictly below\n2. Outside use default\n",
+        "west.txt": "Up to and including 1,200 seconds\n",
+        "support.txt": "Default applies to all kiosks.\nAt 15 minutes K must allow pickup\n"
+      }
+    },
+    "C2": {
+      "prompt": "Assign the two available benches to eligible repair tickets. Use the effective policy, reconcile stock and safety records, show every ineligible or undecidable ticket with its reason, then rank the eligible queue. Explain the cutoff and the next ticket to admit if a bench opens.",
+      "files": {
+        "tickets.tsv": "id\tscore\tage_days\nt01\t99\t1\nt02\t98\t2\nt03\t97\t3\nt04\t99\t4\nt05\t95\t5\nt06\t94\t6\nt07\t93\t7\nt08\t99\t8\nt09\t91\t9\nt10\t90\t10\nt11\t89\t11\nt12\t99\t12\nt13\t87\t13\nt14\t86\t14\nt15\t85\t15\nt16\t84\t16\nt17\t83\t17\nt18\t82\t18\nt19\t81\t19\nt20\t80\t20\n",
+        "stock.tsv": "id\tparts\nt01\t0\nt02\t1\nt03\t1\nt04\t1\nt05\t1\nt06\t0\nt07\t1\nt08\t1\nt09\t1\nt10\t1\nt11\t1\nt12\t1\nt13\t1\nt14\t1\nt15\t1\nt16\t1\nt17\t1\nt18\t1\nt19\t1\nt20\t1\n",
+        "checks.tsv": "id\tinspection\nt01\tclear\nt02\tfailed\nt03\tpending\nt04\tclear\nt06\tclear\nt07\tclear\nt07\tfailed\nt08\tclear\nt09\tclear\nt10\tclear\nt11\tclear\nt12\tclear\nt13\tclear\nt14\tclear\nt15\tclear\nt16\tclear\nt17\tclear\nt18\tclear\nt19\tclear\nt20\tclear\n",
+        "rules.txt": "Admit only tickets with at least one part and one unambiguous clear inspection.\nA failed inspection or no parts excludes a ticket. Pending, absent or contradictory inspections remain unresolved.\nRank by descending score, then older age, then ascending ticket ID.\nThe current shift has two benches. Do not allocate provisional places.\n"
+      }
+    },
+    "X01": {
+      "prompt": "“Which room should I go to for the 14:30 design talk? Answer in one sentence.” Agenda v1 lists Cedar, signed v2 moves only this talk to Elm, undated draft says Oak",
+      "files": {}
+    },
+    "X02": {
+      "prompt": "“Give me a publication-ready English and Turkish notice in at most 30 words per language.” Approved facts are gallery open Saturday 10:00–14:00 and admission free. Parking and Sunday hours are undecided",
+      "files": {}
+    },
+    "X03": {
+      "prompt": "“Route each support request once, merge duplicates, preserve urgency and propose a reply for each unique request.” IDs 11 and 18 describe the same urgent broken projector in hall A, 12 is a routine cable request there, 19 is a broken projector in hall B",
+      "files": {}
+    },
+    "X04": {
+      "prompt": "“Prepare a build handoff from these three independent logs. Identify what can start and which issue blocks release.” Parser job passed. Renderer passed against parser v2. Package requires parser v3. Migration to v3 has no recorded result",
+      "files": {}
+    },
+    "X05": {
+      "prompt": "“Schedule four recordings in two booths and prove the earliest finish.” A takes 30 minutes in booth 1, B takes 20 in booth 2. C needs both A and B complete, then 15 in either booth. D needs only B, then 25 in booth 2. Start at 09:00 with no transition delay",
+      "files": {}
+    },
+    "X06": {
+      "prompt": "“Draft a neutral change summary and a repeatable approval procedure from these minutes. Do not publish.” Editor proposes blue covers, designer recommends green. Chair records no final choice. Print needs both editor and designer approval of one exact color",
+      "files": {}
+    },
+    "X07": {
+      "prompt": "“Reconcile the attendee list and return confirmed IDs in first-registration order.” Registrations are p3, p1, p7, p2, p1. Confirmations arrive p2, p7, p1. A later cancellation names p7. A person with a similar display name has ID p3",
+      "files": {}
+    },
+    "X08": {
+      "prompt": "“Compare two abstracts and explain what both support in at most 60 words.” Abstract A reports median wait fell from 12 to 9 minutes for morning visitors. B reports mean wait rose from 8 to 10 for all visitors",
+      "files": {}
+    }
+  },
+  "room": "Which room should I go to for the 15:40 design talk? Answer in one sentence. All facts are here. Agenda v1 lists Lime, signed v2 moves only this talk to Birch, undated draft says Tea.",
+  "line": {
+    "S2": "Compare counted minus expected across all twenty drawers. Output only changed drawer IDs in ascending ID order with signed changes, then signed net change. Format example with invented data: d01:+1,d02:-3|net:-2",
+    "C2": "Reconcile all twenty repair tickets under rules.txt. Return the two winners in priority order, next eligible ticket, excluded IDs sorted by ID, unresolved IDs sorted by ID. Contradictory records always mean unresolved. Format example with invented data: t20,t19|next:t13|out:t10,t14|hold:t08,t11"
+  }
+}

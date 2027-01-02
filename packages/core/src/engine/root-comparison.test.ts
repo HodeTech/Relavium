@@ -21,6 +21,8 @@ const request: LlmRequest = {
   exactOneShot: true,
 };
 it('requires the sole complete reviewed message on the original controls', () => {
+  expect(request.system).toContain('compare observation with expected');
+  expect(request.system).toContain('If they conflict report disputed');
   expect(exactRootInput(check, request)).toBe(true);
   const changed: Partial<LlmRequest>[] = [
     { system: 'other' },

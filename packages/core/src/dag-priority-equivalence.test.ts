@@ -401,7 +401,15 @@ describe('authored-minimum DAG priority equivalence (#275)', () => {
         ],
       ],
     ]);
-    expect(actualPlan(nodes, explicit, {}, [agent])).toEqual(expectedPlan(graph, configs, sites));
+    // Only the explicit append-up path can activate writer-node. The
+    // gate itself has no structural routes and keeps both data paths.
+    const expected = expectedPlan(graph, configs, sites);
+    const vertices = new Map(expected.vertices);
+    vertices.set(node.id, {
+      ...requireValue(vertices.get(node.id)),
+      routingDependencies: ['append-up'],
+    });
+    expect(actualPlan(nodes, explicit, {}, [agent])).toEqual({ ...expected, vertices });
   });
 
   it('derived condition branches/default and handled duplicate edges keep exact priority', () => {

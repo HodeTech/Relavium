@@ -16,6 +16,138 @@ and Phase 3 prerequisites stay in force. Owners below
 are proposed engineering responsibilities. Each package needs a named
 implementer, independent reviewer and evidence owner when scheduled.
 
+## Post-merge order
+
+[Implementation merged](implementation-log.md#pr-118-merge-checkpoint)
+on 2027-01-01. Preserve the dated dispositions below. A passing control
+only closes the matching profile.
+
+1. **R0, R2–R5, R9.** Freeze the merge, verify the separate archive,
+   compare each first attempt with the previous reports and check the
+   merge jobs. Check per-package coverage, event ordering and gap handling.
+   Keep original failures visible through any performance change.
+2. **R1 and R6.** Isolate the old reservations. Check admission,
+   stop and physical completion. Run six with refusal and approval in
+   each host. Require a clean standalone six with exact parent agreement
+   before a fresh twenty with five observations per position.
+   Require the same evidence for both hosts before 100, then clean,
+   repair, interruption and recovery at 100 before 200. Separate the
+   clock, host notification, visible progress, accounting and final use.
+3. **R7.** Exercise the installed workflow commands, both producer
+   journeys and the model graph. Inspect actual input identity, forks,
+   decisions, reopen and consumer results. Run the twelve engineering
+   projects against their individual controls.
+4. **R8 and R9.** Keep the old campaign, transfer, development work,
+   unseen study and engineering repetitions distinct. The maintainer
+   authorized DeepSeek Flash and Claude Haiku for independent model
+   evaluation. Preserve assessor identity separately from blinded
+   packets. The eight-person first-use study remains open. Apply the
+   [exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+   to measured claims only.
+
+Follow the [qualification ledger](uat-2/after-merge.md) and the
+[live follow-up](uat-2/recovery-and-dispatch.md) in order.
+
+The [installed timing controls](uat-2/after-merge.md#installed-timing-and-first-attempts)
+and [coverage measurements](uat-2/after-merge.md#integrated-verification)
+now have separate results. Retain the human and remote checks.
+The [blind comparisons](uat-2/after-merge.md#model-comparisons) and
+[engineering results](uat-2/after-merge.md#engineering-controls) are
+development evidence. The primary population remains frozen at its
+original denominator. Read [live outcomes](uat-2/after-merge.md#live-release-and-accounting)
+by candidate and input before authorizing expansion.
+
+### Decisions after the installed and live checks
+
+Use these results before the older work list. A new candidate needs
+its own admission and fresh inputs. Do not reopen a prior charge to
+gather evidence.
+
+#### Quality-first selection
+
+Use [ADR-0310](../../../decisions/0310-preserve-quality-in-review-selection.md)
+and the [quality-first study](uat-2/quality-first.md) for new routing
+decisions. Preserve the registered evaluation methods. The earlier
+two-point margins below are descriptive comparison criteria only
+for routing. They cannot justify a weaker automatic default. Require
+all hard conditions on the same inputs, no new material miss and
+no decline on any required quality dimension. Report losses
+separately. A speed or cost gain cannot compensate for one.
+Keep the existing choice if an independent comparison cannot
+establish equivalence. Require independent blinded judgments for
+clarity and usefulness beyond mechanical correctness.
+
+Keep the two older owner dispositions separate from the Pro
+timeouts. Follow the [live accounting record](uat-2/quality-first.md#pro-interruption-analysis).
+Recheck native authority and host input latency before changing
+parallelism. A scripted result cannot reopen the paid work.
+
+Use the [verified handoff follow-up](uat-2/verified-handoffs.md)
+for the preceding R0, R1, R3, R7 and R8 work. Development now checks
+an explicit read at handoff and resume, rejects crossed usage
+receipts, reserves staggered observations in team advice, uses
+asynchronous presence in the quick popup and reuses two SQL
+statements. Preserve the latest stopped cell and its full ceiling.
+Keep [the remaining checks](uat-2/verified-handoffs.md#next-decisions)
+open before extending these results to release defaults.
+
+The earlier [reader and coordination plan](uat-2/reader-coordination.md#action-plan)
+covers R0, R1, R3 and R7. The source changes combine exact same-operation
+checks, yield before fresh admissions, show available first-wave
+capacity and reject incomplete or blank reports in new fixed files.
+Preserve the interrupted parallel review, including the unknown
+charge. Do not reissue it or fill the two withheld positions by retry.
+The follow-up above covers display access and single-tool inspections.
+
+Use the [scale and quality follow-up](uat-2/scale-and-quality.md)
+for the preceding installed observations. Preserve the earlier profiles
+below as history.
+
+- R0 and R3 passed both new installed control matrices. The synchronous
+  account layer still consumes about half the measured Home 100
+  sample. Repeat on an idle machine and compare matching native readers.
+  Preserve the 25% flag and live account checks.
+- R1 keeps two further observer interruptions separate. Match receipts
+  to each original request before releasing either reservation.
+- R6 passed live repair of four independent gaps on both hosts with
+  197 selected out of 200. Retain full-capacity refusal. Check mixed
+  missing and disputed observations against the same approval.
+- R7 retains the [project controls](uat-2/scale-and-quality.md#engineering-and-grading)
+  and the [fixed transfer checks](uat-2/scale-and-quality.md#linked-block-and-eight-public-tasks).
+  Repeat with independent owners, real operator decisions and the
+  required platform matrix before acceptance.
+- R8 keeps the new B0 and the 128 first transfer attempts outside the
+  previous 1,939 unsubmitted slots. Keep all 2,200 unseen submissions
+  sealed. Count each requested assignment, actual child and correct
+  final answer separately. Recheck every grading control before
+  admission.
+
+Apply the [operating limits decisions](uat-2/operating-limits.md#decisions-and-limits)
+before the historical checkpoints below.
+
+- R0 and R3–R5 now have equal native store counts at twenty.
+  Profile the remaining synchronous work separately from the controlled
+  package timings. Require immediate withdrawal on an account change.
+- R1 and R6 now cover a late receipt, a withheld repair on conflicting
+  evidence and four eligible gaps repaired together at 100 on both
+  installed hosts. Preserve the new N03 hold. Do not infer that a
+  full 200-start plan has room for four replacements. Qualify spare
+  capacity on the live route separately from the local boundary tests.
+- R7 and R8 have new [project controls](uat-2/operating-limits.md#twelve-project-controls)
+  and [blind ballots](uat-2/operating-limits.md#blind-grading).
+  Bind the exact proposed result before approval. Check the original
+  evidence and the reason for every decision. Keep unobserved tasks
+  sealed while either grader fails the controls.
+
+| Work | State | Next observable check |
+|---|---|---|
+| R0, R3 and R4 · Installed owners | [16 controlled cases passed](uat-2/after-merge.md#installed-timing-and-first-attempts), including the first four at 200 and two inspections per stored result. The input is supplied by the host. | Repeat the exact receipt and input under load. Separate grant checks, terminal rendering, provider time and physical close. Retain the original 60 s criterion. |
+| R1 and R5 · Usage and delivery | [Reservations remain separate](uat-2/after-merge.md#charges-carried-forward). No additional send can confirm a missing charge. | Preserve local receipts and obtain provider settlement when available. Trace the request phase, transport status and cancellation order with no raw payload. Keep untracked chain usage outside the qualified profile. |
+| R6 · Live release | [The earlier hundred repairs failed](uat-2/after-merge.md#hundred-position-missing-read). [New clean, repair and interruption trials](uat-2/recovery-and-dispatch.md#installed-reader-checks) passed at 100 in both hosts. The [live 200 on the revised clock](uat-2/recovery-and-dispatch.md#decision-on-large-groups) stopped on individual timeouts in both hosts. | Preserve the earlier five unknowns and six holds. [Bounded live reviews](uat-2/reader-time-and-triage.md#two-hundred-positions) passed clean, single repair and controlled stops at 200 on both hosts across cohorts. Keep five additional reader holds separate. Qualify multiple gaps, including the combined missing read and disputed verdict. Retain the original group deadline. |
+| R7 · Workflows and coding | [Saved procedures](uat-2/after-merge.md#saved-procedures-in-clean-projects), [engineering controls](uat-2/after-merge.md#engineering-controls) and [a live 30-agent exercise](uat-2/recovery-and-dispatch.md#observed-dispatch-runs) exercised execution and decisions. | [Two reviewed candidates](uat-2/reader-time-and-triage.md#candidate-results) cover a subset. Verify the remaining registered team assignments, isolated publication review, actual decisions and platform-specific fixtures. Retain failed revisions and unrelated changes. |
+| R8 · Model evidence | [Original grader failures](uat-2/after-merge.md#can-the-two-models-act-as-graders) and a [new false approval](uat-2/recovery-and-dispatch.md#fresh-grader-calibration) keep the unseen block closed. | Reject empty or unbound answers before grading. Independently check source IDs, open claims, exact ties and complete disposition. Require every positive and negative control before exposing unseen equivalents. Keep the [new ceiling comparison](uat-2/reader-time-and-triage.md#does-a-higher-ceiling-help) and [48 additional votes](uat-2/reader-time-and-triage.md#blinded-receipt-checks) separate from unseen tasks. |
+| R9 · Integration and people | [Package coverage passed locally](uat-2/after-merge.md#integrated-verification). The main merge checks and participant work remain open. | Confirm Windows ARM64 and Sonar on the submitted revision. Complete the operator study with actual participants, including screen reader users. Keep publication separate. |
+
 ## Development disposition · 2027-01-01
 
 The [two implementation steps](implementation-plan.md#remaining-action-plan--2027-01-01)

@@ -56,9 +56,9 @@ function artifactAt(directory, nativeFiles = []) {
 test('a candidate can only extract into a fresh relavium directory in the staging workspace', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'relavium candidate-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const modules = join(root, 'node_modules');
-  mkdirSync(modules);
-  const artifact = join(root, 'inputs');
+  const modules = join(root, 'payload', 'node_modules');
+  mkdirSync(modules, { recursive: true });
+  const artifact = join(root, 'package-input');
   artifactAt(artifact);
   function refused(cwd, ...args) {
     const result = spawnSync(
@@ -76,13 +76,14 @@ test('a candidate can only extract into a fresh relavium directory in the stagin
   }
   assert.match(refused(modules, '../outside', artifact), /NATIVE_CLI_ARGUMENTS/u);
   assert.equal(existsSync(join(root, 'outside')), false);
-  assert.match(refused(root, artifact), /NATIVE_CLI_WORKSPACE/u);
+  assert.match(refused(modules, artifact), /NATIVE_CLI_ARGUMENTS/u);
+  assert.match(refused(root, '--artifact'), /NATIVE_CLI_WORKSPACE/u);
   assert.equal(existsSync(join(root, 'relavium')), false);
-  assert.match(refused(modules, artifact), /NATIVE_FS_ASSET_UNREADABLE/u);
+  assert.match(refused(modules, '--artifact'), /NATIVE_FS_ASSET_UNREADABLE/u);
   const entry = join(modules, 'relavium/dist/index.js');
   assert.equal(readFileSync(entry, 'utf8'), '#!/usr/bin/env node\n');
   writeFileSync(entry, 'retained');
-  assert.match(refused(modules, artifact), /EEXIST/u);
+  assert.match(refused(modules, '--artifact'), /EEXIST/u);
   assert.equal(readFileSync(entry, 'utf8'), 'retained');
 });
 
@@ -110,16 +111,16 @@ test('a candidate binds all eight adapters to the checkout and returns the admit
   const target = 'aarch64-apple-darwin';
   const name = target + '.node';
   for (const variant of ['valid', 'damaged', 'wrong-target', 'unsupported']) {
-    const modules = join(root, variant, 'node_modules');
+    const modules = join(root, variant, 'payload', 'node_modules');
     mkdirSync(modules, { recursive: true });
-    const artifact = join(root, variant, 'artifacts');
+    const artifact = join(root, variant, 'package-input');
     const assets = new Map(files);
     if (variant === 'damaged') assets.set(name, Buffer.from('damaged'));
     if (variant === 'wrong-target') assets.set(name, files.get('x86_64-apple-darwin.node'));
     const receipt = artifactAt(artifact, assets);
     const result = spawnSync(
       process.execPath,
-      [candidate, source, variant === 'unsupported' ? 'other' : target, artifact],
+      [candidate, source, variant === 'unsupported' ? 'other' : target, '--artifact'],
       {
         cwd: modules,
         env: { ...process.env, GITHUB_ACTIONS: 'false' },

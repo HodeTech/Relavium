@@ -9,3 +9,6 @@ export class Entry {
     throw new Error('Budget smoke offline guard: real keychain access forbidden');
   }
 }
+
+// Both native constructors must produce the same denied observation.
+export { Entry as AsyncEntry };

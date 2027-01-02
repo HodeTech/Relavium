@@ -1,5 +1,6 @@
-import { formatUsdExact } from '../render/notation.js';
-import type { ChildProgress } from './composition-run.js';
+import { summaryRows } from '../render/tui/final-summary.js';
+import { reportedCostParts } from '../render/tui/format.js';
+import type { ChildProgress } from './composition-usage.js';
 import type { GateDecision, HumanGatePausedEvent } from '@relavium/shared';
 import type { GatePrompter } from '../gate/prompter.js';
 import { budgetPromptContext } from '../gate/budget.js';
@@ -42,21 +43,36 @@ export class CompositionPrompts {
   report = (item: ChildProgress) => {
     if (this.#closed) return;
     const previous = this.#children.get(item.runId);
-    this.#children.set(item.runId, { ...previous, ...item });
+    this.#children.set(item.runId, {
+      ...previous,
+      ...item,
+      paid: Math.max(previous?.paid ?? 0, item.paid ?? 0),
+      unpricedCalls: Math.max(previous?.unpricedCalls ?? 0, item.unpricedCalls ?? 0),
+    });
     let done = 0,
       waiting = 0,
       stopped = 0,
       paid = 0,
+      unpriced = 0,
       warnings = 0;
+    const coverage = { unverified: false, pendingInvocations: 0, unknownCalls: 0 };
     for (const child of this.#children.values()) {
       if (child.status === 'completed') done++;
       if (child.status === 'waiting') waiting++;
       if (child.status === 'failed' || child.status === 'cancelled') stopped++;
       if (child.warning) warnings++;
       paid += child.paid ?? 0;
+      unpriced += child.unpricedCalls ?? 0;
+      coverage.unverified ||= child.coverage?.unverified !== false;
+      coverage.pendingInvocations += child.coverage?.pendingInvocations ?? 0;
+      coverage.unknownCalls += child.coverage?.unknownCalls ?? 0;
     }
     const active = this.#children.size - done - waiting - stopped;
-    const total = Number.isSafeInteger(paid) ? formatUsdExact(paid) : 'see history';
+    const total = [paid, unpriced, coverage.pendingInvocations, coverage.unknownCalls].every(
+      Number.isSafeInteger,
+    )
+      ? reportedCostParts(paid, coverage, unpriced)
+      : ['see history'];
     const id = /^[a-f0-9-]+$/u.test(item.runId) ? item.runId.slice(0, 8) : 'child';
     this.#rows = [
       'Children here · ' +
@@ -68,12 +84,15 @@ export class CompositionPrompts {
         ' waiting · ' +
         String(stopped) +
         ' stopped',
-      id +
-        ' ' +
-        item.status +
-        ' · child charges recorded ' +
-        total +
-        (warnings ? ' · budget warnings ' + String(warnings) : ''),
+      ...summaryRows(
+        [
+          'Child cost',
+          ...total,
+          ...(warnings ? ['budget warnings ' + String(warnings)] : []),
+          id + ' ' + item.status,
+        ],
+        ' · ',
+      ),
     ];
     this.#show?.(this.#rows);
   };

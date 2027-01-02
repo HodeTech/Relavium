@@ -1,0 +1,38 @@
+[
+  {
+    "study": "freight-delivery",
+    "packet": "13a9acf8f73ec46027ffd5d24aaa7040b48d3a6a43913670a417b85bb88cd63f",
+    "openings": 7,
+    "priced": 6,
+    "knownMicrocents": 141020,
+    "inclusiveCeilingMicrocents": 90000000,
+    "unresolvedCalls": 1,
+    "providerAmountMicrocents": null,
+    "disposition": "closed-failed-no-replay",
+    "decisionDate": "2027-01-02"
+  },
+  {
+    "study": "queue-review",
+    "packet": "d94fb788cc22d547bd8cd3e47d96e5a5bc2475170dc5654edaa6a166bbac3abe",
+    "openings": 4,
+    "priced": 3,
+    "knownMicrocents": 20390,
+    "inclusiveCeilingMicrocents": 90000000,
+    "unresolvedCalls": 1,
+    "providerAmountMicrocents": null,
+    "disposition": "closed-failed-no-replay",
+    "decisionDate": "2027-01-02"
+  },
+  {
+    "study": "quality-first",
+    "packet": "04155ac088d811f800faa50b54395e93931a4493b210284879b7c5c6a1d6dd65",
+    "openings": 2,
+    "priced": 1,
+    "knownMicrocents": 72864,
+    "inclusiveCeilingMicrocents": 90000000,
+    "unresolvedCalls": 1,
+    "providerAmountMicrocents": null,
+    "disposition": "closed-failed-no-replay",
+    "decisionDate": "2027-01-02"
+  }
+]

@@ -667,6 +667,19 @@ review contract. It adds no tool to the model offer. Use the separately gated
 Existing direct calls retain their response limits
 and ordinary child permissions.
 
+Apply [ADR-0310](../../decisions/0310-preserve-quality-in-review-selection.md)
+to review proposals. The host compares current candidates on the same
+scope with the same required result. Keep a deterministic local answer
+where eligible. A host assessment can designate a reference and identify
+equivalent, stronger or insufficient candidates. Reject insufficient
+results. Optional parallel work also needs enough independent sections,
+a checked join and proven benefit. Exact reviewer counts remain binding.
+A single usable route can stand alone. With competing unassessed choices
+or several improvements of unknown relative quality, return
+`quality-unknown` and seek a common reference. Compare elapsed time,
+recipient count, cost and starts only among comparable peers. This
+comparison does not change a running team's authority or effort.
+
 The host owns the current request, approved recipient, source material
 and resource allowance. It can refuse an incomplete or unaffordable
 proposal without constructing a child. A preview has no activation
@@ -1011,8 +1024,36 @@ physical slots. Share the request window with concurrent comparisons
 and honor their tighter concurrency limit while active. Rotate ready
 sections at admission. Include the serial source, comparison and
 recheck path in the time forecast. Recheck the remaining path at
-approval, claim and dispatch. Reserve two requests per assignment for a batch of five
-reads and the checked answer. Price every physical call under the original
+approval, claim and dispatch. A new claim needs its full reader
+allowance. For an active group, the time to finish its slowest reader
+plus a full forecast for every waiting assignment is also a sufficient
+bound. Preserve the serial dependency and close reserves in both
+calculations. Count only active monotonic time against each reader.
+A spending hold before dispatch pauses the reader clock while the
+absolute deadline keeps running. A late claim cannot borrow elapsed
+time from another reader.
+
+A qualified host may offer a higher reader ceiling under
+[ADR-0307](../../decisions/0307-budget-extra-reader-time-at-claim.md).
+Display both times before approval. The default is fixed. Require safe
+integer milliseconds with the base at least 5,000 and the ceiling at
+most 10,000. Bind both throughout the operation. Keep 300 seconds for
+the group including a 10-second close reserve.
+
+At admission, start with the base schedule cutoff for all active and
+waiting obligations. Subtract the longest outstanding excess above the
+base, rounding remaining time up to whole milliseconds. Concurrent
+excess time drains together. Start strictly before this adjusted cutoff.
+At claim give the new reader at most half the margin to the original
+base schedule cutoff, rounded down, in addition to the base. Never
+exceed the approved ceiling. The new excess and earlier excess overlap.
+Freeze that limit across both requests. The alternative of waiting for
+every active reader before scheduling the rest applies only to
+continuation. A held reader retains its unused time. No limit extends
+the absolute deadline or permits a retry.
+
+Reserve two requests per assignment for a batch of five reads and the
+checked answer. Price every physical call under the original
 governor including a separately admitted known-safe retry, planning,
 checks and close. Reforecast atomically on changes. Enforce the
 direct-launch headroom rule and physical spend check on the current route.
@@ -1066,15 +1107,35 @@ ledger and never refund attempts after a claim. At close join original
 requirements to usable observations and exact target checks independently
 of the selection list.
 
+Under [ADR-0305](../../decisions/0305-read-a-pinned-set-through-one-local-view.md)
+the foreground reader requests `@originals.json` once with `read_file`.
+This virtual name is local to one assignment. Its five slots follow the
+issued paths. Each original must pass its own grant and receipt checks.
+No range, glob, direct path or workspace fallback is available. A
+single unavailable read retains a null at its position. A failed tool
+round cannot buy a second request. The answer must identify the exact
+missing slot and declare `incomplete` even when both comparison values
+are present. Mismatched coverage and a wrong verdict are separate
+disputes. Neither permits replacement. A denied grant retires the
+reader. Preserve previous costs and the authorized read count.
+
 The release starts without a preapproved replacement. A post-launch
-failure may leave a terminal gap eligible for a separate root repair
-proposal. Bind this proposal to the settled occurrence, required
-independence, unchanged inputs, known disposition and still unclaimed
-conditional obligations. Check the entire worst remaining path and close
-against cumulative usage, deadlines and current authority. A repair change
-atomically admits one new assignment for that occurrence and reserves the
-remaining conditional work. It cannot change an old assignment. With 199
-attempts spent and one conditional check still needed, refuse the
+failure may leave one to four missing readings eligible for a single
+root decision under [ADR-0308](../../decisions/0308-review-missing-release-readings-together.md).
+Bind the exact revision and every failed occurrence, original inputs,
+recipient, price, independence and remaining conditional obligations.
+Refuse disputes, uncertain exposure and a second round. Confirm only
+after checking all remaining starts and close against cumulative usage,
+deadlines and current authority. Reserve all new and dependent work
+atomically before issuing the first fresh lease. Preserve earlier
+assignments and charges.
+
+If the selection changes, retire any displaced replacement grant.
+A selection change alone preserves a dispatched reader's settlement
+and history. Actual loss of permission still retires affected evidence.
+Never transfer a retired grant to a sibling or to a new selection.
+
+With 199 attempts spent and one conditional check still needed, refuse the
 two-start change under a limit of 200 before either claim. After a fresh,
 fully displayed decision for 201, preserve 198 eligible successes and all
 prior costs. Recompute the last target only on current verified evidence.

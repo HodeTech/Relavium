@@ -243,7 +243,12 @@ it('leads with the initiating task and distinguishes a stopped run from a depend
       costMicrocents: 0,
       tokens: { input: 0, output: 0 },
       summary: [
-        { nodeId: 'done', status: 'completed' },
+        {
+          nodeId: 'done',
+          status: 'completed',
+          lastTool: 'list_directory',
+          evidence: { stage: 'generation', send: 'received', verifiedRead: 'list_directory' },
+        },
         { nodeId: 'other', status: 'failed', failure: 'independent', code: 'tool_denied' },
         {
           nodeId: 'check',
@@ -272,6 +277,8 @@ it('leads with the initiating task and distinguishes a stopped run from a depend
     32,
   );
   const text = lines.join(' ').replace(/\s+/gu, ' ');
+  expect(text).toContain('Verified read · list_directory');
+  expect(text).not.toContain('Last tool list_directory');
   expect(text).toContain('First failure');
   expect(text.indexOf('check')).toBeLessThan(text.indexOf('other'));
   for (const word of [
@@ -413,4 +420,37 @@ it.each([
     ],
   });
   expect(lines.join(' ').replace(/\s+/gu, ' ')).toContain(target);
+});
+
+it('separates a received answer from a confirmed finish', () => {
+  const text = (confirmed: boolean) =>
+    inlineWorkflowReportLines(
+      {
+        id: 'r',
+        workflowId: 'check',
+        status: 'completed',
+        startedAt: 1,
+        elapsedMs: 3,
+        costMicrocents: 0,
+        tokens: { input: 1, output: 1 },
+        summary: [
+          {
+            nodeId: 'reader',
+            status: 'completed',
+            evidence: {
+              stage: 'generation',
+              send: 'received',
+              delivery: 'visible',
+              ...(confirmed ? { stopReason: 'stop' as const } : {}),
+            },
+          },
+        ],
+      },
+      32,
+    )
+      .join(' ')
+      .replace(/\s+/gu, ' ');
+  expect(text(false)).toContain('Finish unconfirmed');
+  expect(text(true)).toContain('normal stop');
+  expect(text(true)).not.toContain('Finish unconfirmed');
 });

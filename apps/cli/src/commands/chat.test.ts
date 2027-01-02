@@ -450,10 +450,22 @@ describe('chatCommand', () => {
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
+      // Synchronize with publication, regardless of how long startup took.
+      let published = (): void => undefined;
+      const token = new Promise<void>((resolve) => {
+        published = resolve;
+      });
       const done = chatCommand(
         { agent: undefined, print: 'stream a token', noInstructions: true },
         {
           ...d,
+          io: {
+            ...d.io,
+            writeOut(text) {
+              d.io.writeOut(text);
+              if (text.includes('initial token')) published();
+            },
+          },
           invocation: f.invocation,
           global: { ...d.global, json: true },
           lifecycle: {
@@ -484,7 +496,8 @@ describe('chatCommand', () => {
         },
       );
       try {
-        await vi.waitFor(() => expect(out()).toContain('initial token'));
+        await Promise.race([token, done]);
+        expect(out()).toContain('initial token');
         if (signo === 2) {
           expect(interrupt).toBeDefined();
           interrupt?.();
@@ -771,6 +784,7 @@ describe('chatCommand', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const joiningHost = vi.fn(() => held);
     let suspend: (() => void) | undefined;
     let continuation: (() => void) | undefined;
     const selfStop = vi.fn(() => continuation?.());
@@ -799,7 +813,7 @@ describe('chatCommand', () => {
         },
         buildSession: async (options) => ({
           ...(await buildChatSession(options)),
-          whenHostSafeToClose: () => held,
+          whenHostSafeToClose: joiningHost,
         }),
         drive: async (ctx) => {
           ctx.startSession();
@@ -809,14 +823,19 @@ describe('chatCommand', () => {
       },
     );
     try {
-      await vi.waitFor(() => expect(f.registry.activeOwners).toBe(3));
+      // Both the mounted session and the gap can have three owners and
+      // a suspend callback. Wait for the old host join after the handoff.
+      await vi.waitFor(() => expect(joiningHost).toHaveBeenCalled());
+      expect(f.registry.activeOwners).toBe(3);
       await vi.waitFor(() =>
         expect(suspend, 'CHAT_JOB_CUSTODY_DURING_OLD_HOST_JOIN').toBeTypeOf('function'),
       );
       suspend?.();
-      await vi.waitFor(() => expect(selfStop).toHaveBeenCalledOnce());
-      expect(out()).toContain(EXIT_ALT_SCREEN);
-      expect(out().split(ENTER_ALT_SCREEN)).toHaveLength(3); // Initial enter and reversible gap reclaim.
+      await vi.waitFor(() => {
+        expect(selfStop).toHaveBeenCalledOnce();
+        expect(out()).toContain(EXIT_ALT_SCREEN);
+        expect(out().split(ENTER_ALT_SCREEN)).toHaveLength(3); // Initial enter and reversible gap reclaim.
+      });
     } finally {
       release();
     }

@@ -232,10 +232,10 @@ export function allSettled(log: NodeEventLog | undefined): readonly CostAttemptS
 }
 
 /**
- * Group a run's events per node, in `sequenceNumber` order (the input need not be sorted). Only the events the
+ * Group a run's accepted events per node, already in `sequenceNumber` order. Only the events the
  * detail pages read are kept: the node boundaries, the settled model calls, a skip and a decided gate.
  */
-export function indexNodeEvents(events: readonly RunEvent[]): ReadonlyMap<string, NodeEventLog> {
+function indexNodeEvents(ordered: readonly RunEvent[]): ReadonlyMap<string, NodeEventLog> {
   const receiptOwner = receiptOwners<CostAttemptSettledEvent[]>();
   const logs = new Map<string, MutableNodeEventLog>();
   const logFor = (nodeId: string, sequenceNumber: number): MutableNodeEventLog => {
@@ -247,7 +247,6 @@ export function indexNodeEvents(events: readonly RunEvent[]): ReadonlyMap<string
     log.firstSeq = Math.min(log.firstSeq, sequenceNumber);
     return log;
   };
-  const ordered = [...events].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
   for (const event of ordered) {
     switch (event.type) {
       case 'node:started': {
@@ -295,6 +294,9 @@ type PartialUsage = Meter & { readonly pending?: boolean };
 
 /** The accounting facts a cost figure is qualified with (ADR-0104). */
 export interface UsageFacts {
+  /** A single ordered ledger for run totals, attempt attribution and node timelines. */
+  readonly ordered: readonly RunEvent[];
+  readonly logs: ReadonlyMap<string, NodeEventLog>;
   /** Unresolved usage. A zero call count means no units were observed. */
   readonly partial?: (node?: string, attempt?: number) => PartialUsage | undefined;
   readonly run: UsageCoverage;
@@ -392,20 +394,26 @@ function partialUsage(
  * model: the figures then say `usage unverified`. Any other error is rethrown.
  */
 export function foldUsageFacts(events: readonly RunEvent[]): UsageFacts {
-  const ordered = [...events].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
   const facts = createUsageAccumulator();
-  try {
-    for (const event of ordered) facts.apply(event);
-  } catch (cause) {
-    if (isCorruptRunEventError(cause)) {
-      return { run: UNVERIFIED_USAGE, nodes: new Map(), unpricedCalls: 0 };
+  const ordered: RunEvent[] = [];
+  let corrupt = false;
+  for (const event of [...events].sort((a, b) => a.sequenceNumber - b.sequenceNumber)) {
+    try {
+      if (corrupt ? !event.type.startsWith('cost:') : facts.apply(event)) ordered.push(event);
+    } catch (cause) {
+      if (!isCorruptRunEventError(cause)) throw cause;
+      // Keep the node lifecycle visible without attributing more receipts from a broken ledger.
+      corrupt = true;
     }
-    throw cause;
   }
+  const logs = indexNodeEvents(ordered);
+  if (corrupt) return { ordered, logs, run: UNVERIFIED_USAGE, nodes: new Map(), unpricedCalls: 0 };
   const run = facts.coverage();
   const nodes = facts.nodes();
   const partial = partialUsage(ordered, run, nodes);
   return {
+    ordered,
+    logs,
     run,
     nodes,
     unpricedCalls: facts.unpricedCalls(),
@@ -1162,8 +1170,8 @@ export function buildRunDetailModel(input: RunDetailInput): RunDetailModel {
   const { run, steps, events } = input;
   // A run whose terminal is held in the outbox is over, whatever its row says: it must never read as in progress.
   const runFinished = isFinishedRun(run.status) || input.terminalHeld === true;
-  const logs = indexNodeEvents(events);
   const facts = foldUsageFacts(events);
+  const { logs } = facts;
   const stepsByNode = groupSteps(steps);
   const context: RunRowContext = { input, runFinished, logs, facts, stepsByNode };
 
@@ -1177,7 +1185,12 @@ export function buildRunDetailModel(input: RunDetailInput): RunDetailModel {
   const firstFailed = rows.find((row) => row.status === 'failed');
   const durationMs = spanMs(run.startedAt, run.completedAt);
   const error = readStoredError(run.errorJson, run.errorByteLength);
-  const { text: tokensText, ...tokens } = runTokens(run, events, runFinished, facts.partial?.());
+  const { text: tokensText, ...tokens } = runTokens(
+    run,
+    facts.ordered,
+    runFinished,
+    facts.partial?.(),
+  );
 
   return {
     header: {

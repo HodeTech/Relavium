@@ -26,6 +26,107 @@ function caught(operation: () => void): { readonly thrown: boolean; readonly val
     return { thrown: true, value };
   }
 }
+
+describe('usage event ownership', () => {
+  const incomplete = {
+    ...pending,
+    type: 'cost:usage_disposition',
+    sequenceNumber: 2,
+    receiptPending: true,
+    disposition: { kind: 'incomplete', evidence: { kind: 'missing', reason: 'interrupted' } },
+  } as const;
+  const settled = {
+    ...pending,
+    type: 'cost:attempt_settled',
+    sequenceNumber: 3,
+    attemptNumber: 1,
+    inputTokens: 7,
+    outputTokens: 2,
+    costMicrocents: 9,
+    cumulativeCostMicrocents: 9,
+    priced: true,
+  } as const;
+
+  it('requires the opening even for the first correlated receipt on a tracked stream', () => {
+    const fold = new UsageCoverageFold();
+    const receipt = RunEventSchema.parse(settled);
+    expect(fold.applyDurable(basis)).toBe(true);
+    expect(fold.applyDurable(receipt)).toBe(false);
+    expect(fold.applyDurable(RunEventSchema.parse(incomplete))).toBe(false);
+    expect(fold.applyDurable(pending)).toBe(true);
+    expect(fold.applyDurable(receipt)).toBe(true);
+    expect(fold.applyDurable(receipt)).toBe(false);
+    expect(new UsageCoverageFold().applyDurable(receipt)).toBe(true);
+  });
+
+  it.each([{ nodeId: 'sibling' }, { runId: 'another' }])(
+    'preserves pending and late usage across a crossed receipt %j',
+    (other) => {
+      const fold = new UsageCoverageFold();
+      fold.apply(basis);
+      const opening = { ...pending };
+      fold.apply(opening);
+      Object.assign(opening, other);
+      const before = fold.snapshot();
+      fold.apply(RunEventSchema.parse({ ...incomplete, ...other }));
+      fold.apply(RunEventSchema.parse({ ...settled, ...other }));
+      fold.apply(RunEventSchema.parse({ ...settled, type: 'cost:updated', ...other }));
+      expect(fold.snapshot()).toEqual(before);
+      fold.apply(RunEventSchema.parse(incomplete));
+      fold.apply(RunEventSchema.parse({ ...incomplete, receiptPending: undefined, ...other }));
+      fold.apply(RunEventSchema.parse({ ...settled, ...other }));
+      expect(fold.snapshot().coverage).toEqual({
+        unverified: false,
+        pendingInvocations: 0,
+        unknownCalls: 1,
+      });
+      expect(fold.retainedInvocations).toBe(1);
+      fold.apply(RunEventSchema.parse(settled));
+      fold.apply(RunEventSchema.parse(settled));
+      expect(fold.snapshot().coverage).toEqual({
+        unverified: false,
+        pendingInvocations: 0,
+        unknownCalls: 0,
+      });
+      expect(fold.retainedInvocations).toBe(0);
+    },
+  );
+
+  it('separates session updates from a run with the same identifier', () => {
+    const fold = new UsageCoverageFold();
+    fold.start('complete');
+    const session = { runId: undefined, sessionId: envelope.runId };
+    fold.apply(RunEventSchema.parse({ ...pending, ...session }));
+    const update = { ...settled, type: 'cost:updated' };
+    fold.apply(RunEventSchema.parse(update));
+    fold.apply(RunEventSchema.parse({ ...update, ...session, sessionId: 'different' }));
+    expect(fold.snapshot().coverage.pendingInvocations).toBe(1);
+    fold.apply(RunEventSchema.parse({ ...update, ...session }));
+    expect(fold.snapshot().coverage.pendingInvocations).toBe(0);
+  });
+
+  it('preserves the media opening across a text receipt and a foreign terminal', () => {
+    const fold = new UsageCoverageFold();
+    fold.apply(basis);
+    fold.apply(RunEventSchema.parse({ ...pending, mediaSubmission: true }));
+    fold.apply(RunEventSchema.parse(incomplete));
+    fold.apply(RunEventSchema.parse(settled));
+    const terminal = {
+      ...envelope,
+      sequenceNumber: 4,
+      type: 'node:completed',
+      nodeId: pending.nodeId,
+      output: {},
+      tokensUsed: { input: 0, output: 0 },
+      durationMs: 1,
+    };
+    fold.apply(RunEventSchema.parse({ ...terminal, runId: 'another' }));
+    expect(fold.snapshot().coverage.pendingInvocations).toBe(1);
+    fold.apply(RunEventSchema.parse(terminal));
+    expect(fold.snapshot().coverage.pendingInvocations).toBe(0);
+    expect(fold.retainedInvocations).toBe(0);
+  });
+});
 describe('semantic usage history corruption', () => {
   it.each(['duplicate basis', 'repeated ordinal', 'decreased ordinal'] as const)(
     'classifies %s without partially changing coverage',

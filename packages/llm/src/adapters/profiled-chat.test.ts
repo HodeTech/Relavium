@@ -1948,7 +1948,16 @@ it.each([
           : { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } };
     expect(attempts.at(-1)).toMatchObject({ usage: expected });
     if (metered) {
-      expect(attempts).toMatchObject([{ cost: { costMicrocents: 37 } }]);
+      const paid = { cost: { costMicrocents: 37 } };
+      if (exit === 'scoped-paid-abort') {
+        expect(attempts).toMatchObject([
+          { receiptPending: true, usage: { kind: 'missing' } },
+          { receiptFinal: true, ...paid },
+        ]);
+        expect(attempts[0]).not.toHaveProperty('cost');
+      } else {
+        expect(attempts).toMatchObject([paid]);
+      }
       expect(costTracker.cumulativeCostMicrocents).toBe(37);
     }
     if (exit.startsWith('scoped')) {
@@ -2302,4 +2311,132 @@ describe('ADR-0244 title route isolation', () => {
       await expect(pending).rejects.not.toThrow(/opaque-fixture|ｏｐａｑｕｅ|ordinary text/);
     },
   );
+});
+it.each(
+  [
+    { text: false, second: 10 },
+    { text: true, second: 10 },
+    { text: true, second: 3 },
+  ].flatMap((test) => [true, false].map((tracked) => ({ ...test, tracked }))),
+)(
+  'closes the scoped lease on the last delivered evidence at abort ($text, $second, tracked=$tracked)',
+  async ({ text, second, tracked }) => {
+    const controller = new AbortController();
+    const usage = (count: number) => ({
+      prompt_tokens: 16,
+      completion_tokens: count,
+      total_tokens: 16 + count,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens_details: { reasoning_tokens: 1 },
+    });
+    let pulls = 0;
+    const response = new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(body) {
+            const first = ++pulls === 1;
+            const frame = first
+              ? { ...event(text ? { content: 'seen' } : {}, 'stop'), usage: usage(3) }
+              : { id: 'fixture-stream', model, choices: [], usage: usage(second) };
+            body.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'));
+            if (!first) controller.abort();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+    const scoped = heldRoute(() => Promise.resolve(response), false, 37);
+    const attempts: unknown[] = [];
+    const retained: Promise<unknown>[] = [];
+    const costTracker = new CostTracker();
+    const chain = new FallbackChain([{ provider: scoped.provider, model, maxAttempts: 1 }], {
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      costTracker,
+      ...(tracked
+        ? {
+            beginUsageInvocation: () =>
+              Promise.resolve({
+                producerId: 'test',
+                ordinal: 1,
+                dispatchId: 'turn',
+                round: 0,
+                chainAttempt: 1,
+              }),
+          }
+        : {}),
+      retainWork: (start) => {
+        const promise = start();
+        retained.push(promise);
+        return promise;
+      },
+      newAbortController: () => new AbortController(),
+      setTimer: () => () => undefined,
+      onAttempt: (record) => attempts.push(record),
+    });
+    const chunks = await collect(chain.stream({ ...request, signal: controller.signal }));
+    await Promise.allSettled(retained);
+    expect(chunks.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+    expect(pulls).toBe(2);
+    expect(response.body?.locked).toBe(false);
+    if (!tracked) {
+      const interrupted = { kind: 'missing', reason: 'interrupted' };
+      expect(attempts).toMatchObject([{ usage: interrupted }]);
+      expect(scoped.finish).toHaveBeenCalledOnce();
+      expect(scoped.finish.mock.calls[0]).toMatchObject([{ kind: 'measured', usage: interrupted }]);
+      expect(costTracker.cumulativeCostMicrocents).toBe(0);
+      return;
+    }
+    const expected =
+      second === 3
+        ? { kind: 'complete', usage: { inputTokens: 16, outputTokens: 3 } }
+        : { kind: 'partial', reason: 'contradictory_fields' };
+    expect(attempts).toMatchObject([
+      { receiptPending: true, usage: { kind: 'missing' } },
+      { receiptFinal: true, usage: expected },
+    ]);
+    expect(scoped.finish).toHaveBeenCalledOnce();
+    expect(scoped.finish.mock.calls[0]).toMatchObject([{ kind: 'measured', usage: expected }]);
+    expect(costTracker.cumulativeCostMicrocents).toBe(second === 3 ? 37 : 0);
+  },
+);
+
+it('keeps the settled price when an untracked buffered reply is cancelled after text', async () => {
+  const controller = new AbortController();
+  const send = vi.fn<ProviderFetch>(() =>
+    Promise.resolve(
+      Response.json({
+        ...structuredReply,
+        usage: {
+          prompt_tokens: 16,
+          completion_tokens: 4,
+          total_tokens: 20,
+          prompt_tokens_details: { cached_tokens: 0 },
+          completion_tokens_details: { reasoning_tokens: 1 },
+        },
+      }),
+    ),
+  );
+  const scoped = heldRoute(send, true, 37);
+  const costTracker = new CostTracker();
+  const attempts: unknown[] = [];
+  const chain = new FallbackChain([{ provider: scoped.provider, model, maxAttempts: 1 }], {
+    keyFor: () => '',
+    sleep: () => Promise.resolve(),
+    costTracker,
+    newAbortController: () => new AbortController(),
+    setTimer: () => () => undefined,
+    onAttempt: (record) => attempts.push(record),
+  });
+  for await (const chunk of chain.stream({ ...request, signal: controller.signal })) {
+    if (chunk.type === 'text_delta') controller.abort();
+  }
+  expect(controller.signal.aborted).toBe(true);
+  expect(send).toHaveBeenCalledOnce();
+  expect(scoped.finish).toHaveBeenCalledOnce();
+  expect(attempts).toMatchObject([
+    { usage: { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } } },
+  ]);
+  expect(costTracker.cumulativeCostMicrocents).toBe(37);
 });

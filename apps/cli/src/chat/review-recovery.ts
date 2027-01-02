@@ -296,6 +296,17 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       0,
     );
     if (!Number.isSafeInteger(cost)) denied();
+    const exposure = { unlinked: 0, pending: 0, unknown: 0, unpriced: 0 };
+    for (const { usage } of snapshot.charges) {
+      if (!usage) {
+        exposure.unlinked++;
+        continue;
+      }
+      exposure.pending += usage.pendingInvocations;
+      exposure.unknown += usage.unknownCalls;
+      exposure.unpriced += usage.unpricedCalls;
+    }
+    if (!Object.values(exposure).every((n) => Number.isSafeInteger(n) && n >= 0)) denied();
     const uncertain = snapshot.charges.filter(
       (entry) =>
         !entry.usage ||
@@ -308,6 +319,7 @@ export function recoveryHistory(db: Db, access: RecoveryAccess) {
       cost,
       uncertain,
       attempts: snapshot.charges.length,
+      exposure,
       policy,
       expiresAt,
       revision,

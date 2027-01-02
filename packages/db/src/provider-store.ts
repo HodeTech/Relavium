@@ -217,12 +217,25 @@ export function createProviderStore(
   db: Db,
   deps: ProviderStoreDeps,
 ): ProviderStore & { readonly archive: (name: string) => void } {
-  const activeRow = (name: string): LlmProviderRow | undefined =>
+  // Keep both statements local to this store. Execute inside the current
+  // transaction on every lookup, including after rotation and rollback.
+  const prepareProviders = () =>
     db
       .select(providerColumns)
       .from(llmProviders)
-      .where(and(eq(llmProviders.name, name), isNull(llmProviders.deletedAt)))
-      .get();
+      .where(isNull(llmProviders.deletedAt))
+      .orderBy(asc(llmProviders.name))
+      .prepare();
+  let providersQuery: ReturnType<typeof prepareProviders> | undefined;
+  const prepareActiveRow = () =>
+    db
+      .select(providerColumns)
+      .from(llmProviders)
+      .where(and(eq(llmProviders.name, sql.placeholder('name')), isNull(llmProviders.deletedAt)))
+      .prepare();
+  let activeQuery: ReturnType<typeof prepareActiveRow> | undefined;
+  const activeRow = (name: string): LlmProviderRow | undefined =>
+    (activeQuery ??= prepareActiveRow()).get({ name });
 
   // The history writer normally uses NORMAL. A keychain effect can outlive that
   // commit on power loss. Sync both the intent and its publication on this connection.
@@ -252,14 +265,7 @@ export function createProviderStore(
   };
 
   return {
-    list: () =>
-      db
-        .select(providerColumns)
-        .from(llmProviders)
-        .where(isNull(llmProviders.deletedAt))
-        .orderBy(asc(llmProviders.name))
-        .all()
-        .map(fromRow),
+    list: () => (providersQuery ??= prepareProviders()).all().map(fromRow),
 
     get: (name) => {
       const row = activeRow(name);

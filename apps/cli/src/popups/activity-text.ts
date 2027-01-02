@@ -14,7 +14,7 @@ import {
   type InlineWorkflowNodeReceipt,
   type WorkflowAttemptEvidence,
 } from '@relavium/shared';
-import { deliveryRemedy } from '../render/workflow-remedy.js';
+import { deliveryRemedy, readDetail } from '../render/workflow-remedy.js';
 
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 
@@ -301,6 +301,7 @@ function attemptDetails(evidence: WorkflowAttemptEvidence): string[] {
     facts.push(limits[cause]);
   }
   if (stopReason) facts.push('Stop reason · ' + stopWords[stopReason]);
+  else if (stage === 'generation' && send === 'received') facts.push('Finish unconfirmed');
   if (delivery) facts.push(deliveryWords[delivery]);
   if (requestEvidence) {
     const { effort, outputTokens } = requestEvidence;
@@ -401,7 +402,10 @@ function nodeLines(node: InlineWorkflowNodeReceipt, width: number): string[] {
         (moreDependencies === 1 ? ' more dependency' : ' more dependencies'),
     );
   if (evidence) details.push(...attemptDetails(evidence));
-  if (lastTool) details.push('Last tool ' + receiptLabel(lastTool));
+  const read = evidence && readDetail(evidence);
+  if (read) details.push(read);
+  if (lastTool && lastTool !== evidence?.verifiedRead)
+    details.push('Last tool ' + receiptLabel(lastTool));
   if (retryable !== undefined) details.push(retryable ? 'Retryable error' : 'Error not retryable');
   if (details.length) rows.push(...wrapHanging(INDENT + INDENT + details.join(' · '), width, 4));
   return rows;

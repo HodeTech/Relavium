@@ -1,3 +1,4 @@
+import { displayPresence } from '../secrets/display-presence.js';
 import { incident } from '../diagnostics/source.js';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Db } from '@relavium/db';
@@ -143,6 +144,11 @@ export interface ProviderResolver {
   readonly hasKey?: (id: ProviderId) => boolean;
   /** Value-free observation. Sample on opening/key changes, never during rendering. */
   readonly availability?: (id: ProviderId) => ProviderKeyAvailability;
+  /** Quick Doctor only. Read the single-use sample at publication to reject stale bindings. */
+  readonly sampleForDisplay?: (
+    id: BuiltInProviderId,
+    signal: AbortSignal,
+  ) => Promise<() => ProviderKeyAvailability | undefined>;
   /**
    * Is this provider talking to its OWN API, or to a custom `base_url`
    * ([ADR-0071](../../../../docs/decisions/0071-models-dev-as-the-model-metadata-source.md) §7)?
@@ -222,6 +228,49 @@ export function providerHasKey(
   } catch {
     return false; // a stub with no key source for this provider
   }
+}
+
+// Only a resolver constructed here can attest that checking the current
+// account also checks the same availability predicate. No results or
+// credentials are cached. A decorated or replaced method loses the proof.
+type Availability = NonNullable<ProviderResolver['hasKey']>;
+const nativePairs = new WeakMap<Availability, NonNullable<ProviderResolver['captureConnection']>>();
+const turnProbes = new WeakMap<
+  () => boolean,
+  { resolver: ProviderResolver; target: { readonly provider: ProviderId; readonly model: string } }
+>();
+
+export function turnCredentialProbe(
+  resolver: ProviderResolver,
+  target: { readonly provider: ProviderId; readonly model: string } | undefined,
+) {
+  const probe = () =>
+    target === undefined || providerModelAvailable(resolver, target.provider, target.model);
+  if (target) turnProbes.set(probe, { resolver, target });
+  return probe;
+}
+
+/** Only for a release that requires a fresh captured account check
+ * in the same synchronous admission. This is not authorization. */
+export function releaseCoversTurnProbe(
+  resolver: ProviderResolver,
+  probe: () => boolean,
+  provider: string,
+  model: string,
+) {
+  const origin = turnProbes.get(probe);
+  const { hasKey, captureConnection } = resolver;
+  return (
+    !!origin &&
+    origin.target.provider === provider &&
+    origin.target.model === model &&
+    isBuiltInLlmProviderId(provider) &&
+    !!hasKey &&
+    !!captureConnection &&
+    hasKey === origin.resolver.hasKey &&
+    captureConnection === origin.resolver.captureConnection &&
+    nativePairs.get(hasKey) === captureConnection
+  );
 }
 
 /** A reviewed deployment owns its own credential check, including qualified no-key routes. */
@@ -804,6 +853,12 @@ function requiredAcrossBranches(
   plan: RunPlan,
   blocked: Map<string, RequiredConnection>,
 ): RequiredConnection | undefined {
+  // Index only mixed vertices. Follow each eligible edge at most once
+  // while preserving the authored order of blocked dependents.
+  const routes = new Map<string, ReadonlySet<string>>();
+  for (const vertex of plan.vertices.values()) {
+    if (vertex.routingDependencies) routes.set(vertex.id, new Set(vertex.routingDependencies));
+  }
   for (const id of plan.order.toReversed()) {
     const vertex = plan.vertices.get(id);
     if (vertex === undefined) continue;
@@ -826,7 +881,9 @@ function requiredAcrossBranches(
         }
       }
     } else if (required === undefined) {
-      const dependent = vertex.dependents.find((candidate) => blocked.has(candidate));
+      const dependent = vertex.dependents.find(
+        (candidate) => blocked.has(candidate) && (routes.get(candidate)?.has(id) ?? true),
+      );
       if (dependent !== undefined) required = blocked.get(dependent);
     }
     if (required === undefined) continue;
@@ -930,8 +987,8 @@ function unconditionallyReachableNodes(def: WorkflowDefinition): ReadonlySet<str
     if (
       (vertex.dependencies.length === 0 &&
         !(vertex.config.kind === 'agent' && vertex.config.resolvedAgent === undefined)) ||
-      vertex.dependencies.some(
-        (dependency) => reachable.has(dependency) && conditionAlwaysSelects(def, dependency, id),
+      (vertex.routingDependencies ?? vertex.dependencies).some(
+        (dependency) => reachable.has(dependency) && conditionAlwaysSelects(plan, dependency, id),
       )
     )
       reachable.add(id);
@@ -939,12 +996,8 @@ function unconditionallyReachableNodes(def: WorkflowDefinition): ReadonlySet<str
   return reachable;
 }
 
-function conditionAlwaysSelects(
-  def: WorkflowDefinition,
-  dependency: string,
-  target: string,
-): boolean {
-  const node = def.workflow.nodes.find((candidate) => candidate.id === dependency);
+function conditionAlwaysSelects(plan: RunPlan, dependency: string, target: string): boolean {
+  const node = plan.vertices.get(dependency)?.config.node;
   return (
     node?.type !== 'condition' ||
     (node.default === target && node.branches.every((branch) => branch.target_node === target))
@@ -1002,6 +1055,11 @@ export function createProviderResolver(
   const discoveryBases: Partial<Record<BuiltInProviderId, string>> = {};
   const storedProviders = options.providerStore?.list() ?? [];
   const configuredRows = new Map(storedProviders.map((row) => [row.name, row]));
+  // Hosts can return the same mutable record from list() and get().
+  // Keep the destination bound to the adapter's construction-time values.
+  const configuredEndpoints = new Map(
+    storedProviders.map(({ name, id, baseUrl }) => [name, { id, baseUrl }]),
+  );
   applyCustomEndpoints(
     adapters,
     options,
@@ -1010,12 +1068,13 @@ export function createProviderResolver(
     endpointBases,
     discoveryBases,
   );
-  const endpointCurrent = (id: BuiltInProviderId): boolean => {
-    if (options.providerStore?.get === undefined) return true;
+  const matchesEndpoint = (
+    id: BuiltInProviderId,
+    current: StoredProviderRow | undefined,
+  ): boolean => {
     // A registration can be edited in place. Bind custody to the destination
     // captured at adapter construction, including its API path.
-    const original = configuredRows.get(id);
-    const current = options.providerStore.get(id);
+    const original = configuredEndpoints.get(id);
     const official = KNOWN_PROVIDERS[id].baseUrl;
     const originalBase = original?.baseUrl ?? official;
     const currentBase = current?.baseUrl ?? official;
@@ -1027,12 +1086,25 @@ export function createProviderResolver(
     options.providerStore?.get === undefined
       ? configuredRows.get(id)
       : options.providerStore.get(id);
-  const interrupted = (id: BuiltInProviderId) => {
-    const row = registration(id);
+  const endpointCurrent = (id: BuiltInProviderId) => matchesEndpoint(id, registration(id));
+  const interruptedRow = (id: BuiltInProviderId, row: StoredProviderRow | undefined) => {
     return (
       row?.nativeBindingPending === true ||
       (row?.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision === 0)
     );
+  };
+  // One coherent row per side of the native call. Copy scalars before
+  // crossing the host boundary, even if a host mutates its row in place.
+  const credentialState = (id: BuiltInProviderId) => {
+    const row = registration(id);
+    return {
+      current: matchesEndpoint(id, row),
+      interrupted: interruptedRow(id, row),
+      owner: row?.id,
+      reference: row?.apiKeyKeychainRef,
+      revision: row?.nativeBindingRevision,
+      active: row?.isActive,
+    };
   };
   // A private key-bearing result never crosses the observation boundary. Every entry point uses the
   // same current-value resolution so consent cannot be bypassed by keyFor/hasKey or a replacement host.
@@ -1040,13 +1112,16 @@ export function createProviderResolver(
     id: ProviderId,
   ): {
     readonly key?: string;
+    readonly changed?: 'address' | 'account';
     readonly observation: ProviderKeyAvailability;
   } => {
-    if (!isBuiltInLlmProviderId(id) || !endpointCurrent(id)) {
+    if (!isBuiltInLlmProviderId(id))
       return { observation: { status: 'missing', keychainHealth: 'unknown' } };
-    }
+    const before = credentialState(id);
+    if (!before.current)
+      return { changed: 'address', observation: { status: 'missing', keychainHealth: 'unknown' } };
     // No environment fallback may disguise a pending OS key replacement.
-    if (interrupted(id))
+    if (before.interrupted)
       return { observation: { status: 'repair-required', keychainHealth: 'unknown' } };
     let keychainHealth: KeychainHealth = keychain === undefined ? 'not-configured' : 'available';
     if (keychain !== undefined) {
@@ -1058,8 +1133,17 @@ export function createProviderResolver(
         if (!(err instanceof KeychainUnavailableError)) throw err;
         keychainHealth = 'unavailable';
       }
-      if (!endpointCurrent(id)) return { observation: { status: 'missing', keychainHealth } };
-      if (interrupted(id)) return { observation: { status: 'repair-required', keychainHealth } };
+      const after = credentialState(id);
+      if (!after.current)
+        return { changed: 'address', observation: { status: 'missing', keychainHealth } };
+      if (after.interrupted) return { observation: { status: 'repair-required', keychainHealth } };
+      if (
+        before.owner !== after.owner ||
+        before.reference !== after.reference ||
+        before.revision !== after.revision ||
+        before.active !== after.active
+      )
+        return { changed: 'account', observation: { status: 'missing', keychainHealth } };
       if (fromKeychain !== null && fromKeychain !== '') {
         return {
           key: fromKeychain,
@@ -1071,6 +1155,12 @@ export function createProviderResolver(
         };
       }
     }
+    return resolveEnvironment(id, keychainHealth);
+  };
+  const resolveEnvironment = (
+    id: BuiltInProviderId,
+    keychainHealth: KeychainHealth,
+  ): { readonly key?: string; readonly observation: ProviderKeyAvailability } => {
     const relaviumName = providerKeyEnvVar(id);
     const fromEnv = env[relaviumName];
     if (fromEnv !== undefined && fromEnv !== '') {
@@ -1116,6 +1206,7 @@ export function createProviderResolver(
   const binding = (id: BuiltInProviderId) => {
     const row = registration(id);
     return {
+      reference: row?.apiKeyKeychainRef,
       identity: JSON.stringify([
         id,
         row?.id,
@@ -1128,6 +1219,51 @@ export function createProviderResolver(
         row?.nativeBindingPending !== true &&
         (row?.apiKeyKeychainRef === undefined ||
           (row.apiKeyKeychainRef === id + ':default' && row.nativeBindingRevision !== 0)),
+    };
+  };
+  // This metadata path is disjoint from every synchronous permission,
+  // credential and recipient check. A local change token cannot observe
+  // an external OS edit, so even a current sample is advisory only.
+  const display = keychain?.display;
+  let presence: ReturnType<typeof displayPresence> | undefined;
+  const sampleForDisplay: NonNullable<ProviderResolver['sampleForDisplay']> = async (
+    id,
+    signal,
+  ) => {
+    if (!display || signal.aborted || !isBuiltInLlmProviderId(id) || !endpointCurrent(id))
+      return () => undefined;
+    const generation = display.generation();
+    const snapshot = binding(id);
+    const valid = () => {
+      if (signal.aborted || generation !== display.generation() || !endpointCurrent(id))
+        return false;
+      const current = binding(id);
+      return snapshot.identity === current.identity && snapshot.reference === current.reference;
+    };
+    if (!snapshot.active) {
+      let consumed = false;
+      return () => {
+        if (consumed) return;
+        consumed = true;
+        return valid() && interruptedRow(id, registration(id))
+          ? { status: 'repair-required', keychainHealth: 'unknown' }
+          : undefined;
+      };
+    }
+    const revision = JSON.stringify([snapshot.identity, snapshot.reference]);
+    presence ??= displayPresence(display);
+    let sample = await presence(keychainAccount(id), revision, signal, valid);
+    return () => {
+      const status = sample;
+      sample = undefined;
+      if (status === undefined || !valid()) return;
+      if (status === 'present')
+        return {
+          status: 'usable',
+          source: { kind: 'keychain', label: 'OS keychain' },
+          keychainHealth: 'available',
+        };
+      return resolveEnvironment(id, status === 'absent' ? 'available' : 'unavailable').observation;
     };
   };
   // A fresh adapter (for example an auxiliary call after reconfiguration)
@@ -1189,7 +1325,7 @@ export function createProviderResolver(
         )
       : undefined;
   };
-  return {
+  const resolver: ProviderResolver = {
     endpointCurrent,
     endpointSha256: (id) => {
       if (!endpointCurrent(id)) return undefined;
@@ -1271,13 +1407,13 @@ export function createProviderResolver(
       return matches(source, fingerprint(source, live.key));
     },
     keyFor: (id, observeSource) => {
-      if (isBuiltInLlmProviderId(id) && !endpointCurrent(id))
-        throw new CliError(
-          'invalid_invocation',
-          'This provider address changed. Reopen Relavium before using it.',
-        );
       if (reviewed !== undefined && !isBuiltInLlmProviderId(id)) return '';
       const result = resolveKey(id);
+      if (result.changed)
+        throw new CliError(
+          'invalid_invocation',
+          'This provider ' + result.changed + ' changed. Reopen Relavium before using it.',
+        );
       if (result.key === undefined) {
         throw new CliError(
           'invalid_invocation',
@@ -1289,10 +1425,14 @@ export function createProviderResolver(
     },
     hasKey: (id) => resolveKey(id).key !== undefined,
     availability: (id) => resolveKey(id).observation,
+    ...(display ? { sampleForDisplay } : {}),
     ...(options.credentialSurface === undefined
       ? {}
       : { credentialSurface: options.credentialSurface }),
   };
+  if (resolver.hasKey && resolver.captureConnection)
+    nativePairs.set(resolver.hasKey, resolver.captureConnection);
+  return resolver;
 }
 
 /** A confirmed recipient must survive a rebuild and the asynchronous wait

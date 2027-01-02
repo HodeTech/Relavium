@@ -3487,3 +3487,129 @@ draft. Delay the opening and send the next key before the frame
 mounts. Then withdraw one source during a reordered saved review,
 reduce the remaining budget and inspect the unaffected evidence.
 Change the policy during the next write and verify rollback.
+
+## PR 118 merge checkpoint
+
+[PR #118](https://github.com/HodeTech/Relavium/pull/118) merged on
+2027-01-01 at 11:18:19 UTC. Commit `fe71ba151` joins `425c2e2af`
+and `266b1f411`. The latter and the merge have the same Git tree,
+`39282b9dc306c699933a041a6976d95a0d32533b`. The eight steps, the
+[two follow-ups](remaining-action-plan.md#development-disposition--2027-01-01),
+[review corrections](pr-118-follow-up.md) and
+[dependency changes](pr-118-dependencies.md) are on `main`.
+
+- The [PR head](https://github.com/HodeTech/Relavium/actions/runs/53123568837)
+  had 50 passing and four skipped checks. Sonar passed its five conditions.
+  Local checks on Apple Silicon with Node 22.23.1 and pnpm 9.12.3
+  passed lint, typecheck, build and 56,320 workspace tests. 127 tests
+  skipped. The tools suite passed 1,320 tests.
+- [Package coverage](https://github.com/HodeTech/Relavium/actions/runs/53123568837/job/164505418753)
+  was 92.40% lines and 87.59% branches in aggregate. The three separate
+  phase thresholds still require individual results.
+- See the [installed record](qualification-results.md#pr-118-final-package)
+  and the separate [merge run](https://github.com/HodeTech/Relavium/actions/runs/53130999491).
+  Identical source trees do not establish identical archive bytes.
+  The [phase exit gate](../phase-2.7-agent-workflow-coordination.md#exit-gate)
+  and public release remain separate decisions.
+
+## Post-merge qualification · 2027-01-01
+
+Follow the [qualification record](uat-2/after-merge.md) for candidate
+identities, installation, provider evidence, controls, withdrawals
+and [offline checks](uat-2/after-merge-checks.md). These changes are on
+`development` after the PR 118 merge.
+
+- `65b3621e7` through `ac96fe1fd` remove unnecessary draft pricing.
+  `6a7ce32fa` through `64f286e2a` cover transport cancellation, joins,
+  accounting and admitted time. The qualified hosts retain invocation
+  tracking. Check the separate untracked-chain limitation.
+- `e36fd2ef4` and `2c333f9de` add ordered answers and reject ambiguous
+  numbers and repeated keys. `689365e0b` limits the advertised read
+  arguments. The tool still checks every actual read.
+- `fff337afa` and `fa5e88260` address the observed Windows repair and
+  candidate handoff checks. Remote platform and gate confirmation
+  remain outstanding.
+- `ba2774eb6` checks current authority around all grants for the
+  frozen originals. The first review identified a test gap.
+  `51769aa55` asserts loss during the last callback directly. The
+  five focused tests passed. Two fresh reviewers and the independent
+  security sitting found no remaining issue in that change. The
+  installed host receives the input through the operator fixture.
+  Keep fixture revision and archive digest together.
+
+## Distribution and release qualification · 2027-01-01
+
+The [run record](uat-2/recovery-and-dispatch.md) covers the installed
+archives, live outcomes, recovery, time and local exposure. These
+revisions follow PR 118 on development. No public package changed.
+
+- [ADR-0305](../../../decisions/0305-read-a-pinned-set-through-one-local-view.md)
+  binds a single virtual view to five independently authorized reads.
+  From `35bdaf501` through `ef067ec36`, reject a second request on
+  unusable evidence and distinguish verdict errors in Activity.
+- From `316f640f0` through `b8f105dbe`, preserve provisional exposure
+  on interrupted untracked reads and a settled buffered price. The
+  operator's prior disposition keeps earlier unverified calls separate.
+- [ADR-0306](../../../decisions/0306-keep-template-reads-from-activating-skipped-routes.md)
+  separates activation from ordering. From `085e8cda9` through
+  `1a81b5935`, carry routes in the graph, align preflight and reject
+  inconsistent checkpoints before resuming. A rehearsal caught the
+  original erroneous ready path on missing evidence.
+- From `4df46874f` through `59a92c9e8`, account for the active reader
+  clocks without borrowing a start or extending the deadline. The
+  second review verified the regression at sibling settlement.
+- `5dca706e2` narrowed a native witness to one account. The first
+  reviews identified the refreshed-only model case. `2041b7763`
+  requires shipped and live ownership. Two fresh reviews found no
+  further blocking issue. `ed47f2107` also checks model hiding.
+- The synthetic [workflow](../../../../tools/coordination-controls/dispatch-study.mjs)
+  includes the failed proposals and their corrections in the study.
+  Two further reviews covered team-size controls and the evening
+  cases. `cb97a9c66` tests the exact changed fee and revision.
+
+Keep the [remaining plan](remaining-action-plan.md) and phase exit
+gate open. Local status does not attest remote CI or platform coverage.
+
+## 2027-01-01 · Reader timing and engineering decisions
+
+[ADR-0307](../../../decisions/0307-budget-extra-reader-time-at-claim.md)
+and the [new study](uat-2/reader-time-and-triage.md) follow the
+[earlier release failures](uat-2/recovery-and-dispatch.md#decision-on-large-groups).
+Work stayed on development.
+
+- `6b534dbee` records the decision. `bf785e043` binds the reviewed
+  range to the host offer, admission, holds and dispatch. The
+  first reviews found delayed final callbacks. `1a00903e3` rejects
+  late answers while preserving the receipts. A fresh review
+  requested the granted time in history. Repetition also reproduced
+  expiry rounding at fractional starts. `bcfb0e91c` fixes both.
+  The installed study uses that archive.
+- `21dce3d67` separates the deterministic receipt check from
+  the model votes. Two independent reviews identified rounded
+  fractions. `389c1a8f8` checks the original numeric spelling
+  and plan digest. A second round exposed a sparse in-memory
+  attempt list. `24e6cfa82` rejects that omission as well.
+- `c50eab1f5` compares engineering investigations. First reviews
+  found ambiguous inputs and a missing gate preview. `a911c38f9`
+  verifies the actual role messages, models, efforts, preview
+  and report disposition. The second round clarified two more
+  prompts in `72426b29c`. `63470e1d9` groups the same work under
+  four investigators. `712bd8b3e` isolates experiment mutations
+  and binds every case ID to its text. Independent second reviews
+  found no further blocker.
+
+The final installed cohorts covered both hosts at 200 with
+a clean review, one repair and a controlled stop. The extra limits
+did not prevent every failure. The study retains the incomplete
+sessions, stale verdict controls, and reservations independently.
+The [usage ledger](uat-2/reader-time-and-triage.md#usage-in-this-study)
+keeps scripted, priced and unresolved activity separate.
+
+Two independent rounds reviewed the evidence from `d710435e7`.
+`d39f692ac` corrects the timing total and opening charges, records
+the exact N07 decision error, checks the reviewed states and isolates
+local store time. The second review tightened the chronological
+prerequisites, treatment of disputed attempts and invalid responses.
+The original provider outcomes remain unchanged.
+
+The [remaining plan](remaining-action-plan.md) still owns qualification.

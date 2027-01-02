@@ -1,8 +1,56 @@
 # Phase 2.7 user acceptance · UAT 2
 
-> In progress · 2027-01-01 · Development controls repeated · Acceptance held
+> In progress · 2027-01-02 · Development controls repeated · Acceptance held
 
 ## Execution status
+
+Start with [quality before speed](quality-first.md) for the new
+development decisions and measured limits. The first 32 source
+workflows returned 13 exact results. Compare the scripted fault
+controls and registry load trials separately. All eight
+[200-position runs](quality-first.md#two-hundred-positions-on-the-native-path)
+verified every position. All four concurrent with the CLI suite
+exceeded 60 seconds. These runs used scripted responses and a
+disposable macOS account. The original reported
+charges remain reserved under [individual decisions](quality-first.md#r1-owner-decisions).
+
+The [verified handoff study](verified-handoffs.md) tests mandatory
+inspection, answer checks and receipt matching. One of nine live
+graphs was exact. A new uncertain charge stopped the series. After
+review, 300 scripted controls exercised the revised graph. CLI timing
+and asynchronous display checks have separate evidence.
+
+The [reader and coordination study](reader-coordination.md) traces
+the account checks, compares turn delays and scores 37 live fixed
+workflows against their inputs. One request remains unresolved and
+two planned workflows were withheld. Keep these exploratory cases
+separate from the blind campaign.
+
+The [scale and quality study](scale-and-quality.md) reports two live
+four-gap repairs on a 200-position plan, 248 chat submissions,
+diagnosis and grader controls, twelve physical project candidates
+and a source-checked workflow comparison. Retain two new unresolved
+calls. Exact answers and complete teams are separate measures.
+
+The [operating limits follow-up](operating-limits.md) records the
+Home account checks, recovery and live four-omission repairs at 100
+positions on both hosts. Keep the withheld Home trial and the
+unresolved workflow charge. The project comparisons and blind
+controls remain development evidence.
+
+The [reader time and engineering study](reader-time-and-triage.md)
+records complete live 200-position reviews on both installed hosts,
+the unsuccessful attempts, and comparisons of effort, panel size,
+receipt grading and reviewed local changes. Keep the blind matrix
+and participant study separate.
+
+The [live dispatch and recovery study](recovery-and-dispatch.md)
+covers a 30-agent workflow, the reader clock and a fresh judge challenge.
+Keep the failed designs and all unresolved charges in the record.
+
+See the [post-merge record](after-merge.md) for the separate installed
+series, model assessment and outstanding human evidence.
+Use the [offline checks](after-merge-checks.md) to reconcile scores and costs.
 
 The [first live results](results-2026-12-31.md) cover 90 DeepSeek Flash
 submissions and 269 metered calls. **An ordinary workflow completed with

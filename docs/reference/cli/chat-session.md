@@ -490,7 +490,7 @@ A small, **alias-free**, curated set of slash commands drives the REPL itself (n
 | `/cost --receipts` | Review the conversation's open USD receipts, also available with `[v]` in the cost popup. Compare the UTC time, provider, route, model and amount with the original account's billing history. Each local reference identifies a record in this conversation. A pending dispatch or unknown outcome shows the reserved estimate. A measured receipt awaiting session accounting shows the charge. Contact the provider when the records disagree. This report is read-only and sends no request. `/cost --release` cannot remove these holds or authorize a retry. See [ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md). |
 | `/mode [name]` | Switch the chat **mode** — `ask` / `plan` / `accept-edits` / `auto` (**2.5.E**, below); bare interactive `/mode` opens the [mode popup](#the-mode-popup-mvp-11-unit-8-2026-11-27): one list, where `Enter` uses a mode in this chat and `[s]` saves it as the startup default. In idle Home it configures startup only ([home.md](home.md#mode-on-the-bare-home-mvp-11-unit-8-2026-11-27)). `Shift+Tab` cycles current modes without saving. |
 | `/thinking` | Show / hide the collapsible **reasoning ("thinking") panel** (**2.5.H**; also `Ctrl+T`). A pure UI-view toggle (no session/engine effect); the panel is only rendered while the model is actually streaming reasoning. Default collapsed. Chat-only. |
-| `/doctor` | Run a setup health check (**2.5.C S5**). On an interactive chat or the bare Home it is a **report popup** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §8): a heading with the dominant outcome and one row per check (a glyph, a name, a status word and a short detail); a plain or `--json` chat prints the same checks as a text **notice**. Fast tier: OS keychain reachable · config valid · wired tool capabilities · provider keys (a presence check that warns at zero; it displays no key and sends nothing). `↑/↓` select a row, `Enter` shows its detail and what to do, `[r]` runs the fast checks again, `[c]` copies, `Esc` closes. The **deep** tier is `[d]` (or a typed `/doctor --deep`, which opens the consent line directly): it offers potentially paid text checks and shows the live session's MCP status (the bound agent's connected servers, skipped tools and the built-in chat's last observed attachment status). The noninteractive report skips generation. The interactive **consent line** names each origin, model, protocol and bound and is answered only by `Ctrl+Y`, after the line was drawn and measured; `Esc` aborts a run in flight. The `--deep` MCP tier is **read-only** — it reports the already-connected session, never a fresh connect/spawn (a security-review decision). Available in **both** the chat and the bare Home (pre-chat diagnostics; the Home's popup offers the deep tier as well). |
+| `/doctor` | Run a setup health check (**2.5.C S5**). On an interactive chat or the bare Home it is a **report popup** ([ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §8): a heading with the dominant outcome and one row per check (a glyph, a name, a status word and a short detail); a plain or `--json` chat prints the same checks as a text **notice**. The quick tier checks keychain reachability, configuration, tool capabilities and [provider availability](provider-and-model-management.md#quick-connection-checks). It displays no key and sends no model request. `↑/↓` select a row, `Enter` shows its detail and what to do, `[r]` runs the fast checks again, `[c]` copies, `Esc` closes. The **deep** tier is `[d]` (or a typed `/doctor --deep`, which opens the consent line directly): it offers potentially paid text checks and shows the live session's MCP status (the bound agent's connected servers, skipped tools and the built-in chat's last observed attachment status). The noninteractive report skips generation. The interactive **consent line** names each origin, model, protocol and bound and is answered only by `Ctrl+Y`, after the line was drawn and measured; `Esc` aborts a run in flight. The `--deep` MCP tier is **read-only** — it reports the already-connected session, never a fresh connect/spawn (a security-review decision). Available in **both** the chat and the bare Home (pre-chat diagnostics; the Home's popup offers the deep tier as well). |
 | `/compact` | **Model-summarise** the conversation so far to reclaim context — an LLM call ([ADR-0062](../../decisions/0062-context-compaction-and-cli-history-commands.md), **2.5.F**; see § Context compaction below). Reports context-token estimates, known summary-token observations (qualified when incomplete), and a summary preview as a **notice**. Acknowledged summariser money remains in the session's qualified totals and `/cost`. Checks the bound agent's [memory policy](../contracts/agent-yaml-spec.md#conversational-memory) before showing progress; a policy refusal names why without starting a call. Effect `write` (spends tokens). Chat-only. |
 | `/trim [n]` | **Deterministically** drop older messages down to the last `n` (default `[chat].max_messages`), **no LLM call** (ADR-0062, 2.5.F); keep a user boundary even if that retains an extra message. Checks the [memory policy](../contracts/agent-yaml-spec.md#conversational-memory) before missing/invalid-bound notices. When permitted, a bare `/trim` with no config bound prints an actionable notice; a bound larger than the history is a reported no-op. Chat-only. |
 | `/models` | Open the interactive [model picker](provider-and-model-management.md#model-picker-and-preferences). Apply a [model switch](#model-reseat-models) to this chat or choose the available scope for future chats. |
@@ -2088,6 +2088,12 @@ even when another key moves the selection or closes the view. Release the key
 and press it again to act on the restored card. Terminals without
 key event labels have only a short repeat guard.
 
+- Check the active time per reader before confirming. With a range,
+  a reader can receive extra time from the remaining group budget
+  when it starts. Inspect the reader's **active limit** in Activity.
+  While the live review is available, open a finished attempt
+  to see the limit on the claimed event. Saved reviews omit it.
+  A late answer can still cost money even if it cannot support a result.
 - Pause new readers to let active readers finish. Pause new
   spending to hold further requests too. Sent requests can
   still incur charges. Known charges can appear before the
@@ -2125,15 +2131,17 @@ key event labels have only a short repeat guard.
   stop completed work or a replacement in a new generation.
   A missing comparison can delay the distribution of spare
   rechecks. Stop remaining work to cancel the entire release.
-- Review a replacement only for an eligible unresolved reading.
-  While the progress or readings view is open, a short notice
-  flags a gap or a replacement decision. Open the cost row to
-  compare unused starts with the new limit. Check the extra
-  allowance for one reader and the maximum for all remaining
-  work together. Approve a replacement before the displayed
-  cutoff. It leaves time for the remaining work and comes
-  before live inspection ends. Esc
-  leaves the gap open and the existing limit in place.
+- If a reading is missing, open the cost row in Activity. Compare unused
+  starts, the proposed limit, the extra cost and the maximum for all
+  remaining work. For two gaps, choose **Review 2 replacements**.
+  The preview lists each affected attempt and occurrence. Up to four
+  missing readings can share one decision.
+  Check the entire list before approving. The cutoff leaves time for
+  the remaining work. Esc keeps the gaps and existing limit in place.
+  Disputed evidence, uncertain cost, a previous replacement round or
+  insufficient headroom can prevent an offer. A check marked **no longer
+  selected** retains its history without a new start. See the
+  [release rules](../contracts/delegation-io.md#release-selection).
   Review a partial answer to see the exact omissions.
   Accepting those omissions ends this review with gaps.
 - If Activity reports **cost uncertain**, the amount shown covers
@@ -2163,9 +2171,16 @@ after the live view closes. Check Saved reviews for gaps and
 
 In an enabled host reopen the original chat and choose
 **Activity → Agents → Saved reviews**. Inspect coverage, individual
-positions, recorded spend and unresolved attempts. This local
-view cannot resume work or establish current source versions.
-No model request is needed. To remove evidence, first dismiss
+positions, recorded spend and unresolved attempts. **Historical coverage**
+separates pending calls, calls with unknown usage, unpriced calls
+and attempts without a usage record. Several calls can belong to one
+attempt. Check `/cost` and provider usage before continuing. A late
+receipt invalidates the old view. Reopen the summary for current figures.
+Resending cannot resolve a missing receipt. This local view cannot
+resume work or establish current source versions. Inspection makes
+no model request.
+
+To remove evidence, first dismiss
 the live review. Select a position and press **d** or choose
 **Remove this review**. Check all the positions affected, press
 Enter and confirm with Ctrl+Y. Esc leaves the evidence in place.
@@ -2442,6 +2457,26 @@ The fixed file cannot carry these restrictions or change the
 requested effort to make a task eligible. For a completed project review
 still held in this chat, open **Read detail** in Activity to check why
 the fixed workflow is unavailable.
+
+New fixed files pair each model step (`reader-1`, `reader-2`, …)
+with a local check (`task-1`, `task-2`, …). Each reader requires a
+confirmed answer. The check rejects a blank report before passing it
+on, including at the final step. Checks make no model requests.
+For new fixed readers whose sole tool is a root listing, the workflow
+also [requires one complete inspection](../contracts/workflow-yaml-spec.md#agent-node).
+Review the result in Activity. If the expected snapshot differs, check
+the source version before continuing. Exploratory readers and existing
+files keep their original grants. A completed report can still contain
+errors or omissions. Compare it with the original evidence. A last
+tool name alone cannot confirm which files the reviewer inspected.
+
+Existing workflows keep their declared output rules. An inline run can
+finish with a warning about empty or unconfirmed answers. Inspect the
+affected steps in **Activity → Workflows**. If one step fails while
+another is sending a request, check `/cost` before retrying. Known
+charges can exclude work still awaiting a receipt. A known token count
+may also lack a price. Only a matching final receipt can replace partial
+usage for that invocation. Do not send the task again to find its price.
 
 Use **Release context** to forget the selected idle reviewer’s
 conversation. Check the run, reviewer and recipient. **Cancel** keeps

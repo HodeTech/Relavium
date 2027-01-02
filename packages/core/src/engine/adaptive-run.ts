@@ -18,6 +18,11 @@ import {
 } from '@relavium/shared';
 import { linkedWorkflowAction } from '../tools/adaptive-workflow.js';
 
+// Keep capacity for the planner, synthesis and final handoff. The same
+// reserve bounds the advice shown to the active planner.
+const plannerRequestReserve = 3;
+export const workerRequestReserve = plannerRequestReserve + 1;
+
 export interface AdaptiveAssignment {
   readonly id: string;
   readonly role: AdaptiveStage;
@@ -152,16 +157,20 @@ function contained(source: AdaptiveAssignment, next: AdaptiveAssignment) {
     ),
   );
 }
-function validGraph(jobs: ReadonlyMap<string, Job>, reserveJoin: boolean): boolean {
+// Both admission and forecasting count edges in the whole graph, including
+// jobs that depend on discovery alongside an earlier review.
+function dependencyFanOut(jobs: ReadonlyMap<string, Job>) {
   const fanOut = new Map<string, number>();
   for (const { assignment } of jobs.values()) {
-    for (const dep of assignment.dependsOn) {
-      const count = (fanOut.get(dep) ?? 0) + 1;
-      // Synthesis consumes every usable review, including intermediates.
-      const reserved = reserveJoin && dep !== 'scout';
-      if (!jobs.has(dep) || count + Number(reserved) > cap.fanOut) return false;
-      fanOut.set(dep, count);
-    }
+    for (const dep of assignment.dependsOn) fanOut.set(dep, (fanOut.get(dep) ?? 0) + 1);
+  }
+  return fanOut;
+}
+function validGraph(jobs: ReadonlyMap<string, Job>, reserveJoin: boolean): boolean {
+  for (const [dep, count] of dependencyFanOut(jobs)) {
+    // Synthesis consumes every usable review, including intermediates.
+    const reserved = reserveJoin && dep !== 'scout';
+    if (!jobs.has(dep) || count + Number(reserved) > cap.fanOut) return false;
   }
   const depths = new Map<string, number>();
   function depth(id: string): number {
@@ -266,6 +275,60 @@ export class AdaptiveRun {
   get running() {
     return [...this.#running.keys()];
   }
+
+  /** Estimate the next optional revision from admissions, including reservations
+   * that never reached the provider. Never promise capacity over unfinished work.
+   * Each actual operation and request still goes through normal admission. */
+  nextReviewBudget() {
+    if (
+      this.#phase !== 'active' ||
+      this.#linked ||
+      !this.#plan ||
+      this.#running.size ||
+      this.#jobs.has('synthesis') ||
+      [...this.#jobs.values()].some((job) => job.state !== 'usable')
+    )
+      return;
+    const synthesis = Number(!!this.#plan.synthesis);
+    const taskSlots = cap.tasks - this.#jobs.size - synthesis;
+    if (taskSlots < 1) return { limitedBy: 'tasks' } as const;
+    const revisions = cap.revisions - this.#revision - synthesis;
+    if (revisions < 1) return { limitedBy: 'revisions' } as const;
+    // Revise, observe, join and an observation after any synthesis.
+    const operations = cap.operations - this.#ops.size - this.#invalid - (3 + synthesis);
+    if (operations < 0) return { limitedBy: 'operations' } as const;
+    // The planner must still be able to request the revision on the old
+    // counter. On the fresh one allow an observation before the join.
+    const current = this.#requests.get(this.#revision) ?? 0;
+    const oneRead = 2; // one tool round and one report
+    const available = cap.requests - this.#total - 2 - workerRequestReserve;
+    if (current + plannerRequestReserve >= cap.perRevision || available < oneRead)
+      return { limitedBy: 'requests' } as const;
+    // A single repair also needs a decision and observation. Do not
+    // count it as a second reviewer or waive separate approval.
+    const repair = 2 + oneRead;
+    const oneReadRepairIncluded =
+      revisions > 1 &&
+      operations >= 2 &&
+      this.#repaired.size < cap.repairs &&
+      available >= oneRead + repair;
+    const workerRequests = Math.min(
+      cap.perRevision - workerRequestReserve - 1,
+      available - (oneReadRepairIncluded ? repair : 0),
+    );
+    // workerRequests assumes a single observation. Separate completions
+    // can each need a planner request AND an operation. Add back that
+    // first observation when sizing a wave with one per reviewer.
+    const maxOneReadWave = Math.min(
+      this.#concurrency,
+      taskSlots,
+      operations + 1 - (oneReadRepairIncluded ? 2 : 0),
+      Math.floor((workerRequests + 1) / (oneRead + 1)),
+    );
+    // A full scout can still leave room for checks of earlier reviews.
+    const scoutEdgesRemaining = cap.fanOut - (dependencyFanOut(this.#jobs).get('scout') ?? 0);
+    return { workerRequests, maxOneReadWave, scoutEdgesRemaining, oneReadRepairIncluded } as const;
+  }
   #tick(now: number) {
     if (!Number.isFinite(now) || now < this.#now || now >= this.#deadline) this.stop('interrupted');
     this.#now = Math.max(this.#now, Number.isFinite(now) ? now : this.#deadline);
@@ -312,8 +375,8 @@ export class AdaptiveRun {
       if (owner === 'reply') return 0;
       if (owner === 'observation') return 1;
       if (task?.assignment.role === 'synthesis') return 2;
-      if (task) return 4;
-      return 3;
+      if (task) return workerRequestReserve;
+      return plannerRequestReserve;
     };
     const reserve = resolveReserve();
     if (

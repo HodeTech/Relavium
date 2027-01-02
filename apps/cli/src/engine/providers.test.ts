@@ -6,7 +6,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import {
+  releaseCoversTurnProbe,
+  turnCredentialProbe,
   createProviderResolver,
+  assertRequiredProviderConnections,
   KNOWN_PROVIDER_IDS,
   KNOWN_PROVIDERS,
   neededProviderIds,
@@ -230,6 +233,41 @@ ${OUTPUT}`,
     );
     expect(neededProviderIds(def)).toEqual(['anthropic', 'gemini']);
   });
+
+  it.each([false, true])(
+    'only preflights a branch with a real alternate route (explicit %s)',
+    (extra) => {
+      const def = parse(
+        `  agents:
+    - { id: reader, model: claude-haiku-4-5, provider: anthropic, system_prompt: Report }`,
+        `${INPUT}
+    - { id: choose, type: condition, expression: 'false', branches: [{ when: true, target_node: maybe }], default: out }
+    - { id: maybe, type: agent, agent_ref: reader, prompt_template: '{{run.outputs["start"] | json}}' }
+${OUTPUT}`,
+        `    - { from: start, to: choose }
+    - { from: maybe, to: out }
+${extra ? '    - { from: start, to: maybe }' : ''}`,
+      );
+      expect(neededProviderIds(def)).toEqual(extra ? ['anthropic'] : []);
+      const check = () =>
+        assertRequiredProviderConnections(
+          def,
+          new Map([
+            [
+              'maybe',
+              {
+                provider: 'anthropic',
+                model: 'claude-haiku-4-5',
+              },
+            ],
+          ]),
+          [],
+          'shell',
+        );
+      if (extra) expect(check).toThrow("Node 'maybe' cannot run.");
+      else expect(check).not.toThrow();
+    },
+  );
 
   it('preflights the target selected by every condition branch and its explicit default', () => {
     const def = parse(
@@ -716,6 +754,33 @@ describe('createProviderResolver custom endpoints (2.5.G S9 / ADR-0065 §3–4)'
       updatedAt: '2026-01-01T00:00:00.000Z',
     };
   }
+
+  it('requires the matching native probe and fresh release witness on each Home check', () => {
+    const env = { RELAVIUM_OPENAI_API_KEY: 'original' };
+    const resolver = createProviderResolver(env);
+    const target = { provider: 'openai', model: 'test-model' } as const;
+    const probe = turnCredentialProbe(resolver, target);
+    const covered = (p = resolver, check = probe) =>
+      releaseCoversTurnProbe(p, check, target.provider, target.model);
+    const current = resolver.captureConnection?.('openai');
+    expect(covered()).toBe(true);
+    expect(covered({ ...resolver })).toBe(true);
+    expect(covered(resolver, () => false)).toBe(false);
+    expect(covered({ ...resolver, hasKey: () => false })).toBe(false);
+    expect(covered({ ...resolver, captureConnection: () => () => true })).toBe(false);
+    expect(covered(createProviderResolver(env))).toBe(false);
+    expect(covered(resolver, turnCredentialProbe(resolver, undefined))).toBe(false);
+    expect(releaseCoversTurnProbe(resolver, probe, 'deepseek', target.model)).toBe(false);
+    expect(releaseCoversTurnProbe(resolver, probe, 'openai', 'other')).toBe(false);
+    expect(probe()).toBe(true);
+    expect(current?.()).toBe(true);
+    env.RELAVIUM_OPENAI_API_KEY = 'replacement';
+    expect(probe()).toBe(true);
+    expect(current?.()).toBe(false);
+    env.RELAVIUM_OPENAI_API_KEY = '';
+    expect(probe()).toBe(false);
+    expect(current?.()).toBe(false);
+  });
 
   it('retains the reviewed key during a host replacement and through the first dispatch', () => {
     const env = { RELAVIUM_OPENAI_API_KEY: 'original' };

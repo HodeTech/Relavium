@@ -1,6 +1,16 @@
 # Phase 2.7 implementation workspace
 
-> Under review on `development` · 2027-01-01 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
+> Implementation on `main` · Qualification open · 2027-01-02 · [Phase 2.7](../phase-2.7-agent-workflow-coordination.md) · [Current work](../../current.md) · [Glossary](../../../glossary.md)
+
+Start at the [merge checkpoint](implementation-log.md#pr-118-merge-checkpoint)
+and [post-merge order](remaining-action-plan.md#post-merge-order).
+The [qualification record](uat-2/after-merge.md) includes
+[offline checks](uat-2/after-merge-checks.md) and separates first
+attempts, diagnosis, recovery and independent model grades.
+
+For the current source candidate read [quality before speed](uat-2/quality-first.md).
+It separates host timings, scripted controls, exact live judgments
+and remaining charges from release acceptance.
 
 Read the [PR #118 follow-up](pr-118-follow-up.md) for corrections after
 `24bd72070` and the limits of the earlier measurements. The
@@ -25,6 +35,9 @@ uses a clean local package and scripted replies.
 See the [two follow-up steps](implementation-plan.md#remaining-action-plan--2027-01-01),
 [implementation and corrections](implementation-log.md#2027-01-01--remaining-work-on-development)
 and [current dispositions](remaining-action-plan.md#development-disposition--2027-01-01).
+The [bounded reader and engineering trials](uat-2/reader-time-and-triage.md)
+cover installed results, incomplete runs, priced calls and the limits
+of model-only grading.
 The [reader trials](qualification-results.md#2027-01-01--direct-and-reviewed-readers)
 and [competing gate processes](qualification-results.md#u2-10--separate-shell-processes-with-identical-questions)
 are development evidence.
@@ -87,14 +100,17 @@ See the [independent installed replay](qualification-results.md#o--independent-i
 for the exact controlled profile. Three workstream checks and nine
 [exit checks](../phase-2.7-agent-workflow-coordination.md#exit-gate)
 remain. Keep the following evidence separate.
+The [new recovery and dispatch study](uat-2/recovery-and-dispatch.md)
+records the clean, repair and interruption outcomes by candidate and
+the conditions that kept a 30-agent exercise from releasing a wrong plan.
 
 | Owner | Evidence still required |
 |---|---|
 | L · Operator experience | Run the [operator study](operator-study.md) with at least eight people and real terminals, including inline screen readers. Repeat [cold Activity access](qualification-results.md#o--passive-activity-sampling), [stop and cleanup](qualification-results.md#o--visible-stop-and-active-readers) on those hosts. Preserve failures by renderer. |
-| L and O · Live release | Investigate the last unconfirmed Home reader with the [stored facts](qualification-results.md#o--two-installed-drivers-on-flash). Keep the [charge reservations](qualification-results.md#o--incremental-cost-reconciliation) and earlier unknown usage. Never resubmit an uncertain request. Require a separate fresh passing twenty-reader control before testing larger sizes and recovery in both installed hosts. |
+| L and O · Live release | Preserve the [closed and uncertain attempts](uat-2/after-merge.md#live-release-and-accounting) separately. Repeat a clean twenty on each changed candidate before any hundred. Complete the interruption, repair and evidence checks for each size and host before expanding. |
 | O · Progress and quality | [Balanced trials](qualification-results.md#o--balanced-flash-readers-on-200-checks) reached every local checkpoint but missed differences. Measure visible progress and diagnostic effort in each host. Require unseen variants and independent grading before changing routing. The [worked limits](qualification-results.md#o--deepseek-worked-limits-on-2026-12-31) cover known pairs with local decisions. |
-| O · Workflows and reliability | [Changed examples](qualification-results.md#o--source-identity-on-changed-counts) passed locally. Qualify both authored and converted journeys on new tasks, including failures, timing and human decisions. The separate model graph is outside portable conversion. [Replay](qualification-results.md#o--replay-the-sanitized-scores) checks saved grades offline. |
-| Integrated verification | Check the final revision in GitHub Actions, including applicable platform, import, coverage and packaging checks. Check the Sonar gate and its new issues separately from the [earlier issue inventory](pr-118-review.md#original-sonar-report). The [earlier checks](implementation-log.md#2026-12-31--o--final-controlled-cases-before-integrated-verification) cover a different revision. |
+| O · Workflows and reliability | [Changed examples](qualification-results.md#o--source-identity-on-changed-counts) and [three saved procedures](uat-2/after-merge.md#saved-procedures-in-clean-projects) passed locally. Qualify both authored and converted journeys on new tasks, including failures, timing and human decisions. The separate model graph is outside portable conversion. [Replay](qualification-results.md#o--replay-the-sanitized-scores) checks saved grades offline. |
+| Integrated verification | [PR checks](implementation-log.md#pr-118-merge-checkpoint) passed. Verify the [merge corrections](uat-2/after-merge.md#integrated-verification) on Windows ARM64 and in Sonar. The three individual package coverage floors passed locally. Integrated CI remains open. |
 
 Use the [claim decisions](qualification-results.md#o--which-results-apply),
 [diagnostic procedure](qualification-results.md#o--diagnose-a-reported-gap)

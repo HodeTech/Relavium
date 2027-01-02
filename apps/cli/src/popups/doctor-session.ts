@@ -12,9 +12,8 @@
  * closed or replaced lands nowhere (`PopupContext.setContent`).
  *
  * **The quick tier reads off the render.** Each probe (including confinement when the host supplies it) and each provider's
- * key PRESENCE (`availability` or `hasKey`, never a key value) runs in the work the popup starts (`startPopupWork`), one at a time with the event loop given back
- * between two, and the presence reads stop at {@link DOCTOR_PRESENCE_BOUND_MS}: a keychain that is locked or asks for access blocks the loop for
- * that read only, never a frame. Nothing here runs while the popup is drawn.
+ * key presence runs in the work the popup starts, one at a time. Quick display uses cancellable, asynchronous OS queries.
+ * The deep consent line retains its own live checks. Nothing here runs while the popup is drawn.
  *
  * **The deep tier is a consent.** `[d]` arms the line: the providers whose key is present and whose pinned destination is a known origin are
  * read ONCE, then FROZEN with their origins, and the line names those origins. `Ctrl+Y` answers it only through the host's chord guard
@@ -43,6 +42,8 @@ import { runConsentedProviderChecks, type ConsentTarget } from '../chat/doctor-d
 import {
   checkConfig,
   checkKeychain,
+  failCheck,
+  okCheck,
   checkTools,
   checkGitRead,
   warnCheck,
@@ -52,6 +53,7 @@ import {
   KNOWN_PROVIDER_IDS,
   providerEndpointOrigin,
   type ProviderKeySource,
+  type ProviderResolver,
   type ProviderKeyAvailability,
 } from '../engine/providers.js';
 import { tryCall } from '../process/attempt.js';
@@ -82,8 +84,15 @@ import { copyPopupText } from './popup-copy.js';
 import type { ChordRefusal, PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 
-/** How long the presence reads of one check may take before the rest are not read (each read is synchronous: a keychain may prompt). */
+/** Time limit for the provider scan and separately for the local reachability probe. */
 export const DOCTOR_PRESENCE_BOUND_MS = 2000;
+
+interface QuickPresence {
+  readonly observed: readonly import('../home/provider-setup-steps.js').Observation[];
+  readonly states: ReadonlyMap<ProviderId, ProviderKeyAvailability['status']>;
+  readonly present: ReadonlyMap<ProviderId, boolean>;
+  readonly unchecked: readonly ProviderId[];
+}
 
 /** A completed deep result, kept for the process under the host's scope. */
 interface KeptDeep {
@@ -156,6 +165,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
   let quick: readonly DoctorCheck[] | undefined;
   let quickProgress: string = DOCTOR_LOADING.quick;
   let quickGeneration = 0;
+  let quickController: AbortController | undefined;
   let retrying = false;
   let deepRunning = false;
   /** Whether the quick tier's last run failed: the checks step then says so (with `[r]`), whatever else lands, until a run is started again. */
@@ -205,13 +215,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     useSample: boolean,
     progress: (done: number) => void,
   ): Promise<
-    | {
-        readonly observed: readonly import('../home/provider-setup-steps.js').Observation[];
-        readonly states: ReadonlyMap<ProviderId, ProviderKeyAvailability['status']>;
-        readonly present: ReadonlyMap<ProviderId, boolean>;
-        readonly sources: ReadonlyMap<ProviderId, ProviderKeySource['kind']>;
-        readonly unchecked: readonly ProviderId[];
-      }
+    | (QuickPresence & { readonly sources: ReadonlyMap<ProviderId, ProviderKeySource['kind']> })
     | undefined
   > => {
     const observed: import('../home/provider-setup-steps.js').Observation[] = [];
@@ -255,13 +259,72 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     return { present, unchecked, sources, states, observed };
   };
 
+  /** Collect only advisory samples. Recheck each binding on publication,
+   * after the final wait. Never substitute a cached positive or a sync retry. */
+  const displaySamples = async (
+    display: NonNullable<ProviderResolver['sampleForDisplay']>,
+    signal: AbortSignal,
+    progress: (done: number) => void,
+  ): Promise<() => QuickPresence> => {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(DOCTOR_PRESENCE_BOUND_MS)]);
+    const samples = new Map<ProviderId, () => ProviderKeyAvailability | undefined>();
+    const started = now();
+    const expired = () => deadline.aborted || now() - started > DOCTOR_PRESENCE_BOUND_MS;
+    for (const [index, id] of KNOWN_PROVIDER_IDS.entries()) {
+      progress(index);
+      await pause();
+      if (expired()) break;
+      try {
+        // Expiry cancels only a pending read. Earlier samples still have
+        // to pass the lifecycle, account and route checks at publication.
+        const pending = new AbortController();
+        const cancel = () => pending.abort();
+        deadline.addEventListener('abort', cancel, { once: true });
+        try {
+          const read = await display(id, AbortSignal.any([signal, pending.signal]));
+          if (expired()) break;
+          samples.set(id, read);
+        } finally {
+          deadline.removeEventListener('abort', cancel);
+        }
+      } catch {
+        // A failed read remains unchecked.
+      }
+    }
+    return () => {
+      const observed: import('../home/provider-setup-steps.js').Observation[] = [];
+      const present = new Map<ProviderId, boolean>();
+      const states = new Map<ProviderId, ProviderKeyAvailability['status']>();
+      const unchecked: ProviderId[] = [];
+      for (const id of KNOWN_PROVIDER_IDS) {
+        const result = tryCall(() => samples.get(id)?.());
+        if (!result.ok || !result.value) {
+          unchecked.push(id);
+          continue;
+        }
+        const availability = result.value;
+        states.set(id, availability.status);
+        present.set(id, availability.status === 'usable');
+        observed.push({ id, availability });
+      }
+      return { observed, present, states, unchecked };
+    };
+  };
+
   /** Run the quick tier again (it keeps the kept deep rows). */
   const runQuick = (context: PopupContext, retry = false): void => {
     if (retrying) return;
     retrying = retry;
     quickGeneration += 1;
     const generation = quickGeneration;
-    const live = (): boolean => !context.signal.aborted && quickGeneration === generation;
+    quickController?.abort();
+    quickController = new AbortController();
+    const signal = AbortSignal.any([
+      context.signal,
+      quickController.signal,
+      ...(port.workOwner ? [port.workOwner.signal] : []),
+    ]);
+    const live = (): boolean => !signal.aborted && quickGeneration === generation;
     quick = undefined;
     quickFailed = false;
     quickProgress = DOCTOR_LOADING.quick;
@@ -276,7 +339,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       checks.push(...(port.probes.reviewer?.(false) ?? []));
       return checks;
     };
-    const publishKeys = (keys: NonNullable<Awaited<ReturnType<typeof readPresence>>>) => {
+    const publishKeys = (keys: QuickPresence) => {
       if (keys.observed.length === KNOWN_PROVIDER_IDS.length) port.checkedKeys?.(keys.observed);
       else if (keys.unchecked.length && ![...keys.present.values()].some(Boolean))
         port.checkedKeys?.(undefined);
@@ -285,7 +348,21 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       const checks: DoctorCheck[] = [];
       await pause();
       if (!live()) return;
-      checks.push(checkKeychain(port.probes.keychain));
+      if (port.probes.quickKeychain) {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(DOCTOR_PRESENCE_BOUND_MS)]);
+        let reachable = false;
+        try {
+          reachable = await port.probes.quickKeychain(deadline);
+        } catch {
+          // Never render a native failure or its cause.
+        }
+        if (!live()) return;
+        checks.push(
+          reachable && !deadline.aborted
+            ? okCheck('keychain', 'OS keychain', 'reachable')
+            : failCheck('keychain', 'OS keychain', 'unavailable'),
+        );
+      } else checks.push(checkKeychain(port.probes.keychain));
       await pause();
       if (!live()) return;
       checks.push(...localChecks());
@@ -314,10 +391,16 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       const artifacts = port.probes.globalArtifacts?.();
       if (artifacts !== undefined)
         checks.push(warnCheck('global-artifacts', 'global artifacts', artifacts));
-      const keys = await readPresence(live, true, (done) => {
+      const progress = (done: number) => {
         quickProgress = DOCTOR_LOADING.keys(done, KNOWN_PROVIDER_IDS.length);
         if (live()) refresh(context);
-      });
+      };
+      let keys: QuickPresence | undefined;
+      if (resolver?.sampleForDisplay) {
+        const samples = await displaySamples(resolver.sampleForDisplay, signal, progress);
+        if (!live()) return;
+        keys = samples();
+      } else keys = await readPresence(live, true, progress);
       if (keys === undefined || !live()) return;
       publishKeys(keys);
       checks.push(providerKeysCheck(keys.present, keys.unchecked, keys.states));

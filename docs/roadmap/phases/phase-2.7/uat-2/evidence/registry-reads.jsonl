@@ -1,0 +1,12 @@
+{"block":1,"version":0,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":431.211}
+{"block":1,"version":1,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":41.681}
+{"block":2,"version":1,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":33.879}
+{"block":2,"version":0,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":418.15}
+{"block":3,"version":0,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":384.393}
+{"block":3,"version":1,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":33.34}
+{"block":4,"version":1,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":35.264}
+{"block":4,"version":0,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":534.742}
+{"block":5,"version":0,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":409.617}
+{"block":5,"version":1,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":107.362}
+{"block":6,"version":1,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":35.396}
+{"block":6,"version":0,"get":9600,"present":7680,"absent":1920,"pending":640,"mutations":7680,"cycles":20,"ms":545.546}

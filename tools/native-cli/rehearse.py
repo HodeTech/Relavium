@@ -13,6 +13,7 @@ import tempfile
 
 from bundle import seal, sha, encode
 from exercise import run, writer_lease_test, WINDOWS, EXT, HERE
+from local_files import move_runtime_tree
 from host_build import build_host
 from smoke import check_result, SAMPLE, ROOT
 from repository import Rehearsal, Release, export_kit
@@ -199,7 +200,7 @@ def perform(work, tree, repo, output, first, *, smoke=True):
     request(updated, ["offline", second], "installed")
     current(second)
     # A crash after the old directory was moved must finish on the next launch.
-    (root / "versions" / second).rename(root / "repair-next")
+    move_runtime_tree(root / "versions" / second, root / "repair-next")
     current(second)
     request(origin, ["offline"], "error")
     current(second)

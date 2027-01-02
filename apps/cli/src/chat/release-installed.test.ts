@@ -132,6 +132,8 @@ it.skipIf(!installed).each(cases)(
     let microcents = 0;
     const dbpath = await installedDriver(home, (cwd) => {
       const releasePilot: ReleasePilot = {
+        // Exercise the separately reviewed ceiling at the largest size.
+        ...(size === 200 ? { readerCeilingMs: 10000 } : {}),
         enabled: (p, m, n) => p === provider && m === model && n === size,
         recovery: (sessionId) =>
           (access = {
@@ -189,6 +191,7 @@ it.skipIf(!installed).each(cases)(
         if (!owner) throw Error('Missing release owner');
         const v = owner.review(true);
         if (!v || !v.storage) throw Error('Missing review');
+        expect(v.readerCeilingMs).toBe(size === 200 ? 10000 : 5000);
         expect(requests).toHaveLength(0);
         const start = performance.now();
         owner.confirm(v, v.storage);
@@ -197,6 +200,25 @@ it.skipIf(!installed).each(cases)(
         await run.done;
         if (repair) {
           const initial = run.inspect();
+          // Capture counts before validating identity. Hidden history can
+          // represent revoked access or expiry even when attempts were made.
+          console.log(
+            'PACKED_BEFORE_REPAIR',
+            JSON.stringify({
+              home,
+              size,
+              elapsed: performance.now() - start,
+              attempts: initial.attempts,
+              visible: initial.history.length,
+              verified: initial.verified,
+              pending: initial.pendingReaders.length,
+              reason: initial.reason,
+              unknown: initial.unknownExposure,
+              remainingMs: initial.remainingMs,
+              storageFailed: initial.storageFailed,
+              canRepair: initial.canRepair,
+            }),
+          );
           inventory.dispositions(initial, true);
           expect(initial).toMatchObject({
             attempts: size - 1,
@@ -232,6 +254,13 @@ it.skipIf(!installed).each(cases)(
         });
         expect(requests).toHaveLength(2 * expected);
         expect(receipts).toHaveLength(status.reads);
+        for (const entry of status.history) {
+          const granted = run
+            .timing(entry.attempt)
+            .find((event) => event.phase === 'claimed')?.allowanceMs;
+          expect(granted).toBeGreaterThanOrEqual(v.readerMs);
+          expect(granted).toBeLessThanOrEqual(v.readerCeilingMs);
+        }
         inventory.dispositions(status);
         inventory.live(status, receipts);
         microcents = status.microcents;

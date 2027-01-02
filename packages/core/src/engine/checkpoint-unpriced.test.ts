@@ -191,6 +191,34 @@ describe('checkpoint price-gap compatibility (ADR-0104 / R10-MONEY-1)', () => {
     expect(state?.cumulativeCostMicrocents).toBe(0);
   });
 
+  it('counts only the durable owner receipt while retaining absolute snapshots', () => {
+    const coverage = valid({ ...base(1), type: 'cost:coverage_started', basis: 'complete' });
+    const charge = settled(3, { priced: false, invocation: invocation(1) });
+    if (charge.type !== 'cost:attempt_settled') throw new Error('expected settlement');
+    const replay = createCheckpointReconstructor();
+    for (const event of [
+      started,
+      coverage,
+      pending(2, 1),
+      valid({ ...charge, type: 'cost:updated' }),
+      valid({ ...charge, ...base(4), nodeId: 'sibling' }),
+      valid({ ...charge, ...base(5), model: 'wrong-model' }),
+    ])
+      replay.apply(event);
+    expect(replay.finish()?.cumulativeUnpricedCalls).toBe(0);
+    expect(replay.finish()?.usageCoverage?.coverage.pendingInvocations).toBe(1);
+    replay.apply(valid({ ...charge, ...base(6) }));
+    replay.apply(valid({ ...charge, ...base(7) }));
+    expect(replay.finish()?.cumulativeUnpricedCalls).toBe(1);
+    expect(replay.finish()?.usageCoverage?.coverage.pendingInvocations).toBe(0);
+    expect(replay.finish()?.unresolvedDispatches).toEqual(['agent']);
+    replay.apply(
+      valid({ ...charge, ...base(8), cumulativeUnpricedCalls: 4, cumulativeCostMicrocents: 160 }),
+    );
+    expect(replay.finish()?.cumulativeUnpricedCalls).toBe(4);
+    expect(replay.finish()?.cumulativeCostMicrocents).toBe(160);
+  });
+
   it('does not add later ledger rows already covered by an ahead-of-ledger snapshot', () => {
     const reconstructor = createCheckpointReconstructor();
     for (const event of [started, boundary(1, 420, 3)]) reconstructor.apply(event);
@@ -295,6 +323,7 @@ it('keeps native and capped calls fenced across a restart until an exact disposi
   expect(reconstructCheckpointState([...first, unsent])?.unresolvedDispatches).toBeUndefined();
   for (const conflict of [
     { model: 'another-model' },
+    { nodeId: 'sibling' },
     { invocation: { ...invocation(1), dispatchId: 'another-dispatch' } },
     { invocation: { ...invocation(1), round: 10 } },
   ]) {
@@ -302,6 +331,13 @@ it('keeps native and capped calls fenced across a restart until an exact disposi
     expect(reconstructCheckpointState([...first, receipt])?.unresolvedDispatches).toEqual([
       'agent',
     ]);
+    expect(
+      reconstructCheckpointState([...first, receipt])?.usageCoverage?.coverage.pendingInvocations,
+    ).toBe(1);
+    expect(
+      reconstructCheckpointState([...first, receipt, valid({ ...unsent, ...base(4) })])
+        ?.unresolvedDispatches,
+    ).toBeUndefined();
   }
   const late = valid({ ...unsent, ...base(4) });
   const charged = settled(3, { priced: false, invocation: invocation(1) });

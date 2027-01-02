@@ -1,6 +1,6 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import { userInfo } from 'node:os';
-import { Entry } from '@napi-rs/keyring';
+import { AsyncEntry, Entry } from '@napi-rs/keyring';
 
 import {
   checkedPermissionStateSync,
@@ -23,6 +23,9 @@ import { KeychainUnavailableError, type KeychainStore } from './keychain.js';
  */
 
 const SERVICE = 'relavium';
+// Several hosts can own distinct stores for the same OS account. Invalidate
+// pending observations conservatively on every local mutation attempt.
+let displayGeneration = {};
 
 const claimBuiltIn: NonNullable<KeychainStore['claimBuiltIn']> = async (provider) => {
   await preparePermissionState();
@@ -56,6 +59,22 @@ export function createOsKeychainStore(service: string = SERVICE): KeychainStore 
   const entry = (account: string): Entry => new Entry(service, account);
   return {
     ...(service === SERVICE ? { claimBuiltIn } : {}),
+    display: {
+      generation: () => displayGeneration,
+      read: async (account, signal) => {
+        if (signal.aborted) return;
+        const generation = displayGeneration;
+        try {
+          const value = await new AsyncEntry(service, account).getPassword(signal);
+          if (signal.aborted || generation !== displayGeneration) return;
+          return value ? 'present' : 'absent';
+        } catch {
+          if (signal.aborted || generation !== displayGeneration) return;
+          incident('credential_failed');
+          return 'unavailable';
+        }
+      },
+    },
     get: (account) => {
       try {
         return entry(account).getPassword(); // `null` for an absent entry — not an error in @napi-rs/keyring
@@ -70,6 +89,7 @@ export function createOsKeychainStore(service: string = SERVICE): KeychainStore 
       }
     },
     set: (account, secret) => {
+      displayGeneration = {};
       try {
         entry(account).setPassword(secret);
       } catch (err) {
@@ -82,6 +102,7 @@ export function createOsKeychainStore(service: string = SERVICE): KeychainStore 
       }
     },
     delete: (account) => {
+      displayGeneration = {};
       try {
         return entry(account).deletePassword();
       } catch (err) {

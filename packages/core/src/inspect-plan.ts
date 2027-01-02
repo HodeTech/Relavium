@@ -166,6 +166,11 @@ function inspect(vertex: PlanVertex, plan: RunPlan, stage: number) {
     route: route(config),
     attempts: retry?.max ?? 1,
     ...(config.kind === 'agent' && config.node.require_answer && { requiredAnswer: true }),
+    ...(config.kind === 'agent' &&
+      config.node.require_read && {
+        requiredRead: config.node.require_read.tool,
+        snapshotInput: config.node.require_read.snapshot_input,
+      }),
     validatedOutput:
       ('output_schema' in config.node && config.node.output_schema !== undefined) ||
       (config.kind === 'agent' && config.resolvedAgent?.output_schema !== undefined),

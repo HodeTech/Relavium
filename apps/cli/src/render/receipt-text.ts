@@ -1,4 +1,9 @@
-import type { CostAttemptSettledEvent, RunEvent, UsageCoverage } from '@relavium/shared';
+import {
+  UsageCoverageFold,
+  type CostAttemptSettledEvent,
+  type RunEvent,
+  type UsageCoverage,
+} from '@relavium/shared';
 import { formatUsdExact } from './notation.js';
 import { reportedCostParts } from './tui/format.js';
 import { addReceipt, type Meter, usageQualification } from './usage-summary.js';
@@ -65,12 +70,13 @@ export function receiptKey(event: RunReceiptEvent): string | undefined {
 const emptyMeter: Meter = { tokens: 0, calls: 0, incomplete: false };
 
 /** The durable per-attempt event, not its transient cost update, owns each
- * token. Retain correlation only for provisional partial receipts. A later
+ * token. Retain correlation only for outstanding receipts. A later
  * settlement replaces its own partial observation, never another model's. */
 export class RunReceiptText {
   #complete = emptyMeter;
   #partial = emptyMeter;
   readonly #pending = new Map<string, Components>();
+  #openings?: UsageCoverageFold;
   #media = false;
   #unpriced = 0;
   #hasBasis = false;
@@ -80,6 +86,9 @@ export class RunReceiptText {
     // A failed workflow ledger append is still delivered, with unchanged
     // authoritative coverage. It supplies no receipt (ADR-0078).
     if (event.type.startsWith('cost:') && event.usageCoverage !== undefined) return;
+    if (event.type === 'cost:usage_pending' || event.type === 'cost:coverage_started')
+      this.#openings ??= new UsageCoverageFold();
+    if (this.#openings && !this.#openings.applyDurable(event)) return;
     if (event.type === 'cost:coverage_started') this.#hasBasis = event.basis === 'complete';
     if (
       event.type === 'media_job:submitted' ||
@@ -89,12 +98,9 @@ export class RunReceiptText {
     if (event.type !== 'cost:attempt_settled' && event.type !== 'cost:usage_disposition') return;
     const key = receiptKey(event);
     if (event.type === 'cost:attempt_settled') {
-      const settleReceipt = () => {
-        if (key !== undefined) this.#pending.delete(key);
-        this.#complete = addReceipt(this.#complete, event);
-        if (!event.priced) this.#unpriced++;
-      };
-      settleReceipt();
+      if (key !== undefined) this.#pending.delete(key);
+      this.#complete = addReceipt(this.#complete, event);
+      if (!event.priced) this.#unpriced++;
       return;
     }
     if (event.disposition.kind === 'official_refusal') this.#refused = true;

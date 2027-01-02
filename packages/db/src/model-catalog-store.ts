@@ -413,6 +413,17 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
       )
       .get() !== undefined;
   const order = nativeKeychainDiscovery;
+  // Keep the statement local to this store. Execute inside the current
+  // transaction on every lookup, including after rotation and rollback.
+  const prepareBoundModels = () =>
+    db
+      .select({ row: modelCatalog, revision: order.bindingRevision, checked: order.checkedAt })
+      .from(modelCatalog)
+      .leftJoin(order, eq(order.providerId, modelCatalog.providerId))
+      .where(and(eq(modelCatalog.isActive, true), isNull(modelCatalog.deletedAt)))
+      .orderBy(asc(modelCatalog.modelId), asc(modelCatalog.id))
+      .prepare();
+  let bindingsQuery: ReturnType<typeof prepareBoundModels> | undefined;
   // The authoritative active, non-deleted row for a (non-unique-alone) model id — `model_catalog` is unique on
   // (provider, model), so a model offered by two providers yields more than one active row. A SOURCE-RANK
   // tiebreaker orders FIRST: a `source='live'` row (rank 1) always loses to a non-live `source='static'`/
@@ -707,12 +718,7 @@ export function createModelCatalogStore(db: Db, deps: ModelCatalogStoreDeps): Mo
         .map(toListing),
 
     listForBindings: (bindings) =>
-      db
-        .select({ row: modelCatalog, revision: order.bindingRevision, checked: order.checkedAt })
-        .from(modelCatalog)
-        .leftJoin(order, eq(order.providerId, modelCatalog.providerId))
-        .where(and(eq(modelCatalog.isActive, true), isNull(modelCatalog.deletedAt)))
-        .orderBy(asc(modelCatalog.modelId), asc(modelCatalog.id))
+      (bindingsQuery ??= prepareBoundModels())
         .all()
         .filter(
           ({ row, revision, checked }) =>

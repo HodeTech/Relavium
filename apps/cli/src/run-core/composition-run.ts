@@ -41,6 +41,7 @@ import {
 import { compositionOutboxPath, readHeldTerminalRunIds } from '../engine/terminal-outbox.js';
 import { createCliHost } from '../engine/host.js';
 import { CliError } from '../process/errors.js';
+import { childCharges, ChildProgressTracker, type ChildProgress } from './composition-usage.js';
 import type { ReviewedComposition } from '../workflows/composition-files.js';
 
 export function compositionRoute(
@@ -66,12 +67,6 @@ function routesCurrent(
   );
 }
 
-export interface ChildProgress {
-  readonly runId: string;
-  readonly status: 'active' | 'waiting' | 'completed' | 'cancelled' | 'failed';
-  readonly paid?: number;
-  readonly warning?: boolean;
-}
 interface TreeRun {
   readonly report?: (item: ChildProgress) => void;
   readonly providers?: ProviderResolver;
@@ -103,6 +98,7 @@ interface Leg {
   readonly inputs: Readonly<Record<string, unknown>>;
 }
 interface ReadyLeg {
+  readonly progress: ChildProgressTracker | undefined;
   readonly store: RunHistoryStore;
   readonly engine: WorkflowEngine;
   readonly start: () => RunHandle;
@@ -222,26 +218,9 @@ async function consumeChild(
     for (const event of ready.pending) show(event);
     for await (const event of handle.events) {
       try {
+        const progress = ready.progress?.observe(event);
         options.observe?.(event);
-        if (
-          event.type === 'cost:attempt_settled' ||
-          event.type === 'budget:warning' ||
-          event.type === 'human_gate:paused' ||
-          event.type === 'human_gate:resumed' ||
-          event.type === 'run:dispatch_blocked'
-        ) {
-          options.report?.({
-            runId: handle.runId,
-            status:
-              event.type === 'human_gate:paused' || event.type === 'run:dispatch_blocked'
-                ? 'waiting'
-                : 'active',
-            ...(event.type === 'cost:attempt_settled'
-              ? { paid: event.cumulativeCostMicrocents }
-              : {}),
-            ...(event.type === 'budget:warning' ? { warning: true } : {}),
-          });
-        }
+        if (progress) options.report?.(progress);
       } catch {
         cancel();
       }
@@ -430,7 +409,7 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
         options.report?.({
           runId: id,
           status: result.status,
-          ...(state ? { paid: state.cumulativeCostMicrocents } : {}),
+          ...(state ? childCharges(state) : {}),
         });
         return result;
       };
@@ -472,6 +451,7 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
       },
     };
     const engine = await buildEngine(wiring);
+    const progress = parent && options.report ? new ChildProgressTracker(runId) : undefined;
     let used = false;
     function claim() {
       if (used || !current()) throw refused();
@@ -479,6 +459,7 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
     }
     return {
       engine,
+      progress,
       store,
       pending,
       start: () => {
@@ -498,6 +479,14 @@ export async function prepareCompositionRun(options: TreeRun, reopenRoot?: strin
         claim();
         const state = readHistoryCheckpoint(store, runId);
         if (state?.catalogAdmissionVersion !== 3) throw refused();
+        if (progress) {
+          progress.restore(state);
+          options.report?.({
+            runId,
+            status: progress.status,
+            ...childCharges(state),
+          });
+        }
         const ids = new Set(state.pendingGates.map((gate) => gate.gateId));
         if (ids.size) {
           const projected = new Map<string, HumanGatePausedEvent>();

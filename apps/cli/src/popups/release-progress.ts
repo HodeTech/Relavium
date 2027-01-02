@@ -6,14 +6,49 @@ import type { PopupListRow } from './frame-model.js';
 
 export type ReleaseStatus = ReturnType<ReleaseRun['inspect']>;
 type Reading = ReleaseStatus['history'][number];
+const disputeLabels = {
+  reads: 'Invalid or repeated read',
+  report: 'Missing or invalid reader report',
+  observations: 'Reported values or identities conflict with the originals',
+  coverage: 'Incomplete or inconsistent coverage',
+  verdict: 'Verdict conflicts with the first two values',
+} as const;
+function activeLimit(ms?: number) {
+  return ms === undefined ? '' : ' · active limit ' + ms + ' ms';
+}
+function disputeLabel(row: Reading) {
+  const reason = row.settlement?.dispute;
+  if (!reason) return row.state;
+  if (row.settlement?.missing.length === 1) {
+    if (reason === 'verdict') return 'One read missing · expected an incomplete verdict';
+    if (reason === 'coverage') return 'Reported gap does not match the missing read';
+  }
+  return disputeLabels[reason];
+}
 const gap = (row: Reading) =>
   row.current && ['missing', 'disputed', 'uncertain'].includes(row.state);
 const finding = (row: Reading) =>
   row.current && row.role === 'recheck' && row.state === 'different';
+function priorStatus(row: Reading) {
+  if (row.displaced) return ' · no longer selected';
+  return row.current ? '' : ' · replaced';
+}
 function priority(row: Reading) {
   if (gap(row)) return 0;
   return finding(row) ? 1 : 2;
 }
+
+export function repairLabel(s: ReleaseStatus) {
+  return s.missing.length === 1
+    ? 'Review one replacement'
+    : 'Review ' + s.missing.length + ' replacements';
+}
+const repairReasons = {
+  disputed: 'Disputed evidence needs inspection. A new reading cannot resolve it.',
+  capacity: 'The replacements and remaining checks would exceed 201 starts.',
+  limit: 'More than four readings are missing. Inspect the partial results.',
+  used: 'The replacement round is spent. Inspect the remaining gaps.',
+};
 
 function nextStep(s: ReleaseStatus, first: Reading | undefined, critical: Reading | undefined) {
   if (s.unknownExposure) return 'Check /cost. Do not retry.';
@@ -23,7 +58,7 @@ function nextStep(s: ReleaseStatus, first: Reading | undefined, critical: Readin
     return 'Inspect the stopped work';
   }
   if (s.repairExpired) return 'Too late for a replacement';
-  if (s.canRepair && !s.busy) return 'Review one replacement';
+  if (s.canRepair && !s.busy) return repairLabel(s);
   if (first) return 'Inspect the gap';
   if (s.complete) return 'Inspect the verified release';
   if (s.partialAccepted) return 'Inspect accepted omissions';
@@ -52,8 +87,13 @@ function findingRows(
         first.attempt,
       detail:
         (failedReads.length
-          ? 'Missing read ' + first.firstMissingRead + ' · ' + failedReads[0]
-          : first.state) +
+          ? (first.state === 'disputed' ? 'Disputed · ' : '') +
+            'Missing read ' +
+            first.firstMissingRead +
+            ' · ' +
+            failedReads[0] +
+            (first.settlement?.dispute ? ' · ' + disputeLabel(first) : '')
+          : disputeLabel(first)) +
         ' · ' +
         affected +
         ' affected',
@@ -80,7 +120,8 @@ export function releaseProgress(s: ReleaseStatus) {
   const critical = ordered.find(finding);
   const confirmed = s.testDifference && ordered.find((r) => r.current && r.role === 'blind');
   const spare = s.ceiling - s.attempts;
-  const needed = spare + 1;
+  const extra = s.missing.length;
+  const needed = spare + extra;
   const affected = gaps.reduce((sum, r) => sum + r.affected, 0);
   const next = nextStep(s, first, critical);
   const lead =
@@ -129,7 +170,8 @@ export function releaseProgress(s: ReleaseStatus) {
         reader.phaseMs +
         ' ms · total ' +
         reader.elapsedMs +
-        ' ms',
+        ' ms' +
+        activeLimit(reader.allowanceMs),
     ),
     'Original plan · ' +
       (s.primary - (s.testsAdded ? 2 : 0)) +
@@ -160,6 +202,7 @@ export function releaseProgress(s: ReleaseStatus) {
       gaps.filter((r) => r.state === 'disputed').length +
       ' · affected positions ' +
       affected,
+    ...(s.repairBlock ? [repairReasons[s.repairBlock]] : []),
     ...(s.canRepair
       ? [
           needed +
@@ -167,9 +210,13 @@ export function releaseProgress(s: ReleaseStatus) {
             spare +
             ' available · short by ' +
             Math.max(0, needed - spare),
-          'Start limit · ' + s.ceiling + ' now · ' + (s.ceiling + 1) + ' proposed',
-          'One extra start adds up to ' + formatUsdExact(s.perReader) + ' to the limit.',
-          'Replacement and remaining work together · up to ' + formatUsdExact(s.perReader * needed),
+          'Start limit · ' + s.ceiling + ' now · ' + (s.ceiling + extra) + ' proposed',
+          (extra === 1 ? 'One extra start adds up to ' : extra + ' extra starts add up to ') +
+            formatUsdExact(s.perReader * extra) +
+            ' to the limit.',
+          (extra === 1 ? 'Replacement' : 'Replacements') +
+            ' and remaining work together · up to ' +
+            formatUsdExact(s.perReader * needed),
           ...(s.unassigned ? ['Conditional checks awaiting selection · ' + s.unassigned] : []),
         ]
       : []),
@@ -177,7 +224,7 @@ export function releaseProgress(s: ReleaseStatus) {
   const attempts = ordered.map((row) => ({
     id: 'read/' + row.attempt,
     label: 'Attempt ' + row.attempt + ' · ' + row.section + ' · ' + row.subject,
-    detail: row.role + ' · ' + row.state + (row.current ? '' : ' · replaced'),
+    detail: row.role + ' · ' + row.state + priorStatus(row),
   }));
   return { lead, summary, ordered, detail, attempts, next, needed, spare };
 }
@@ -199,19 +246,22 @@ export function releaseAttempt(
       row.generation +
       ' · occurrence ' +
       row.occurrence +
-      (row.current ? '' : ' · replaced'),
+      priorStatus(row),
     s.provider + ' / ' + s.model + ' · ' + s.effort + ' effort',
-    'Read five supplied values with read_file. Compare the first two integers. No other tool or skill.',
+    'One read_file call reads five supplied originals. Compare the first two integers. No other tool or skill.',
     m
       ? (m.requests ?? 'Unknown') +
         ' requests · ' +
         (m.microcents === undefined ? 'cost unresolved' : formatUsdExact(m.microcents)) +
         (row.state === 'uncertain' ? ' known · unknown exposure' : '')
       : 'Active reader. Sent requests can still incur charges.',
+    ...(m?.dispute ? [disputeLabel(row)] : []),
     ...(m?.missing.length ? ['Missing · ' + m.missing.join(', ')] : []),
     ...(gap(row)
       ? ['Affects ' + row.affected + ' positions. The gap cannot support a complete answer.']
       : []),
-    ...timing.map(({ phase, at }) => '+' + at + ' ms · ' + phase),
+    ...timing.map(
+      ({ phase, at, allowanceMs }) => '+' + at + ' ms · ' + phase + activeLimit(allowanceMs),
+    ),
   ];
 }

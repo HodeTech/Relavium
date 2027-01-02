@@ -9,10 +9,12 @@ let loaderOutcome = 'not-attempted';
 const assets = nativeAssetLinks(process.argv[2]);
 try {
   // This process has no keyring replacement hook. Loading the real addon exercises
-  // native resolution/ABI only: never construct Entry or call any keychain API.
+  // native resolution/ABI only: never construct either entry or call any keychain API.
   const keyring = require('@napi-rs/keyring');
   stage = 'keyring-export';
   assert.equal(typeof keyring.Entry, 'function');
+  assert.equal(typeof keyring.AsyncEntry, 'function');
+  assert.equal(typeof keyring.AsyncEntry.prototype.getPassword, 'function');
   stage = 'sqlite-load';
   const Database = require('better-sqlite3');
   stage = 'metadata-loader';
@@ -69,9 +71,10 @@ try {
       metadataLoader,
       metadataProtocol: 1,
       metadataCapabilityProof: 'native protocol v1 only; no filesystem profile acceptance',
-      keyringCapabilityProof: 'actual native binary loaded; Entry export is a function',
+      keyringCapabilityProof:
+        'actual native binary loaded; Entry, AsyncEntry and async getPassword present',
       keyringApiObservation:
-        'not instrumented; this load-only probe does not construct Entry or invoke credential APIs',
+        'not instrumented; this load-only probe does not construct entries or invoke credential APIs',
       sqliteValue: 42,
     }) + '\n',
   );

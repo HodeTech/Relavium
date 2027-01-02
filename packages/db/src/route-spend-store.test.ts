@@ -113,7 +113,10 @@ describe('route spending receipts', () => {
       left.reserve({ ...input, invocationId: id(2) });
       left.reserve({ ...input, invocationId: id(3) });
       left.settle(id(3), now + 1, { kind: 'unsent' });
-      left.reserve({ ...input, invocationId: id(4), ownerScopeSha256 });
+      left.reserve({ ...input, invocationId: id(4), ownerScopeSha256, runNodeId: 'scout' });
+      expect(right.readUsdExposure(ownerScopeSha256)).toMatchObject([
+        { model: 'Lab/Model', runNodeId: 'scout' },
+      ]);
       const before = right.readUsdExposure(scope);
       const fields = {
         provider: 'fixture-ai',
@@ -508,7 +511,7 @@ describe('session accounting for a governed request', () => {
       };
       usage.retire(append(1));
       expect(spending.readUsdExposure(scope)).toMatchObject([
-        { sessionCostAcknowledgedAt: null, realized: 1400 },
+        { sessionCostAcknowledgedAt: null, realized: 1400, model: 'Lab/Model', runNodeId: null },
       ]);
       const usageReceipt = append(2);
       const cost = {

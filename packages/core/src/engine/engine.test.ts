@@ -3285,6 +3285,210 @@ describe('WorkflowEngine — `merge_strategy: first` waits for every branch', ()
 // --- condition skip-propagation + fan-in over a skipped branch --------------------------------
 
 describe('WorkflowEngine — condition skip-propagation', () => {
+  it.each([
+    'selected',
+    'legacy',
+    'alternate',
+    'legacy producer',
+    'selected producer',
+    'legacy budget',
+  ])(
+    'verifies the parked approval route before applying a checkpoint decision (%s)',
+    async (scenario) => {
+      const budget = scenario === 'legacy budget';
+      const producer = budget || scenario.endsWith('producer');
+      const target = producer ? 'prep' : 'approve';
+      const template = '{{run.outputs["start"] | json}}';
+      const definition = workflow(`  id: parked-route
+  agents:
+    - { id: analyst, model: claude-haiku-4-5, provider: anthropic, system_prompt: Report }
+  nodes:
+    - { id: start, type: input }
+    - { id: choose, type: condition, expression: 'false', branches: [{when: true, target_node: ${target}}], default: stop }
+${producer ? `    - { id: prep, type: agent, agent_ref: analyst, prompt_template: '${template}' }` : ''}
+    - { id: approve, type: human_gate, gate_type: approval, message_template: '${producer ? 'review' : template}' }
+    - { id: work, type: transform, transform: '1' }
+    - { id: stop, type: output }
+  edges:
+    - { from: start, to: choose }
+    - { from: approve, to: work }
+    - { from: work, to: stop }
+${producer ? '    - { from: prep, to: approve }' : ''}
+${scenario === 'alternate' ? '    - { from: start, to: approve }' : ''}`);
+      const snapshot = JSON.stringify(definition);
+      const store = new InMemoryRunStore(snapshot);
+      const handle = engineWith(
+        {
+          ...(budget
+            ? {
+                prep: (): NodeOutcome => ({
+                  kind: 'paused',
+                  gate: {
+                    gateType: 'approval',
+                    message: 'continue?',
+                    isBudgetGate: true,
+                    spentMicrocents: 900,
+                    limitMicrocents: 1000,
+                  },
+                }),
+              }
+            : {}),
+          choose: () => ({ kind: 'branch', output: true, selected: [target] }),
+          approve: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+        },
+        createInMemoryHost({ store }),
+      ).start({ workflow: definition });
+      const { runId } = handle;
+      let gateId: string | undefined;
+      for await (const event of handle.events) {
+        if (event.type === 'run:paused') {
+          gateId = event.gateIds?.[0];
+          await handle.depart();
+          break;
+        }
+      }
+      if (!gateId) throw new Error('No gate');
+      // Older engines could park the gate despite choosing stop.
+      const restored = new InMemoryRunStore(snapshot);
+      for (const e of store.eventsFor(runId)) {
+        await restored.persistEvent(
+          !scenario.startsWith('selected') && e.type === 'node:completed' && e.nodeId === 'choose'
+            ? { ...e, selected: ['stop'], output: false }
+            : e,
+        );
+      }
+      const before = restored.eventsFor(runId).length;
+      const resume = (decision: 'approved' | 'rejected' = 'approved') =>
+        engineWith({}, createInMemoryHost({ store: restored })).resumeFromCheckpoint({
+          runId,
+          workflow: definition,
+          gateId,
+          decision: { decision, decidedBy: 'fixture' },
+        });
+      if (scenario.startsWith('legacy')) {
+        // Repeat to verify the rejected claim released the lease.
+        for (let i = 0; i < 2; i++) {
+          await expect(resume()).rejects.toMatchObject({ code: 'admission_record_unreadable' });
+          expect(restored.eventsFor(runId)).toHaveLength(before);
+        }
+        if (budget) {
+          const end = await drain(await resume('rejected'));
+          expect(end.at(-1)).toMatchObject({
+            type: 'run:failed',
+            error: { code: 'budget_exceeded' },
+          });
+          expect(
+            restored
+              .eventsFor(runId)
+              .slice(before)
+              .some((e) => e.type === 'node:started'),
+          ).toBe(false);
+        } else {
+          await expect(resume('rejected')).rejects.toMatchObject({
+            code: 'admission_record_unreadable',
+          });
+          expect(restored.eventsFor(runId)).toHaveLength(before);
+        }
+      } else {
+        await drain(await resume());
+        expect(
+          restored.eventsFor(runId).filter((e) => e.type === 'node:started' && e.nodeId === 'work'),
+        ).toHaveLength(1);
+      }
+    },
+  );
+
+  it('restores a pending decision without reviving an approval through its template', async () => {
+    const definition = workflow(`  id: route-resume
+  nodes:
+    - { id: start, type: input }
+    - { id: review, type: human_gate, gate_type: approval, message_template: review }
+    - { id: decision, type: condition, expression: 'false', branches: [{when: true, target_node: approve}], default: stop }
+    - { id: approve, type: human_gate, gate_type: approval, message_template: '{{run.outputs["start"] | json}}' }
+    - { id: stop, type: output }
+  edges:
+    - { from: start, to: review }
+    - { from: review, to: decision }`);
+    const store = new InMemoryRunStore(JSON.stringify(definition));
+    const host = createInMemoryHost({ store });
+    const build = () =>
+      engineWith(
+        {
+          review: () => ({ kind: 'paused', gate: { gateType: 'approval', message: 'review' } }),
+          decision: () => ({ kind: 'branch', output: false, selected: ['stop'] }),
+        },
+        host,
+      );
+    const handle = build().start({ workflow: definition });
+    const { runId } = handle;
+    let gateId: string | undefined;
+    for await (const event of handle.events) {
+      if (event.type === 'run:paused') {
+        gateId = event.gateIds?.[0];
+        await handle.depart();
+        break;
+      }
+    }
+    if (!gateId) throw new Error('No gate');
+    await drain(
+      await build().resumeFromCheckpoint({
+        runId,
+        workflow: definition,
+        gateId,
+        decision: { decision: 'approved', decidedBy: 'operator' },
+      }),
+    );
+    const events = store.eventsFor(runId);
+    expect(events.at(-1)?.type).toBe('run:completed');
+    expect(events.filter((e) => e.type === 'node:started' && e.nodeId === 'start')).toHaveLength(1);
+    expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'approve')).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'node:skipped',
+        nodeId: 'approve',
+        reason: 'branch_not_taken',
+      }),
+    );
+  });
+
+  it.each(['branch', 'default', 'parallel', 'ordinary', 'extra', 'implicit'])(
+    'orders a template read without reviving a skipped route (%s)',
+    async (route) => {
+      const immediate = route === 'branch' || route === 'default';
+      const fallback = route === 'default';
+      const extra = route === 'extra' ? '    - { from: start, to: reader }' : '';
+      const spec = workflow(`  id: control
+  agents:
+    - { id: audit, provider: anthropic, model: claude-haiku-4-5, system_prompt: Report }
+  nodes:
+    - { id: start, type: input }
+    - { id: decision, type: condition, expression: 'false', branches: [{when: true, target_node: ${fallback ? 'stop' : immediate ? 'reader' : 'fork'}}], default: ${fallback ? 'reader' : 'stop'} }
+    - { id: fork, ${route === 'parallel' ? 'type: parallel, parallel_of: [reader]' : "type: transform, transform: '1'"} }
+    - { id: reader, type: agent, agent_ref: audit, prompt_template: '{{run.outputs["start"] | json}}' }
+    - { id: stop, type: output }
+  edges:
+    - { from: start, to: decision }
+${route === 'ordinary' || route === 'extra' ? '    - { from: fork, to: reader }' : ''}
+${extra}`);
+      const events = await drain(
+        engineWith({
+          decision: () => ({ kind: 'branch', output: false, selected: ['stop'] }),
+        }).start({ workflow: spec }),
+      );
+      const live = route === 'extra' || route === 'implicit';
+      expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'reader')).toBe(live);
+      if (!live)
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            type: 'node:skipped',
+            nodeId: 'reader',
+            reason: immediate ? 'branch_not_taken' : 'upstream_unreachable',
+          }),
+        );
+      expect(events.at(-1)?.type).toBe('run:completed');
+    },
+  );
+
   const CONDITIONAL = `  id: cond
   nodes:
     - { id: start, type: input }

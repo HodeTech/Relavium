@@ -1,6 +1,7 @@
 import { RunEventSchema, type RunEvent } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 import { diagnosticUsage } from '../providers/model-diagnostic.js';
+import { createUsageAccumulator } from '../history/usage-coverage.js';
 import { captureIo } from '../test-support.js';
 import { RunReceiptText, settledText, tokenComponents } from './receipt-text.js';
 import { createPlainRenderer } from './renderer.js';
@@ -29,6 +30,8 @@ const started: RunEvent = {
   sequenceNumber: 0,
   basis: 'complete',
 };
+const opening = { ...envelope, type: 'cost:usage_pending' } as const;
+const secondOpening = { ...opening, invocation: { ...invocation, ordinal: 2 } };
 const settled = {
   ...envelope,
   type: 'cost:attempt_settled',
@@ -55,10 +58,60 @@ const partial: RunEvent = RunEventSchema.parse({
   },
 });
 describe('run and diagnostic receipts', () => {
+  it('counts a late acknowledgement once across a sibling, an observation and a duplicate', () => {
+    const text = new RunReceiptText();
+    const view = createRunStore(false);
+    const history = createUsageAccumulator();
+    const deliver = (event: RunEvent) => {
+      text.apply(event);
+      history.apply(event);
+      view.apply(event);
+      view.flush();
+    };
+    deliver(started);
+    deliver({ ...envelope, type: 'cost:usage_pending' });
+    deliver({ ...partial, sequenceNumber: 2 });
+    const unpriced = { ...settled, priced: false, costMicrocents: 0, cumulativeCostMicrocents: 0 };
+    deliver({ ...unpriced, sequenceNumber: 3, nodeId: 'other' });
+    expect(history.unpricedCalls()).toBe(0);
+    expect(history.coverage().unknownCalls).toBe(1);
+    expect(text.snapshot().partial.tokens).toBe(115);
+    expect(text.snapshot().settled.calls).toBe(0);
+    expect(view.getSnapshot().state.receipts?.settled.calls).toBe(0);
+    const update = RunEventSchema.parse({ ...unpriced, sequenceNumber: 4, type: 'cost:updated' });
+    text.apply(update);
+    view.apply(update);
+    view.flush();
+    expect(view.getSnapshot().state.usageCoverage).toEqual(history.coverage());
+    expect(text.snapshot().settled.calls).toBe(0);
+    deliver({ ...unpriced, sequenceNumber: 5 });
+    deliver({ ...unpriced, sequenceNumber: 6 });
+    expect(history.coverage()).toEqual(coverage);
+    expect(view.getSnapshot().state.usageCoverage).toEqual(coverage);
+    expect(history.unpricedCalls()).toBe(1);
+    expect(text.snapshot()).toMatchObject({
+      settled: { calls: 1, tokens: 165 },
+      partial: { calls: 0, tokens: 0 },
+      unpriced: 1,
+    });
+    expect(view.getSnapshot().state.receipts).toEqual(text.snapshot());
+  });
+
+  it('keeps legacy rows while rejecting a media opening as text evidence', () => {
+    const receipts = new RunReceiptText();
+    receipts.apply(started);
+    receipts.apply({ ...envelope, type: 'cost:usage_pending', mediaSubmission: true });
+    receipts.apply({ ...settled, sequenceNumber: 2 });
+    receipts.apply({ ...settled, sequenceNumber: 3, invocation: undefined });
+    expect(receipts.snapshot()).toMatchObject({ media: true, settled: { tokens: 165, calls: 1 } });
+  });
+
   it('keeps partial work once and replaces only the matching receipt, including late cache meters', () => {
     const receipts = new RunReceiptText();
     receipts.apply(started);
+    receipts.apply(opening);
     receipts.apply(partial);
+    receipts.apply(secondOpening);
     receipts.apply({
       ...settled,
       invocation: { ...invocation, ordinal: 2 },
@@ -75,6 +128,8 @@ describe('run and diagnostic receipts', () => {
     expect(settledText(settled)).toContain('20 cache read · 5 cache write · Est. $0.00000001');
     const mixed = new RunReceiptText();
     mixed.apply(started);
+    mixed.apply(opening);
+    mixed.apply(secondOpening);
     const floor = { ...settled, priced: false, costMicrocents: 42, cumulativeCostMicrocents: 42 };
     mixed.apply(floor);
     expect(settledText(floor)).toContain('Est. $0.00000042 recorded · price unknown');
@@ -110,10 +165,17 @@ describe('run and diagnostic receipts', () => {
     const view = createRunStore(false);
     const events: RunEvent[] = [
       started,
-      { ...settled, priced: false, costMicrocents: 0, cumulativeCostMicrocents: 0 },
+      opening,
+      {
+        ...settled,
+        sequenceNumber: 2,
+        priced: false,
+        costMicrocents: 0,
+        cumulativeCostMicrocents: 0,
+      },
       RunEventSchema.parse({
         ...envelope,
-        sequenceNumber: 2,
+        sequenceNumber: 3,
         type: 'run:failed',
         usageCoverage: coverage,
         cumulativeCostMicrocents: 0,
@@ -151,6 +213,9 @@ it('only rules out calls with a complete basis and no dispatched or refused requ
   const receipts = new RunReceiptText();
   receipts.apply(started);
   expect(receipts.summary(coverage, 0, 0)).toBe('No model calls');
+  receipts.apply(settled);
+  expect(receipts.snapshot().settled.calls).toBe(0);
+  receipts.apply(opening);
   receipts.apply({
     ...envelope,
     type: 'cost:usage_disposition',
@@ -162,6 +227,7 @@ it('only rules out calls with a complete basis and no dispatched or refused requ
 it('excludes a failed append and does not count a transient observation as a receipt', () => {
   const receipts = new RunReceiptText();
   receipts.apply(started);
+  receipts.apply(opening);
   const pending = { ...coverage, pendingInvocations: 1 };
   receipts.apply({ ...settled, usageCoverage: pending });
   expect(receipts.summary(pending, 1, 0)).toBe(

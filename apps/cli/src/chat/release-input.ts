@@ -1,8 +1,42 @@
-import { ReleaseReviewSchema, releaseTests, type ReleaseObservation } from '@relavium/shared';
+import {
+  REVIEW_LIMITS,
+  ReleaseReviewSchema,
+  releaseTests,
+  type ReleaseObservation,
+} from '@relavium/shared';
 import type { ToolHost, ReleaseLease } from '@relavium/core';
 import { reviewGrant } from './review-grant.js';
 import { ReviewReads } from './review-reads.js';
 import { captureSuppliedReview, type ReviewSourceOwner } from './review-source.js';
+
+// Bind the exact immutable pair, not a grant result. A decorated read
+// may call out before the scope checks authority and needs its own guard.
+type ReaderFs = NonNullable<ToolHost['fs']>;
+const guardedReaders = new WeakMap<
+  object,
+  {
+    readonly fs: ReaderFs;
+    readonly live: () => boolean;
+    readonly prepare: () => boolean;
+    readonly check: () => boolean;
+  }
+>();
+
+export function guardsReleaseRead(scope: object, fs: ReaderFs) {
+  return guardedReaders.get(scope)?.fs === fs;
+}
+
+/** Always close the member and spending checks with the live lease.
+ * Unknown scopes keep their own complete check as well. */
+export function releaseDispatchReady(
+  scope: ReturnType<ReleaseInput['scope']>,
+  live: () => boolean,
+  canSpend: () => boolean,
+) {
+  const guard = guardedReaders.get(scope);
+  if (guard?.live === live) return guard.prepare() && canSpend() && guard.check();
+  return scope.current() && canSpend() && live();
+}
 
 /** Only the independently supplied original collection can satisfy a read.
  * Never substitute a workspace read or reuse a previous reader's receipt. */
@@ -59,7 +93,12 @@ export function releaseInput(
     return;
   }
   const reads = new ReviewReads(captured, {
-    receiptCapacity: plan.sections.length * 50 + 5 + (tests ? 10 : 0),
+    receiptCapacity:
+      5 *
+      Math.min(
+        REVIEW_LIMITS.attempts,
+        plan.sections.length * 10 + REVIEW_LIMITS.releaseReplacements + (tests ? 2 : 0),
+      ),
     readBytes: 8388608,
   });
   // Keep the exact producing identity after its running scope closes.
@@ -92,61 +131,73 @@ export function releaseInput(
       producers.add(lease);
       const allowed = new Map(lease.originals.map((item) => [item.member + '.json', item]));
       const seen = new Set<string>();
-      const successful: { item: Readonly<ReleaseObservation>; handle: object }[] = [];
+      const successful: Readonly<ReleaseObservation>[] = [];
       let invalid = false;
-      const current = () =>
-        live() &&
-        permitted(lease) &&
-        successful.every(
-          ({ item, handle }) => reads.view(handle, lease)?.text === JSON.stringify(item),
-        );
+      // The book freezes the lease and every original. On each read, match
+      // the receipt to those bytes before accepting it. Between reads,
+      // recheck every member grant, including earlier observations, with
+      // the same reader authority on both sides of the permission callbacks.
+      // No receipt or route decision crosses from one lease to another.
+      const active = reviewGrant();
+      const check = () => !invalid && active(live) && !invalid;
+      const prepare = () => check() && permitted(lease);
+      const current = () => prepare() && check();
       const unavailable = () => Promise.reject(new Error('Unavailable release observation.'));
-      const host: ToolHost = {
-        fs: {
-          writeFile: unavailable,
-          listDirectory: unavailable,
-          readFile: (path, options, signal) => {
-            const item = allowed.get(path);
-            if (
-              !item ||
-              signal?.aborted ||
-              options.glob ||
-              options.range ||
-              seen.has(path) ||
-              !current()
-            ) {
-              invalid = true;
-              return unavailable();
-            }
-            seen.add(path);
-            const handle = reads.observe(item.member, { reader: lease, current: live });
-            const member = handle && reads.view(handle, lease);
-            if (
-              !handle ||
-              !member ||
-              member.version !== item.version ||
-              member.text !== JSON.stringify(item) ||
-              !current()
-            )
-              return unavailable();
-            successful.push({ item, handle });
-            return Promise.resolve({
-              content: member.text,
-              mimeType: 'application/json',
-              sizeBytes: Buffer.byteLength(member.text),
-              lastModified: '1970-01-01T00:00:00.000Z',
-            });
-          },
+      const fs: ReaderFs = {
+        writeFile: unavailable,
+        listDirectory: unavailable,
+        readFile: (path, options, signal) => {
+          const item = allowed.get(path);
+          if (
+            !item ||
+            signal?.aborted ||
+            options.glob ||
+            options.range ||
+            seen.has(path) ||
+            !prepare() ||
+            signal?.aborted
+          ) {
+            invalid = true;
+            return unavailable();
+          }
+          seen.add(path);
+          // observe checks live before its first source callback. That is
+          // the closing check for prepare, even for an unwrapped reader.
+          const handle = reads.observe(item.member, { reader: lease, current: check }, signal);
+          const member = handle && !signal?.aborted && reads.view(handle, lease);
+          if (
+            !handle ||
+            !member ||
+            signal?.aborted ||
+            member.version !== item.version ||
+            member.text !== JSON.stringify(item) ||
+            !current() ||
+            signal?.aborted
+          ) {
+            // Failed admission, receipt or permission is never evidence
+            // of an unavailable original, even if a later check succeeds.
+            invalid = true;
+            return unavailable();
+          }
+          successful.push(item);
+          return Promise.resolve({
+            content: member.text,
+            mimeType: 'application/json',
+            sizeBytes: Buffer.byteLength(member.text),
+            lastModified: '1970-01-01T00:00:00.000Z',
+          });
         },
       };
-      return {
-        host,
+      const scope = Object.freeze({
+        host: { fs: Object.freeze(fs) },
         current,
         paths: [...allowed.keys()],
-        observations: () => successful.map((row) => row.item),
+        observations: () => successful.slice(),
         omission: () => !invalid && successful.length === 4 && current(),
         complete: () => !invalid && seen.size === 5 && successful.length === 5 && current(),
-      };
+      });
+      guardedReaders.set(scope, { fs, live, prepare, check });
+      return scope;
     },
   });
 }

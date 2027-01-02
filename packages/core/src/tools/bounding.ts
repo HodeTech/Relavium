@@ -1964,6 +1964,16 @@ function makePreview(text: string, limits: ToolResultLimits): string {
   return tail === '' ? head : `${head}\n…\n${tail}`;
 }
 
+/** Optional display metadata must never cause a complete read to spill. */
+export function fitsModelLimits(value: unknown, limits: ToolResultLimits): boolean {
+  const { text, omittedBytes } = toText(value);
+  return (
+    text !== '[unserializable]' &&
+    utf8ByteLength(text) + omittedBytes <= limits.maxBytes &&
+    countLines(text) <= limits.maxLines
+  );
+}
+
 /**
  * Bound the model-facing result. Within the ceiling → the original result, untouched. Over the ceiling
  * → a preview + marker; the full text is spilled to `host.outputStore` (its own capability, so bounding

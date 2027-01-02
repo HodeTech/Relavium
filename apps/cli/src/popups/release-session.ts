@@ -1,4 +1,4 @@
-import { releaseProgress, releaseAttempt } from './release-progress.js';
+import { releaseProgress, releaseAttempt, repairLabel } from './release-progress.js';
 import type { ReleasePartial, ReleaseRepair } from '@relavium/core';
 import type { ReleaseHost, ReleaseView } from '../chat/release-host.js';
 import type { ReleaseRun, ReleasePriority, TestAddition } from '../chat/release-run.js';
@@ -77,14 +77,20 @@ function terms(view: ReleaseView) {
       String(view.conditional) +
       ' fresh rechecks.',
     'Parallel readers can continue unrelated sections while one is blocked. A complete answer needs every primary reading and each required recheck.',
-    'Each reader reads five supplied values and compares the first two. The source pair must agree. No other tools, project files or session history.',
+    'Each reader uses one read_file call to read five supplied originals and compares the first two. The source pair must agree. No other tools, project files or session history.',
     'One recheck per section for the first difference. Unused places go to remaining differences in order when all sections finish. Excess differences require a decision.',
     'Destination · ' + view.provider + ' / ' + view.model + ' · ' + view.effort + ' effort',
     'Up to ' +
       String(view.output) +
       ' output tokens per call. Two calls per reader. Up to ' +
       String(view.residents) +
-      ' readers at once.',
+      ' readers at once. ' +
+      (view.readerCeilingMs === view.readerMs
+        ? String(view.readerMs / 1000) + ' s per reader for both calls.'
+        : String(view.readerMs / 1000) +
+          '–' +
+          String(view.readerCeilingMs / 1000) +
+          ' s per reader for both calls. Each starts with up to half the spare time added to its base. The group deadline stays fixed.'),
     'At most ' +
       String(view.requests) +
       ' calls · ' +
@@ -334,7 +340,7 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
   if (s.busy && !s.reason) {
     runningActions(s, rows);
   } else if (!s.reason && !s.complete && !s.partialAccepted) {
-    if (s.canRepair) rows.push({ id: 'repair', label: 'Review one replacement' });
+    if (s.canRepair) rows.push({ id: 'repair', label: repairLabel(s) });
     if (s.verified) rows.push({ id: 'partial', label: 'Review a partial answer' });
   }
   if (!s.busy) rows.push({ id: 'discard', label: 'Discard live readings' });
@@ -351,7 +357,11 @@ function dashboard(s: Status, preserveChoice = false, selected?: string): PopupC
 function releaseNotice(status: Status) {
   if (status.unknownExposure) return closingNotice(status.storageFailed, true);
   if (status.reason || status.storageFailed || status.partialAccepted) return undefined;
-  if (!status.busy && status.canRepair) return 'Review one replacement for the missing reading.';
+  if (!status.busy && status.canRepair)
+    return (
+      repairLabel(status) +
+      (status.missing.length === 1 ? ' for the missing reading.' : ' for the missing readings.')
+    );
   if (status.missing.length && !status.canRepair) return 'Release gap available for inspection.';
   return undefined;
 }
@@ -691,13 +701,10 @@ export function openRelease(
           ...statusLines(state),
           formatUsdExact(state.available) +
             ' in this chat before reserving the remaining readers. This includes the unused review allowance.',
-          'Replace attempt ' +
-            repair.failed +
-            ' · ' +
-            repair.subject +
-            ' · occurrence ' +
-            repair.occurrence +
-            '.',
+          ...repair.replacements.map(
+            ({ failed, subject, occurrence }) =>
+              'Replace attempt ' + failed + ' · ' + subject + ' · occurrence ' + occurrence + '.',
+          ),
           'Results only for ' + state.recipient + '.',
           state.provider + ' / ' + state.model + ' · ' + state.effort + ' effort.',
           'Approve before ' + deadline(state.repairBefore) + '.',
@@ -710,7 +717,11 @@ export function openRelease(
             ' further starts, including any remaining checks · ' +
             formatUsdExact(run.perReader * repair.pending) +
             '.',
-          'Add one replacement to the current allowance. Earlier charges remain.',
+          repair.replacements.length === 1
+            ? 'Add one replacement to the current allowance. Earlier charges remain.'
+            : 'Add all ' +
+              repair.replacements.length +
+              ' replacements together. Earlier charges remain.',
           'Approve ' + repair.required + ' total starts instead of ' + state.ceiling + '?',
         ]);
       }

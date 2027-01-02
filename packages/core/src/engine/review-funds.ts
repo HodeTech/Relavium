@@ -18,6 +18,8 @@ export interface ReleaseQuote {
   readonly assignments: number;
   readonly perRequest: number;
   readonly retry: boolean;
+  /** ADR-0308. Only a renewal may add these reviewed assignments. */
+  readonly replacements?: number;
 }
 
 function amount(n: number) {
@@ -37,7 +39,9 @@ export class ReviewFunds {
     return this.#renewal;
   }
   replaces(key: object, quote: ReleaseQuote) {
+    const extra = quote.replacements === undefined ? 1 : quote.replacements;
     return (
+      this.#renewable &&
       key === this.#renewal &&
       this.#paired &&
       !this.#held &&
@@ -45,15 +49,24 @@ export class ReviewFunds {
       quote.perRequest === this.#quote.perAttempt &&
       quote.provider === this.#quote.provider &&
       quote.model === this.#quote.model &&
-      quote.assignments === this.#answers.size + 1 &&
+      amount(extra) &&
+      extra > 0 &&
+      extra <= REVIEW_LIMITS.releaseReplacements &&
+      quote.assignments === this.#answers.size + extra &&
+      this.#startedPairs + quote.assignments <= REVIEW_LIMITS.attempts &&
       this.#starts.size === this.#answers.size * 2
     );
   }
+  // Conditional pairs can be retired without starting. Count only
+  // admitted reads against the physical ceiling at renewal.
+  #startedPairs = 0;
   #opened = false;
   #paired = false;
   #close: object | undefined;
   #held = false;
-  constructor(quote: ReviewQuote) {
+  readonly #renewable: boolean;
+  constructor(quote: ReviewQuote, renewable = true) {
+    this.#renewable = renewable;
     this.#quote = Object.freeze({ ...quote });
   }
   open(cap: number, exposure: number) {
@@ -111,7 +124,10 @@ export class ReviewFunds {
   }
   admitted(key: object) {
     const next = this.#answers.get(key);
-    if (next) this.#waiting.delete(next);
+    if (next) {
+      this.#startedPairs++;
+      this.#waiting.delete(next);
+    }
     this.retire(key);
   }
   retire(key: object) {

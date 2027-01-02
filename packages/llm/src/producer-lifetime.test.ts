@@ -1,3 +1,4 @@
+import { createOpenAiAdapter } from './adapters/openai.js';
 import { describe, expect, it } from 'vitest';
 import { CostTracker } from './cost-tracker.js';
 import { ProviderInvocationWork } from './adapters/invocation-work.js';
@@ -1013,3 +1014,380 @@ for (const operation of ['return', 'throw'] as const)
           await until(() => tracked.pending.size === 0);
         }
       });
+
+function eventLine(value: unknown) {
+  return new TextEncoder().encode('data: ' + JSON.stringify(value) + '\n\n');
+}
+
+it.each(['headers', 'content', 'late headers', 'missing MIME', 'wrong MIME', '429'] as const)(
+  'cancels the OpenAI-compatible response body at %s and waits for the physical acknowledgement',
+  async (stage) => {
+    const caller = new AbortController();
+    const tracked = tracking();
+    const attempts: AttemptRecord[] = [];
+    const entered = latch<void>();
+    const finish = latch<void>();
+    const publish = latch<void>();
+    const content = latch<void>();
+    const reading = latch<void>();
+    let cancellations = 0;
+    const provider = createOpenAiAdapter({
+      providerId: 'deepseek',
+      fetch: async () => {
+        entered.resolve();
+        if (stage === 'late headers') await publish.promise;
+        return new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              start(controller) {
+                if (stage === 'content')
+                  controller.enqueue(
+                    eventLine({
+                      choices: [{ index: 0, delta: { content: 'first' }, finish_reason: null }],
+                    }),
+                  );
+              },
+              pull() {
+                reading.resolve();
+              },
+              cancel() {
+                cancellations++;
+                return finish.promise;
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          {
+            status: stage === '429' ? 429 : 200,
+            headers:
+              stage === 'missing MIME'
+                ? {}
+                : {
+                    'content-type':
+                      stage === 'wrong MIME' || stage === '429'
+                        ? 'text/plain'
+                        : 'text/event-stream; charset=utf-8',
+                  },
+          },
+        );
+      },
+    });
+    const model = 'deepseek-flash';
+    const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => 'offline-placeholder',
+      sleep: () => Promise.resolve(),
+      retainWork: tracked.retain,
+      onAttempt: (r) => attempts.push(r),
+      newAbortController: () => new AbortController(),
+      setTimer: timer().set,
+    });
+    const consume = async () => {
+      const errors: string[] = [];
+      for await (const chunk of c.stream({ ...request, model, signal: caller.signal })) {
+        if (chunk.type === 'text_delta') content.resolve();
+        if (chunk.type === 'error') errors.push(chunk.error.kind);
+      }
+      return errors;
+    };
+    const run = consume();
+    try {
+      await entered.promise;
+      if (stage === 'content') await content.promise;
+      else if (stage !== 'late headers') await reading.promise;
+      caller.abort();
+      publish.resolve();
+      await until(() => cancellations === 1);
+      expect(tracked.pending.size).toBeGreaterThan(0);
+      finish.resolve();
+      expect(await run).toEqual(['cancelled']);
+      await until(() => tracked.pending.size === 0);
+      expect(attempts).toHaveLength(1);
+      expect(cancellations).toBe(1);
+    } finally {
+      caller.abort();
+      publish.resolve();
+      finish.resolve();
+    }
+  },
+);
+
+it('keeps one complete DeepSeek receipt when the stream closes normally', async () => {
+  const tracked = tracking();
+  const attempts: AttemptRecord[] = [];
+  const provider = createOpenAiAdapter({
+    providerId: 'deepseek',
+    fetch: () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                eventLine({
+                  choices: [{ index: 0, delta: { content: 'seen' }, finish_reason: null }],
+                }),
+              );
+              controller.enqueue(
+                eventLine({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+              );
+              controller.enqueue(
+                eventLine({
+                  choices: [],
+                  usage: {
+                    prompt_tokens: 10,
+                    completion_tokens: 3,
+                    total_tokens: 13,
+                    prompt_cache_hit_tokens: 0,
+                    prompt_cache_miss_tokens: 10,
+                  },
+                }),
+              );
+              controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+              controller.close();
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+  });
+  const model = 'deepseek-flash';
+  const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+    keyFor: () => 'offline-placeholder',
+    sleep: () => Promise.resolve(),
+    retainWork: tracked.retain,
+    onAttempt: (r) => attempts.push(r),
+  });
+  const events = await collect(c.stream({ ...request, model }));
+  expect(events).toMatchObject([
+    { type: 'text_delta', text: 'seen' },
+    {
+      type: 'stop',
+      stopReason: 'stop',
+      usage: { kind: 'complete', usage: { inputTokens: 10, outputTokens: 3 } },
+    },
+  ]);
+  expect(attempts).toHaveLength(1);
+  await until(() => tracked.pending.size === 0);
+});
+
+it.each(['abort', 'return'] as const)(
+  'holds the source cancellation while a slow SDK consumer pauses after one delta (%s)',
+  async (mode) => {
+    const tracked = tracking();
+    const caller = new AbortController();
+    const close = latch<void>();
+    let cancels = 0;
+    const model = 'deepseek-flash';
+    const provider = createOpenAiAdapter({
+      providerId: 'deepseek',
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                for (const content of ['first', 'later'])
+                  controller.enqueue(
+                    eventLine({ choices: [{ index: 0, delta: { content }, finish_reason: null }] }),
+                  );
+              },
+              cancel() {
+                cancels++;
+                return close.promise;
+              },
+            }),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+    });
+    const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => 'offline-placeholder',
+      sleep: () => Promise.resolve(),
+      retainWork: tracked.retain,
+      newAbortController: () => new AbortController(),
+      setTimer: timer().set,
+    });
+    const input = c.stream({ ...request, model, signal: caller.signal })[Symbol.asyncIterator]();
+    try {
+      expect((await input.next()).value).toMatchObject({ type: 'text_delta', text: 'first' });
+      if (mode === 'abort') caller.abort();
+      const done = input.return?.();
+      await until(() => cancels === 1);
+      expect(tracked.pending.size).toBeGreaterThan(0);
+      close.resolve();
+      await done;
+      await until(() => tracked.pending.size === 0);
+      expect(cancels).toBe(1);
+    } finally {
+      caller.abort();
+      close.resolve();
+      await input.return?.();
+    }
+  },
+);
+
+it.each([true, false])(
+  'never prices a provisional footer when an untracked read races cancellation (content=%s)',
+  async (content) => {
+    const caller = new AbortController();
+    const tracked = tracking();
+    const records: AttemptRecord[] = [];
+    let pulls = 0;
+    const model = 'deepseek-flash';
+    const provider = createOpenAiAdapter({
+      providerId: 'deepseek',
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                pull(controller) {
+                  const first = ++pulls === 1;
+                  const count = first ? 3 : 10;
+                  controller.enqueue(
+                    eventLine({
+                      choices: first
+                        ? [
+                            {
+                              index: 0,
+                              delta: content ? { content: 'seen' } : {},
+                              finish_reason: 'stop',
+                            },
+                          ]
+                        : [],
+                      usage: {
+                        prompt_tokens: 10,
+                        completion_tokens: count,
+                        total_tokens: 10 + count,
+                        prompt_cache_hit_tokens: 0,
+                        prompt_cache_miss_tokens: 10,
+                      },
+                    }),
+                  );
+                  if (!first) caller.abort();
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+    });
+    const costTracker = new CostTracker();
+    const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => 'offline-placeholder',
+      sleep: () => Promise.resolve(),
+      costTracker,
+      retainWork: tracked.retain,
+      onAttempt: (r) => records.push(r),
+      newAbortController: () => new AbortController(),
+      setTimer: timer().set,
+    });
+    const events = await collect(c.stream({ ...request, model, signal: caller.signal }));
+    await until(() => tracked.pending.size === 0);
+    expect(pulls).toBe(2);
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      usage: { kind: 'missing', reason: 'interrupted' },
+    });
+    expect(records[0]?.cost).toBeUndefined();
+    expect(costTracker.cumulativeCostMicrocents).toBe(0);
+  },
+);
+
+it.each(['now', 'microtask', 'combined', 'conflict', 'conflictWithContent', 'duplicate'] as const)(
+  'retains a usage frame already delivered at cancellation (%s)',
+  async (timing) => {
+    const caller = new AbortController();
+    const tracked = tracking();
+    const records: AttemptRecord[] = [];
+    let pulls = 0;
+    let cancels = 0;
+    const model = 'deepseek-flash';
+
+    const conflict = timing === 'conflict' || timing === 'conflictWithContent';
+    const receipt = (count: number) => ({
+      prompt_tokens: 10,
+      completion_tokens: count,
+      total_tokens: 10 + count,
+      prompt_cache_hit_tokens: 0,
+      prompt_cache_miss_tokens: 10,
+    });
+    const provider = createOpenAiAdapter({
+      providerId: 'deepseek',
+      fetch: () =>
+        Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                pull(controller) {
+                  if (++pulls === 1 && timing !== 'combined') {
+                    controller.enqueue(
+                      eventLine({
+                        choices: [
+                          {
+                            index: 0,
+                            delta: timing === 'conflict' ? {} : { content: 'seen' },
+                            finish_reason: 'stop',
+                          },
+                        ],
+                        ...(conflict || timing === 'duplicate' ? { usage: receipt(3) } : {}),
+                      }),
+                    );
+                    return;
+                  }
+                  controller.enqueue(
+                    eventLine({
+                      choices:
+                        timing === 'combined'
+                          ? [{ index: 0, delta: { content: 'private' }, finish_reason: 'stop' }]
+                          : [],
+                      usage: receipt(conflict ? 10 : 3),
+                    }),
+                  );
+                  if (timing === 'now' || conflict || timing === 'duplicate') caller.abort();
+                  else queueMicrotask(() => caller.abort());
+                },
+                cancel() {
+                  cancels++;
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+    });
+    const c = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      keyFor: () => 'offline-placeholder',
+      sleep: () => Promise.resolve(),
+      retainWork: tracked.retain,
+      onAttempt: (r) => records.push(r),
+      beginUsageInvocation: () =>
+        Promise.resolve({
+          producerId: 'reader',
+          ordinal: 1,
+          dispatchId: 'reader-dispatch',
+          round: 1,
+          chainAttempt: 1,
+        }),
+      newAbortController: () => new AbortController(),
+      setTimer: timer().set,
+    });
+    const events = await collect(c.stream({ ...request, model, signal: caller.signal }));
+    await until(() => tracked.pending.size === 0);
+    expect(events.at(-1)).toMatchObject({ type: 'error', error: { kind: 'cancelled' } });
+    expect(pulls).toBe(timing === 'combined' ? 1 : 2);
+    if (timing === 'combined') expect(events.map((event) => event.type)).toEqual(['error']);
+    expect(cancels).toBe(1);
+    expect(records).toMatchObject([
+      { receiptPending: true, usage: { kind: 'missing' } },
+      {
+        receiptFinal: true,
+        usage: conflict
+          ? { kind: 'partial', reason: 'contradictory_fields' }
+          : { kind: 'complete', usage: { inputTokens: 10, outputTokens: 3 } },
+      },
+    ]);
+    expect(records[0]?.invocation).toEqual(records[1]?.invocation);
+  },
+);

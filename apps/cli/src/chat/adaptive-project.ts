@@ -24,6 +24,7 @@ import {
   type AdaptiveOperation,
   type AdaptivePlan,
   type AdaptiveObservation,
+  type ReasoningEffort,
 } from '@relavium/shared';
 import type { DelegationTree } from '../delegation/host.js';
 import { withAuthoringFacts } from '../authoring/preflight.js';
@@ -48,6 +49,7 @@ const observedResult = z.object({
   }),
 });
 type Exchange = NonNullable<AdaptiveAttemptGuard['history']>[number];
+type ReviewBudget = ReturnType<AdaptiveRun['nextReviewBudget']>;
 export interface AdaptiveReview {
   readonly title: string;
   readonly lines: readonly string[];
@@ -90,7 +92,8 @@ export interface ProjectOptions {
   readonly choices: ChoiceHost;
   readonly tools: readonly string[];
   readonly execute: RunAssignment;
-  readonly slots: Pick<DelegationTree, 'admit' | 'release' | 'retention'>;
+  readonly slots: Pick<DelegationTree, 'admit' | 'release' | 'retention'> &
+    Partial<Pick<DelegationTree, 'freeSlots' | 'cleanupFull'>>;
   readonly current: (check: object) => boolean;
   readonly interrupt: () => void;
   readonly review: (decision: AdaptiveReview, signal: AbortSignal) => Promise<boolean>;
@@ -1355,7 +1358,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
 
   // Offer the field layout only. Never infer jobs, recipients or coverage
   // from a listing. Examples are observations, never dispatch authority.
-  #next(observation: AdaptiveObservation, requiredIds: readonly string[]) {
+  #next(observation: AdaptiveObservation, requiredIds: readonly string[], budget: ReviewBudget) {
     const common = {
       operation: this.#state.nextOperation(),
       run: observation.run,
@@ -1393,9 +1396,15 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         },
       };
     if (this.linked || !observation.jobs.every((job) => job.state === 'usable')) return {};
-    if (!observation.gaps.length)
+    // A verified empty scope has no review jobs. Its coverage IDs remain
+    // open until the normal join rechecks the acknowledged scout receipt.
+    const verifiedEmpty =
+      observation.jobs.length === 1 &&
+      scout?.id === 'scout' &&
+      this.#receipts.get('scout')?.empty === true;
+    if (!observation.gaps.length || verifiedEmpty)
       return { example: { adaptive: { action: 'join', ...common, omissions: [] } } };
-    if (observation.jobs.length !== 1 || !requiredIds.length || this.#receipts.get('scout')?.empty)
+    if (observation.jobs.length !== 1 || !requiredIds.length || !budget || 'limitedBy' in budget)
       return {};
     return {
       example: {
@@ -1436,6 +1445,85 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     } else this.#idle = 0;
     this.#lastSequence = observation.sequence;
     return undefined;
+  }
+
+  // List alternatives in plan order. No effort comparison or authority
+  // to choose follows from two tiers being available (ADR-0310).
+  #reviewEffortIfDelegated() {
+    const reviewers = this.#state.plan?.reviewers;
+    if (!reviewers || reviewers.length < 2) return;
+    const tiers = new Set<ReasoningEffort>();
+    for (const reviewer of reviewers) {
+      if (!reviewer.effort || reviewer.key !== reviewers[0]?.key) return;
+      tiers.add(reviewer.effort);
+    }
+    return tiers.size > 1 ? { tiers: [...tiers] } : undefined;
+  }
+
+  // One current receipt per job. A retry is a new attempt, not another
+  // reviewer. A previously confirmed report can appear on this page again.
+  #coordination(observation: AdaptiveObservation, budget: ReviewBudget) {
+    const reviews = observation.jobs.filter(
+      (job) => job.role === 'review' || job.role === 'verify',
+    );
+    let usable = 0,
+      usableScoutOnly = 0,
+      confirmedEarlier = 0,
+      continuations = 0;
+    for (const job of reviews) {
+      if (this.#assignments.get(job.id)?.continueFrom) continuations++;
+      const record = this.#receipts.get(job.id);
+      if (job.state !== 'usable' || record?.task.attempt !== job.attempt) continue;
+      usable++;
+      // A review receiving an earlier verdict cannot be a fresh reading.
+      // Seeing only discovery does not itself certify independence.
+      if (
+        !record.task.assignment.continueFrom &&
+        job.dependsOn.length === 1 &&
+        job.dependsOn[0] === 'scout'
+      )
+        usableScoutOnly++;
+      if (this.#confirmed.has(record)) confirmedEarlier++;
+    }
+    const summary = {
+      reviewJobs: reviews.length,
+      usable,
+      usableScoutOnly,
+      confirmedEarlier,
+      continuations,
+      ...(budget ? { nextReviewBudget: budget } : {}),
+    };
+    const scout = this.#receipts.get('scout');
+    if (
+      observation.status !== 'active' ||
+      observation.jobs.length !== 1 ||
+      observation.jobs[0]?.state !== 'usable' ||
+      !scout ||
+      this.#paused
+    )
+      return summary;
+
+    // This is optional planning advice only. One outcome need not be
+    // independent of another, and observing a slot does not reserve it.
+    if (scout.empty) return { ...summary, firstWaveIfIndependent: 0, verifiedEmpty: true };
+    if (!budget || 'limitedBy' in budget) return summary;
+    const { freeSlots, cleanupFull } = this.options.slots;
+    if (freeSlots === undefined) return summary;
+    const outcomes = observation.gaps.filter((id) => id.startsWith('required:')).length;
+    const firstWaveIfIndependent = cleanupFull
+      ? 0
+      : Math.min(
+          outcomes,
+          budget.maxOneReadWave,
+          budget.scoutEdgesRemaining,
+          freeSlots === 'uncapped' ? cap.concurrent : freeSlots,
+        );
+    const reviewEffortIfDelegated = this.#reviewEffortIfDelegated();
+    return {
+      ...summary,
+      firstWaveIfIndependent,
+      ...(reviewEffortIfDelegated ? { reviewEffortIfDelegated } : {}),
+    };
   }
 
   #reply(): AdaptiveReply {
@@ -1519,11 +1607,31 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
     if (this.#state.terminal && !information.moreReports) this.#deliveredTerminal = true;
     // Advice is optional. Never evict a report or suggest joining a partial page.
-    if (!information.moreReports && !this.#state.terminal) {
+    if (!information.moreReports) {
+      // One report can cover several outcomes. Keep capacity visible for
+      // separately requested checks without declaring new gaps or jobs.
+      const grouped = observation.jobs.some((job) => job.covers.length > 1);
+      const budget =
+        (observation.gaps.length || grouped) &&
+        !(observation.jobs.length === 1 && this.#receipts.get('scout')?.empty)
+          ? this.#state.nextReviewBudget()
+          : undefined;
       const guided = {
         ...reply,
-        information: { ...information, ...this.#next(observation, requiredIds) },
+        information: {
+          ...information,
+          ...(!this.#state.terminal ? this.#next(observation, requiredIds, budget) : {}),
+        },
       };
+      if (this.linked) return Buffer.byteLength(JSON.stringify(guided)) <= limit ? guided : reply;
+      const counted = {
+        ...guided,
+        information: {
+          ...guided.information,
+          coordination: this.#coordination(observation, budget),
+        },
+      };
+      if (Buffer.byteLength(JSON.stringify(counted)) <= limit) return counted;
       if (Buffer.byteLength(JSON.stringify(guided)) <= limit) return guided;
     }
     return reply;

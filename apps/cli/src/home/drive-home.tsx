@@ -88,6 +88,7 @@ import {
 } from '@relavium/db';
 import {
   deepStructuralEquals,
+  isBuiltInLlmProviderId,
   RUN_LEASE_TTL_MS,
   type AgentSessionRecord,
   type ReasoningEffort,
@@ -162,6 +163,7 @@ import {
   providerEndpointContext,
   providerHasKey,
   providerModelAvailable,
+  releaseCoversTurnProbe,
   bindSessionModelDeployment,
   reviewedModelSatisfiesChatCap,
   type ProviderResolver,
@@ -915,7 +917,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     let keySample: readonly DoctorKeySample[] = [];
     let observations: ReturnType<typeof sampleProviderSetup> = [];
     let selectedChat = () => applyProjectModelDefault(initialConfig, opened.db).config.chat;
-    const defaultChatAvailable = (hasNativeConnection: boolean): boolean => {
+    const defaultChatAvailable = (
+      hasNativeConnection: boolean,
+      checked?: ReturnType<typeof sampleProviderSetup>,
+    ): boolean => {
       const chat = selectedChat();
       const next = nextChatSettings(chat, config.chat);
       const { defaultProvider, defaultModel, defaultDeployment } = next;
@@ -932,9 +937,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
       }
       if (defaultModel === undefined) return false;
+      // A complete quick check already sampled each built-in. Keep this
+      // view local to the Home banner. Launch still resolves a fresh route.
+      const display =
+        checked && ((id: string) => checked.find((entry) => entry.id === id)?.availability);
       const legacy =
         defaultProvider === undefined
-          ? legacyDefaultModel(defaultModel, homeDir, providers)
+          ? legacyDefaultModel(defaultModel, homeDir, providers, display)
           : undefined;
       const model = legacy?.modelId ?? defaultModel;
       const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
@@ -942,11 +951,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         provider !== undefined &&
         (!requiresVerifiedChatPricing(chat) ||
           reviewedModelSatisfiesChatCap(providers, defaultDeployment)) &&
-        providerModelAvailable(
-          bindSessionModelDeployment(providers, defaultDeployment),
-          provider,
-          model,
-        )
+        (display && isBuiltInLlmProviderId(provider)
+          ? display(provider)?.status === 'usable'
+          : providerModelAvailable(
+              bindSessionModelDeployment(providers, defaultDeployment),
+              provider,
+              model,
+            ))
       );
     };
     const sampleProviderState = (checked?: ReturnType<typeof sampleProviderSetup>) => {
@@ -968,7 +979,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       if (connectionIssue === 'unchecked')
         return { keyless: true, modelSetupRequired: false, connectionIssue };
       try {
-        defaultAvailable = defaultChatAvailable(hasNativeConnection);
+        defaultAvailable = defaultChatAvailable(hasNativeConnection, checked);
       } catch (cause) {
         if (cause instanceof CliError && cause.code === 'invalid_invocation')
           defaultAvailable = false;
@@ -1556,10 +1567,26 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           });
         // Acquire-then-guard: once the subscription + frame interval exist, a throw in the remaining wiring must
         // reclaim them — and any spawned MCP child — rather than leak the timer/subscription (chatCommand's guard).
-        const sendGuard = (): string | undefined => {
+        const sendGuard = (release?: {
+          provider: string;
+          model: string;
+          resolver: ProviderResolver;
+        }): string | undefined => {
           built.workOwner?.assertAdmitting();
           ownership?.surface.work.assertAdmitting();
           if (built.connectionNotice !== undefined) return built.connectionNotice;
+          if (
+            release &&
+            providers === release.resolver &&
+            built.hasTurnCredential &&
+            releaseCoversTurnProbe(
+              providers,
+              built.hasTurnCredential,
+              release.provider,
+              release.model,
+            )
+          )
+            return undefined;
           if (built.hasTurnCredential !== undefined)
             return built.hasTurnCredential() ? undefined : NO_USABLE_KEY_NOTICE;
           return providerModelAvailable(

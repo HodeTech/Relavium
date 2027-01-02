@@ -6,6 +6,8 @@ import type { ReleaseInput } from './release-input.js';
 /** Explicit foreground capability. A project file cannot turn on a pilot
  * or supply a host method. Each capture belongs to this local operator. */
 export interface ReleasePilot {
+  readonly readerMs?: number;
+  readonly readerCeilingMs?: number;
   readonly recovery?: (
     sessionId: string,
     project: string,
@@ -149,6 +151,7 @@ export class ReleaseHost {
                 'Cannot save this review. Check storage access and the 8 MiB limit. No readers started.',
               budget:
                 'Insufficient review budget. Check /cost and worker limits. No readers started.',
+              time: 'These readers cannot finish within the review window. Check the group size and reader time limit. No readers started.',
               route:
                 'This provider connection or review size is unavailable. Check the model and connection. No readers started.',
             }[reason];

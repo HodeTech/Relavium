@@ -1,7 +1,7 @@
 import { requiresVerifiedChatPricing } from '../config/resolve.js';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { catalogPricing, type ProviderId } from '@relavium/llm';
+import { CATALOG_SNAPSHOT, catalogModel, catalogPricing, type ProviderId } from '@relavium/llm';
 import {
   effortTiersFor,
   effortMappings,
@@ -458,10 +458,26 @@ export class WorkerChoices {
     this.#host = host;
     this.#mode = host.mode();
   }
-  #load() {
-    return this.#host.catalog
-      .load('connected')
-      .entries.filter((entry) => !entry.hidden)
+  #load(witness?: ModelPickerEntry) {
+    // Narrow only a pinned, shipped model on the native parent. Its
+    // price is anchored to the provider. Discovery, shared pages and
+    // other routes still require their full connected inventory.
+    const catalog = this.#host.catalog;
+    const page =
+      witness &&
+      !witness.deployment &&
+      this.#parent(witness) &&
+      isBuiltInLlmProviderId(witness.provider) &&
+      Object.hasOwn(CATALOG_SNAPSHOT, witness.modelId) &&
+      CATALOG_SNAPSHOT[witness.modelId]?.provider === witness.provider &&
+      catalogModel(witness.modelId)?.provider === witness.provider
+        ? catalog.load('connected', witness.provider)
+        : catalog.load('connected');
+    // A single witness compares one identity. Keep all its duplicates
+    // for ambiguity detection, and leave discovery pages untouched.
+    const target = witness && identity(witness);
+    return page.entries
+      .filter((entry) => !entry.hidden && (target === undefined || identity(entry) === target))
       .map((picker) => {
         // Worker grants compare the operational facts, never picker-only labels.
         const entry = { ...picker };
@@ -536,7 +552,7 @@ export class WorkerChoices {
       try {
         this.observeMode();
         if (this.#closed || epoch !== this.#epoch || mode !== this.#host.mode()) return false;
-        const page = entries ?? new InventoryPage(this.#load());
+        const page = entries ?? new InventoryPage(this.#load(snapshot));
         return (
           page.live(this.#host) &&
           (!recipient || page.current(recipient)) &&

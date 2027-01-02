@@ -106,6 +106,12 @@ Coverage does not estimate an invoice, alter an
 admission estimate, or authorize egress. Invocation correlation contains `producerId`, an
 owner-wide positive `ordinal`, `dispatchId`, zero-based `round` and positive `chainAttempt`.
 It grants no authority and does not replace existing money uniqueness keys.
+Correlate an opening from an event with the original run or session,
+node, model, invocation and delivery type. A sibling or a different
+owner cannot settle it. On run replay a transient update cannot
+consume a durable opening. Count a matching settlement once and retain
+the route exposure until the corresponding amount is acknowledged.
+Legacy event slices without openings retain their aggregate semantics.
 The fold owns a scalar snapshot of retained invocation correlation. Mutating a delivered public
 event cannot mutate its private pending identity or change acceptance of a later exact receipt.
 
@@ -294,6 +300,15 @@ the processing stage and what was observed at the model boundary.
 
 - `not-invoked` records a refusal before invocation. `invoked` alone cannot
   prove receipt. `received` records a response. `unknown` makes no claim.
+- For a [required inspection](workflow-yaml-spec.md#agent-node),
+  `verifiedRead` identifies a complete host-observed `read_file` or
+  `list_directory`. A failed attempt may instead carry `readGap`.
+  Values distinguish an absent observation (`missing`), a wrong
+  request (`request`), a failed or incomplete return (`result`) and
+  disagreement with the expected source (`snapshot`). Neither field
+  carries arguments, file contents or credentials. These observations
+  alone cannot prove answer accuracy. A completed required inspection
+  needs the matching tool and no gap, including after a pause.
 - `stopReason` and [`requestEvidence`](../shared-core/llm-provider-seam.md#what-must-be-normalized)
   describe a terminal response when available. An earlier tool round
   cannot supply the terminal for a later failure.

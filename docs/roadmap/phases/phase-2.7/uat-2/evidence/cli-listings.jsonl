@@ -1,0 +1,12 @@
+{"block":1,"version":"base","ms":1838,"reads":5223,"selections":60,"verified":20,"calls":40,"receipts":40,"count":27,"ms95":183,"ms99":240,"msMax":240,"load34":[21.8388671875]}
+{"block":1,"version":"candidate","ms":1544,"reads":5217,"selections":60,"verified":20,"calls":40,"receipts":40,"count":23,"ms95":163,"ms99":215,"msMax":215,"load34":[23.052734375]}
+{"block":2,"version":"candidate","ms":1517,"reads":5217,"selections":60,"verified":20,"calls":40,"receipts":40,"count":25,"ms95":150,"ms99":201,"msMax":201,"load34":[23.052734375]}
+{"block":2,"version":"base","ms":1955,"reads":5229,"selections":60,"verified":20,"calls":40,"receipts":40,"count":30,"ms95":158,"ms99":215,"msMax":215,"load34":[21.92724609375]}
+{"block":3,"version":"base","ms":1984,"reads":5229,"selections":60,"verified":20,"calls":40,"receipts":40,"count":32,"ms95":139,"ms99":222,"msMax":222,"load34":[21.92724609375]}
+{"block":3,"version":"candidate","ms":1704,"reads":5220,"selections":60,"verified":20,"calls":40,"receipts":40,"count":26,"ms95":252,"ms99":258,"msMax":258,"load34":[21.3720703125]}
+{"block":4,"version":"candidate","ms":1496,"reads":5217,"selections":60,"verified":20,"calls":40,"receipts":40,"count":24,"ms95":156,"ms99":207,"msMax":207,"load34":[20.140625]}
+{"block":4,"version":"base","ms":1934,"reads":5229,"selections":60,"verified":20,"calls":40,"receipts":40,"count":29,"ms95":156,"ms99":213,"msMax":213,"load34":[20.140625]}
+{"block":5,"version":"base","ms":1833,"reads":5229,"selections":60,"verified":20,"calls":40,"receipts":40,"count":29,"ms95":146,"ms99":220,"msMax":220,"load34":[19.568359375]}
+{"block":5,"version":"candidate","ms":1327,"reads":5217,"selections":60,"verified":20,"calls":40,"receipts":40,"count":24,"ms95":146,"ms99":175,"msMax":175,"load34":[19.568359375]}
+{"block":6,"version":"candidate","ms":1313,"reads":5217,"selections":60,"verified":20,"calls":40,"receipts":40,"count":24,"ms95":143,"ms99":184,"msMax":184,"load34":[19.9228515625]}
+{"block":6,"version":"base","ms":1986,"reads":5226,"selections":60,"verified":20,"calls":40,"receipts":40,"count":28,"ms95":185,"ms99":220,"msMax":220,"load34":[19.9228515625]}

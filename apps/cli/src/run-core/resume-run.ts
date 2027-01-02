@@ -14,6 +14,8 @@ import { setImmediate as yieldImmediate } from 'node:timers/promises';
 
 import {
   EngineStateError,
+  buildRunPlan,
+  hasInactiveCheckpointRoute,
   budgetAllowancePricesMatch,
   isTransientEngineStateError,
   type CheckpointState,
@@ -449,6 +451,15 @@ export async function resumeRun(
   const rejectsBudget =
     answer?.request.kind === 'budget' && answer.request.decision.decision === 'rejected';
   const admission = verifyResumeCatalogContract(snapshot, parked.checkpoint, rejectsBudget);
+  if (
+    !rejectsBudget &&
+    workflow.workflow.nodes.some((node) => node.type === 'condition') &&
+    hasInactiveCheckpointRoute(buildRunPlan(workflow), parked.checkpoint)
+  )
+    throw new CliError(
+      'invalid_invocation',
+      'A stored step has no active route. The run remains parked.',
+    );
   // Only the originating chat can carry the exact private receipt through
   // scheduler admission. No legacy fallback for an attested history.
   const privateText = ports.privateReview

@@ -87,7 +87,7 @@ export function runFooter(state: RunViewState, width: number, plain: boolean): s
 
 /** The scrollback summary has no terminal width. Keep every estimate with
  * its label and every warning intact at the smallest supported width. */
-function summaryRows(parts: readonly string[], separator: string): string[] {
+export function summaryRows(parts: readonly string[], separator: string): string[] {
   const rows: string[] = [];
   const width = homeRailWidth(80);
   for (const part of parts) {

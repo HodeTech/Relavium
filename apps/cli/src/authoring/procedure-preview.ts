@@ -16,6 +16,14 @@ function properties(step: Step) {
   if (read.scopes.length) rows.push('Other scopes ' + read.scopes.join(', '));
   if (step.conditional) rows.push('Depends on an earlier condition');
   if (step.attempts > 1) rows.push('Up to ' + step.attempts + ' node attempts');
+  if (step.requiredRead)
+    rows.push(
+      'One complete ' +
+        step.requiredRead +
+        (step.snapshotInput
+          ? ' · checked locally against input ' + step.snapshotInput
+          : ' · at read time'),
+    );
   if (step.requiredAnswer) rows.push('Required answer · incomplete or blank output stops the run');
   if (step.validatedOutput) rows.push('Output schema checked at runtime');
   if (route) {

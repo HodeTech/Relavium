@@ -26,6 +26,7 @@ A plan is a `workflowId`, a topological `order` (vertex ids), a `vertices` map, 
 | `id` | The authored node id — also the vertex id (no synthetic vertices are created). |
 | `type` | The **engine** node type ([node-types.md §engine enum](node-types.md)) — `parallel`→`fan_out`, `merge`→`fan_in`, `human_gate`→`human_in_the_loop`; the rest keep their authored type. |
 | `dependencies` | Vertex ids this vertex depends on (its in-edges) — drives the run loop's completion-gated readiness. |
+| `routingDependencies` | On a vertex that mixes incoming routes with additional data reads, only these predecessors can activate work. When absent, use all `dependencies`. |
 | `dependents` | Vertex ids that depend on this one (its out-edges) — drives skip-propagation past an untaken `condition` branch. |
 | `ancestors` | The **transitive dependency closure** — every vertex this one is ordered after, in code-unit order. A **different, larger set** than `dependencies` and deliberately not unified with it: `dependencies` answers *what must settle before this dispatches*, `ancestors` answers *what this node is ordered after*, which is what an expression's `run.outputs` visibility is defined by ([ADR-0093](../../decisions/0093-an-expression-sees-only-what-it-is-ordered-after.md) §1). |
 | `inputSites` | The vertex's own **un-evaluated** `{{ … }}` template sites — *what to resolve*, never resolved values (see below). |
@@ -100,6 +101,21 @@ The builder unions three edge sources into one DAG over node ids:
 1. **Structural edges** — `workflow.edges[]` (the base node id of a `nodeId:handle` `from` is recovered by splitting on the first `:`).
 2. **Materialized routing edges** — one `parallel → member` edge per `parallel_of` entry, and one `condition → target` edge per `branches[].target_node` and `default`. Authored routing carries a real dependency even when the redundant explicit `nodeId:handle` edge is omitted, so a cycle through a branch is caught and a `condition`'s `dependents` are populated for the run loop's skip-propagation.
 3. **Data edges** — every `{{run.outputs["<id>"]}}` reference in a **template** field (an agent's `prompt_template`/`system_prompt_append`, a gate's `assignee`/`message_template`, and a resolved agent's `system_prompt`) makes the referencing node depend on the producer, so a consumer is ordered after its referenced producer **even without an explicit edge**. A *template* reference to a non-existent producer adds no edge and no build error — the runtime resolver raises `unresolved_reference` at dispatch. The builder *likewise* does not order `run.outputs` reads in the **JS-expression** fields (`condition`/`transform`/`merge_fn`, sandbox-owned, 1.AB) — but the symmetry is builder-non-validation only: those are not templates and never produce `unresolved_reference`. **Two rules close the hazard this used to record** ([ADR-0093](../../decisions/0093-an-expression-sees-only-what-it-is-ordered-after.md)). (1) The scope builder narrows `run.outputs` for a `condition`/`transform`/`merge_fn` to the reading node's **transitive dependency closure**. (2) The builder additionally **scans the expression text** for literal `run.outputs["id"]` / `run.outputs.id` accesses and refuses one naming a non-ancestor node at parse, before a run id exists. The scan is deliberately conservative — it reads only literal accesses and **says nothing where it cannot tell** — a computed key, an aliased binding, an identifier escape, or any text whose literals it cannot lex; it never synthesizes an edge, so being incomplete is safe rather than wrong. What it cannot see still falls back to the narrowed scope, where a non-dereferencing comparison against `undefined` remains possible: that residue is stated in ADR-0093's Negative section rather than implied closed. The builder validates the authored *graph*, not data-reference targets.
+
+On checkpoint recovery, a paused or completed step with mixed inputs
+must have a live route in the recorded decisions. Refuse an inconsistent
+checkpoint before applying a decision that could release work. An exact
+[budget rejection](../../decisions/0195-workflow-resume-retains-the-admitted-catalog-contract.md)
+can still close the run without dispatch. Preserve the prior evidence and
+charges. Never run the completed producer again to repair its history.
+
+For [routing](../../decisions/0306-keep-template-reads-from-activating-skipped-routes.md),
+a node waits for every dependency to settle. When it has any incoming
+structural or materialized routing edge, at least one such edge must be
+live. A template reference alone cannot activate the node on a skipped
+route. An explicit edge from the referenced producer remains a route.
+Where only data edges exist the existing live dependency rule applies.
+This distinction also applies to pending nodes after recovery.
 
 The order is computed by **Kahn's algorithm** with an **authored-order tie-break**, so the plan is fully deterministic (reproducible byte-for-byte — required for checkpoint/resume and retry-from-node, ADR-0027). A graph that does not fully linearize has a **cycle**.
 

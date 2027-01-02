@@ -36,6 +36,9 @@ export class ReleaseAssignments {
       if (key.member === target.member && key.revision === target.revision) previous = result;
     return previous;
   }
+  current(target: Target) {
+    return this.#selection.current(target);
+  }
   claim(target: Target, authorizedLimit = this.#capacity, replacement = false) {
     if (
       !Number.isSafeInteger(authorizedLimit) ||

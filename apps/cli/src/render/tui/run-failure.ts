@@ -1,4 +1,4 @@
-import { deliveryRemedy } from '../workflow-remedy.js';
+import { deliveryRemedy, readDetail } from '../workflow-remedy.js';
 import {
   isUsageCoverageComplete,
   TOOL_ACTIVITY_TOOL_ID_PATTERN,
@@ -45,6 +45,8 @@ function nextAction(code: string, evidence?: WorkflowAttemptEvidence): string {
       : 'Check provider activity and billing before repeating work.';
   const delivery = deliveryRemedy(evidence);
   if (delivery) return delivery;
+  const read = evidence?.readGap && readDetail(evidence);
+  if (read) return read;
   if (evidence?.deploymentIndex !== undefined && evidence.stage !== 'validation')
     return evidence.deploymentIndex === 0
       ? 'Review the primary model connection.'

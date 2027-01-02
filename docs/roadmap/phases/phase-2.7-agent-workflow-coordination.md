@@ -1,14 +1,62 @@
 # Phase 2.7 — Agent and workflow coordination
 
-> Status: [Controlled implementation under review](phase-2.7/README.md#review-checkpoint) · Product Phase 1 · Updated 2027-01-01 · Qualification open
+> Status: [Implementation merged in PR #118](phase-2.7/implementation-log.md#pr-118-merge-checkpoint) · Product Phase 1 · Updated 2027-01-02 · Qualification open
 
 **Related** — [Live execution order](../current.md) · [Phase index](../README.md#phase-index) ·
 [Phase 2.6](phase-2.6-conversational-authoring.md) · [Design and experiments](../../analysis/agent-workflow-improvement/README.md) ·
 [Product experiments](phase-2.7/experiments/README.md) · [Glossary](../../glossary.md) · [Product constraints](../../product-constraints.md)
 
-The [latest checkpoint](phase-2.7/README.md#what-remains-before-acceptance)
-keeps the live release pilot on hold. The [installed Home trial](phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
-stopped at twenty readers with unresolved usage. The [200-check
+The [quality-first study](phase-2.7/uat-2/quality-first.md)
+implements [ADR-0310](../../decisions/0310-preserve-quality-in-review-selection.md)
+on development. It covers reviewer and effort guidance, receipt
+ownership, tool evidence, paired host timings and exact allocations.
+The first 32 live graphs passed 13 complete contracts. Keep the
+current team and effort defaults.
+
+The [earlier handoff study](phase-2.7/uat-2/verified-handoffs.md)
+adds [ADR-0309](../../decisions/0309-require-an-observed-read-before-workflow-handoff.md),
+live queue checks and scripted 20–200 position comparisons. The
+inspection contract and quick display path are on development.
+Keep the failed call and reserved amount under the later owner decision.
+Model calibration and latency qualification remain open.
+
+The [reader and coordination study](phase-2.7/uat-2/reader-coordination.md)
+measures authorization work on each host, checks proposed team sizes
+and separates validated report delivery from source accuracy. Keep
+the [remaining gates](phase-2.7/uat-2/reader-coordination.md#action-plan)
+open for dispatch authority, independent scoring and comparative testing.
+
+The [scale and quality follow-up](phase-2.7/uat-2/scale-and-quality.md)
+records 197 of 197 selected positions after four replacements on
+each live host. Keep the full-capacity refusal. Controlled team size,
+structured decisions, native latency, known charges and unresolved
+usage are tracked separately. The blinded and operator gates remain open.
+
+The [operating limits study](phase-2.7/uat-2/operating-limits.md) follows
+the Home account check through dispatch, the repair of several missing
+readings, local usage recovery and the independent grading controls.
+It keeps the release pilot and the registered campaigns separate.
+
+The [bounded reader and engineering study](phase-2.7/uat-2/reader-time-and-triage.md)
+records live clean, single repair and controlled stop checks at 200
+in standalone chat and Home on `bcfb0e91c`. Retain the failed trials,
+unresolved charges and grading failures. These are controlled host
+pilots. Qualification remains open.
+
+The [live dispatch and recovery study](phase-2.7/uat-2/recovery-and-dispatch.md)
+records two successful four-case runs and two evening decisions with a
+30-agent workflow after six failures in earlier designs. Both hosts
+passed the live hundred and repair on `2041b7763`. Individual reader
+timeouts stopped both live 200 trials. Keep qualification open.
+
+The [post-merge record](phase-2.7/uat-2/after-merge.md) separates
+installed timing, live readers, interrupted recovery and blind model
+checks. All 16 controlled installed cases passed on `ba2774eb6`,
+including four first attempts at 200 positions. Both hosts passed
+a fresh Flash twenty on that candidate. The earlier hundred-reader
+failures remain in the ledger. Keep the
+[original Home trial](phase-2.7/qualification-results.md#o--two-installed-drivers-on-flash)
+and all later uncertain usage isolated. The [200-check
 comparison](phase-2.7/qualification-results.md#o--balanced-flash-readers-on-200-checks)
 measures independent batches. It grants no additional capacity.
 The [campaign corrections](phase-2.7/campaign-follow-up.md) trace the
@@ -2847,6 +2895,9 @@ measured host, route, workload and capacity.
   or project. The lower bound on noncritical quality difference must exceed
   −2 percentage points, with no additional critical miss. Report unavailable
   judgments. Collect more cases or retain the baseline if inconclusive.
+  These historical comparison thresholds cannot authorize a quality
+  reduction. For automatic selection also require the [quality-first
+  rule](phase-2.7/remaining-action-plan.md#quality-first-selection).
 - **Repeatability.** Before opening holdouts, use baseline trials to set
   minimum whole-task success, repeated success and recovery rates per
   supported profile. Record the thresholds, sample sizes and rationale.

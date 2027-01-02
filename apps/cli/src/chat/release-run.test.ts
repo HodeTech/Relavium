@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ReleaseBook } from '@relavium/core';
 import { createClient, createSessionUsageStore } from '@relavium/db';
 import { compareCodeUnits } from '@relavium/shared';
 import { expect, it, vi } from 'vitest';
@@ -15,8 +16,239 @@ import { popupGeometry } from '../popups/geometry.js';
 import { currentStep, highlightedRow } from '../popups/popup-reducer.js';
 import { recoveryHistory } from './review-recovery.js';
 import { ReleaseHost } from './release-host.js';
+import { releaseAnswer } from './release-reader.js';
 import { releaseInput } from './release-input.js';
 import { reviewRelease, type ReleaseContext, type ReleaseRun } from './release-run.js';
+
+it('refuses duplicate claims and rounded integers in either release format', () => {
+  const paths = ['a', 'b', 'c', 'd', 'e'].map((member) => member + '.json');
+  const body = '{"unit":"ms","version":"v1","values":[83,83,0,5,11],"verdict":"equal"}';
+  const originals = paths.map((path, i) => ({
+    member: path.slice(0, -5),
+    version: i === 2 ? 'v2' : 'v1',
+    value: 83,
+    unit: 'ms',
+  }));
+  const expanded = { observations: originals, verdict: 'equal' };
+  const full = JSON.stringify(expanded);
+  expect(releaseAnswer(JSON.stringify(expanded, null, 2), paths)).toEqual(expanded);
+  expect(releaseAnswer(' \t' + body + '\r\n', paths)).toMatchObject({ verdict: 'equal' });
+  for (const text of [
+    body.replace('{', '{"values":[83,12,0,5,11],'),
+    body.replace('{', '{"v\\u0061lues":[83,12,0,5,11],'),
+    body.replace('{', '{"verdict":"different",'),
+    body.replace('83', '83.000000000000001'),
+    full.replace('"value":83', '"value":9,"value":83'),
+    full.replace('83', '82.99999999999999999'),
+  ])
+    expect(releaseAnswer(text, paths)).toBeUndefined();
+});
+
+it('decodes only explicit slots without borrowing an observed fact or moving a gap', () => {
+  const paths = ['c.json', 'b.json', 'a.json', 'd.json', 'q.json'];
+  const answer = {
+    unit: 'ms',
+    version: 'stale',
+    values: [8, null, 0, 5, -11],
+    verdict: 'incomplete',
+  };
+  const body = JSON.stringify(answer);
+  expect(releaseAnswer(body, paths)).toEqual({
+    verdict: 'incomplete',
+    observations: [
+      { member: 'c', version: 'stale', unit: 'ms', value: 8 },
+      { member: 'a', version: 'stale', unit: 'ms', value: 0 },
+      { member: 'd', version: 'stale', unit: 'ms', value: 5 },
+      { member: 'q', version: 'stale', unit: 'ms', value: -11 },
+    ],
+  });
+  for (const invalid of [
+    [...paths, 'x.json'],
+    paths.slice(1),
+    paths.map(() => 'c.json'),
+    ['c', ...paths.slice(1)],
+  ])
+    expect(releaseAnswer(body, invalid)).toBeUndefined();
+  for (const malformed of [
+    { ...answer, values: [1, 1, 1, 1] },
+    { ...answer, extra: 1 },
+    { ...answer, values: [1, 1, 1, 1, '1'] },
+  ])
+    expect(releaseAnswer(JSON.stringify(malformed), paths)).toBeUndefined();
+});
+
+it.each(['refusedPath', 'duplicateBatch'] as const)(
+  'does not buy an answer to a failed set read (%s)',
+  async (fault) => {
+    const { preview, policy, requests } = await rig(1);
+    policy[fault] = true;
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    await run.done;
+    const frame = run.inspect();
+    expect(requests).toHaveLength(1);
+    expect(frame.history[0]).toMatchObject({
+      state: 'disputed',
+      settlement: { requests: 1, dispute: 'report' },
+    });
+    expect(frame.microcents).toBeGreaterThan(0);
+    expect(frame.reads).toBe(fault === 'refusedPath' ? 0 : 5);
+    expect(frame.unknownExposure).toBe(false);
+    expect(run.repair()).toBeUndefined();
+  },
+);
+
+it.each(['coverage', 'verdict'])(
+  'explains a disputed one-slot gap in both views (%s)',
+  async (reason) => {
+    const { preview, policy } = await rig(1, 's0-c0-m4.json');
+    policy.ordered = true;
+    policy.wrongVerdict = reason === 'verdict';
+    policy.shiftGap = reason === 'coverage';
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    await run.done;
+    const frame = run.inspect();
+    expect(frame.history[0]?.settlement?.dispute).toBe(reason);
+    const explanation =
+      reason === 'verdict' ? 'expected an incomplete verdict' : 'Reported gap does not match';
+    expect(releaseAttempt(frame, 1)?.join(' ')).toContain(explanation);
+    expect(JSON.stringify(releaseProgress(frame).summary)).toContain(explanation);
+    expect(run.repair()).toBeUndefined();
+  },
+);
+
+it.each(['complete', 'gap', 'verdict'])(
+  'checks ordered reader reports against actual independent reads (%s)',
+  async (mode) => {
+    const { preview, policy, requests } = await rig(2, mode === 'gap');
+    policy.reverseReads = true;
+    policy.ordered = true;
+    policy.wrongVerdict = mode === 'verdict';
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('Missing release');
+    cleanups.push(() => run.close());
+    await run.done;
+    for (const request of requests) {
+      const brief = request.messages.find((message) => message.role === 'user')?.content[0];
+      if (brief?.type !== 'text') throw Error('Missing release brief');
+      const schema = request.tools?.[0]?.parameters;
+      const path = schema?.properties?.['path'];
+      if (!path || typeof path !== 'object') throw Error('Missing path');
+      expect(schema).toEqual({
+        type: 'object',
+        properties: { path: { type: 'string', enum: path.enum } },
+        required: ['path'],
+        additionalProperties: false,
+      });
+      expect(path.enum).toEqual(['@originals.json']);
+      expect(brief.text).toContain('"paths":[');
+      expect(request.system).toContain('ANY slot is null');
+      expect(request.system).toContain('each an integer or null');
+      expect(request.system).toContain('omitting null slots');
+    }
+    const frame = run.inspect();
+    if (mode === 'verdict') {
+      expect(frame.verified).toBe(0);
+      expect(frame.history[0]?.settlement?.dispute).toBe('verdict');
+      expect(releaseAttempt(frame, 1)).toContain('Verdict conflicts with the first two values');
+      expect(JSON.stringify(releaseProgress(frame))).toContain('Verdict conflicts');
+      expect(run.repair()).toBeUndefined();
+    } else if (mode === 'gap') {
+      expect(frame.verified).toBe(18);
+      expect(run.repair()?.subject).toBe('s0-c1');
+    } else
+      expect(frame).toMatchObject({
+        complete: true,
+        verified: 20,
+        observations: 100,
+        requests: 40,
+      });
+  },
+);
+
+it('preserves all four fifth-read failures and verifies the four independent checks', async () => {
+  const faults = new Set(['s0-c1-m4.json', 's1-c2-m4.json', 's2-c3-m4.json', 's3-c4-m4.json']);
+  const { preview, requests } = await rig(4, faults);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing release');
+  cleanups.push(() => run.close());
+  await run.done;
+  expect(run.inspect()).toMatchObject({ attempts: 36, verified: 32, reads: 176, requests: 72 });
+  const proposal = run.repair();
+  if (!proposal) throw Error('Missing proposal');
+  expect(proposal).toMatchObject({ pending: 8, required: 44 });
+  expect(run.approve(proposal, 44)).toBe(true);
+  await run.done;
+  const result = run.inspect();
+  expect(result).toMatchObject({
+    complete: true,
+    attempts: 44,
+    reads: 216,
+    observations: 200,
+    verified: 40,
+  });
+  expect(result.history.filter((r) => r.state === 'missing' && !r.current)).toHaveLength(4);
+  expect(requests).toHaveLength(88);
+}, 20000);
+
+it('prices and saves two missing readings as one decision with no replay', async () => {
+  const faults = new Set(['s0-c1-m4.json', 's1-c2-m4.json']);
+  const { context, input, client, root, requests } = await rig(2, faults);
+  const access = {
+    sessionId: root.sessionId,
+    project: 'a'.repeat(64),
+    recipient: 'b'.repeat(64),
+    current: () => true,
+    policyRevision: () => 0,
+    permits: () => true,
+    now: context.host.now,
+  };
+  const host = new ReleaseHost({ ...context, storage: { db: client.db, access } }, () => input);
+  cleanups.push(() => host.close());
+  const view = host.review(true);
+  const run = view && host.confirm(view, view.storage);
+  if (!run) throw Error('Missing release');
+  await run.done;
+  expect(faults.size).toBe(0);
+  const first = run.inspect();
+  expect(first.missing).toHaveLength(2);
+  const detail = releaseProgress(first);
+  expect(detail.next).toBe('Review 2 replacements');
+  expect(detail.needed).toBe(22 - first.attempts);
+  expect(detail.detail).toContain('Start limit · 20 now · 22 proposed');
+  expect(detail.detail).toContain(
+    '2 extra starts add up to ' + formatUsdExact(2 * run.perReader) + ' to the limit.',
+  );
+
+  const proposal = run.repair();
+  if (!proposal) throw Error('Missing repair');
+  expect(proposal.replacements.map((r) => r.failed)).toEqual(first.missing);
+  expect(proposal.pending).toBe(22 - first.attempts);
+  expect(run.approve(proposal, 21)).toBe(false);
+  expect(requests).toHaveLength(first.requests);
+  expect(run.approve(proposal, 22)).toBe(true);
+  await run.done;
+  expect(run.approve(proposal, 22)).toBe(false);
+  expect(run.inspect()).toMatchObject({
+    complete: true,
+    attempts: 22,
+    verified: 20,
+    requests: 44,
+    captured: 22,
+  });
+  const history = recoveryHistory(client.db, access);
+  const [saved] = history.list();
+  if (!saved) throw Error('Missing saved release');
+  expect(history.inspect(saved.key)).toMatchObject({
+    attempts: 22,
+    uncertain: 0,
+    report: { complete: true, supported: 20 },
+  });
+  expect(requests).toHaveLength(44);
+});
 
 it.each([2, 10, 20].flatMap((sections) => [false, true].map((fail) => ({ sections, fail }))))(
   'checks $sections release sections with a post-admission fifth-read fault $fail',
@@ -315,6 +547,23 @@ it.each(
         r.press('', { escape: true });
         show();
         await release.dismiss(active);
+        if (mode === 'approve') {
+          // Model the persisted aftermath of a disconnect across three readers.
+          client.sqlite.exec(`UPDATE session_child_usage SET
+            pending_invocations = (rowid = 1), unknown_calls = (rowid = 2),
+            unpriced_calls = (rowid = 3) WHERE rowid <= 3`);
+          select('review-history');
+          select(entry.key.operation);
+          select('summary');
+          expect(r.words()).toContain('1 pending · 1 unknown · 1 unpriced calls');
+          expect(r.words()).toContain('Attempts without a usage record · 0');
+          client.sqlite.exec(
+            'UPDATE session_child_usage SET pending_invocations=0, cost_microcents=cost_microcents+5 WHERE rowid=1',
+          );
+          enter();
+          expect(r.words()).not.toContain('1 pending');
+          expect(history.inspect(entry.key).exposure.pending).toBe(0);
+        }
         const selectRemoval = () => {
           select('review-history');
           select(entry.key.operation);
@@ -592,7 +841,8 @@ it.each([2, 10, 20])(
         unchecked: [],
       });
       if (policy.reverseReads) {
-        expect(receipts[0]?.endsWith('m4')).toBe(true);
+        expect(receipts[0]?.endsWith('m0')).toBe(true);
+        expect(policy.firstReported.endsWith('m4')).toBe(true);
         for (const position of [1, 2, 19, 20]) {
           const reading = report.evidence(position);
           expect(reading?.observations.map((row) => row.member.slice(-2))).toEqual([
@@ -772,6 +1022,321 @@ it('refuses a serial replacement and recheck with only sixteen seconds left', as
   await run.done;
   expect(requests).toHaveLength(38);
 });
+it('retires a reviewed host offer when its current reader allowance changes', async () => {
+  const { context, owner, plan, pages, requests } = await rig(2);
+  let allowance = 10000;
+  const host = new ReleaseHost({ ...context, readReaderMs: () => allowance }, () =>
+    releaseInput(plan, owner, {}, pages),
+  );
+  cleanups.push(() => host.close());
+  const review = host.review();
+  if (!review) throw Error('No review');
+  expect(host.currentView(review)).toBe(true);
+  allowance = 8000;
+  expect(host.currentView(review)).toBe(false);
+  expect(host.confirm(review)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+});
+it('uses one frozen reader allowance for scheduling, confirmation and selective repair', async () => {
+  const { context, input, requests, preview, policy } = await rig(2, true);
+  expect(preview.view.readerMs).toBe(5000);
+  for (const readerMs of [0, 4999, 5000.5, NaN, Infinity, 10001]) {
+    expect(reviewRelease({ ...context, readReaderMs: () => readerMs }, input)).toBeUndefined();
+  }
+  let readerMs = 10000;
+  const host = { ...context, readReaderMs: () => readerMs };
+  const stale = reviewRelease(host, input);
+  if (!stale) throw Error('Missing reviewed allowance');
+  readerMs = 8000;
+  expect(stale.confirm(stale.view)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+  const offer = reviewRelease(host, input);
+  if (!offer) throw Error('Missing confirmation');
+  expect(offer.view.readerMs).toBe(8000);
+  const run = offer.confirm(offer.view);
+  if (!run) throw Error('No run');
+  cleanups.push(() => run.close());
+  await run.done;
+  const repair = run.repair();
+  if (!repair) throw Error('Missing repair');
+  expect(run.inspect().repairBefore).toBe(repair.expires - 26000);
+  policy.time += run.inspect().remainingMs - 25000;
+  expect(run.approve(repair, repair.required)).toBe(false);
+  expect(requests).toHaveLength(38);
+});
+it.each([false, true])(
+  'counts the elapsed reader wave only on the active clock (%s)',
+  async (elapsed) => {
+    const { context, input, requests, policy } = await rig(20);
+    let wall = context.host.now();
+    let monotonic = performance.now();
+    const offer = reviewRelease(
+      {
+        ...context,
+        host: { ...context.host, now: () => wall },
+        readReaderMs: () => 5400,
+      },
+      input,
+    );
+    if (!offer) throw Error('Missing offer');
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => monotonic);
+    policy.onSend = () => {
+      // 53 waves and close leave 3800 ms. Existing readers have
+      // already used 4000 ms, leaving 1400 ms for their answers.
+      if (requests.length === 1) {
+        wall += 4000;
+        if (elapsed) monotonic += 4000;
+      }
+      // Stop the short probe once one reader reaches its second handoff.
+      if (requests.at(-1)?.messages.some((m) => m.role === 'tool')) wall += 300000;
+    };
+    try {
+      const run = offer.confirm(offer.view);
+      if (!run) throw Error('No readers');
+      cleanups.push(() => run.close());
+      await run.done;
+      expect(requests.length).toBeGreaterThan(0);
+      expect(requests.some((r) => r.messages.some((m) => m.role === 'tool'))).toBe(elapsed);
+      expect(run.inspect().complete).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+it('waits for a partial wave rather than spending elapsed time on a new reader', async () => {
+  const { context, input, requests, policy, tree } = await rig(20);
+  let wall = context.host.now();
+  let measured = performance.now();
+  const offer = reviewRelease(
+    { ...context, host: { ...context.host, now: () => wall }, readReaderMs: () => 5400 },
+    input,
+  );
+  if (!offer) throw Error('Missing offer');
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => measured);
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  policy.waitForRequest = async () => {
+    await pending;
+    return false;
+  };
+  expect(tree.admit()).toBe(true);
+  const run = offer.confirm(offer.view);
+  if (!run) throw Error('No readers');
+  cleanups.push(() => run.close());
+  try {
+    await vi.waitFor(() => expect(requests).toHaveLength(3));
+    wall += 4000;
+    measured += 4000;
+    tree.release();
+    run.hold('starts', true);
+    run.hold('starts', false);
+    await new Promise<void>((r) => setImmediate(r));
+    await new Promise<void>((r) => setImmediate(r));
+    expect(run.inspect().attempts).toBe(3);
+    expect(run.inspect().pendingReaders.map((r) => r.stopping)).toEqual([false, false, false]);
+  } finally {
+    wall += 300000;
+    release();
+    await run.done;
+    clock.mockRestore();
+  }
+});
+it('keeps sibling time across settlement before the tree slot is released', async () => {
+  const { context, input, requests, policy } = await rig(1);
+  // The inspection inside settle must share its wall-clock tick with
+  // the remainder of that synchronous settlement.
+  const wall = context.host.now();
+  const preview = reviewRelease({ ...context, host: { ...context.host, now: () => wall } }, input);
+  if (!preview) throw Error('Missing offer');
+  let measured = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => measured);
+  let release = () => {};
+  const barrier = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  policy.waitForRequest = async (n) => {
+    if (n > 2) await barrier;
+    return false;
+  };
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('No run');
+  cleanups.push(() => run.close());
+  const spy = vi.spyOn(ReleaseBook.prototype, 'settle');
+  let during: number | undefined;
+  try {
+    // One source has finished. Four comparisons are now in flight.
+    await vi.waitFor(() => expect(requests).toHaveLength(6));
+    spy.mockImplementationOnce(function (this: ReleaseBook, ...args) {
+      spy.mockRestore();
+      const result = this.settle(...args);
+      during = run.inspect().resumeBefore;
+      return result;
+    });
+    measured += 2000;
+    const before = run.inspect().resumeBefore;
+    release();
+    await run.done;
+    expect(during).toBe(before);
+    expect(run.inspect()).toMatchObject({
+      attempts: 10,
+      verified: 10,
+      complete: true,
+      reason: undefined,
+    });
+  } finally {
+    release();
+    spy.mockRestore();
+    clock.mockRestore();
+  }
+});
+it('checks elapsed time at dispatch even before a delayed expiry timer fires', async () => {
+  const { preview, policy, requests } = await rig(2);
+  const real = performance.now.bind(performance);
+  let shift = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => real() + shift);
+  policy.onSend = () => {
+    shift += 6000;
+  };
+  try {
+    const run = preview.confirm(preview.view);
+    if (!run) throw Error('No readers');
+    cleanups.push(() => run.close());
+    await run.done;
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests)
+      expect(request.messages.some((item) => item.role === 'tool')).toBe(false);
+    expect(run.inspect().complete).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+it('pins both ends of the flexible reader range at approval', async () => {
+  const { context, input, requests } = await rig(1);
+  const readReaderMs = () => 6000;
+  for (const value of [0, 5999, 6000.5, 10001, NaN, Infinity]) {
+    expect(
+      reviewRelease({ ...context, readReaderMs, readReaderCeilingMs: () => value }, input),
+    ).toBeUndefined();
+  }
+  let upper = 10000;
+  const offered = reviewRelease(
+    { ...context, readReaderMs, readReaderCeilingMs: () => upper },
+    input,
+  );
+  if (!offered) throw Error('Missing timed offer');
+  expect(offered.view).toMatchObject({ readerMs: 6000, readerCeilingMs: 10000 });
+  upper = 9000;
+  expect(offered.current()).toBe(false);
+  expect(offered.confirm(offered.view)).toBeUndefined();
+  expect(requests).toHaveLength(0);
+});
+it.each([false, true])(
+  'allocates a reviewed margin only at claim (flexible=%s)',
+  async (flexible) => {
+    const { context, input, requests, policy } = await rig(1);
+    let monotonic = performance.now();
+    let wall = context.host.now();
+    const offer = reviewRelease(
+      {
+        ...context,
+        host: { ...context.host, now: () => wall },
+        readReaderCeilingMs: () => (flexible ? 10000 : undefined),
+      },
+      input,
+    );
+    if (!offer) throw Error('Missing timed offer');
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => monotonic);
+    policy.onSend = () => {
+      if (requests.length === 1) {
+        monotonic += 6200;
+        wall += 6200;
+      }
+    };
+    try {
+      const run = offer.confirm(offer.view);
+      if (!run) throw Error('Missing run');
+      cleanups.push(() => run.close());
+      await run.done;
+      expect(requests.some((r) => r.messages.some((m) => m.role === 'tool'))).toBe(flexible);
+      expect(run.inspect().complete).toBe(flexible);
+      if (flexible) expect(requests).toHaveLength(20);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+it.each([5000, 10000])(
+  'rejects a late second answer without dropping paid observations (%i ms)',
+  async (limit) => {
+    const { context, input, policy, requests } = await rig(1);
+    // Subtracting these fractional starts from their deadline rounds down.
+    let monotonic = limit === 5000 ? 3192.013 : 6384.007;
+    let wall = context.host.now();
+    const offer = reviewRelease(
+      { ...context, host: { ...context.host, now: () => wall }, readReaderCeilingMs: () => limit },
+      input,
+    );
+    if (!offer) throw Error('Missing timed offer');
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => monotonic);
+    policy.onSend = () => {
+      if (requests.length === 2) {
+        monotonic += limit;
+        wall += limit;
+      }
+    };
+    try {
+      const run = offer.confirm(offer.view);
+      if (!run) throw Error('Missing run');
+      cleanups.push(() => run.close());
+      await run.done;
+      const state = run.inspect();
+      expect(state.complete).toBe(false);
+      expect(state.verified).toBe(0);
+      expect(state.requests).toBe(2);
+      expect(state.reads).toBe(5);
+      expect(state.microcents).toBeGreaterThan(0);
+      expect(run.timing(1)).toContainEqual(
+        expect.objectContaining({ phase: 'claimed', allowanceMs: limit }),
+      );
+      expect(releaseAttempt(state, 1, run.timing(1))?.join(' ')).toContain(
+        'claimed · active limit ' + limit + ' ms',
+      );
+      expect(run.timing(1).map((t) => t.phase)).toContain('reader timeout');
+      expect(run.timing(1).map((t) => t.phase)).not.toContain('return captured');
+      expect(state.history[0]?.state).toBe('disputed');
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+it('reports a lost time window at confirmation without attributing it to money', async () => {
+  const { context, input, requests } = await rig(20);
+  const refused = vi.fn();
+  const now = Date.now();
+  const clock = vi.fn(() => now);
+  const offer = reviewRelease(
+    { ...context, host: { ...context.host, now: clock }, readReaderMs: () => 5471, refused },
+    input,
+  );
+  if (!offer) throw Error('No offer');
+  clock.mockReturnValueOnce(now).mockReturnValue(now + 37);
+  expect(offer.confirm(offer.view)).toBeUndefined();
+  expect(refused).toHaveBeenCalledExactlyOnceWith('time');
+  expect(requests).toHaveLength(0);
+});
+it('refuses a pilot reader allowance that cannot fit the entire group', async () => {
+  const { context, input, requests } = await rig(20);
+  const refused = vi.fn();
+  expect(
+    reviewRelease({ ...context, readReaderMs: () => 5471, refused }, input)?.view.readerMs,
+  ).toBe(5471);
+  expect(reviewRelease({ ...context, readReaderMs: () => 5472, refused }, input)).toBeUndefined();
+  expect(refused).toHaveBeenCalledExactlyOnceWith('time');
+  expect(requests).toHaveLength(0);
+});
+
 it('does not start a waiting release too late to close', async () => {
   const { preview, policy, requests } = await rig(2);
   const run = preview.confirm(preview.view);
@@ -2621,7 +3186,7 @@ it.each(['early', 'middle', 'last'])(
     const views: ReturnType<typeof inspectReleaseGap>[] = [];
     // A held fifth read spans up to 194 further readers. Advance the
     // reader and display timers independently of the machine's speed.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     try {
       const preview = host.review();
       const run = preview && host.confirm(preview);
@@ -2872,3 +3437,15 @@ it.each(['resume', 'stop'] as const)(
     expect(run.hold('spending', false)).toBe(false);
   },
 );
+
+it('processes a queued operator stop before the first provider admission', async () => {
+  const { preview, requests, tree } = await rig(1);
+  const run = preview.confirm(preview.view);
+  if (!run) throw Error('Missing release');
+  cleanups.push(() => run.close());
+  setImmediate(() => run.stop());
+  await run.done;
+  expect(requests).toHaveLength(0);
+  expect(run.inspect()).toMatchObject({ requests: 0, verified: 0, unknownExposure: false });
+  expect(tree.active).toBe(0);
+});

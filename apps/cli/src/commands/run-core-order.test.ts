@@ -251,44 +251,76 @@ describe('run core order — the provider-key preflight comes before the MCP con
 });
 
 describe('run core order — the gate decision-fit check comes before the secret read', () => {
-  it('a decision the gate type refuses leaves stdin unread, with no service built', async () => {
-    const path = writeWorkflow('input-gate.relavium.yaml', INPUT_GATE_WITH_SECRET);
-    await runCommand(
-      { workflow: path, input: [], allowMcpStdio: [], secretInputsStdin: true },
-      {
-        io: withStdin(captureIo().io, pipedStdin(`api_key=${SECRET_VALUE}\n`)),
-        invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
-        global: globalOptions(),
-        openRunStore: openDurable,
-      },
-    );
-    const runId = lastRunId();
-    const stdin = pipedStdin(`api_key=${SECRET_VALUE}\n`);
-    const out = captureIo();
-    const services = untouchedServices();
-    const refusal = await refusalOf(() =>
-      gateCommand(
-        { runId, approve: true, secretStdin: true },
+  it.each(['wrong decision', 'inactive route'])(
+    '%s leaves stdin unread, with no service built',
+    async (scenario) => {
+      const inactive = scenario === 'inactive route';
+      const definition = inactive
+        ? INPUT_GATE_WITH_SECRET.replace(
+            '    - { id: g, type: human_gate, gate_type: input }',
+            `    - { id: fact, type: transform, transform: '1' }
+    - { id: choose, type: condition, expression: 'true', branches: [{when: true, target_node: g}], default: out }
+    - { id: g, type: human_gate, gate_type: approval, message_template: '{{run.outputs["fact"] | json}}' }`,
+          ).replace(
+            '    - { from: start, to: g }',
+            `    - { from: start, to: fact }
+    - { from: fact, to: choose }`,
+          )
+        : INPUT_GATE_WITH_SECRET;
+      const path = writeWorkflow('input-gate.relavium.yaml', definition);
+      await runCommand(
+        { workflow: path, input: [], allowMcpStdio: [], secretInputsStdin: true },
         {
-          io: withStdin(out.io, stdin),
+          io: withStdin(captureIo().io, pipedStdin(`api_key=${SECRET_VALUE}\n`)),
           invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
           global: globalOptions(),
-          openDb: () => ({ db: client.db, close: () => undefined }),
-          consentGate: PASS_CONSENT,
-          buildEngine: services.buildEngine,
-          resolveKeys: services.resolveKeys,
-          startMcpClient: services.startMcpClient,
+          openRunStore: openDurable,
         },
-      ),
-    );
-    expect(refusal.code).toBe('invalid_invocation');
-    expect(refusal.message).toBe(
-      'the gate at node g is an input gate — use --input <json> or --reject',
-    );
-    expect(stdin.readableDidRead, 'the decision is refused before any secret is read').toBe(false);
-    expect(services.resolveKeys).not.toHaveBeenCalled();
-    expect(services.startMcpClient).not.toHaveBeenCalled();
-    expect(services.buildEngine).not.toHaveBeenCalled();
-    expect(out.out() + out.err()).not.toContain(SECRET_VALUE);
-  });
+      );
+      const runId = lastRunId();
+      if (inactive) {
+        // Reproduce the old control-flow bug in this disposable database.
+        const result = client.sqlite
+          .prepare(
+            `UPDATE run_events
+        SET payload_json = json_set(payload_json, '$.selected', json_array('out'))
+        WHERE run_id = ? AND event_type = 'node:completed'
+        AND json_extract(payload_json, '$.nodeId') = 'choose'`,
+          )
+          .run(runId);
+        expect(result.changes).toBe(1);
+      }
+      const stdin = pipedStdin(`api_key=${SECRET_VALUE}\n`);
+      const out = captureIo();
+      const services = untouchedServices();
+      const refusal = await refusalOf(() =>
+        gateCommand(
+          { runId, approve: true, secretStdin: true },
+          {
+            io: withStdin(out.io, stdin),
+            invocation: createCliInvocation({ exit: vi.fn(), setExitCode: vi.fn() }),
+            global: globalOptions(),
+            openDb: () => ({ db: client.db, close: () => undefined }),
+            consentGate: PASS_CONSENT,
+            buildEngine: services.buildEngine,
+            resolveKeys: services.resolveKeys,
+            startMcpClient: services.startMcpClient,
+          },
+        ),
+      );
+      expect(refusal.code).toBe('invalid_invocation');
+      expect(refusal.message).toBe(
+        inactive
+          ? 'A stored step has no active route. The run remains parked.'
+          : 'the gate at node g is an input gate — use --input <json> or --reject',
+      );
+      expect(stdin.readableDidRead, 'the decision is refused before any secret is read').toBe(
+        false,
+      );
+      expect(services.resolveKeys).not.toHaveBeenCalled();
+      expect(services.startMcpClient).not.toHaveBeenCalled();
+      expect(services.buildEngine).not.toHaveBeenCalled();
+      expect(out.out() + out.err()).not.toContain(SECRET_VALUE);
+    },
+  );
 });

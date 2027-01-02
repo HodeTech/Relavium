@@ -58,3 +58,25 @@ it('keeps connection advice for admission failures', () => {
     'fallback 2',
   );
 });
+
+it.each([
+  ['missing', 'Required read missing'],
+  ['snapshot', 'supplied snapshot'],
+  ['request', 'exact target'],
+  ['result', 'incomplete result'],
+] as const)('explains %s read evidence after checking usage', (readGap, message) => {
+  const receipt = {
+    stage: 'validation',
+    send: 'received',
+    stopReason: 'stop',
+    delivery: 'visible',
+    readGap,
+  } as const;
+  expect(advice(receipt)).toContain(message);
+  expect(
+    advice({
+      ...receipt,
+      usageCoverage: { unknownCalls: 1, pendingInvocations: 0, unverified: false },
+    }),
+  ).toContain('billing');
+});

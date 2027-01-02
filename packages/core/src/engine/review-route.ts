@@ -11,6 +11,9 @@ export interface ReviewRoute {
   readonly current: boolean;
   readonly independentJoin: boolean;
   readonly provenBenefit: boolean;
+  /** Host assessment against one reviewed reference for this scope.
+   * A speed estimate or model preference cannot supply it (ADR-0310). */
+  readonly quality?: 'reference' | 'equivalent' | 'stronger' | 'insufficient';
 }
 export interface ReviewRequirements {
   readonly complete: boolean;
@@ -57,13 +60,36 @@ function obstacle(candidate: ReviewRoute, scope: ReviewRequirements) {
   )
     return 'interpretation';
   if (kind === 'individual' && (assignments !== 1 || starts > 1)) return 'individual';
+  if (
+    candidate.quality !== undefined &&
+    candidate.quality !== 'reference' &&
+    candidate.quality !== 'equivalent' &&
+    candidate.quality !== 'stronger'
+  )
+    return 'quality';
   if (kind === 'parallel') {
-    if (assignments < 2 || starts < assignments || scope.independentSections < 2)
+    if (assignments < 2 || starts < assignments || scope.independentSections === 0)
+      return 'dependency';
+    // An exact team can check one subject independently (ADR-0278).
+    // A voluntary split still needs separate work for each assignment.
+    // The reviewed candidate and the later admission own independence.
+    if (scope.reviewers === undefined && assignments > scope.independentSections)
       return 'dependency';
     if (!candidate.independentJoin) return 'unchecked';
-    if (!candidate.provenBenefit && !scope.reviewers) return 'unproven';
+    if (!scope.reviewers && (!candidate.provenBenefit || !candidate.quality)) return 'unproven';
   }
   return undefined;
+}
+
+function qualityPeers(eligible: readonly ReviewRoute[]) {
+  const local = eligible.filter((r) => r.kind === 'local');
+  if (local.length) return local;
+  const stronger = eligible.filter((r) => r.quality === 'stronger');
+  // Beating the same reference does not establish a tie. Reassess
+  // those alternatives against a common best before optimizing.
+  if (stronger.length > 1) return [];
+  if (stronger.length) return stronger;
+  return eligible.filter((r) => r.quality !== undefined);
 }
 
 export function chooseReviewRoute(scope: ReviewRequirements, alternatives: readonly ReviewRoute[]) {
@@ -76,16 +102,18 @@ export function chooseReviewRoute(scope: ReviewRequirements, alternatives: reado
     }),
   );
   const eligible = judgments.filter((row) => !row.reason).map((row) => row.candidate);
-  // Keep known deterministic inputs local. Otherwise compare end-to-end
-  // forecasts through the verified join, then exposure, cost and starts.
-  eligible.sort(
+  // Keep deterministic answers local. Preserve an explicit/sole route,
+  // but never rank unassessed options by their price or duration.
+  const pool = qualityPeers(eligible);
+  if (!pool.length && eligible.length > 1)
+    return Object.freeze({ chosen: undefined, judgments, reason: 'quality-unknown' } as const);
+  pool.sort(
     (a, b) =>
-      Number(b.kind === 'local') - Number(a.kind === 'local') ||
       a.durationMs - b.durationMs ||
       a.recipients - b.recipients ||
       a.microcents - b.microcents ||
       a.starts - b.starts,
   );
-  const chosen = eligible[0];
+  const chosen = pool[0] ?? eligible[0];
   return Object.freeze({ chosen, judgments, reason: chosen?.kind ?? 'no-eligible-route' });
 }

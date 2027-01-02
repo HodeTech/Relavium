@@ -35,6 +35,27 @@ describe('createModelCatalogPort', () => {
     hasKey: () => hasKey,
   });
 
+  it.each([false, true])(
+    'skips the pricing read without reviewed choices (inspector=%s)',
+    (enabled) => {
+      const requiresVerifiedPricing = vi.fn(() => true);
+      const providers = {
+        ...resolver(true),
+        ...(enabled && { inspectReviewedRoute: () => undefined }),
+      };
+      const port = createModelCatalogPort({
+        db: client.db,
+        providers,
+        requiresVerifiedPricing,
+        now: () => 0,
+        uuid: () => 'unused',
+      });
+      expect(port.load('connected').entries.length).toBeGreaterThan(0);
+      expect(port.load('all').entries.length).toBeGreaterThan(0);
+      expect(requiresVerifiedPricing).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps a reviewed worker on its first favorite write but refuses a hidden model', async () => {
     const port = createModelCatalogPort({
       db: client.db,
@@ -80,6 +101,69 @@ describe('createModelCatalogPort', () => {
       choices.close();
     }
   });
+  it('revalidates the inherited native account without sampling unrelated providers', () => {
+    const endpoint = vi.fn(() => undefined);
+    let connected = true;
+    let revision = 0;
+    const keyFor: ProviderResolver['keyFor'] = (provider) => {
+      if (!connected) throw new CliError('invalid_invocation', 'Disconnected');
+      return 'fixture-' + provider;
+    };
+    const probe = vi.fn(keyFor);
+    const port = createModelCatalogPort({
+      db: client.db,
+      providers: {
+        ...resolver(true),
+        keyFor: probe,
+        endpointBaseIdentity: endpoint,
+        availability: () => ({ status: 'missing', keychainHealth: 'available' }),
+        captureConnection: () => {
+          const captured = revision;
+          return () => captured === revision;
+        },
+      },
+      now: () => 0,
+      uuid: () => 'native-worker',
+    });
+    const choices = new WorkerChoices({
+      catalog: port,
+      parent: { provider: 'deepseek', model: 'deepseek-flash' },
+      review: () => Promise.resolve(false),
+      current: () => true,
+      parentCurrent: () => true,
+      capped: () => false,
+      mode: () => 'ask',
+    });
+    try {
+      const route = choices.admit({ key: 'inherit' }, 'worker', true, {});
+      if ('reason' in route) throw new Error(route.reason);
+      const before = port.load('connected').entries;
+      expect(before.some((entry) => entry.provider !== 'deepseek')).toBe(true);
+      endpoint.mockClear();
+      expect(port.load('connected', 'deepseek').entries).toEqual(
+        before.filter((entry) => entry.provider === 'deepseek'),
+      );
+      expect(endpoint.mock.calls).toEqual([['deepseek']]);
+      probe.mockClear();
+      expect(route.valid()).toBe(true);
+      expect(route.returns()).toBe(true);
+      expect(probe.mock.calls.map(([id]) => id)).toEqual(['deepseek', 'deepseek']);
+      connected = false;
+      expect(route.valid()).toBe(false);
+      connected = true;
+      const selected = before.find((entry) => entry.modelId === 'deepseek-flash');
+      if (!selected) throw new Error('Missing selected model');
+      expect(port.changePreference(selected, { hidden: true })).toBe('saved');
+      expect([route.valid(), route.returns()]).toEqual([false, false]);
+      expect(port.changePreference(selected, { hidden: false })).toBe('saved');
+      expect(route.valid()).toBe(true);
+      revision++;
+      expect(route.returns()).toBe(false);
+    } finally {
+      choices.close();
+    }
+  });
+
   it('scopes the chat picker to providers with keys and retains the full catalog for management', () => {
     let hasOpenAI = true;
     const port = createModelCatalogPort({

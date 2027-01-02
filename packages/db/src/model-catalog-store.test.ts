@@ -100,8 +100,12 @@ describe('createModelCatalogStore (2.S — media routing + load-check reader)', 
     expect(store.startKeychainDiscovery(providerId, 1)).toBe(2);
     expect(store.publishKeychainDiscovery(providerId, 1, 2, rows, TS_MS)?.added).toBe(1);
     expect(store.publishKeychainDiscovery(providerId, 1, 1, [], TS_MS)).toBeUndefined();
+    const prepare = vi.spyOn(client.sqlite, 'prepare');
     expect(store.listForBindings(bindings)).toMatchObject([{ modelId: 'newer' }]);
+    const count = prepare.mock.calls.length;
+    expect(count).toBeGreaterThan(0);
     expect(store.listForBindings(new Map())).toEqual([]);
+    expect(prepare).toHaveBeenCalledTimes(count);
     expect(store.keychainCheckedAt(providerId, 1)).toBe(TS_MS);
     store.replaceProviderModels(providerId, [{ modelId: 'legacy', displayName: 'Legacy' }], TS_MS);
     expect(store.listForBindings(bindings)).toEqual([]);

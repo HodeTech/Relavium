@@ -21,7 +21,6 @@ import {
   buildToolActivityForAttempt,
   clipCodePoints,
   foldUsageFacts,
-  indexNodeEvents,
   readStoredError,
   scrubbedBounded,
   shortRunId,
@@ -357,6 +356,46 @@ describe('node cost: the source rules', () => {
     expect(model.header.costText).toBe('Est. $0.0500 recorded · 1 usage pending');
     expect(model.header.tokensText).toBe('Usage pending');
     expect(rowOf(model.rows, 'a').tokens.text).toBe('Usage pending');
+  });
+
+  it('keeps the original node and run qualified after a sibling reports its late charge', () => {
+    const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
+    const active = { nodeId: 'a', model: 'model-a', invocation };
+    const opening: RunEvent[] = [
+      coverageStarted(0),
+      started(1, 'a'),
+      { type: 'cost:usage_pending', ...base(2), ...active },
+      {
+        type: 'cost:usage_disposition',
+        ...base(3),
+        ...active,
+        receiptPending: true,
+        disposition: {
+          kind: 'incomplete',
+          evidence: { kind: 'partial', known: { inputTokens: 7 }, reason: 'interrupted' },
+        },
+      },
+    ];
+    const paid = settled(4, 'b', 10);
+    if (paid.type !== 'cost:attempt_settled') throw new Error('expected settlement');
+    const crossed = { ...paid, invocation };
+    const facts = foldUsageFacts([...opening, crossed]);
+    expect(facts.run).toEqual({ unverified: false, pendingInvocations: 0, unknownCalls: 1 });
+    expect(facts.run).toEqual(facts.nodes.get('a'));
+    expect(facts.partial?.()).toMatchObject({ tokens: 7, calls: 1 });
+    const legitimate = { ...crossed, ...base(5), nodeId: 'a' };
+    const events = [...opening, crossed, legitimate, { ...legitimate, ...base(6) }];
+    const detail = buildRunDetailModel({
+      run: runRecord({ totalCostMicrocents: 10 }),
+      steps: [],
+      events: [...events].reverse(),
+    });
+    expect(detail.header.tokens).toEqual({ input: 1, output: 1 });
+    expect(detail.rows.map((row) => row.nodeId)).toEqual(['a']);
+    expect(detail.rows[0]?.cost).toMatchObject({ source: 'attempts', microcents: 10 });
+    const resolved = foldUsageFacts(events);
+    expect(resolved.run.unknownCalls).toBe(0);
+    expect(resolved.partial).toBeUndefined();
   });
 
   it('degrades a contradictory accounting log to unverified instead of throwing out of a display model', () => {
@@ -814,7 +853,7 @@ describe('attempt grouping: the node:started partition', () => {
   ];
 
   it('puts a settled row with the nearest EARLIER node:started of its node, whatever its own attemptNumber says', () => {
-    const logs = indexNodeEvents(retriedNode);
+    const { logs } = foldUsageFacts(retriedNode);
     const groups = logs.get('x')?.groups ?? [];
     expect(groups.map((group) => group.attemptNumber)).toEqual([1, 2]);
     expect(groups.map((group) => group.settled.map((row) => row.costMicrocents))).toEqual([
@@ -825,7 +864,7 @@ describe('attempt grouping: the node:started partition', () => {
 
   it('does not depend on the order the events arrive in', () => {
     const reversed = [...retriedNode].reverse();
-    const groups = indexNodeEvents(reversed).get('x')?.groups ?? [];
+    const groups = foldUsageFacts(reversed).logs.get('x')?.groups ?? [];
     expect(groups.map((group) => group.settled.map((row) => row.costMicrocents))).toEqual([
       [1_000_000, 2_000_000],
       [4_000_000],
@@ -841,7 +880,7 @@ describe('attempt grouping: the node:started partition', () => {
       started(5, 'p', 2),
       settled(6, 'p', 2_000_000),
     ];
-    const logs = indexNodeEvents(events);
+    const { logs } = foldUsageFacts(events);
     expect(logs.get('p')?.groups.map((g) => g.settled.map((r) => r.costMicrocents))).toEqual([
       [1_000_000],
       [2_000_000],
@@ -900,7 +939,7 @@ describe('attempt grouping: the node:started partition', () => {
   });
 
   it('keeps a settled row that precedes every node:started out of every attempt but inside the node total', () => {
-    const logs = indexNodeEvents([
+    const { logs } = foldUsageFacts([
       settled(1, 'x', 1_000_000),
       started(2, 'x'),
       settled(3, 'x', 2_000_000),

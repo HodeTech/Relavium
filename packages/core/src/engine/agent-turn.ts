@@ -303,6 +303,7 @@ export type ChainCapabilities = Pick<
 
 /** Everything one agent turn needs, with optional ownership for durable route spending. */
 export interface AgentTurnParams {
+  readonly requiredRead?: import('../tools/required-read.js').RequiredRead;
   readonly usageStop?: import('./money-durability.js').UsageStopPort;
 
   /** Keep pre-send authorization separate from observing the exact invocation. */
@@ -958,7 +959,7 @@ async function streamOneTurn(
   if (
     (stopReason === 'tool_use' &&
       (acc.ambiguousCalls ||
-        (params.dispatchContext.requireClosedCalls &&
+        ((params.dispatchContext.requireClosedCalls || params.requiredRead) &&
           acc.toolOrder.some((id) => !acc.toolArgs.get(id)?.ended)))) ||
     (stopReason === 'stop' && (acc.ambiguousCalls || acc.toolOrder.length > 0))
   ) {
@@ -2622,6 +2623,12 @@ async function dispatchToolUseTurn(
   // alone would not be a barrier, since `#emitDurable` absorbs a store fault and resolves.
   await params.money?.join();
   // A reached `tool_use` stop always followed a successful (non-skipped) attempt, so `nonSkippedAttempts >= 1`.
+  if (params.requiredRead && !params.requiredRead.begin(toolCalls))
+    throw new AgentTurnError(
+      'validation',
+      'Expected exactly one literal read of the assigned source.',
+      false,
+    );
   const dispatched = await dispatchToolCalls(
     toolCalls,
     params,
@@ -2633,6 +2640,12 @@ async function dispatchToolUseTurn(
     budget.stoppedCalls,
     usage,
   );
+  if (params.requiredRead && !params.requiredRead.verified)
+    throw new AgentTurnError(
+      'validation',
+      'The required read failed, was incomplete or did not match its snapshot.',
+      false,
+    );
   // The budget counts CONSECUTIVE rounds in which nothing ran to a result (ADR-0131). A round where at least
   // one call succeeded made progress, so it resets the count; a long, productive turn is no longer ended by
   // its fourth unrelated slip. This budget remains independent of the total round limit.
@@ -2785,6 +2798,7 @@ export async function captureAgentTurnOutcome(
   params: AgentTurnParams,
 ): Promise<CapturedAgentTurnOutcome> {
   const readScope = Object.freeze({});
+  params.requiredRead?.bind(readScope);
   const acc: TurnUsageAccumulator = {
     input: 0,
     output: 0,
@@ -2950,6 +2964,7 @@ export async function captureAgentTurnOutcome(
     };
   } finally {
     try {
+      supplied.requiredRead?.release(readScope);
       supplied.registry.releaseReadScope?.(readScope);
     } catch {
       // Fresh, private loop identities prevent reuse even if an external cache cleanup fails.

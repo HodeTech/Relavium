@@ -272,6 +272,47 @@ it('applies the direct launch threshold once per release assignment and charges 
   await expect(plan.assignments[1]?.read.preEgress(request())).rejects.toThrow(BudgetExceededError);
 });
 
+it('requires an explicit bounded batch, exact remaining work and a single renewal', async () => {
+  const unit = await price();
+  const root = governor(unit * 20);
+  const terms = { ...route, assignments: 4, perRequest: unit, retry: false };
+  expect(root.reserveRelease({ ...terms, replacements: 2 })).toBeUndefined();
+  const plan = root.reserveRelease(terms);
+  if (!plan) throw Error('No plan');
+  for (const pair of plan.assignments.slice(0, 2))
+    for (const call of [pair.read, pair.answer]) (await call.preEgress(request()))?.settle(unit);
+  for (const replacements of [0, -1, 1.5, 5, Number.NaN])
+    expect(
+      root.reserveRelease({ ...terms, assignments: 2 + replacements, replacements }, plan.renewal),
+    ).toBeUndefined();
+  expect(
+    root.reserveRelease({ ...terms, assignments: 3, replacements: 2 }, plan.renewal),
+  ).toBeUndefined();
+  expect(plan.remaining()).toBe(4 * unit);
+  const replacement = root.reserveRelease({ ...terms, replacements: 2 }, plan.renewal);
+  if (!replacement) throw Error('No renewal');
+  expect(replacement.remaining()).toBe(8 * unit);
+  expect(root.reserveRelease({ ...terms, assignments: 5 }, replacement.renewal)).toBeUndefined();
+  replacement.release();
+});
+it('counts launched pairs and frees unused conditional capacity on renewal', async () => {
+  const unit = await price();
+  const root = governor(unit * 500);
+  const terms = { ...route, assignments: 200, perRequest: unit, retry: false };
+  const plan = root.reserveRelease(terms);
+  if (!plan) throw Error('No plan');
+  const first = plan.assignments[0],
+    last = plan.assignments.at(-1);
+  if (!first || !last) throw Error('Missing pair');
+  for (const call of [first.read, first.answer]) (await call.preEgress(request()))?.settle(unit);
+  expect(
+    root.reserveRelease({ ...terms, assignments: 201, replacements: 2 }, plan.renewal),
+  ).toBeUndefined();
+  last.read.release();
+  const repair = root.reserveRelease({ ...terms, replacements: 2 }, plan.renewal);
+  expect(repair?.remaining()).toBe(400 * unit);
+  repair?.release();
+});
 it('renews the outstanding pair atomically and only for the original owner and price', async () => {
   const unit = await price();
   const root = governor(6 * unit);

@@ -632,7 +632,18 @@ workflow:
     });
     expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'consumer')).toBe(false);
   });
-  it.each(['human', 'blank', 'length', 'unknown', 'valid'] as const)(
+  it.each([
+    'human',
+    'blank',
+    'length',
+    'unknown',
+    'valid',
+    'read-no-answer',
+    'read-bad-snapshot',
+    'read-lost',
+    'read-wrong',
+    'read-valid',
+  ] as const)(
     'rechecks the completed required producer before a later approval (%s)',
     async (mode) => {
       const original = definition(true);
@@ -641,8 +652,19 @@ workflow:
           ...original,
           workflow: {
             ...original.workflow,
+            agents: original.workflow.agents?.map((agent) =>
+              mode.startsWith('read-') ? { ...agent, tools: ['list_directory'] } : agent,
+            ),
             nodes: [
-              ...original.workflow.nodes,
+              ...original.workflow.nodes.map((node) =>
+                node.type === 'agent' && mode.startsWith('read-')
+                  ? {
+                      ...node,
+                      tools: ['list_directory'],
+                      require_read: { tool: 'list_directory', path: '.' },
+                    }
+                  : node,
+              ),
               {
                 id: 'approval',
                 type: 'human_gate',
@@ -657,6 +679,12 @@ workflow:
           },
         }),
       );
+      const read = workflow.workflow.nodes.find((n) => n.id === 'read');
+      if (read?.type === 'agent') {
+        if (mode === 'read-no-answer') Object.assign(read, { require_answer: false });
+        if (mode === 'read-bad-snapshot')
+          Object.assign(read.require_read ?? {}, { snapshot_input: 'absent' });
+      }
       const store = new InMemoryRunStore(JSON.stringify(workflow));
       const host = createInMemoryHost({ store });
       const runId = '11111111-2222-4333-8444-555555555555';
@@ -708,6 +736,11 @@ workflow:
                 evidence: {
                   stage: 'generation' as const,
                   send: 'received' as const,
+                  ...(mode === 'read-valid' || mode === 'read-bad-snapshot'
+                    ? { verifiedRead: 'list_directory' as const }
+                    : mode === 'read-wrong'
+                      ? { verifiedRead: 'read_file' as const }
+                      : {}),
                   delivery: mode === 'length' ? ('truncated' as const) : ('visible' as const),
                   stopReason: mode === 'length' ? ('length' as const) : ('stop' as const),
                 },
@@ -747,11 +780,13 @@ workflow:
         gateId: 'review',
         decision: { decision: 'approved', decidedBy: 'operator' },
       });
-      if (mode === 'valid') {
+      if (mode === 'valid' || mode === 'read-valid') {
         const events = await drain(await request);
         expect(events.at(-1)?.type).toBe('run:completed');
       } else {
-        await expect(request).rejects.toThrow('Cannot verify the stored required answer.');
+        if (mode === 'read-bad-snapshot' || mode === 'read-no-answer')
+          await expect(request).rejects.toThrow(/required|require_read|snapshot/iu);
+        else await expect(request).rejects.toThrow('Cannot verify the stored required answer.');
         expect(store.eventsFor(runId)).toEqual(prefix);
       }
     },
@@ -2906,5 +2941,183 @@ workflow:
           .sort(),
       ).toEqual(['join', 'out']);
     }
+  });
+});
+
+describe('required read before a workflow handoff (ADR-0309)', () => {
+  const usage = { kind: 'complete', usage: { inputTokens: 12, outputTokens: 5 } } as const;
+  const answer = (text: string): StreamChunk[] => [
+    { type: 'text_delta', text },
+    { type: 'stop', stopReason: 'stop', usage },
+  ];
+  it.each([
+    'file',
+    'unicode',
+    'short',
+    'unclosed',
+    'directory',
+    'omitted',
+    'different',
+    'twice',
+    'later',
+    'filtered',
+    'recursive',
+    'incomplete',
+    'truncated',
+    'failed',
+    'old',
+    'old-directory',
+    'wrong-answer',
+    'oversized',
+  ])('checks the producing attempt and independent answer (%s)', async (trial) => {
+    const file = ['file', 'unicode', 'short', 'old', 'oversized', 'wrong-answer'].includes(trial);
+    const tool = file ? 'read_file' : 'list_directory';
+    const path = file ? 'manifest.txt' : '.';
+    const workflow = parseWorkflow(`schema_version: '1.0'
+workflow:
+  id: inspection
+  inputs:
+    - { name: snapshot, type: string, required: true }
+  agents:
+    - { id: reader, provider: anthropic, model: claude-opus-4-8, system_prompt: Inspect., tools: [${tool}] }
+  nodes:
+    - id: read
+      type: agent
+      agent_ref: reader
+      prompt_template: Inspect.
+      require_answer: true
+      require_read: { tool: ${tool}, path: '${path}', snapshot_input: snapshot }
+      output_schema: { type: object, required: [selected], properties: { selected: { enum: [A] } } }
+    - { id: combine, type: agent, agent_ref: reader, tools: [], prompt_template: 'Check {{run.outputs["read"].selected}}' }
+    - { id: end, type: output }
+  edges:
+    - { from: read, to: combine }
+    - { from: combine, to: end }
+`);
+    let reads = 0;
+    const tools = BUILTIN_TOOLS.filter((t) => t.id === tool);
+    const registry = createToolRegistry({
+      tools,
+      host: {
+        fs: {
+          writeFile: () => Promise.reject(new Error('unexpected write')),
+          readFile: () => {
+            reads++;
+            const content =
+              trial === 'oversized' ? 'x'.repeat(500000) : trial === 'unicode' ? 'İş' : 'A';
+            return Promise.resolve({
+              content,
+              sizeBytes: trial === 'short' ? 1000 : trial === 'unicode' ? 4 : content.length,
+              lastModified: 't',
+              mimeType: 'text/plain',
+            });
+          },
+          listDirectory: () => {
+            reads++;
+            if (trial === 'failed') return Promise.reject(new Error('failed'));
+            return Promise.resolve({
+              entries: [{ type: 'file', name: 'A', lastModified: 't', sizeBytes: 0 }],
+              incomplete: trial === 'incomplete',
+              truncated: trial === 'truncated',
+            });
+          },
+        },
+      },
+    });
+    const call = (id: string): StreamChunk[] => [
+      { type: 'tool_call_start', id, name: tool },
+      {
+        type: 'tool_call_delta',
+        id,
+        argsJsonDelta: JSON.stringify({
+          path: trial === 'different' ? 'elsewhere' : path,
+          ...(trial === 'filtered' ? { glob: '*' } : {}),
+          ...(trial === 'recursive' ? { recursive: true } : {}),
+        }),
+      },
+      ...(trial === 'unclosed' ? [] : [{ type: 'tool_call_end' as const, id }]),
+    ];
+    const stop = { type: 'stop', stopReason: 'tool_use', usage } as const;
+    const scripts: StreamChunk[][] = [];
+    if (trial !== 'omitted')
+      scripts.push([...call('one'), ...(trial === 'twice' ? call('two') : []), stop]);
+    if (trial === 'later') scripts.push([...call('later'), stop]);
+    scripts.push(
+      answer(trial === 'wrong-answer' ? '{"selected":"B"}' : '{"selected":"A"}'),
+      answer('Checked'),
+    );
+    const scripted = scriptedProvider(scripts);
+    const followUps: unknown[] = [];
+    const source: LlmProvider = {
+      ...scripted,
+      stream(request, key) {
+        const last = request.messages.at(-1);
+        if (last?.role === 'tool') followUps.push(last.content);
+        return scripted.stream(request, key);
+      },
+    };
+    const engine = new WorkflowEngine({
+      host: createInMemoryHost(),
+      executor: agentExecutor(() => source, registry, tools),
+    });
+    const snapshot = file
+      ? trial === 'old'
+        ? 'B'
+        : trial === 'unicode'
+          ? 'İş'
+          : 'A'
+      : trial === 'old-directory'
+        ? '[]'
+        : '[["A","file"]]';
+    const events = await drain(engine.start({ workflow, inputs: { snapshot } }));
+    if (
+      [
+        'short',
+        'old',
+        'old-directory',
+        'omitted',
+        'filtered',
+        'later',
+        'oversized',
+        'incomplete',
+      ].includes(trial)
+    ) {
+      const readGap = trial.startsWith('old')
+        ? 'snapshot'
+        : trial === 'omitted'
+          ? 'missing'
+          : trial === 'filtered' || trial === 'later'
+            ? 'request'
+            : 'result';
+      expect(events.find((e) => e.type === 'node:failed')).toMatchObject({ evidence: { readGap } });
+    }
+    if (trial === 'directory')
+      expect(followUps).toMatchObject([
+        [
+          {
+            type: 'tool_result',
+            result: {
+              entries: [{ name: 'A', type: 'file' }],
+              visibleCounts: { entries: 1, files: 1, directories: 0, symlinks: 0 },
+            },
+          },
+        ],
+      ]);
+    if (trial === 'old-directory') expect(followUps).toEqual([]);
+    const ok = trial === 'unicode' || trial === 'file' || trial === 'directory';
+    expect(
+      events.at(-1)?.type,
+      JSON.stringify(events.filter((e) => e.type === 'node:failed')),
+    ).toBe(ok ? 'run:completed' : 'run:failed');
+    expect(events.some((e) => e.type === 'node:started' && e.nodeId === 'combine')).toBe(ok);
+    expect(reads).toBe(
+      ['unclosed', 'omitted', 'different', 'twice', 'filtered', 'recursive'].includes(trial)
+        ? 0
+        : 1,
+    );
+    if (ok)
+      expect(events.find((e) => e.type === 'node:completed' && e.nodeId === 'read')).toMatchObject({
+        evidence: { verifiedRead: tool },
+      });
   });
 });

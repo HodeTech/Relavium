@@ -5,3 +5,6 @@ export class Entry {
     throw new Error('Synthetic package smoke refuses real keyring API');
   }
 }
+
+// Both native constructors must produce the same denied observation.
+export { Entry as AsyncEntry };

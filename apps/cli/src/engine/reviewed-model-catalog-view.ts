@@ -71,11 +71,11 @@ export function readReviewedModelChoices(
   now: number,
   connectedOnly = false,
   catalog?: PublishedModelRoster,
-  requiresVerifiedPricing = false,
+  pricingPolicy: boolean | (() => boolean) = false,
   cache?: ReviewedProjectionCache,
 ): readonly ModelPickerEntry[] {
   return db.transaction(() =>
-    projectReviewed(db, providers, now, connectedOnly, catalog, requiresVerifiedPricing, cache),
+    projectReviewed(db, providers, now, connectedOnly, catalog, pricingPolicy, cache),
   );
 }
 
@@ -85,7 +85,7 @@ function projectReviewed(
   now: number,
   connectedOnly: boolean,
   catalog: PublishedModelRoster | undefined,
-  requiresVerifiedPricing: boolean,
+  pricingPolicy: boolean | (() => boolean),
   cache: ReviewedProjectionCache | undefined,
 ): readonly ModelPickerEntry[] {
   const inspection = providers.inspectReviewedRoute;
@@ -94,11 +94,7 @@ function projectReviewed(
   const entries: ModelPickerEntry[] = [];
   const byProvider = new Map(catalog?.definitions.map((definition) => [definition.id, definition]));
   const store = createProviderDraftStore(db);
-  const revision = JSON.stringify([
-    store.projectionRevision(),
-    connectedOnly,
-    requiresVerifiedPricing,
-  ]);
+  const revision = JSON.stringify([store.projectionRevision(), connectedOnly]);
   // Signed generations may have time-dependent proof or price boundaries.
   // Always reevaluate them. The packaged release has immutable records.
   const reusable = cache !== undefined && catalog?.packaged === true && !catalog.unavailable;
@@ -111,6 +107,10 @@ function projectReviewed(
     store
       .list(connectedOnly ? 'approved' : 'all')
       .filter(({ draft }) => !containsCredentialText(draft.definition));
+  // Home reads policy from disk. Drafts are independent of that policy.
+  // Recheck it once per nonempty projection, even when reusing drafts.
+  const requiresVerifiedPricing =
+    drafts.length > 0 && (typeof pricingPolicy === 'function' ? pricingPolicy() : pricingPolicy);
   const inventory = drafts.length === 0 ? undefined : providers.inspectReviewedInventory?.(db);
   const routes = new Map<string, RouteProjection>();
   const accountKeys: ProviderObservationKey[] = [];
@@ -200,6 +200,7 @@ function projectReviewed(
         listingKey?.routeKey,
       ]);
       const stamp = JSON.stringify([
+        requiresVerifiedPricing,
         connectionRevision,
         reviewed,
         key !== undefined,

@@ -40,9 +40,8 @@ describe('Home configured starting modes and frozen clear binding', () => {
         // work it starts. Once its checks have landed it is closed, as a person closes it, and the chat is in front again.
         const popups = f.props.popups;
         if (popups === undefined) throw new Error('the Home has a popup host');
-        await vi.waitFor(() =>
-          expect(popups.getSnapshot().frame?.steps[0]?.content.kind).toBe('list'),
-        );
+        await f.doctorReady();
+        expect(popups.getSnapshot().frame?.steps[0]?.content.kind).toBe('list');
         popups.closeAll('escape');
         await f.ready();
         expect(guard, 'W2_STARTUP_HOME_DOCTOR_OBSERVATION').toThrow('revoked');
@@ -64,8 +63,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
       f.command('first');
       await f.ready();
       expect(f.freshOptions[0]?.mcpRegistrations).toMatchObject([{ name: 'fixture' }]);
-      f.command('/exit');
-      await vi.waitFor(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
+      await f.exitToHome();
       appendFileSync(f.configPath, 'disabled=true\n');
       await f.resume();
       expect(f.resumedOptions[0]?.mcpRegistrations).toMatchObject([
@@ -104,8 +102,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
       expect(f.freshOptions[1]?.agent).toBe(f.fresh[0]?.built.agent);
       f.command('save the fresh conversation');
       await f.ready();
-      f.command('/exit');
-      await vi.waitFor(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
+      await f.exitToHome();
 
       f.writeMode('accept-edits');
       const resumed = await f.resume();
@@ -224,8 +221,7 @@ describe('Home configured starting modes and frozen clear binding', () => {
       await f.ready();
       expect(f.props.controller.getSnapshot().session).toBe(prior);
       expect(prior.store.getSnapshot().state.turnCount).toBe(2);
-      f.command('/exit');
-      await vi.waitFor(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
+      await f.exitToHome();
     } finally {
       await f.close();
     }

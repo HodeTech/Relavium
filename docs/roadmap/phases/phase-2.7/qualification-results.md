@@ -5437,3 +5437,31 @@ usage before validating the first repair view. Check active permissions
 and the expiry clock if history is withheld. Never show withdrawn
 observations to make the count pass. Retest all four cells under the
 same deadline and check both reopened stores. Retain every miss.
+
+## PR 118 final package
+
+The one-of-four result on `458555189` remains a failure at that
+revision. Both Home deadlines were missed and one standalone repair
+had no visible history at the first check. The latter observation
+does not identify the cause. Never drop it when reporting a rerun.
+
+At `af1c66e92` all four first attempts at 200 missed the time
+target or timed out under load. A quieter repeat took 30.72 and
+32.80 s in standalone, 45.60 and 43.07 s in Home, clean then repair
+in each pair. Keep the 0/4 and 4/4 observations separate.
+
+At `266b1f411` the clean candidate contained 423 files. Its SHA-256
+was `0d0d6b4ea46d008b29c39451f8e496fccfb930139d5ede1acd679e7b4880207f`.
+All 16 installed controls passed on first invocation. A separate
+timing pass over both release paths and sizes 20, 100 and 200
+reported 3.84–5.68 s, 16.93–26.54 s and the following four times.
+
+| 200 positions | Clean | One missing read and repair |
+|---|---:|---:|
+| Standalone | 36.07 s | 34.53 s |
+| Home | 52.14 s | 46.58 s |
+
+Keep the 60 s controlled threshold. These runs used scripted replies
+and exercised the installed owners with injected host ports. A Home
+render callback says nothing about the time a person sees the first
+frame. See [post-merge evidence](uat-2/after-merge.md) for later work.

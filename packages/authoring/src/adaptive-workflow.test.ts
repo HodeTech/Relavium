@@ -128,6 +128,48 @@ describe('fixed project snapshot', () => {
         /requires live workflow controls/u,
       );
     const joined = fixedProjectWorkflow('example', [scout, review, verify, complete]);
+    const parsed = detectAndParse(joined, 'test', 'fixed.relavium.yaml');
+    if (parsed.kind !== 'workflow') throw new Error('Expected a workflow');
+    expect(
+      parsed.definition.workflow.nodes
+        .filter((node) => node.type === 'agent')
+        .map((node) => node.require_answer),
+    ).toEqual([true, true, true, true]);
+    expect(
+      parsed.definition.workflow.nodes
+        .filter((n) => n.type === 'agent' && n.require_read)
+        .map((n) => n.id),
+    ).toEqual(['reader-1', 'reader-2']);
+    expect(serializeAuthored(parsed)).toBe(joined);
+    expect(joined).toContain('use the granted read tool yourself');
+    expect(joined).toContain('tie rules');
+    const branch = fixedProjectWorkflow('branches', [scout, review, verify]);
+    const parallel = detectAndParse(branch, 'test', 'branches.relavium.yaml');
+    if (parallel.kind !== 'workflow') throw Error('Expected a workflow');
+    expect(
+      parallel.definition.workflow.edges
+        .filter((edge) => edge.to === 'result')
+        .map((edge) => edge.from),
+    ).toEqual(['task-2', 'task-3']);
+    expect(
+      parallel.definition.workflow.edges
+        .filter((edge) => edge.to === 'reader-3')
+        .map((edge) => edge.from),
+    ).toEqual(['task-1']);
+    const many = Array.from({ length: 15 }, (_, i) => ({
+      ...review,
+      assignment: { ...review.assignment, id: 'review-' + i },
+    }));
+    const largest = detectAndParse(
+      fixedProjectWorkflow('largest', [scout, ...many]),
+      'test',
+      'largest.relavium.yaml',
+    );
+    if (largest.kind !== 'workflow') throw Error('Expected a workflow');
+    expect(largest.definition.workflow.nodes).toHaveLength(34);
+    expect(largest.definition.workflow.nodes.filter((node) => node.type === 'agent')).toHaveLength(
+      16,
+    );
     expect(joined).toContain('read_file');
     expect(joined.indexOf('run.outputs["task-3"].report')).toBeGreaterThan(-1);
     expect(joined.indexOf('run.outputs["task-2"].report')).toBeGreaterThan(

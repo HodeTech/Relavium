@@ -507,7 +507,7 @@ for unattended execution. Typed Git inspection has its own read policy.
 | `find_files` | Find by bounded glob, newest-first within the scanned set. | `{ files: [{ path, sizeBytes, lastModified }], stats, scopeHint? }` | Idempotent. Incomplete traversal is explicit. |
 | `write_file` | Write or append content to a file. Optionally creates parent directories. | `{ path, bytesWritten }` | Within the allowed scope only. |
 | `edit_file` | Replace exact text in a previously observed unchanged UTF-8 file. | `{ path, bytesWritten }` | Scoped read evidence, exact matching, bounded diff approval and durable effect admission; binary or stale sources refuse. |
-| `list_directory` | List directory contents with optional recursion and a glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }], scopeHint? }` with optional [truncation fields](#how-much-did-the-scan-cover). `type` is `file`, `directory` or `symlink`. Links use their own entries without resolving or following the target. Other entries such as FIFOs, sockets and devices use `file`. | Respects FS scope. |
+| `list_directory` | List directory contents with optional recursion and a glob filter. | `{ entries: [{ name, type, sizeBytes, lastModified }], scopeHint? }` with optional [truncation fields](#how-much-did-the-scan-cover). `type` is `file`, `directory` or `symlink`. Links use their own entries without resolving or following the target. Other entries such as FIFOs, sockets and devices use `file`. | Respects FS scope. For a fresh, complete, verified `require_read` result with room under both tool limits, the model also receives `visibleCounts` with `entries`, `files`, `directories` and `symlinks`. These count the visible types only. Output mapping, event summaries and inspection evidence retain the original contract. |
 | `run_command` | Spawn an OS process with **`shell: false`** (no shell interpretation) and return its byte-bounded captured output. | `{ exitCode, stdout, stderr, durationMs }` | **Exact-match allowlist required** in a workflow — see below; a headless chat surface refuses every governed call, and in an interactive chat a command outside it needs a person's approval ([ADR-0118](../../decisions/0118-a-command-outside-the-allowlist-asks-instead-of-failing.md) §1). |
 | `http_request` | HTTPS request. The [built-in chat page reader](#interactive-web-tools) accepts a URL only. | response body or bounded page evidence | Block private, loopback, link-local and metadata addresses. Enforce the applicable host policy below. |
 | `web_search` | Search a host-selected endpoint. [Interactive chat](#interactive-web-tools) uses the fixed account-free Exa MCP route or a selected Exa key. | bounded search results | The host controls the route and any credential. Guided MCP search has a separate namespaced tool. |
@@ -616,6 +616,77 @@ together. Usage identifies the planner's choice and actual effort. It
 separates known microcents and tokens from their completeness flags.
 Connection labels stay in the operator view. A short, unchanged poll
 can park the next planning request until progress or intervention.
+
+A complete report page for an ordinary project may include
+`information.coordination` if space remains. `reviewJobs` counts
+review and verification jobs once, excluding discovery and synthesis.
+`continuations` counts jobs using earlier context. `usable` requires
+a usable job with a matching current attempt receipt. Of those,
+`confirmedEarlier` counts reports the planner acknowledged earlier.
+Replayed reports can overlap that count. Do not add the page size to
+it. `usableScoutOnly` counts usable review or verification jobs with
+only discovery as a dependency and no continuation. These jobs can
+still share evidence. Their count alone cannot establish independence.
+
+Give each requested independent review its own required ID and job.
+Check the expected count against the actual assignments, dependencies,
+reads and usable reports before joining. An empty gap list can mean
+that one report covered several outcomes. The join example describes
+the operation shape and cannot certify that the requested team ran.
+
+After all current jobs have usable results, `nextReviewBudget` estimates
+capacity for another revision. It can appear with no gaps when a job
+covers several outcomes. Use that estimate to check whether separately
+requested reviews still fit. A limit on additional reviews leaves a
+valid grouped result eligible for the usual join checks. The estimate counts
+request admissions, including reservations that never reached the
+provider. The usage rows still count actual invocations.
+
+- `workerRequests` gives the total worker request ceiling for a fresh
+  revision with one observation, at most 27. Each additional planning
+  call in that revision takes one from this ceiling. Allow one request
+  per input and one per report when planning a review.
+- `oneReadRepairIncluded` indicates whether the estimate also leaves
+  room for one separately approved single-read repair, its report and
+  the planning calls to request and observe it.
+- `maxOneReadWave` counts single-read jobs assuming they finish
+  separately. Each needs its own observation. The calculation includes
+  task slots, concurrency, remaining operations, the revision and run
+  request limits, any repair allowance and the final handoff.
+- `scoutEdgesRemaining` counts how many more jobs can depend directly
+  on discovery. At most eight jobs across all revisions can list `scout`, including
+  jobs that also depend on another review. Zero means no further direct
+  jobs can fit. Waiting for a free slot or splitting work into another
+  revision cannot change this limit. A check of an earlier report may
+  still fit within `maxOneReadWave`. Report any shortfall in independent
+  reviews separately.
+- If the budget cannot fit a single-read job regardless of its
+  dependencies, `limitedBy` identifies `requests`, `operations`,
+  `tasks` or `revisions`. The host omits the first-wave group size
+  and revision example.
+
+After a single usable scout, `firstWaveIfIndependent` is a ceiling
+for optional single-read jobs, bounded by open outcomes, direct
+dependencies and free slots. Zero means no immediate capacity unless
+`verifiedEmpty` confirms an empty scope. Preserve required work across
+waves or explain a shortfall.
+
+When the user delegates effort selection, the planner can consult
+`reviewEffortIfDelegated.tiers`. The host lists distinct settings
+in plan order only when all reviewer choices share one key, each
+specifies effort and at least two settings differ. The list carries
+no preference or permission. Weigh dependencies, exceptions, conflicts
+and room for the report. Require evidence of equivalent accuracy,
+coverage, verification, clarity and requested format before optimizing
+time or cost. Keep the reviewed choice when unsure
+([ADR-0310](../../decisions/0310-preserve-quality-in-review-selection.md)).
+
+These estimates reserve no slots and confer no permission. Preserve
+explicit counts, independence and effort. Extra tool rounds, retries
+and further pages can reduce the available capacity. Joining still
+checks acknowledged receipts, live access and current sources. Linked
+follow-ups retain their selected reviewer.
+
 The [model-facing result](../../../packages/core/src/tools/types.ts)
 limits each delivery. Leave 20 KiB for the observation and refuse an
 individual report that needs more than the remaining 30 KiB after JSON

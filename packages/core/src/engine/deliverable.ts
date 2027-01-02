@@ -154,6 +154,7 @@ export function answerFailure(
   evidence: WorkflowAttemptEvidence | undefined,
   output: unknown,
   schema: object | undefined,
+  read?: WorkflowAttemptEvidence['verifiedRead'],
 ): string | undefined {
   const check = terminal(evidence, true);
   if (!check.usable) {
@@ -175,6 +176,8 @@ export function answerFailure(
     (typeof output === 'string' && !output.trim())
   )
     return 'Required answer is empty.';
+  if (read && (evidence?.verifiedRead !== read || evidence.readGap))
+    return 'The required inspection could not be verified.';
   if (!schema)
     return check.delivery === 'visible' && typeof output === 'string'
       ? undefined

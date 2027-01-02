@@ -72,6 +72,7 @@ import { resolvePublicTemplate, type PublicTemplateScope } from '../interpolatio
 import type { ResolverCapabilities } from '../interpolation/scope.js';
 import type { AgentPlanConfig } from '../run-plan.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
+import { RequiredRead } from '../tools/required-read.js';
 import { modelVisibleDescription } from '../tools/types.js';
 import type { ToolDef, ToolDispatchContext, ToolRegistry } from '../tools/types.js';
 import { delegateAvailable, type ToolDelegates } from '../tools/delegates.js';
@@ -644,6 +645,24 @@ async function prepareDispatch(
 
   const previewDispatch = makeAgentDispatchContext(ctx, node.id, grantedToolIds, deps);
   const llmTools = buildLlmTools(deps.tools, grantedToolIds, previewDispatch);
+  const required = node.require_read;
+  const pin = required?.snapshot_input;
+  const snapshot =
+    pin && !ctx.secretInputNames.has(pin) && Object.hasOwn(ctx.inputs, pin)
+      ? ctx.inputs[pin]
+      : undefined;
+  if (
+    required &&
+    (!node.require_answer ||
+      grantedToolIds.size !== 1 ||
+      !llmTools.some((tool) => tool.name === required.tool) ||
+      (pin !== undefined && typeof snapshot !== 'string'))
+  )
+    return failed(
+      'validation',
+      'The required read needs its sole tool and any declared public snapshot.',
+      false,
+    );
   const generation = prepareGenKnobs(agent, node, primary, deps);
   const maxTokensEstimate = ctx.maxTokensEstimate ?? deps.maxTokensEstimate;
   const limits = withAgentTurnLimits(deps.limits ?? DEFAULT_AGENT_TURN_LIMITS, agent.limits);
@@ -698,12 +717,16 @@ async function prepareDispatch(
           ...(context.resolvePrice === undefined ? {} : { overlay: context.resolvePrice }),
         }),
       execute: async (execution) => {
+        const read = required
+          ? new RequiredRead(required, typeof snapshot === 'string' ? snapshot : undefined)
+          : undefined;
         const preEgress = execution.preEgress ?? deps.preEgress;
         generation.notify();
         const outcome = await withAgentReceiptScope(execution, (money, retainWork) =>
           captureAgentTurnOutcome({
             ...fields,
             ...(deps.onTurnFailure === undefined ? {} : { onTurnFailure: deps.onTurnFailure }),
+            ...(read ? { requiredRead: read } : {}),
             preparedRequest: first.request,
             chainCapabilities: chainCapabilities(deps),
             ...(execution.scopedSpendOwner === undefined
@@ -744,13 +767,22 @@ async function prepareDispatch(
             };
           }
           const failure = turnOutcomeForError(outcome.error);
-          return failure.kind === 'failed' ? { ...failure, evidence: outcome.evidence } : failure;
+          return failure.kind === 'failed'
+            ? {
+                ...failure,
+                evidence: {
+                  ...outcome.evidence,
+                  ...(failure.error.code === 'validation' ? read?.evidence : undefined),
+                },
+              }
+            : failure;
         }
         const completed = buildChatTurnOutcome(node, outcome.result, outputSchema);
         return {
           ...completed,
           evidence: {
             ...outcome.evidence,
+            ...read?.evidence,
             stage: completed.kind === 'failed' ? 'validation' : 'generation',
             delivery:
               outcome.evidence.delivery ??

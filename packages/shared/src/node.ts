@@ -9,6 +9,7 @@ import {
   positiveInt,
   temperatureSchema,
 } from './common.js';
+import { isAdaptiveReadPath } from './adaptive-workflow.js';
 import { OUTPUT_MODALITIES } from './constants.js';
 // RetrySchema is owned by agent.ts; node.ts depends on agent.ts one-way — agent.ts must never
 // import node.ts (the dependency stays acyclic).
@@ -135,6 +136,16 @@ export const AgentNodeSchema = z
     output_schema: OutputSchemaSchema.optional(),
     /** ADR-0301. Require a confirmed, usable text or structured answer before settlement. */
     require_answer: z.boolean().optional(),
+    /** ADR-0309. One complete built-in operation on the named source. */
+    require_read: z
+      .object({
+        tool: z.enum(['read_file', 'list_directory']),
+        path: z.string().refine((path) => isAdaptiveReadPath(path) && !/[{}]/u.test(path)),
+        snapshot_input: interpolationNameSchema.optional(),
+      })
+      .strict()
+      .refine((read) => read.tool === 'list_directory' || read.path !== '.')
+      .optional(),
     output_modalities: OutputModalitiesSchema.optional(), // non-text output request (1.AF, ADR-0031/0044)
     // Media-volume knobs for a `media_surface: 'generative'` model (1.AG Section C, ADR-0045 §1): the author's
     // requested output volume, mapped to `MediaGenRequest.count`/`durationSeconds` at dispatch. `count` =
@@ -348,6 +359,12 @@ export const NodeSnapshotSchema = z.discriminatedUnion('type', [
 export const NodeSchema = NodeSnapshotSchema.superRefine((node, ctx) => {
   if (node.type === 'human_gate') validateHumanGateTimeout(node, ctx);
   if (node.type === 'condition') validateConditionMatches(node, ctx);
+  if (node.type === 'agent' && node.require_read && !node.require_answer)
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['require_read'],
+      message: 'A required read needs require_answer: true.',
+    });
   if (node.type === 'agent' && node.model !== undefined && !isExactUpstreamModelId(node.model)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

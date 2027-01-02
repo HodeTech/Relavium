@@ -15,7 +15,7 @@ import { DelegationTree } from '../delegation/host.js';
 import { runInlineWorkflow } from './inline-workflow.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
 import { describe, expect, it, vi } from 'vitest';
-import { AdaptiveOperationSchema, type AdaptivePlan } from '@relavium/shared';
+import { ADAPTIVE_LIMITS, AdaptiveOperationSchema, type AdaptivePlan } from '@relavium/shared';
 import { AgentRetention } from '../delegation/agent-retention.js';
 import { WorkerChoices } from '../delegation/worker-choices.js';
 import { LiveEvidence } from './live-evidence.js';
@@ -1141,14 +1141,14 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
 });
 
 function scheduling(
-  large?: 'question' | 'report' | 'kind' | 'linked',
+  large?: 'question' | 'report' | 'kind' | 'linked' | 'empty',
   concurrency = 2,
   route?: typeof comparisonRoute,
 ) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
-  writeFileSync(join(workspaceDir, 'docs', 'file'), 'note');
+  if (large !== 'empty') writeFileSync(join(workspaceDir, 'docs', 'file'), 'note');
   const tree = new DelegationTree(concurrency);
   const retain = vi.fn<NonNullable<ProjectOptions['retain']>>();
   const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
@@ -1168,12 +1168,15 @@ function scheduling(
         : packet.includes('"jobId":"scout"')
           ? {
               examined: ['folder'],
-              areas: [
-                {
-                  input: 'folder',
-                  detail: large === 'kind' ? 'Review docs/file for accuracy.' : 'docs',
-                },
-              ],
+              areas:
+                large === 'empty'
+                  ? []
+                  : [
+                      {
+                        input: 'folder',
+                        detail: large === 'kind' ? 'Review docs/file for accuracy.' : 'docs',
+                      },
+                    ],
               uncertainty: [],
             }
           : {
@@ -1267,6 +1270,336 @@ function scheduling(
     },
   };
 }
+
+it.each([
+  { capacity: 1, goals: 3, wave: 1 },
+  { capacity: 3, goals: 1, wave: 1 },
+  { capacity: 8, goals: 6, wave: 4 },
+  { capacity: 0, goals: 2, wave: 2 },
+])(
+  'sizes an optional first wave by open outcomes and live capacity · $capacity/$goals',
+  async ({ capacity, goals, wave }) => {
+    const { project, execute, send, settled, tree, close } = scheduling(undefined, capacity);
+    try {
+      const required = Array.from({ length: goals }, (_, i) => ({
+        id: 'goal' + i,
+        deliverable: 'Check item ' + i,
+      }));
+      await project.run({ ...start, plan: { ...plan, required } }, undefined);
+      await settled('scout');
+      const observe = () => send({ action: 'observe', operation: 'check', after: 0, waitMs: 0 });
+      expect((await observe()).information).toMatchObject({
+        coordination: {
+          firstWaveIfIndependent: wave,
+          nextReviewBudget: { workerRequests: 27, oneReadRepairIncluded: true },
+          reviewJobs: 0,
+          usable: 0,
+          confirmedEarlier: 0,
+        },
+      });
+      expect(tree.active).toBe(0);
+      expect(execute).toHaveBeenCalledTimes(1);
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.each([
+  { synthesis: true, wave: 1 },
+  { synthesis: false, wave: 2 },
+])(
+  'leaves room for separate completions and repair after 26 operations · synthesis $synthesis',
+  async ({ synthesis, wave }) => {
+    const { project, execute, send, settled, tree, close } = scheduling(undefined, 4);
+    try {
+      const required = Array.from({ length: 4 }, (_, i) => ({
+        id: 'goal' + i,
+        deliverable: 'Check item ' + i,
+      }));
+      const planner = () => {
+        expect(project.attempts.reserve({}, root.provider, root.model, undefined)).toBe(true);
+        project.attempts.invoked?.();
+      };
+      planner();
+      const opened = await project.run(
+        {
+          ...start,
+          plan: { ...plan, required, ...(synthesis ? { synthesis: inherit } : {}) },
+        },
+        undefined,
+      );
+      expect(opened.status, opened.reason).toBe('ok');
+      await settled('scout');
+      for (let i = 0; i < 24; i++) {
+        planner();
+        const lookup = await project.run(
+          { action: 'lookup', operation: 'look' + i, page: 1 },
+          undefined,
+        );
+        expect(lookup.status).toBe('ok');
+      }
+      planner();
+      const observed = await send({
+        action: 'observe',
+        operation: 'discover',
+        after: 0,
+        waitMs: 0,
+      });
+      expect(observed.observation?.requests).toBe(28);
+      expect(observed.information).toMatchObject({
+        coordination: {
+          firstWaveIfIndependent: wave,
+          nextReviewBudget: {
+            workerRequests: 27,
+            maxOneReadWave: wave,
+            scoutEdgesRemaining: ADAPTIVE_LIMITS.fanOut,
+            oneReadRepairIncluded: true,
+          },
+        },
+      });
+      expect(tree.active).toBe(0);
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      await close();
+    }
+  },
+);
+
+it('withholds the revision example when planner reservations consume the revision', async () => {
+  const { project, begin, send, execute, close } = scheduling();
+  try {
+    await begin();
+    const requests = project.view.observation.requests;
+    const reserve = () => project.attempts.reserve({}, root.provider, root.model, undefined);
+    for (let i = requests; i < 29; i++) expect(reserve()).toBe(true);
+    expect(reserve()).toBe(false);
+    const seen = await send({ action: 'observe', operation: 'held', after: 0, waitMs: 0 });
+    expect(seen.observation?.requests).toBe(requests);
+    expect(seen.information).toMatchObject({
+      coordination: { nextReviewBudget: { limitedBy: 'requests' } },
+    });
+    expect(seen.information).not.toHaveProperty('coordination.firstWaveIfIndependent');
+    expect(seen.information).not.toHaveProperty('example');
+    expect(execute).toHaveBeenCalledOnce();
+  } finally {
+    await close();
+  }
+});
+
+it.each([
+  { tiers: ['high', 'low'], expected: ['high', 'low'] },
+  { tiers: ['medium', 'high', 'medium'], expected: ['medium', 'high'] },
+  { tiers: ['high'], expected: undefined },
+  { tiers: ['high', 'low', undefined], expected: undefined },
+  { tiers: ['high', 'high'], expected: undefined },
+] as const)(
+  'lists distinct review tiers without inferring equivalent quality or selecting effort · $tiers',
+  async ({ tiers, expected }) => {
+    const { project, settled, send, execute, close } = scheduling(undefined, 2, comparisonRoute);
+    try {
+      const reviewers = tiers.map((effort) => (effort ? { ...inherit, effort } : inherit));
+      const opened = await project.run({ ...start, plan: { ...plan, reviewers } }, undefined);
+      expect(opened.status, opened.reason).toBe('ok');
+      await settled('scout');
+      const seen = await send({ action: 'observe', operation: 'check', after: 0, waitMs: 0 });
+      if (expected)
+        expect(seen.information).toHaveProperty('coordination.reviewEffortIfDelegated', {
+          tiers: expected,
+        });
+      else expect(seen.information).not.toHaveProperty('coordination.reviewEffortIfDelegated');
+      expect(execute).toHaveBeenCalledOnce();
+      expect(project.view.assignments[0]?.choice).toEqual(inherit);
+    } finally {
+      await close();
+    }
+  },
+);
+
+it('never advertises or starts an unsupported effort pair', async () => {
+  const { project, execute } = setup();
+  try {
+    const reviewers: AdaptivePlan['reviewers'] = [
+      { ...inherit, effort: 'low' },
+      { ...inherit, effort: 'high' },
+    ];
+    const opened = await project.run({ ...start, plan: { ...plan, reviewers } }, undefined);
+    expect(opened.status).toBe('refused');
+    expect(opened.reason).toContain('effort');
+    expect(opened.information).toBeUndefined();
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    await project.close();
+  }
+});
+
+it('distinguishes a temporarily full tree from verified empty discovery', async () => {
+  const { tree, begin, send, close } = scheduling(undefined, 1);
+  try {
+    await begin();
+    expect(tree.admit()).toBe(true);
+    const observe = (operation: string) =>
+      send({ action: 'observe', operation, after: 0, waitMs: 0 });
+    const busy = await observe('busy');
+    expect(busy.information).toMatchObject({
+      coordination: {
+        firstWaveIfIndependent: 0,
+        nextReviewBudget: { scoutEdgesRemaining: ADAPTIVE_LIMITS.fanOut },
+      },
+    });
+    expect(busy.information).not.toHaveProperty('coordination.verifiedEmpty');
+    tree.release();
+    expect((await observe('free')).information).toMatchObject({
+      coordination: { firstWaveIfIndependent: 1 },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it('distinguishes exhausted scout dependencies from busy slots across waves', async () => {
+  const { project, task, settled, revise, send, close } = scheduling(undefined, 4);
+  try {
+    const required = Array.from({ length: ADAPTIVE_LIMITS.fanOut + 1 }, (_, i) => ({
+      id: 'check' + i,
+      deliverable: 'Independent check ' + i,
+    }));
+    const opened = await project.run({ ...start, plan: { ...plan, required } }, undefined);
+    expect(opened.status).toBe('ok');
+    await settled('scout');
+    const observe = (operation: string) =>
+      send({ action: 'observe', operation, after: 0, waitMs: 0 });
+    await observe('discovery');
+    const jobs = required.slice(0, -1).map(({ id }) => ({ ...task(id), covers: [id] }));
+    for (let offset = 0; offset < jobs.length; offset += 4) {
+      const wave = jobs.slice(offset, offset + 4);
+      expect((await revise('wave' + offset, wave)).status).toBe('ok');
+      await Promise.all(wave.map(({ id }) => settled(id)));
+      const seen = await observe('seen' + offset);
+      expect(seen.information).not.toHaveProperty('coordination.firstWaveIfIndependent');
+      expect(seen.information).toMatchObject({
+        coordination: {
+          nextReviewBudget: {
+            maxOneReadWave: 4,
+            scoutEdgesRemaining: jobs.length - offset - wave.length,
+          },
+        },
+      });
+    }
+  } finally {
+    await close();
+  }
+});
+
+it('reports distinct review jobs and earlier delivery confirmations without counting a replay twice', async () => {
+  const { begin, task, settled, revise, send, close } = scheduling();
+  try {
+    await begin();
+    await revise('initial', [task('a'), { ...task('b'), role: 'verify' }]);
+    await Promise.all([settled('a'), settled('b')]);
+    const observation = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(observation.information).toMatchObject({
+      coordination: {
+        reviewJobs: 2,
+        usable: 2,
+        usableScoutOnly: 2,
+        confirmedEarlier: 0,
+        continuations: 0,
+      },
+    });
+    const replay = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(replay.information).toMatchObject({
+      coordination: { reviewJobs: 2, usable: 2, usableScoutOnly: 2, confirmedEarlier: 2 },
+      reports: [],
+    });
+    const joined = await send({ action: 'join', operation: 'finish', omissions: [] });
+    expect(joined.observation?.status).toBe('complete');
+    expect(joined.information).toMatchObject({
+      coordination: { reviewJobs: 2, usable: 2, confirmedEarlier: 2 },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it('shows capacity after grouped coverage without requiring an extra review', async () => {
+  const { project, task, settled, revise, send, execute, close } = scheduling();
+  try {
+    const required = [...plan.required, { id: 'accuracy', deliverable: 'Check accuracy' }];
+    const opened = await project.run({ ...start, plan: { ...plan, required } }, undefined);
+    expect(opened.status).toBe('ok');
+    await settled('scout');
+    await send({ action: 'observe', operation: 'discovery', after: 0, waitMs: 0 });
+    await revise('initial', [{ ...task('grouped'), covers: ['quality', 'accuracy'] }]);
+    await settled('grouped');
+    const seen = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(seen.observation?.gaps).toEqual([]);
+    expect(seen.information).toMatchObject({
+      example: { adaptive: { action: 'join', omissions: [] } },
+      coordination: {
+        reviewJobs: 1,
+        usableScoutOnly: 1,
+        nextReviewBudget: { scoutEdgesRemaining: ADAPTIVE_LIMITS.fanOut - 1 },
+      },
+    });
+    expect(seen.information).not.toHaveProperty('coordination.firstWaveIfIndependent');
+    const joined = await send({ action: 'join', operation: 'finish', omissions: [] });
+    expect(joined.observation?.status).toBe('complete');
+    expect(joined.information).not.toHaveProperty('coordination.nextReviewBudget');
+    expect(execute).toHaveBeenCalledTimes(2);
+  } finally {
+    await close();
+  }
+});
+
+it('keeps coverage separate from reviews whose only dependency is discovery', async () => {
+  const { begin, task, settled, revise, send, close } = scheduling();
+  try {
+    await begin();
+    await revise('initial', [task('a'), { ...task('b'), role: 'verify', dependsOn: ['a'] }]);
+    await settled('b');
+    const seen = await send({ action: 'observe', operation: 'first', after: 0, waitMs: 0 });
+    expect(seen.observation?.gaps).toEqual([]);
+    expect(seen.information).toMatchObject({
+      coordination: { reviewJobs: 2, usable: 2, usableScoutOnly: 1, continuations: 0 },
+    });
+  } finally {
+    await close();
+  }
+});
+
+it.each(['unchanged', 'changed', 'unconfirmed'])(
+  'guides a verified empty discovery through the usual join checks (%s)',
+  async (scenario) => {
+    const { project, execute, workspaceDir, begin, close } = scheduling('empty');
+    try {
+      await begin(false);
+      const { run, revision } = project.view.observation;
+      const observed = await project.run(
+        { action: 'observe', run, base: revision, after: 0, operation: 'inspect', waitMs: 0 },
+        undefined,
+      );
+      const example = z
+        .object({ example: z.object({ adaptive: AdaptiveOperationSchema }) })
+        .parse(observed.information);
+      expect(observed.information).toMatchObject({
+        coordination: { reviewJobs: 0, firstWaveIfIndependent: 0, verifiedEmpty: true },
+      });
+      expect(observed.information).not.toHaveProperty('coordination.nextReviewBudget');
+      const joinEmpty = example.example.adaptive;
+      expect(joinEmpty).toMatchObject({ action: 'join', run, base: revision, omissions: [] });
+      expect(project.view.observation.status).toBe('active');
+      if (scenario !== 'unconfirmed') project.attempts.confirmed?.([observed]);
+      if (scenario === 'changed') writeFileSync(join(workspaceDir, 'docs', 'new'), 'new');
+      const reply = await project.run(joinEmpty, undefined);
+      expect(reply.status).toBe(scenario === 'unchanged' ? 'ok' : 'refused');
+      expect(project.view.observation.status === 'complete').toBe(scenario === 'unchanged');
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      await close();
+    }
+  },
+);
 
 it.each([
   { status: 'refused', failureClass: 'budget' },
@@ -1414,7 +1747,7 @@ it.each(['reset', 'answer'])(
     const route = source.choices.admit(inherit, 'workflow', true, {});
     if ('reason' in route) throw new Error(route.reason);
     const finish = vi.fn();
-    const { project, abort } = setup({
+    const { project, abort, admit } = setup({
       choices: source.choices,
       execute: source.execute,
       selected: {
@@ -1438,7 +1771,11 @@ it.each(['reset', 'answer'])(
       },
     });
     try {
+      admit.mockReturnValue(false);
       const reply = await project.run({ action: 'follow', operation: 'again' }, undefined);
+      expect(reply.information).toMatchObject({ observe: { adaptive: { action: 'observe' } } });
+      expect(reply.information).not.toHaveProperty('coordination');
+      admit.mockReturnValue(true);
       expect(reply.status, reply.reason).toBe('ok');
       await vi.waitFor(() => expect(project.view.observation.jobs[0]?.state).toBe('question'));
       expect(project.view.questions).toHaveLength(1);
