@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { projectSecretShapedValue } from './bounding.js';
+import { RequiredRead } from './required-read.js';
 import { ToolDispatchError } from './dispatch-error.js';
 import { BUILTIN_TOOLS, BUILTIN_TOOL_IDS } from './builtins.js';
 import {
@@ -204,6 +205,63 @@ describe('ToolRegistry — a media-answering tool splits its attachment from its
 /* --- happy path + shape --- */
 
 describe('ToolRegistry — happy path and outcome shape', () => {
+  it.each(['mixed', 'empty', 'ordinary', 'limit', 'partial', 'stale', 'spoof'])(
+    'reports visible counts only for a complete required directory result with room (%s)',
+    async (trial) => {
+      const source = {
+        entries:
+          trial === 'empty'
+            ? []
+            : [
+                { name: 'A1', type: 'file' as const, lastModified: 't', sizeBytes: 0 },
+                { name: 'A2', type: 'file' as const, lastModified: 't', sizeBytes: 1 },
+                { name: 'B', type: 'directory' as const, lastModified: 't', sizeBytes: 0 },
+                { name: 'C', type: 'symlink' as const, lastModified: 't', sizeBytes: 0 },
+              ],
+        ...(trial === 'partial' ? { incomplete: true } : {}),
+        ...(trial === 'spoof' ? { visibleCounts: { files: 99 } } : {}),
+      };
+      const required = new RequiredRead(
+        { tool: 'list_directory', path: '.' },
+        trial === 'stale' ? '[]' : undefined,
+      );
+      const readScope = {};
+      const request = call('list_directory', { path: '.' });
+      if (trial !== 'ordinary') {
+        required.bind(readScope);
+        expect(required.begin([request])).toBe(true);
+      }
+      const host = stubHost({
+        fs: {
+          ...fsWith(() => Promise.reject(new Error('unexpected read'))),
+          listDirectory: () => Promise.resolve(source),
+        },
+      });
+      const out = await registry(host).dispatch(
+        request,
+        ctx({
+          readScope,
+          ...(trial === 'limit'
+            ? { limits: { maxBytes: JSON.stringify(source).length, maxLines: 1 } }
+            : {}),
+        }),
+      );
+      required.release(readScope);
+      expect(out.truncated).toBe(false);
+      expect(out.output).toEqual(source);
+      const result = unwrapUntrusted(out.toolResult).result;
+      expect(required.verified).toBe(['mixed', 'empty', 'limit'].includes(trial));
+      if (trial === 'mixed' || trial === 'empty') {
+        const visibleCounts =
+          trial === 'mixed'
+            ? { entries: 4, files: 2, directories: 1, symlinks: 1 }
+            : { entries: 0, files: 0, directories: 0, symlinks: 0 };
+        expect(result).toEqual({ ...source, visibleCounts });
+        expect(source).not.toHaveProperty('visibleCounts');
+      } else expect(result).toEqual(source);
+    },
+  );
+
   it('dispatches read_file and returns mapped output + untrusted result + sanitized events', async () => {
     const out = await registry().dispatch(call('read_file', { path: 'a.txt' }), ctx());
     expect(out.output).toEqual({

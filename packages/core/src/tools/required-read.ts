@@ -17,15 +17,23 @@ const file = z.object({
 });
 const listing = z.object({
   entries: z.array(z.object({ name: z.string(), type: z.enum(['file', 'directory', 'symlink']) })),
+  // The registry alone can add this field after verification.
+  visibleCounts: z.undefined().optional(),
   truncated: z.literal(false).optional(),
   incomplete: z.literal(false).optional(),
   omittedEntries: z.literal(0).optional(),
 });
-function gap(
+interface VisibleCounts {
+  entries: number;
+  files: number;
+  directories: number;
+  symlinks: number;
+}
+function inspect(
   tool: Requirement['tool'],
   value: unknown,
   snapshot?: string,
-): WorkflowAttemptEvidence['readGap'] {
+): WorkflowAttemptEvidence['readGap'] | VisibleCounts {
   if (tool === 'read_file') {
     const result = file.safeParse(value);
     if (!result.success || utf8ByteLength(result.data.content) !== result.data.sizeBytes)
@@ -36,10 +44,18 @@ function gap(
   if (!result.success) return 'result';
   const pairs = result.data.entries.map(({ name, type }) => [name, type] as const);
   if (new Set(pairs.map(([name]) => name)).size !== pairs.length) return 'result';
-  return snapshot !== undefined &&
+  if (
+    snapshot !== undefined &&
     snapshot !== JSON.stringify(pairs.sort(([a], [b]) => byCodeUnit(a, b)))
-    ? 'snapshot'
-    : undefined;
+  )
+    return 'snapshot';
+  const counts = { entries: pairs.length, files: 0, directories: 0, symlinks: 0 };
+  for (const [, type] of pairs) {
+    if (type === 'file') counts.files++;
+    else if (type === 'directory') counts.directories++;
+    else counts.symlinks++;
+  }
+  return counts;
 }
 
 // A fresh object is minted by the turn driver for every attempt. Never
@@ -95,8 +111,15 @@ export class RequiredRead {
       def.id === this.contract.tool &&
       BUILTIN_TOOLS.includes(def) &&
       this.literal(args)
-    )
-      this.#gap = gap(this.contract.tool, value, this.snapshot);
+    ) {
+      const checked = inspect(this.contract.tool, value, this.snapshot);
+      if (typeof checked === 'object') {
+        this.#gap = undefined;
+        return checked;
+      }
+      this.#gap = checked;
+    }
+    return undefined;
   }
 }
 
@@ -106,5 +129,5 @@ export function observeRequiredRead(
   args: unknown,
   value: unknown,
 ) {
-  active.get(scope)?.observe(def, args, value);
+  return active.get(scope)?.observe(def, args, value);
 }
