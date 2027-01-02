@@ -879,9 +879,16 @@ describe('buildNodeDetailModel', () => {
     if (late.type !== 'cost:attempt_settled') throw new Error('expected settlement');
     const complete = buildNodeDetailModel({
       ...input,
-      events: [...input.events, { ...late, ...first }],
+      events: [
+        ...input.events,
+        { ...late, ...first, model: 'other-model' },
+        { ...late, ...first, ...base(10) },
+        { ...late, ...first, ...base(11) },
+      ],
     });
     expect(complete.attempts.map((attempt) => attempt.tokens.text)).toEqual(['↑5 ↓16', '↑10 ↓8']);
+    expect(complete.cost).toMatchObject({ source: 'attempts', microcents: 4 });
+    expect(complete.timeline.filter((row) => row.label === 'Model call settled')).toHaveLength(2);
   });
 
   it('sums every attempt for the node, keeps each attempt`s own figure, and says `not recorded` for an attempt with none', () => {

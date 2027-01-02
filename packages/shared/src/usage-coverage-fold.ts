@@ -190,6 +190,36 @@ export class UsageCoverageFold {
     this.#pending.clear();
     this.#media.clear();
   }
+  /**
+   * Replay the ledger, returning whether this row may contribute to its totals.
+   * Legacy rows and resumed slices without an observed opening remain readable.
+   * A transient cost update must never consume the durable settlement's opening.
+   */
+  applyDurable(event: RunEvent): boolean {
+    if (event.type === 'cost:updated') return false;
+    if (event.type === 'cost:attempt_settled' || event.type === 'cost:usage_disposition') {
+      if (event.usageCoverage !== undefined) return false; // Failed ledger append (ADR-0078).
+      return this.#highWater === 0 || this.#applyReceipt(event);
+    }
+    this.apply(event);
+    return true;
+  }
+  #applyReceipt(
+    event: Extract<
+      RunEvent,
+      { type: 'cost:updated' | 'cost:attempt_settled' | 'cost:usage_disposition' }
+    >,
+  ): boolean {
+    if (event.type === 'cost:usage_disposition')
+      return this.disposition(
+        event.model,
+        event.invocation,
+        event.disposition,
+        event.receiptPending,
+        event,
+      );
+    return event.invocation === undefined || this.complete(event.model, event.invocation, event);
+  }
   apply(event: RunEvent): void {
     try {
       this.#apply(event);
@@ -222,17 +252,9 @@ export class UsageCoverageFold {
         return;
       }
       case 'cost:usage_disposition':
-        this.disposition(
-          event.model,
-          event.invocation,
-          event.disposition,
-          event.receiptPending,
-          event,
-        );
-        return;
       case 'cost:updated':
       case 'cost:attempt_settled':
-        if (event.invocation !== undefined) this.complete(event.model, event.invocation, event);
+        this.#applyReceipt(event);
         return;
       default:
         return;
