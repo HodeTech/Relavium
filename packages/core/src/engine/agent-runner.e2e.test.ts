@@ -3046,7 +3046,16 @@ workflow:
       answer(trial === 'wrong-answer' ? '{"selected":"B"}' : '{"selected":"A"}'),
       answer('Checked'),
     );
-    const source = scriptedProvider(scripts);
+    const scripted = scriptedProvider(scripts);
+    const followUps: unknown[] = [];
+    const source: LlmProvider = {
+      ...scripted,
+      stream(request, key) {
+        const last = request.messages.at(-1);
+        if (last?.role === 'tool') followUps.push(last.content);
+        return scripted.stream(request, key);
+      },
+    };
     const engine = new WorkflowEngine({
       host: createInMemoryHost(),
       executor: agentExecutor(() => source, registry, tools),
@@ -3082,6 +3091,19 @@ workflow:
             : 'result';
       expect(events.find((e) => e.type === 'node:failed')).toMatchObject({ evidence: { readGap } });
     }
+    if (trial === 'directory')
+      expect(followUps).toMatchObject([
+        [
+          {
+            type: 'tool_result',
+            result: {
+              entries: [{ name: 'A', type: 'file' }],
+              visibleCounts: { entries: 1, files: 1, directories: 0, symlinks: 0 },
+            },
+          },
+        ],
+      ]);
+    if (trial === 'old-directory') expect(followUps).toEqual([]);
     const ok = trial === 'unicode' || trial === 'file' || trial === 'directory';
     expect(
       events.at(-1)?.type,

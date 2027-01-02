@@ -442,6 +442,8 @@ agent `inspector` only `list_directory`.
   `directory` and `symlink`. The receipt covers the listing visible
   under host policy. It says nothing about file contents or hidden
   entries. A supplied snapshot is only as trustworthy as its source.
+  The optional [visible counts](../shared-core/built-in-tools.md)
+  derive from that view. They never supply the expected snapshot.
 - [Attempt evidence](sse-event-schema.md#workflow-attempt-evidence)
   must still match on resume. An older strict reader rejects this
   field. Keep the original file for recovery. Existing workflows
