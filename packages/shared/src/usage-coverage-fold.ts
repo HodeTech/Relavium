@@ -199,7 +199,9 @@ export class UsageCoverageFold {
     if (event.type === 'cost:updated') return false;
     if (event.type === 'cost:attempt_settled' || event.type === 'cost:usage_disposition') {
       if (event.usageCoverage !== undefined) return false; // Failed ledger append (ADR-0078).
-      return this.#highWater === 0 || this.#applyReceipt(event);
+      // A basis marker identifies a tracked stream even before its first
+      // opening. Preserve legacy and mid-stream slices without that marker.
+      return (!this.#started && this.#highWater === 0) || this.#applyReceipt(event);
     }
     this.apply(event);
     return true;

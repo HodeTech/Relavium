@@ -47,6 +47,18 @@ describe('usage event ownership', () => {
     priced: true,
   } as const;
 
+  it('requires the opening even for the first correlated receipt on a tracked stream', () => {
+    const fold = new UsageCoverageFold();
+    const receipt = RunEventSchema.parse(settled);
+    expect(fold.applyDurable(basis)).toBe(true);
+    expect(fold.applyDurable(receipt)).toBe(false);
+    expect(fold.applyDurable(RunEventSchema.parse(incomplete))).toBe(false);
+    expect(fold.applyDurable(pending)).toBe(true);
+    expect(fold.applyDurable(receipt)).toBe(true);
+    expect(fold.applyDurable(receipt)).toBe(false);
+    expect(new UsageCoverageFold().applyDurable(receipt)).toBe(true);
+  });
+
   it.each([{ nodeId: 'sibling' }, { runId: 'another' }])(
     'preserves pending and late usage across a crossed receipt %j',
     (other) => {
