@@ -1,4 +1,4 @@
-import { receiptParts, RunReceiptText } from '../render/receipt-text.js';
+import { acceptDurableReceipt, receiptParts, RunReceiptText } from '../render/receipt-text.js';
 import type { RunHistoryReader, StepRecord } from '@relavium/db';
 import { UsageCoverageFold, type RunEvent, type UsageCoverage } from '@relavium/shared';
 
@@ -34,7 +34,8 @@ export function createUsageAccumulator(): UsageAccumulator {
   let snapshotUnpriced = 0;
   return {
     apply: (event) => {
-      fold.apply(event);
+      snapshotUnpriced = Math.max(snapshotUnpriced, event.cumulativeUnpricedCalls ?? 0);
+      if (!acceptDurableReceipt(fold, event)) return;
       if (
         'nodeId' in event &&
         (event.type === 'node:started' ||
@@ -53,7 +54,6 @@ export function createUsageAccumulator(): UsageAccumulator {
         node.apply(event);
       }
       if (event.type === 'cost:attempt_settled' && event.priced === false) ledgerUnpriced++;
-      snapshotUnpriced = Math.max(snapshotUnpriced, event.cumulativeUnpricedCalls ?? 0);
     },
     coverage: () => fold.snapshot().coverage,
     nodes: () => new Map([...nodes].map(([id, node]) => [id, node.snapshot().coverage])),

@@ -1,6 +1,7 @@
 import { RunEventSchema, type RunEvent } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 import { diagnosticUsage } from '../providers/model-diagnostic.js';
+import { createUsageAccumulator } from '../history/usage-coverage.js';
 import { captureIo } from '../test-support.js';
 import { RunReceiptText, settledText, tokenComponents } from './receipt-text.js';
 import { createPlainRenderer } from './renderer.js';
@@ -55,6 +56,51 @@ const partial: RunEvent = RunEventSchema.parse({
   },
 });
 describe('run and diagnostic receipts', () => {
+  it('counts a late acknowledgement once across a sibling, an observation and a duplicate', () => {
+    const text = new RunReceiptText();
+    const view = createRunStore(false);
+    const history = createUsageAccumulator();
+    const deliver = (event: RunEvent) => {
+      text.apply(event);
+      history.apply(event);
+      view.apply(event);
+      view.flush();
+    };
+    deliver(started);
+    deliver({ ...envelope, type: 'cost:usage_pending' });
+    deliver({ ...partial, sequenceNumber: 2 });
+    const unpriced = { ...settled, priced: false, costMicrocents: 0, cumulativeCostMicrocents: 0 };
+    deliver({ ...unpriced, sequenceNumber: 3, nodeId: 'other' });
+    expect(history.unpricedCalls()).toBe(0);
+    expect(history.coverage().unknownCalls).toBe(1);
+    expect(text.snapshot().partial.tokens).toBe(115);
+    expect(text.snapshot().settled.calls).toBe(0);
+    expect(view.getSnapshot().state.receipts?.settled.calls).toBe(0);
+    const update = RunEventSchema.parse({ ...unpriced, sequenceNumber: 4, type: 'cost:updated' });
+    text.apply(update);
+    view.apply(update);
+    expect(text.snapshot().settled.calls).toBe(0);
+    deliver({ ...unpriced, sequenceNumber: 5 });
+    deliver({ ...unpriced, sequenceNumber: 6 });
+    expect(history.coverage()).toEqual(coverage);
+    expect(history.unpricedCalls()).toBe(1);
+    expect(text.snapshot()).toMatchObject({
+      settled: { calls: 1, tokens: 165 },
+      partial: { calls: 0, tokens: 0 },
+      unpriced: 1,
+    });
+    expect(view.getSnapshot().state.receipts).toEqual(text.snapshot());
+  });
+
+  it('keeps legacy rows while rejecting a media opening as text evidence', () => {
+    const receipts = new RunReceiptText();
+    receipts.apply(started);
+    receipts.apply({ ...envelope, type: 'cost:usage_pending', mediaSubmission: true });
+    receipts.apply({ ...settled, sequenceNumber: 2 });
+    receipts.apply({ ...settled, sequenceNumber: 3, invocation: undefined });
+    expect(receipts.snapshot()).toMatchObject({ media: true, settled: { tokens: 165, calls: 1 } });
+  });
+
   it('keeps partial work once and replaces only the matching receipt, including late cache meters', () => {
     const receipts = new RunReceiptText();
     receipts.apply(started);

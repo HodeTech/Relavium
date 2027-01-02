@@ -1,4 +1,9 @@
-import type { CostAttemptSettledEvent, RunEvent, UsageCoverage } from '@relavium/shared';
+import {
+  UsageCoverageFold,
+  type CostAttemptSettledEvent,
+  type RunEvent,
+  type UsageCoverage,
+} from '@relavium/shared';
 import { formatUsdExact } from './notation.js';
 import { reportedCostParts } from './tui/format.js';
 import { addReceipt, type Meter, usageQualification } from './usage-summary.js';
@@ -64,13 +69,35 @@ export function receiptKey(event: RunReceiptEvent): string | undefined {
 
 const emptyMeter: Meter = { tokens: 0, calls: 0, incomplete: false };
 
+/** The durable ledger and its display must agree on which receipt retired
+ * an opening. Keep legacy rows and resumed slices with no observed opening.
+ * The live coverage projection still observes transient cost updates. */
+export function acceptDurableReceipt(fold: UsageCoverageFold, event: RunEvent): boolean {
+  if (event.type === 'cost:updated') return false;
+  if (fold.highWater > 0) {
+    if (event.type === 'cost:attempt_settled' && event.invocation)
+      return fold.complete(event.model, event.invocation, event);
+    if (event.type === 'cost:usage_disposition')
+      return fold.disposition(
+        event.model,
+        event.invocation,
+        event.disposition,
+        event.receiptPending,
+        event,
+      );
+  }
+  fold.apply(event);
+  return true;
+}
+
 /** The durable per-attempt event, not its transient cost update, owns each
- * token. Retain correlation only for provisional partial receipts. A later
+ * token. Retain correlation only for outstanding receipts. A later
  * settlement replaces its own partial observation, never another model's. */
 export class RunReceiptText {
   #complete = emptyMeter;
   #partial = emptyMeter;
   readonly #pending = new Map<string, Components>();
+  #openings?: UsageCoverageFold;
   #media = false;
   #unpriced = 0;
   #hasBasis = false;
@@ -80,6 +107,8 @@ export class RunReceiptText {
     // A failed workflow ledger append is still delivered, with unchanged
     // authoritative coverage. It supplies no receipt (ADR-0078).
     if (event.type.startsWith('cost:') && event.usageCoverage !== undefined) return;
+    if (event.type === 'cost:usage_pending') this.#openings ??= new UsageCoverageFold();
+    if (this.#openings && !acceptDurableReceipt(this.#openings, event)) return;
     if (event.type === 'cost:coverage_started') this.#hasBasis = event.basis === 'complete';
     if (
       event.type === 'media_job:submitted' ||

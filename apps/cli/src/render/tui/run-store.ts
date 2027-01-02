@@ -161,7 +161,14 @@ export function createRunStore(
             event.type === 'cost:usage_disposition' ||
             event.type === 'media_job:submitted' ||
             (event.type === 'cost:usage_pending' && event.mediaSubmission));
-        if (refresh) receipts.apply(event);
+        // Track text openings and media completion without redrawing the
+        // receipt totals. Only a durable settlement can add token counts.
+        if (
+          refresh ||
+          event.type === 'node:completed' ||
+          (!unacknowledgedAccounting && event.type === 'cost:usage_pending')
+        )
+          receipts.apply(event);
         state = {
           ...reduce(event),
           ...(refresh ? { receipts: receipts.snapshot() } : {}),
