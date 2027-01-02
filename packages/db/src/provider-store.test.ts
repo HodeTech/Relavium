@@ -36,6 +36,31 @@ describe('createProviderStore', () => {
     client.sqlite.close();
   });
 
+  it('prepares one lookup per store and rebinds the name on each read', () => {
+    const provider = { name: 'alpha', displayName: 'Alpha', baseUrl: 'https://a.invalid' };
+    const first = store.upsert(provider);
+    const second = store.upsert({ ...provider, name: 'beta' });
+    const prepare = vi.spyOn(client.sqlite, 'prepare');
+    const reader = createProviderStore(client.db, { uuid: randomUUID, now: () => TS_MS });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(reader.get('unknown')).toBeUndefined();
+    expect(reader.get('alpha')).toEqual(first);
+    expect(reader.get('beta')).toEqual(second);
+    const result = reader.get('alpha');
+    if (!result) throw new Error('Missing provider');
+    result.defaultHeaders['local'] = 'changed';
+    expect(reader.get('alpha')).toEqual(first);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(() =>
+      client.db.transaction(() => {
+        store.upsert({ ...provider, baseUrl: 'https://changed.invalid' });
+        expect(reader.get('alpha')?.baseUrl).toBe('https://changed.invalid');
+        throw new Error('rollback');
+      }),
+    ).toThrow('rollback');
+    expect(reader.get('alpha')).toEqual(first);
+  });
+
   it('prepares the listing once while seeing changes, rollback and independent results', () => {
     const prepare = vi.spyOn(client.sqlite, 'prepare');
     const before = store.list();
@@ -375,6 +400,39 @@ describe('createProviderStore', () => {
     expect(() => store.setKeychainRef('openai', 'openai:default')).toThrow();
     expect(store.get('openai')?.nativeBindingRevision).toBe(Number.MAX_SAFE_INTEGER);
   });
+});
+
+it('observes a peer replacing a native binding and re-registering the same name', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relavium-provider-lookup-'));
+  const path = join(dir, 'history.db');
+  const deps = { now: () => TS_MS, uuid: randomUUID };
+  const client = createClient(path);
+  try {
+    runMigrations(client.db);
+    const reader = createProviderStore(client.db, deps);
+    const peer = createClient(path);
+    try {
+      const writer = createProviderStore(peer.db, deps);
+      const provider = { name: 'alpha', displayName: 'Alpha', baseUrl: 'https://a.invalid' };
+      const first = writer.upsert(provider);
+      writer.setKeychainRef('alpha', 'alpha:default');
+      expect(reader.get('alpha')?.nativeBindingRevision).toBe(1);
+      writer.beginNativeKeyChange('alpha');
+      expect(reader.get('alpha')?.nativeBindingPending).toBe(true);
+      writer.setKeychainRef('alpha', 'alpha:default');
+      expect(reader.get('alpha')?.nativeBindingRevision).toBe(2);
+      writer.archive('alpha');
+      expect(reader.get('alpha')).toBeUndefined();
+      const replacement = writer.upsert(provider);
+      expect(replacement.id).not.toBe(first.id);
+      expect(reader.get('alpha')).toEqual(replacement);
+    } finally {
+      peer.sqlite.close();
+    }
+  } finally {
+    client.sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it('keeps publication order across a restart, remove and re-add with an unchanged clock', () => {
