@@ -42,8 +42,8 @@ export function restoreRunRouteExposure(db: Db, runId: string, sequence: number)
   const rows = store.readUsdExposure(spendOwnerSha256({ kind: 'run', id: runId }));
   if (rows.length === 0) return 0;
   const keys = new Map(
-    rows.flatMap(({ usageSha256, status, realized }) =>
-      status === 'settled' && usageSha256 !== null ? [[usageSha256, realized] as const] : [],
+    rows.flatMap((row) =>
+      row.status === 'settled' && row.usageSha256 !== null ? [[row.usageSha256, row] as const] : [],
     ),
   );
   const reflected = new Set<string>();
@@ -59,7 +59,13 @@ export function restoreRunRouteExposure(db: Db, runId: string, sequence: number)
       )
         return;
       const digest = spendUsageSha256(event.invocation);
-      if (keys.get(digest) === event.costMicrocents) reflected.add(digest);
+      const charge = keys.get(digest);
+      if (
+        charge?.realized === event.costMicrocents &&
+        charge.model === event.model &&
+        (charge.runNodeId === null || charge.runNodeId === event.nodeId)
+      )
+        reflected.add(digest);
     });
   return sumExposure(rows, (digest) => reflected.has(digest));
 }

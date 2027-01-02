@@ -57,15 +57,21 @@ import { executeLazyCommand } from './lazy-dispatch.js';
 function checkRouteReceipt(directory: string, runId: string) {
   const writer = openExistingRegistryWriter(join(directory, 'history.db'));
   try {
-    for (const patch of [{ nodeId: 'other' }, { model: 'different' }, { costMicrocents: 0 }]) {
+    for (const [patch, includeOpening] of [
+      [{ nodeId: 'other' }, false],
+      [{ model: 'different' }, false],
+      [{ costMicrocents: 0 }, false],
+      [{ nodeId: 'other' }, true],
+      [{ model: 'different' }, true],
+    ] as const) {
       writer.sqlite.exec('SAVEPOINT changed_receipt');
       try {
         const changed = writer.sqlite
           .prepare(
-            "UPDATE run_events SET payload_json = json_patch(payload_json, ?) WHERE run_id = ? AND event_type = 'cost:attempt_settled'",
+            "UPDATE run_events SET payload_json = json_patch(payload_json, ?) WHERE run_id = ? AND (event_type = 'cost:attempt_settled' OR (? AND event_type = 'cost:usage_pending'))",
           )
-          .run(JSON.stringify(patch), runId);
-        expect(changed.changes).toBe(1);
+          .run(JSON.stringify(patch), runId, Number(includeOpening));
+        expect(changed.changes).toBe(includeOpening ? 2 : 1);
         expect(restoreRunRouteExposure(writer.db, runId, Number.MAX_SAFE_INTEGER)).toBe(1400);
       } finally {
         writer.sqlite.exec('ROLLBACK TO changed_receipt; RELEASE changed_receipt');
