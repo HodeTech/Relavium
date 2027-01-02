@@ -359,6 +359,36 @@ describe('node cost: the source rules', () => {
     expect(rowOf(model.rows, 'a').tokens.text).toBe('Usage pending');
   });
 
+  it('keeps the original node and run qualified after a sibling reports its late charge', () => {
+    const invocation = { producerId: 'p', ordinal: 1, dispatchId: 'd', round: 0, chainAttempt: 1 };
+    const active = { nodeId: 'a', model: 'model-a', invocation };
+    const opening: RunEvent[] = [
+      coverageStarted(0),
+      started(1, 'a'),
+      { type: 'cost:usage_pending', ...base(2), ...active },
+      {
+        type: 'cost:usage_disposition',
+        ...base(3),
+        ...active,
+        receiptPending: true,
+        disposition: {
+          kind: 'incomplete',
+          evidence: { kind: 'partial', known: { inputTokens: 7 }, reason: 'interrupted' },
+        },
+      },
+    ];
+    const paid = settled(4, 'b', 10);
+    if (paid.type !== 'cost:attempt_settled') throw new Error('expected settlement');
+    const crossed = { ...paid, invocation };
+    const facts = foldUsageFacts([...opening, crossed]);
+    expect(facts.run).toEqual({ unverified: false, pendingInvocations: 0, unknownCalls: 1 });
+    expect(facts.run).toEqual(facts.nodes.get('a'));
+    expect(facts.partial?.()).toMatchObject({ tokens: 7, calls: 1 });
+    const resolved = foldUsageFacts([...opening, crossed, { ...crossed, ...base(5), nodeId: 'a' }]);
+    expect(resolved.run.unknownCalls).toBe(0);
+    expect(resolved.partial).toBeUndefined();
+  });
+
   it('degrades a contradictory accounting log to unverified instead of throwing out of a display model', () => {
     const pending = (sequenceNumber: number): RunEvent => ({
       type: 'cost:usage_pending',

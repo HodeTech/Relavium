@@ -20,7 +20,6 @@ type Parent = Pick<InlineWorkflowInput, 'onUsagePending' | 'onUsageDisposition' 
 export class InlineUsageRunStore extends InMemoryRunStore {
   readonly #parent: Parent;
   readonly #coverage = new UsageCoverageFold();
-  readonly #textNodes = new Map<string, string>();
   readonly #partial = new Map<string, { input: number; output: number }>();
   readonly #media = new Map<string, { model: string; invocation?: UsageInvocation }>();
   readonly #jobs = new Set<string>();
@@ -47,8 +46,8 @@ export class InlineUsageRunStore extends InMemoryRunStore {
     await this.recordUsage(event);
   }
 
-  /** The fold checks model, dispatch, round and attempt. Only the opening
-   * knows the producing node. Retire that binding with the final receipt. */
+  /** Match the full opening before forwarding a charge. The shared fold
+   * owns the producing node for both inline and replayed receipts. */
   #acceptReceipt(
     event: Extract<RunEvent, { type: 'cost:usage_disposition' | 'cost:attempt_settled' }>,
   ) {
@@ -60,16 +59,18 @@ export class InlineUsageRunStore extends InMemoryRunStore {
       event.type === 'cost:usage_disposition' && media && inlineReceiptId(media) === key;
     if (mediaDisposition && event.type === 'cost:usage_disposition' && event.receiptPending)
       throw new Error('A media disposition requires a final usage receipt.');
-    if (!mediaDisposition && this.#textNodes.get(key) !== nodeId)
-      throw new Error('The inline usage receipt has no matching opening.');
     const accepted =
       event.type === 'cost:attempt_settled'
-        ? this.#coverage.complete(model, invocation)
-        : this.#coverage.disposition(model, invocation, event.disposition, event.receiptPending);
+        ? this.#coverage.complete(model, invocation, event)
+        : this.#coverage.disposition(
+            model,
+            invocation,
+            event.disposition,
+            event.receiptPending,
+            event,
+          );
     if (!accepted) throw new Error('The inline usage receipt does not match the active attempt.');
-    if (event.type === 'cost:usage_disposition' && event.receiptPending) return;
     if (mediaDisposition) this.#media.delete(nodeId);
-    else this.#textNodes.delete(key);
   }
 
   /** Durable receipts arrive through the store, live costs through the run stream. */
@@ -130,7 +131,6 @@ export class InlineUsageRunStore extends InMemoryRunStore {
               model: event.model,
               invocation: Object.freeze({ ...event.invocation }),
             });
-          else this.#textNodes.set(inlineReceiptId(event.invocation), event.nodeId);
           if (event.providerManaged === true && this.#parent.onUsagePending === undefined)
             throw new Error('Durable usage for the inline request is unavailable.');
           await this.#parent.onUsagePending?.({
