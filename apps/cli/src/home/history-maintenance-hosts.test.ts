@@ -33,8 +33,7 @@ it.each([false, true])(
       };
       f.command('test');
       id = (await f.ready()).sessionId;
-      f.command('/exit');
-      await until(() => expect(f.props.controller.getSnapshot().mode).toBe('home'));
+      await f.exitToHome();
       f.command('/settings maintenance');
       await until(() => expect(row()).toBe('chat-history'));
       advance(550);

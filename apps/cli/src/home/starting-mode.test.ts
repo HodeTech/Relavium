@@ -40,9 +40,8 @@ describe('Home configured starting modes and frozen clear binding', () => {
         // work it starts. Once its checks have landed it is closed, as a person closes it, and the chat is in front again.
         const popups = f.props.popups;
         if (popups === undefined) throw new Error('the Home has a popup host');
-        await vi.waitFor(() =>
-          expect(popups.getSnapshot().frame?.steps[0]?.content.kind).toBe('list'),
-        );
+        await f.doctorReady();
+        expect(popups.getSnapshot().frame?.steps[0]?.content.kind).toBe('list');
         popups.closeAll('escape');
         await f.ready();
         expect(guard, 'W2_STARTUP_HOME_DOCTOR_OBSERVATION').toThrow('revoked');

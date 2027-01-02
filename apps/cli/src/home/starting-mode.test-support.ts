@@ -398,7 +398,35 @@ export async function fixture(
     mounted.controller.handlePaste(text);
     mounted.controller.handleKey('', ENTER);
   };
+  // Wait for the explicit publication. Also bound a lost notification
+  // so the listener is always removed before fixture teardown.
+  const publication = async (
+    source: Pick<RootAppProps['controller'], 'subscribe'>,
+    matches: () => boolean,
+  ) => {
+    const shown = deferred();
+    const check = () => {
+      if (matches()) shown.release();
+    };
+    const remove = source.subscribe(check);
+    const expiry = setTimeout(shown.release, 5000);
+    try {
+      check();
+      await Promise.race([shown.promise, outcome]);
+      expect(matches()).toBe(true);
+    } finally {
+      clearTimeout(expiry);
+      remove();
+    }
+  };
   const ready = async (prior?: HomeChatSession) => {
+    // Wait for initial session publication before polling for quiescence.
+    // A retained session can be briefly idle during a clear or a reseat.
+    if (prior === undefined && mounted.controller.getSnapshot().session === undefined)
+      await publication(
+        mounted.controller,
+        () => mounted.controller.getSnapshot().session !== undefined,
+      );
     await vi.waitFor(() => {
       const current = mounted.controller.getSnapshot();
       expect(current.mode).toBe('chat');
@@ -414,20 +442,13 @@ export async function fixture(
     return current;
   };
   const exitToHome = async () => {
-    const { controller } = mounted;
-    const shown = deferred();
-    const check = () => {
-      if (controller.getSnapshot().mode === 'home') shown.release();
-    };
-    const unsubscribe = controller.subscribe(check);
-    try {
-      command('/exit');
-      check();
-      await Promise.race([shown.promise, outcome]);
-      expect(controller.getSnapshot().mode).toBe('home');
-    } finally {
-      unsubscribe();
-    }
+    command('/exit');
+    await publication(mounted.controller, () => mounted.controller.getSnapshot().mode === 'home');
+  };
+  const doctorReady = async () => {
+    const popup = mounted.popups;
+    if (!popup) throw new Error('Missing Home popup host');
+    await publication(popup, () => popup.getSnapshot().frame?.steps[0]?.content.kind === 'list');
   };
   const resume = async () => {
     mounted.controller.handleKey('', { downArrow: true });
@@ -459,7 +480,10 @@ export async function fixture(
         if (mounted.controller.getSnapshot().session !== undefined) {
           command('/exit');
           if (mounted.controller.discard.getSnapshot()) await confirmDiscard();
-          await vi.waitFor(() => expect(mounted.controller.getSnapshot().mode).toBe('home'));
+          await publication(
+            mounted.controller,
+            () => mounted.controller.getSnapshot().mode === 'home',
+          );
         }
         if (error === undefined) mounted.controller.handleKey('c', { ctrl: true });
         if (error === undefined) mounted.controller.handleKey('c', { ctrl: true }); // two presses leave: the first arms (ADR-0115 §1)
@@ -499,6 +523,7 @@ export async function fixture(
     confirmDiscard,
     ready,
     exitToHome,
+    doctorReady,
     resume,
     resize,
     outcome,
