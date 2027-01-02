@@ -416,6 +416,7 @@ describe('shared limits across revisions', () => {
     expect(r.nextReviewBudget()).toEqual({
       workerRequests: 27,
       maxOneReadWave: 4,
+      scoutEdgesRemaining: cap.fanOut,
       oneReadRepairIncluded: true,
     });
     expect(r.observe(0)).toEqual(snapshot);
@@ -432,6 +433,21 @@ describe('shared limits across revisions', () => {
     expect(r.nextReviewBudget()).toBeUndefined();
     success(r);
     expect(r.nextReviewBudget()).toBeUndefined();
+  });
+  it('counts every direct scout dependency across revisions without blocking indirect checks', () => {
+    const r = launch();
+    const direct = Array.from({ length: cap.fanOut - 1 }, (_, i) => task('job' + i));
+    expect(revise(r, direct).accepted).toBe(true);
+    for (let i = 0; i < direct.length; i++) success(r);
+    expect(r.nextReviewBudget()).toMatchObject({ scoutEdgesRemaining: 1, maxOneReadWave: 4 });
+    expect(revise(r, [task('mixed', ['scout', 'job0'])], 'second').accepted).toBe(true);
+    success(r);
+    expect(r.nextReviewBudget()).toMatchObject({ scoutEdgesRemaining: 0, maxOneReadWave: 4 });
+    expect(revise(r, [task('extra')], 'over').accepted).toBe(false);
+    expect(revise(r, [task('follow', ['job0'])], 'third').accepted).toBe(true);
+    success(r);
+    expect(r.nextReviewBudget()).toMatchObject({ scoutEdgesRemaining: 0 });
+    expect(join(r).accepted).toBe(true);
   });
   it('counts the planner needed to request a revision against the current allowance', () => {
     const r = launch();
@@ -461,6 +477,7 @@ describe('shared limits across revisions', () => {
     expect(r.nextReviewBudget()).toEqual({
       workerRequests: 4,
       maxOneReadWave: 1,
+      scoutEdgesRemaining: cap.fanOut - 4,
       oneReadRepairIncluded: false,
     });
     for (let i = 0; i < 2; i++) expect(r.request(0, {}, 'planner')).toBe(true);
@@ -482,6 +499,7 @@ describe('shared limits across revisions', () => {
     expect(r.nextReviewBudget()).toEqual({
       workerRequests: 2,
       maxOneReadWave: 1,
+      scoutEdgesRemaining: cap.fanOut - 4,
       oneReadRepairIncluded: true,
     });
     planner();
@@ -522,6 +540,7 @@ describe('shared limits across revisions', () => {
     expect(r.nextReviewBudget()).toEqual({
       workerRequests: 27,
       maxOneReadWave: 1,
+      scoutEdgesRemaining: cap.fanOut,
       oneReadRepairIncluded: false,
     });
     expect(observe(28).accepted).toBe(true);

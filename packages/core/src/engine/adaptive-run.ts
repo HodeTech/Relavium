@@ -157,16 +157,20 @@ function contained(source: AdaptiveAssignment, next: AdaptiveAssignment) {
     ),
   );
 }
-function validGraph(jobs: ReadonlyMap<string, Job>, reserveJoin: boolean): boolean {
+// Both admission and forecasting count edges in the whole graph, including
+// jobs that depend on discovery alongside an earlier review.
+function dependencyFanOut(jobs: ReadonlyMap<string, Job>) {
   const fanOut = new Map<string, number>();
   for (const { assignment } of jobs.values()) {
-    for (const dep of assignment.dependsOn) {
-      const count = (fanOut.get(dep) ?? 0) + 1;
-      // Synthesis consumes every usable review, including intermediates.
-      const reserved = reserveJoin && dep !== 'scout';
-      if (!jobs.has(dep) || count + Number(reserved) > cap.fanOut) return false;
-      fanOut.set(dep, count);
-    }
+    for (const dep of assignment.dependsOn) fanOut.set(dep, (fanOut.get(dep) ?? 0) + 1);
+  }
+  return fanOut;
+}
+function validGraph(jobs: ReadonlyMap<string, Job>, reserveJoin: boolean): boolean {
+  for (const [dep, count] of dependencyFanOut(jobs)) {
+    // Synthesis consumes every usable review, including intermediates.
+    const reserved = reserveJoin && dep !== 'scout';
+    if (!jobs.has(dep) || count + Number(reserved) > cap.fanOut) return false;
   }
   const depths = new Map<string, number>();
   function depth(id: string): number {
@@ -321,7 +325,9 @@ export class AdaptiveRun {
       operations + 1 - (oneReadRepairIncluded ? 2 : 0),
       Math.floor((workerRequests + 1) / (oneRead + 1)),
     );
-    return { workerRequests, maxOneReadWave, oneReadRepairIncluded } as const;
+    // A full scout can still leave room for checks of earlier reviews.
+    const scoutEdgesRemaining = cap.fanOut - (dependencyFanOut(this.#jobs).get('scout') ?? 0);
+    return { workerRequests, maxOneReadWave, scoutEdgesRemaining, oneReadRepairIncluded } as const;
   }
   #tick(now: number) {
     if (!Number.isFinite(now) || now < this.#now || now >= this.#deadline) this.stop('interrupted');

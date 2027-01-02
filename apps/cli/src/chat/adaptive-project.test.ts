@@ -15,7 +15,7 @@ import { DelegationTree } from '../delegation/host.js';
 import { runInlineWorkflow } from './inline-workflow.js';
 import { scriptedResolver, stop, textTurn } from './test-support.js';
 import { describe, expect, it, vi } from 'vitest';
-import { AdaptiveOperationSchema, type AdaptivePlan } from '@relavium/shared';
+import { ADAPTIVE_LIMITS, AdaptiveOperationSchema, type AdaptivePlan } from '@relavium/shared';
 import { AgentRetention } from '../delegation/agent-retention.js';
 import { WorkerChoices } from '../delegation/worker-choices.js';
 import { LiveEvidence } from './live-evidence.js';
@@ -1353,6 +1353,7 @@ it.each([
           nextReviewBudget: {
             workerRequests: 27,
             maxOneReadWave: wave,
+            scoutEdgesRemaining: ADAPTIVE_LIMITS.fanOut,
             oneReadRepairIncluded: true,
           },
         },
@@ -1440,12 +1441,51 @@ it('distinguishes a temporarily full tree from verified empty discovery', async 
     const observe = (operation: string) =>
       send({ action: 'observe', operation, after: 0, waitMs: 0 });
     const busy = await observe('busy');
-    expect(busy.information).toMatchObject({ coordination: { firstWaveIfIndependent: 0 } });
+    expect(busy.information).toMatchObject({
+      coordination: {
+        firstWaveIfIndependent: 0,
+        nextReviewBudget: { scoutEdgesRemaining: ADAPTIVE_LIMITS.fanOut },
+      },
+    });
     expect(busy.information).not.toHaveProperty('coordination.verifiedEmpty');
     tree.release();
     expect((await observe('free')).information).toMatchObject({
       coordination: { firstWaveIfIndependent: 1 },
     });
+  } finally {
+    await close();
+  }
+});
+
+it('distinguishes exhausted scout dependencies from busy slots across waves', async () => {
+  const { project, task, settled, revise, send, close } = scheduling(undefined, 4);
+  try {
+    const required = Array.from({ length: ADAPTIVE_LIMITS.fanOut + 1 }, (_, i) => ({
+      id: 'check' + i,
+      deliverable: 'Independent check ' + i,
+    }));
+    const opened = await project.run({ ...start, plan: { ...plan, required } }, undefined);
+    expect(opened.status).toBe('ok');
+    await settled('scout');
+    const observe = (operation: string) =>
+      send({ action: 'observe', operation, after: 0, waitMs: 0 });
+    await observe('discovery');
+    const jobs = required.slice(0, -1).map(({ id }) => ({ ...task(id), covers: [id] }));
+    for (let offset = 0; offset < jobs.length; offset += 4) {
+      const wave = jobs.slice(offset, offset + 4);
+      expect((await revise('wave' + offset, wave)).status).toBe('ok');
+      await Promise.all(wave.map(({ id }) => settled(id)));
+      const seen = await observe('seen' + offset);
+      expect(seen.information).not.toHaveProperty('coordination.firstWaveIfIndependent');
+      expect(seen.information).toMatchObject({
+        coordination: {
+          nextReviewBudget: {
+            maxOneReadWave: 4,
+            scoutEdgesRemaining: jobs.length - offset - wave.length,
+          },
+        },
+      });
+    }
   } finally {
     await close();
   }

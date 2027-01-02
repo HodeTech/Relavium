@@ -182,6 +182,10 @@ describe('workflow planning under restricted read grants', () => {
         });
         expect(prompt.includes('plan.reviewers lists permitted choices')).toBe(mode === 'review');
         expect(prompt.includes('firstWaveIfIndependent')).toBe(mode === 'review');
+        expect(prompt.includes('8 jobs can list scout in dependsOn across all revisions')).toBe(
+          mode === 'review',
+        );
+        expect(prompt.includes('scoutEdgesRemaining')).toBe(mode === 'review');
         expect(prompt.includes('ceiling for optional')).toBe(mode === 'review');
         expect(prompt.includes('usableScoutOnly')).toBe(mode === 'review');
         expect(prompt.includes('separate required ID')).toBe(mode === 'review');

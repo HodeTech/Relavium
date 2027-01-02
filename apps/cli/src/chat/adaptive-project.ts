@@ -1515,6 +1515,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       : Math.min(
           outcomes,
           budget.maxOneReadWave,
+          budget.scoutEdgesRemaining,
           freeSlots === 'uncapped' ? cap.concurrent : freeSlots,
         );
     const reviewEffortIfDelegated = this.#reviewEffortIfDelegated();

@@ -650,15 +650,23 @@ provider. The usage rows still count actual invocations.
   separately. Each needs its own observation. The calculation includes
   task slots, concurrency, remaining operations, the revision and run
   request limits, any repair allowance and the final handoff.
-- If even one such job cannot fit, `limitedBy` identifies `requests`,
-  `operations`, `tasks` or `revisions`. The host omits the first-wave
-  group size and revision example.
+- `scoutEdgesRemaining` counts how many more jobs can depend directly
+  on discovery. At most eight jobs across all revisions can list `scout`, including
+  jobs that also depend on another review. Zero means no further direct
+  jobs can fit. Waiting for a free slot or splitting work into another
+  revision cannot change this limit. A check of an earlier report may
+  still fit within `maxOneReadWave`. Report any shortfall in independent
+  reviews separately.
+- If the budget cannot fit a single-read job regardless of its
+  dependencies, `limitedBy` identifies `requests`, `operations`,
+  `tasks` or `revisions`. The host omits the first-wave group size
+  and revision example.
 
 After a single usable scout, `firstWaveIfIndependent` is a ceiling
-for optional single-read jobs, bounded by open outcomes and free
-slots. Zero means no immediate capacity unless `verifiedEmpty`
-confirms an empty scope. Preserve required work across waves or
-explain a shortfall.
+for optional single-read jobs, bounded by open outcomes, direct
+dependencies and free slots. Zero means no immediate capacity unless
+`verifiedEmpty` confirms an empty scope. Preserve required work across
+waves or explain a shortfall.
 
 When the user delegates effort selection, the planner can consult
 `reviewEffortIfDelegated.tiers`. The host lists distinct settings
