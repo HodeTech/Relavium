@@ -146,3 +146,25 @@ replay. Keep its USD 0.90 reservation inclusive of the one known price.
 Resume at zero-based cell 31 with the original packet digests and
 without the new directory count field. Preserve the failed cell in
 the denominator.
+
+### Matched follow-up protocol
+
+Freeze [eight fresh packets](fixtures/inspection-plan.json), grouped
+by numeric rules like the earlier study. Vary identifiers, inputs and
+ranks. Use two or four specialists and each of low, high, maximum
+and mixed effort on Flash. Each packet appears in both conditions.
+Run a single graph at a time in fresh processes, baseline first on
+even indices, counts first on odd indices. Use the same scout brief
+in both conditions. Request a decimal file count, including revisions,
+using `visibleCounts.files` if present and counting individually
+otherwise. Leave decisions to the reviewers. Do not combine this
+experiment with the earlier wording.
+
+Compare the same CLI bundle with two core copies. Only the emitted
+registry, required-read and bounding modules differ. Check module
+resolution and the plan before sending. Both sides produced identical
+[32 control rows](evidence/inspection-controls.jsonl) each. The count
+and lane faults must withhold synthesis. A wrong final must never pass.
+Keep the same accounting and interruption rules. Flag improvements,
+regressions and ties in count acceptance and exact success on the
+same packet. Neither ordering nor family is randomized.

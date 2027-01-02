@@ -1,0 +1,123 @@
+{
+  "cases": [
+    {
+      "name": "spares",
+      "labels": "PRST",
+      "spec": "Spares allocation. File names ID-rank-state. Use rank as the score for ready records. Skip held records.",
+      "data": "P1-18-ready P2-98-held R1-33-ready R2-11-ready S1-40-held S2-39-ready T1-18-ready T2-46-ready",
+      "expected": "P1=18|P2=X|R1=33|R2=11|S1=X|S2=39|T1=18|T2=46#Öncelik T2,S2,R1"
+    },
+    {
+      "name": "groceries",
+      "labels": "ABCD",
+      "spec": "Groceries allocation. Names ID-revision-demand-stock-damaged-inbound-state. Use ONLY the highest numeric revision per ID, including frozen rows. Score = demand minus stock PLUS damaged MINUS inbound. Skip frozen or score below 20.",
+      "data": "A1-1-131-68-7-30-go A2-2-110-89-9-1-go A3-1-231-33-6-8-go A3-2-209-13-2-1-frozen A4-1-99-25-7-5-go B1-1-118-57-6-1-go B2-3-94-65-5-9-go B3-1-86-29-2-9-go B4-1-43-40-4-7-go C1-1-199-46-10-20-go C2-1-91-36-7-13-go C3-2-96-52-1-9-frozen C3-10-132-61-8-8-go C4-1-90-56-11-15-go D1-3-135-35-12-12-go D2-1-155-95-12-1-go D3-1-128-17-2-4-go D3-8-63-27-1-9-go D4-1-52-26-1-4-go",
+      "expected": "A1=40|A2=29|A3=X|A4=76|B1=66|B2=25|B3=50|B4=X|C1=143|C2=49|C3=71|C4=30|D1=100|D2=71|D3=28|D4=23#Öncelik C1,D1,A4"
+    },
+    {
+      "name": "relief",
+      "labels": "JKLM",
+      "spec": "Relief allocation. Names ID-revision-needed-owned-state. Use ONLY the highest numeric revision per ID, including closed rows. Score = needed minus owned. Skip closed or score below 15.",
+      "data": "J1-1-111-4-open J1-2-46-31-open J2-1-57-38-open J3-1-81-11-closed K1-1-34-3-open K2-3-102-15-open K3-1-43-30-open K3-2-122-29-closed L1-1-92-21-open L2-1-101-25-open L3-1-27-12-open M1-2-66-12-open M1-10-50-29-open M2-1-78-12-open M3-1-27-11-open",
+      "expected": "J1=15|J2=19|J3=X|K1=31|K2=87|K3=X|L1=71|L2=76|L3=15|M1=21|M2=66|M3=16#Öncelik K2,L2,L1"
+    },
+    {
+      "name": "manifests",
+      "labels": "EFGH",
+      "spec": "Manifests allocation. File names ID-rank-state. Use rank as the score for ready records. Skip held records.",
+      "data": "E1-28-ready E2-97-held F1-32-ready F2-10-ready G1-39-held G2-38-ready H1-17-ready H2-45-ready",
+      "expected": "E1=28|E2=X|F1=32|F2=10|G1=X|G2=38|H1=17|H2=45#Öncelik H2,G2,F1"
+    },
+    {
+      "name": "maintenance",
+      "labels": "PQRS",
+      "spec": "Maintenance allocation. Names ID-revision-needed-owned-state. Use ONLY the highest numeric revision per ID, including closed rows. Score = needed minus owned. Skip closed or score below 15.",
+      "data": "P1-1-109-7-open P1-2-59-34-open P2-1-55-41-open P3-1-68-3-closed Q1-1-47-6-open Q2-3-100-18-open Q3-1-41-33-open Q3-2-135-32-closed R1-1-79-13-open R2-1-88-17-open R3-1-40-15-open S1-2-64-15-open S1-10-48-32-open S2-1-91-15-open S3-1-14-3-open",
+      "expected": "P1=25|P2=X|P3=X|Q1=41|Q2=82|Q3=X|R1=66|R2=71|R3=25|S1=16|S2=76|S3=X#Öncelik Q2,S2,R2"
+    },
+    {
+      "name": "parcels",
+      "labels": "KLMN",
+      "spec": "Parcels allocation. Names ID-revision-demand-stock-damaged-inbound-state. Use ONLY the highest numeric revision per ID, including frozen rows. Score = demand minus stock PLUS damaged MINUS inbound. Skip frozen or score below 20.",
+      "data": "K1-1-131-63-7-30-go K2-2-95-84-9-1-go K3-1-242-39-6-8-go K3-2-220-19-2-1-frozen K4-1-95-31-7-5-go L1-1-118-52-6-1-go L2-3-94-60-5-9-go L3-1-71-24-2-9-go L4-1-54-46-4-7-go M1-1-210-52-10-20-go M2-1-76-31-7-13-go M3-2-96-47-1-9-frozen M3-10-132-56-8-8-go M4-1-86-62-11-15-go N1-3-146-41-12-12-go N2-1-166-101-12-1-go N3-1-113-12-2-4-go N3-8-63-22-1-9-go N4-1-52-21-1-4-go",
+      "expected": "K1=45|K2=X|K3=X|K4=66|L1=71|L2=30|L3=40|L4=X|M1=148|M2=39|M3=76|M4=20|N1=105|N2=76|N3=33|N4=28#Öncelik M1,N1,M3"
+    },
+    {
+      "name": "pumps",
+      "labels": "WXYZ",
+      "spec": "Pumps allocation. Names ID-revision-needed-owned-state. Use ONLY the highest numeric revision per ID, including closed rows. Score = needed minus owned. Skip closed or score below 15.",
+      "data": "W1-1-107-10-open W1-2-46-26-open W2-1-57-33-open W3-1-66-6-closed X1-1-45-9-open X2-3-113-21-open X3-1-39-36-open X3-2-122-24-closed Y1-1-92-16-open Y2-1-86-20-open Y3-1-38-18-open Z1-2-77-18-open Z1-10-35-24-open Z2-1-78-7-open Z3-1-27-6-open",
+      "expected": "W1=20|W2=24|W3=X|X1=36|X2=92|X3=X|Y1=76|Y2=66|Y3=20|Z1=X|Z2=71|Z3=21#Öncelik X2,Y1,Z2"
+    },
+    {
+      "name": "vaccines",
+      "labels": "RSTU",
+      "spec": "Vaccines allocation. Names ID-revision-demand-stock-damaged-inbound-state. Use ONLY the highest numeric revision per ID, including frozen rows. Score = demand minus stock PLUS damaged MINUS inbound. Skip frozen or score below 20.",
+      "data": "R1-1-129-66-7-30-go R2-2-108-87-9-1-go R3-1-240-42-6-8-go R3-2-207-11-2-1-frozen R4-1-97-23-7-5-go S1-1-116-55-6-1-go S2-3-92-63-5-9-go S3-1-84-27-2-9-go S4-1-52-49-4-7-go T1-1-197-44-10-20-go T2-1-89-34-7-13-go T3-2-94-50-1-9-frozen T3-10-130-59-8-8-go T4-1-99-65-11-15-go U1-3-133-33-12-12-go U2-1-153-93-12-1-go U3-1-126-15-2-4-go U3-8-61-25-1-9-go U4-1-50-24-1-4-go",
+      "expected": "R1=40|R2=29|R3=X|R4=76|S1=66|S2=25|S3=50|S4=X|T1=143|T2=49|T3=71|T4=30|U1=100|U2=71|U3=28|U4=23#Öncelik T1,U1,R4"
+    }
+  ],
+  "cells": [
+    [
+      0,
+      0,
+      2,
+      "high"
+    ],
+    [
+      0,
+      1,
+      4,
+      "low"
+    ],
+    [
+      0,
+      2,
+      2,
+      "max"
+    ],
+    [
+      0,
+      3,
+      4,
+      "mixed"
+    ],
+    [
+      0,
+      4,
+      4,
+      "high"
+    ],
+    [
+      0,
+      5,
+      2,
+      "max"
+    ],
+    [
+      0,
+      6,
+      2,
+      "low"
+    ],
+    [
+      0,
+      7,
+      4,
+      "mixed"
+    ]
+  ],
+  "models": [
+    "deepseek-flash"
+  ],
+  "hashes": [
+    "af6b126f39272170a2a7a938550605b6de91c3b14aa051355257990ba47778ee",
+    "cb2a1ccc5196c55304cff165b270db23807782ea659541ade939e6118abd30c7",
+    "51ed62be54a2a6ff5cf37627a8dbc5949533ad8947bf9681edced9129319d3d1",
+    "4f2ad0284e5b73913d4b5276d6c31af87a21a6c4152ca440b33620cc82bda338",
+    "8808a110bfca5260e76a6e951ce074219bf0158b60c7174457aa698651e31cc3",
+    "82e4cd7abe8719fde89cf6ef7caab7907ada18703a5febb0661d58bde645c377",
+    "724a034ceb5e1d529459a06f4511019420e765016afc6a56a720989fafddab7e",
+    "ba359f4dd9805d1b32a471eac9316bd4fe2ae8dc6b36750d0ffa5efa22e1fabe"
+  ]
+}
